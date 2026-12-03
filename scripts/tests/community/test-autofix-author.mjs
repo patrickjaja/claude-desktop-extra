@@ -120,7 +120,7 @@ try {
     const one = re => { const all = [...patched.matchAll(new RegExp(re, "g"))]; assert.equal(all.length, 1, label + ": exactly one " + re); return all[0]; };
     const m1 = one(String.raw`ownCreate:(await this\.getGhLogin\(([\w$]+)\)\.then\(\(([\w$]+)=>\3===null\?void 0:[\w$]+\(([\w$]+),\3\)\|\|${A}\4\.user\?\.login,\2\?\?"github\.com"\)===true\)\))`);
     const m2 = one(String.raw`\(async ([\w$]+)=>([\w$]+\(\1,([\w$]+)\)\|\|\1\.number!==void 0&&([\w$]+)\.has\(\1\.number\)\|\|([\w$]+)\(\1,([\w$]+)\.hostname\)\|\|${A}\1\.user\?\.login,\6\.hostname\)===true\?!0:await this\.authorMayPush\(\6,\1\))\)`);
-    const m3 = one(String.raw`ownCreate:(([\w$]+)===null\?void 0:[\w$]+\(([\w$]+),\2\)\|\|${A}\3\.user\?\.login,([\w$]+)\.hostname\)===true)\}\)`);
+    const m3 = one(String.raw`ownCreate:(([\w$]+)===null\?void 0:[\w$]+\(([\w$]+),\2\)\|\|${A}\3\.user\?\.login,([\w$]+)\.hostname\)===true)(?:,[^}]*)?\}\)`);
     const m4 = one(String.raw`\(async ([\w$]+)=>(\{let ([\w$]+)=[\w$]+\(\1,([\w$]+)\);return \1\.head\?\.repo\?\.full_name\?\.toLowerCase\(\)===([\w$]+)\?\3\|\|([\w$]+)\(\1,([\w$]+)\.hostname\)\|\|${A}\1\.user\?\.login,\7\.hostname\)===true\|\|await this\.authorMayPush\(\7,\1\):\3&&\1\.head\?\.repo\?\.owner\?\.login\?\.toLowerCase\(\)===([\w$]+)\})\)`);
     const m5 = one(String.raw`ownCreate:(([\w$]+)!==null&&![\w$]+\(([\w$]+),\2\)&&!\(${A}\3\.user\?\.login,([\w$]+)\.hostname\)===true\)\?!1:void 0)\}`);
     const matcher = one(String.raw`function ([\w$]+)\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\.user\?\.login;return[^}]*\}`);
@@ -244,8 +244,11 @@ try {
       forgetAuth() {}, markEtagCacheStale() {}, getAuthFailureKind: () => "unauthenticated"
     };
     m.ghLoginByHost = new Map(); m.lastGhLogin = new Map(); m.viewerPushCache = new Map(); m.viewerPushEpoch = 0;
+    m.pickedBaseCache = new Map(); m.pickedBaseLastAnswer = new Map(); m.keptChecks = { forgetAll() {} };
     const loggedIn = { ok: true, data: { login: login.login } };
     ghUser = loggedIn;
+    // Heal any free helper names inside readGhLoginNow before enableAutoFixForModel's .catch() can swallow ReferenceError.
+    if (realChunk) await healAsync(ctx, () => m.readGhLoginNow("github.com"));
     // viewerMayPush (new in 5.x: the gh account's push permission on the base repo)
     // is not an author comparison; stubbed so its three outcomes can be driven.
     let push = true, pushReads = 0;

@@ -173,8 +173,12 @@ proc apply*(input: string): string =
   let m = m4s[0]
   let w = result[m.group(0)]
   let v = result[m.group(2)]
+  # In v18.19841.1+ upstream declares an inner `let t=await ...` (Map) inside
+  # the `else { ... show() }` block, shadowing outer `t` (`{x,y}`) before the
+  # closing `}`. Fall back to `fb()` when `v` has no finite `.x`/`.y`.
   let replacement =
-    "(()=>{" & "const _b={x:Math.round(" & v & ".x),y:Math.round(" & v & ".y)," &
+    "(()=>{" & "const _p=(" & v & "&&Number.isFinite(" & v & ".x)&&Number.isFinite(" & v &
+    ".y))?" & v & ":" & fb & "();" & "const _b={x:Math.round(_p.x),y:Math.round(_p.y)," &
     "width:" & w & ".getBounds().width,height:" & w & ".getBounds().height};" &
     "const _r=()=>{" & w & ".isDestroyed()||" & w & ".setBounds(_b)};" &
     "const _ef=()=>{if(" & w & ".isDestroyed())return;" & w & ".moveTop();" & w &

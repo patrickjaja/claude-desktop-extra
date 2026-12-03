@@ -2,7 +2,7 @@
 
 **Derived statically against Claude Desktop 4.23118.0** (2026-11-06) from the ion-dist chunks
 `c96d752d0-*` (hold notice) and `cf74bc599-*` (session rail), which are the same React app claude.ai
-serves for the Code tab. **Not yet measured live on claude.ai.**
+serves for the Code tab. **Not yet measured live on claude.ai.** Note (v18.19841.1, 2026-12-03): upstream renamed `autoArchive` helper symbol `assessRemoval` in `ion-dist` (`c9a7cd7a4-*`, now 4-chunk layout); 1P claude.ai runtime anchors remain unchanged at build time and unverified live against `claude.ai`.
 
 This covers the 1P half of the PR auto-archive delay's UI:
 [`add_feature_auto_archive_grace_web.nim`](../patches/community/add_feature_auto_archive_grace_web.nim)

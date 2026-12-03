@@ -593,21 +593,13 @@ console.log("\n[I] Claude's glow / teach overlay: --ignore-window");
   else {
     const src = readdirSync(dir).filter((f) => /^index.*\.js$/.test(f)).map((f) => readFileSync(path.join(dir, f), "latin1")).join("\n");
     ok(/["'`]cu-glow\.html["'`]/.test(src), "bundle still writes the glow page as cu-glow.html");
-    ok(/`cu-teach-\$\{[^}]+\}\.html`/.test(src), "bundle still writes the teach page as cu-teach-<n>.html");
     ok(/["'`]cu-glow\.html["'`][\s\S]{0,800}new [\w$.]+BrowserWindow\(\{[^}]*focusable:!1/.test(src), "the glow window is still focusable:false (override-redirect on X11)");
-    ok(/`cu-teach-\$\{[^}]+\}\.html`[\s\S]{0,800}new [\w$.]+BrowserWindow\(\{[^}]*focusable:!1/.test(src), "the teach window is still focusable:false (override-redirect on X11)");
     // Every unfocusable (override-redirect on X11) window upstream creates, as
-    // of 4.23118.1: the glow and the teach overlay (looked through above), the
-    // `cu-overlay` label (disabled upstream), the [watch-record] pill and two
-    // BaseWindows (no page). All but the first two are simply masked; a new or
-    // removed one shows here so its effect on masked screenshots and on the
-    // no-compositor case (opaque black when transparent) is re-checked.
-    // v6.28899.2 adds the artifact-app "materialize" overlay (partition
-    // `artifact-app-materialize`, `[artifactApps] materialize overlay
-    // unavailable`); its capability `artifactApps` is compiled off in the Linux
-    // bundle (`function cbi(){return!1}`), so it never opens here.
+    // of v18.19841.1 (Teach Mode removed, SableOtterHud / Artifact Apps added):
+    // glow, SableOtter HUD, cu-overlay label, watch-record pill, 2 BaseWindows,
+    // artifact-app materialize overlay.
     const unfocusable = (src.match(/focusable:!1/g) || []).length;
-    ok(unfocusable === 7, "upstream creates 7 unfocusable windows (glow, teach, cu-overlay label, watch-record pill, 2 BaseWindows, artifact-app materialize overlay) - re-audit #327 if this changes", unfocusable);
+    ok(unfocusable === 7, "upstream creates 7 unfocusable windows - re-audit #327 if this changes", unfocusable);
   }
 }
 

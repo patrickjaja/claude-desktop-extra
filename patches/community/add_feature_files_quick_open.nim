@@ -72,8 +72,10 @@ const EXPECTED_PATCHES = 2 # A: page/main injection, B: worker-host env passthro
 # The string quote style flips between minifier releases, so it is matched with
 # the quote-agnostic ["`] class and re-emitted as captured.
 # Groups: 0 = the worker bundle path, 1 = the service name, 2 = the quote char.
+let forkWrapperRe =
+  re2"""function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+),\{exitsOnSigterm:[\w$]+=!1\}=\{\}\)\{return [\w$]+\.utilityProcess\.fork\(([\w$]+),([\w$]+),([\w$]+)\)\}"""
 let forkRe =
-  re2"""utilityProcess\.fork\(([\w$]+),\[\],\{serviceName:([\w$]+),stdio:(["`])pipe["`](?=[,}])"""
+  re2"""((?:[\w$]+\.)?utilityProcess\.fork|[\w$]+)\(([\w$]+),\[\],\{serviceName:([\w$]+),stdio:(["`])pipe["`](?=[,}])"""
 # Our injected end-state, asserted positively (Rule 6) rather than inferred from
 # the absence of the pre-patch shape. Quote-agnostic for the same reason.
 let forkEndStateRe =
@@ -131,14 +133,33 @@ proc apply*(input: string): string =
     echo "  [FAIL] files quick open: worker-host env passthrough present " & $already &
       " times, expected 1 - re-audit"
   else:
+    var wrappers: seq[string] = @[]
+    for m in result.findAll(forkWrapperRe):
+      if result[m.group(4)] == result[m.group(1)] and
+          result[m.group(5)] == result[m.group(2)] and
+          result[m.group(6)] == result[m.group(3)]:
+        wrappers.add(result[m.group(0)])
+    if wrappers.len > 1:
+      echo "  [FAIL] files quick open: expected at most 1 utilityProcess.fork wrapper, found " &
+        $wrappers.len & " - re-audit"
+      quit(1)
+    let wrapperName =
+      if wrappers.len == 1:
+        wrappers[0]
+      else:
+        ""
     var count = 0
     result = result.replace(
       forkRe,
       proc(m: RegexMatch2, s: string): string =
+        let callee = s[m.group(0)]
+        if not callee.endsWith("utilityProcess.fork") and
+            (wrapperName.len == 0 or callee != wrapperName):
+          return s[m.boundaries]
         inc count
-        let q = s[m.group(2)]
-        "utilityProcess.fork(" & s[m.group(0)] & ",[],{serviceName:" & s[m.group(1)] &
-          ",stdio:" & q & "pipe" & q & ",env:Object.assign({},process.env)",
+        let q = s[m.group(3)]
+        callee & "(" & s[m.group(1)] & ",[],{serviceName:" & s[m.group(2)] & ",stdio:" &
+          q & "pipe" & q & ",env:Object.assign({},process.env)",
     )
     if count != 1:
       echo "  [FAIL] files quick open: expected exactly 1 generic worker-host fork site, found " &

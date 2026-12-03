@@ -220,7 +220,7 @@ if (disp) {
 ok(up.lost !== undefined && up.lost === (OUR_LOST && JSON.parse(OUR_LOST)), "the block's lock_lost text is upstream's dispatcher fallback, byte for byte", up.lost && up.lost.slice(0, 60));
 // The tool object's own session context (the chunk holding handleToolCall).
 // The tool object as sub-patch 6 anchors it.
-const HTC_RE = /(([\w$]+)=\{[^{}]{0,80}isEnabled:[\w$]+=>(?:![\w$]+(?:\.[\w$]+)?\([\w$]+\)&&\()?(?:[\w$]+\.sessionType===["`]ccd["`]\?[\w$]+(?:\.[\w$]+)?\((?:\{[\w$]+:![01]\})?\)(?:&&![\w$]+\.[\w$]+)?(?:&&!\([^()]{0,80}\([^()]{0,40}\)\))?:[\w$]+(?:\.[\w$]+)?\((?:\{[\w$]+:![01]\})?\)|[\w$]+\(\))\)?,handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+)?\)=>\{)/;
+const HTC_RE = /(([\w$]+)=\{[^{}]{0,80}isEnabled:([\w$]+)=>(?:![\w$]+(?:\.[\w$]+)?\(\3\)&&\()?(?:[\w$]+\.sessionType===["`]ccd["`]\?[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)(?:&&![\w$]+\.[\w$]+)?(?:&&!\([^()]{0,80}\([^()]{0,40}\)\))?(?:\|\|[\w$]+\(\3\))?:[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)|[\w$]+\(\))\)?,handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+)?\)=>\{)/;
 const tool = partOf(P, (b) => HTC_RE.test(b) && b.includes("formatLockHeldMessage:"));
 let upHeld;
 if (tool) {
@@ -249,12 +249,12 @@ ok(!!coworkPart, "local Cowork's session: the same, acquire records cu_lock_acqu
 // v6.28899.2: the first call became a free function (`Xh(e),`).
 const RTS_RE = /releaseTurnScopedState\(([\w$]+)\)\{(?:this\.markTrackerStaleIfNoAdvance\(\1\)|[\w$]+\(\1\)),([\w$]+)\.([\w$]+)\.release\(\1\.sessionId\),/;
 ok(!!codePart && RTS_RE.test(codePart.body), "Code tab: releaseTurnScopedState releases the lock first");
-ok(!!codePart && /markNotRunning\(([\w$]+)\)\{let [\w$]+=\1\.isRunning;\1\.isRunning=!1,[^}]*this\.releaseTurnScopedState\(\1\)/.test(codePart.body), "Code tab: markNotRunning (every turn end: result, interrupt, process end, stop) calls it");
+ok(!!codePart && /markNotRunning\(([\w$]+)\)\{let [\w$]+=\1\.isRunning(?:,[^;]*)?;\1\.isRunning=!1,[^}]*this\.releaseTurnScopedState\(\1\)/.test(codePart.body), "Code tab: markNotRunning (every turn end: result, interrupt, process end, stop) calls it");
 ok(!!codePart && /async stopSession\(([\w$]+),[\w$]+="user",[\w$]+\)\{[\s\S]{0,300}?this\.teardownSession\(\1,/.test(codePart.body), "Code tab: stopSession tears the session down");
-ok(!!coworkPart && /\.[\w$]+\.release\(([\w$]+)\.sessionId\),this\.permissionRouter\.denyPendingPermissionsForSession\(\1\.sessionId,"Turn ended","turn_completed"\)/.test(coworkPart.body), "local Cowork: turn completion releases the lock");
+ok(!!coworkPart && /\.[\w$]+\.release\(([\w$]+)\.sessionId\),(?:[\w$.]+\(\1\.sessionId\),)?this\.permissionRouter\.denyPendingPermissionsForSession\(\1\.sessionId,"Turn ended","turn_completed"\)/.test(coworkPart.body), "local Cowork: turn completion releases the lock");
 // The Escape stop handler upstream passes to its Escape and Stop sharing aborts.
-// v6.28899.2 notes the stop time first (`Dya(e),`).
-const STOP_RE = /let ([\w$]+)=([\w$]+)=>\{(?:[\w$]+\(\2\),)?([\w$]+)\(\)\?\.stopSession\(\2\),([\w$]+)\(\)\?\.stopSession\(\2\),([\w$]+)\(\2,"esc"\);/;
+// v6.28899.2 notes the stop time first (`Dya(e),`). v18.19841.1 passes `(e,t)=>{...}` and `{interruptedBy:t}`.
+const STOP_RE = /let ([\w$]+)=((?:\([\w$]+,[\w$]+\)|[\w$]+)=>\{)(?:[\w$]+\([\w$]+\),)?([\w$]+)\(\)\?\.stopSession\([\w$]+\),([\w$]+)\(\)\?\.stopSession\([\w$]+(?:,[^)]*)?\),([\w$]+)\([\w$]+,"esc"\);/;
 const stopPart = partOf(Q, (b) => STOP_RE.test(b));
 const sm = stopPart && STOP_RE.exec(stopPart.body);
 ok(!!sm && countRe(stopPart.body, STOP_RE) === 1, "the Escape stop handler stops the id in both session managers", sm && sm[3] + "() / " + sm[4] + "()");
@@ -319,7 +319,7 @@ function escapeRig(lock, opts) {
 // Upstream's Escape stop handler, with recording session managers.
 function stopHandler(mgrs) {
   const m = STOP_RE.exec(stopPart.body);
-  const at = m.index + m[0].indexOf(m[2] + "=>{");
+  const at = m.index + m[0].indexOf(m[2]);
   const end = braceEnd(stopPart.body, stopPart.body.indexOf("{", at));
   const src = stopPart.body.slice(at, end);
   const map = {};

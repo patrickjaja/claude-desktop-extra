@@ -1,6 +1,6 @@
 # Jira tracker anchors (upstream 5.1231.2, re-checked on 5.11492.0)
 
-`patches/community/add_feature_jira_tracker.nim` and `js/jira_tracker_*.js` depend on the facts below. Minified names and offsets apply to the version named next to them (both Electron 45.2.1). Re-run the census after every upstream update. On 5.11492.0 (2026-11-13) every count matched 5.1231.2 except the informational C registry shape, and the Jira patch and its pristine-release test passed unchanged.
+`patches/community/add_feature_jira_tracker.nim` and `js/jira_tracker_*.js` depend on the facts below. Minified names and offsets apply to the version named next to them. Re-run the census after every upstream update. On **18.19841.1** (2026-12-03, Electron 45.4.1): 16 of 18 census lines matched (`B export key: 1`, `B accessor shape: 1`, `C export key: 1`, `C registry shape: 28`, `worktree setup call: 1`, `worktree flag: 1`, `unattended rule: 1`, `origin makes unattended: 1`, `trust check: 1`, `trust save: 1`, `renderer saveTrust: 1`, `route: 1`, `route navigation: 1`, `default mode: 1`, `Ctrl+Shift+J: 2`, `Navigation interface: 1`); `startSession` (`0` on old regex) now starts with `!e.sshConfig&&!e.wslConfig&&!e.remoteTarget&&at.i();`, and `person start` (`0` on old regex) now spreads `...n.firstMessageTextNotTyped===!0&&{textNotTyped:!0}` (`cai_shiny_book_go` toast also present in `ion-dist`). On 5.11492.0 (2026-11-13) every count matched 5.1231.2 except the informational C registry shape, and the Jira patch and its pristine-release test passed unchanged.
 
 ## Census
 

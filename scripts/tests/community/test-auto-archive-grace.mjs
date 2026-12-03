@@ -297,17 +297,18 @@ const railFixture = [
 ].join("\n");
 // Since v6.28899.2 the PR bar row (jsxs / Fragment aliases) lives in its own
 // chunk; `row` is that chunk, written only when given.
-function runIon(notice, rail, row) {
+function runIon(notice, rail, row, pref) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdb-grace-ion-")), assets = path.join(dir, "assets/v1");
   fs.mkdirSync(assets, { recursive: true });
   const noticeFile = path.join(assets, "notice.js"), railFile = path.join(assets, "rail.js");
   fs.writeFileSync(noticeFile, notice); fs.writeFileSync(railFile, rail);
   if (row !== undefined) fs.writeFileSync(path.join(assets, "row.js"), row);
+  if (pref !== undefined) fs.writeFileSync(path.join(assets, "pref.js"), pref);
   const run = spawnSync(ionBinary, [dir], { encoding: "utf8" });
   return { dir, noticeFile, railFile, run };
 }
-function checkIon(notice, rail, row) {
-  const first = runIon(notice, rail, row);
+function checkIon(notice, rail, row, pref) {
+  const first = runIon(notice, rail, row, pref);
   try {
     assert.equal(first.run.status, 0, first.run.stdout + first.run.stderr);
     for (const file of [first.noticeFile, first.railFile]) execFileSync(process.execPath, ["--check", file]);
@@ -402,6 +403,7 @@ await test("ion wrappers: the keep control is appended inside the rail's aside, 
 // directory or ion-dist.asar), else tmp/extract's resources/ion-dist.asar.
 const isRailChunk = buf => buf.includes('id:"environment",title:') && buf.includes('id:"pullRequests",title:') && buf.includes("outputsSession:");
 const isRowChunk = buf => buf.includes("repoKey:") && buf.includes("sessionRepo:") && buf.includes("isPrimary:");
+const isPrefChunk = buf => /\{0:[\w$]+,1:[\w$]+\}=[\w$]+\(\);return [\w$]+\(\(\)=>\{if\(![\w$]+\)return;let [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\(/.test(buf.toString("utf8"));
 function readAsarChunks(file) {
   const fd = fs.openSync(file, "r"), found = {};
   try {
@@ -415,6 +417,7 @@ function readAsarChunks(file) {
       if (buf.includes(ION_TARGET)) found.notice = { name, buf };
       if (isRailChunk(buf)) found.rail = { name, buf };
       if (isRowChunk(buf)) found.row = { name, buf };
+      if (isPrefChunk(buf)) found.pref = { name, buf };
     }
   } finally { fs.closeSync(fd); }
   return found;
@@ -431,6 +434,7 @@ function pristineIonChunks() {
       if (buf.includes(ION_TARGET)) found.notice = { name, buf };
       if (isRailChunk(buf)) found.rail = { name, buf };
       if (isRowChunk(buf)) found.row = { name, buf };
+      if (isPrefChunk(buf)) found.pref = { name, buf };
     }
     return found;
   }
@@ -442,7 +446,8 @@ function pristineIonChunks() {
   else if (real.notice.buf.includes("__cdb") || real.rail.buf.includes("__cdb")) console.log("SKIP ion patch on the real chunks: " + real.from + " is already patched");
   else await test(`ion patch: applies to the real pristine chunks (${real.notice.name}, ${real.rail.name}), node --check, idempotent`, async () => {
     const row = real.row && real.row.name !== real.notice.name && real.row.name !== real.rail.name ? real.row.buf : undefined;
-    const out = checkIon(real.notice.buf, real.rail.buf, row);
+    const pref = real.pref && real.pref.name !== real.notice.name && real.pref.name !== real.rail.name && real.pref.name !== real.row?.name ? real.pref.buf : undefined;
+    const out = checkIon(real.notice.buf, real.rail.buf, row, pref);
     for (const text of [out.notice, out.rail]) assert.equal(text.split("/*cdb-archive-grace-ui*/").length, 2);
     assert.ok(out.notice.includes("function __cdbArchiveNativeNotice(") && out.rail.includes("function __cdbArchiveNativeRail("));
   });

@@ -286,7 +286,7 @@ Override Anthropic's server-side feature flags in `~/.config/Claude/claude-deskt
 
 ## Patches
 
-We patch the official `app.asar` at repackage time: [`patches/community/`](docs/patches.md#community-features) (27 patches, opt-in features), [`patches/core/`](docs/patches.md#core-infrastructure) (10, infrastructure) and [`patches/linux/`](docs/patches.md#linux-compatibility) (41, Linux fixes). A patch that stops matching fails the build, and a patch is removed once upstream ships the behavior. Catalog: [docs/patches.md](docs/patches.md).
+We patch the official `app.asar` at repackage time: [`patches/community/`](docs/patches.md#community-features) (28 patches, opt-in features), [`patches/core/`](docs/patches.md#core-infrastructure) (10, infrastructure) and [`patches/linux/`](docs/patches.md#linux-compatibility) (40, Linux fixes). A patch that stops matching fails the build, and a patch is removed once upstream ships the behavior. Catalog: [docs/patches.md](docs/patches.md).
 
 ## Command-line flags
 
@@ -316,6 +316,7 @@ To add a feature, write one patch following [Adding your own feature](docs/patch
 ## See Also
 
 - [claude-desktop-extra for Windows](https://github.com/stratosjl/claude-desktop-extra/releases/latest) - portable Windows 11 build with profiles, themes, custom models and Settings → Extra. Download the `.zip`, unzip and run `Install.cmd`. Thanks to maintainer [@stratosjl](https://github.com/stratosjl) for supporting it.
+- [claude-web-theme](https://github.com/mollymillions2035/claude-web-theme) - a Chrome extension that themes claude.ai in the browser. It imports Claude Desktop Extra theme files (`.jsonc`), including animated backdrops embedded as SVG. A Chrome Web Store release is planned; until then, build it and load it unpacked. Thanks to [@mollymillions2035](https://github.com/mollymillions2035) for building it.
 - [tweakcc](https://github.com/Piebald-AI/tweakcc) - a CLI tool for customizing Claude Code (system prompts, themes, UI). Same patching-JS-to-make-it-yours energy. Thanks to the Piebald team.
 - [agent-skills](https://github.com/addyosmani/agent-skills) - production-grade engineering skills for AI coding agents; the maintainer uses them to spec, plan and build changes here.
 

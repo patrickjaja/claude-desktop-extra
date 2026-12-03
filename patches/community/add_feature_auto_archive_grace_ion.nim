@@ -65,39 +65,82 @@ type Aliases = object
   vendor: string
   exports: array[5, string] # in `placeholders` order
 
-proc resolveAliases(notice, row: string): Aliases =
-  let subscriber = unique(
-    notice,
-    re2"""\[[\w$]+,[\w$]+\]=([\w$]+)\(\),[^;]*;return [^;]*;let [^;]*?ccAutoArchiveOnPrClose===!0\)\};return [^;]*?getPreferences[^;]*?,([\w$]+)\([\w$]+,[\w$]+\),[\w$]+\}""",
-    "preference subscriber",
-  )
-  let jsx = unique(
-    notice,
-    re2"""([\w$]+)\("div",\{role:"status","aria-live":"polite","data-find-omitted":"",className:""",
-    "notice jsx",
-  )
-  let fragment = unique(
-    row,
-    # `sessionRepos` is new in v6.28899.2.
-    re2"""function [\w$]+\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?([\w$]+)\(([\w$]+),\{children:\[[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\]\}\)\):[\w$]+\[\d+\]\}""",
-    "PR bar row fragment",
-  )
-  let locals = [
-    notice[subscriber.group(0)],
-    notice[subscriber.group(1)],
-    notice[jsx.group(0)],
-    row[fragment.group(0)],
-    row[fragment.group(1)],
-  ]
+const subOldRe =
+  re2"""\[[\w$]+,[\w$]+\]=([\w$]+)\(\),[^;]*;return [^;]*;let [^;]*?ccAutoArchiveOnPrClose===!0\)\};return [^;]*?getPreferences[^;]*?,([\w$]+)\([\w$]+,[\w$]+\),[\w$]+\}"""
+const subNewRe =
+  re2"""\{0:[\w$]+,1:[\w$]+\}=([\w$]+)\(\);return ([\w$]+)\(\(\)=>\{if\(![\w$]+\)return;let [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\([\w$]+,[\w$]+\),[\w$]+\([\w$]+\)\},[\w$]+\([\w$]+\)\),[\w$]+\}"""
+const divRe =
+  re2"""([\w$]+)\("div",\{role:"status","aria-live":"polite","data-find-omitted":"",className:(`[^`]*`|"[^"]*"),children:([^}]+)\}\)"""
+const onscreenRe =
+  re2"""if\([\w$]+!==void 0&&[\w$]+\([\w$]+\)\)return [^;]*?([\w$]+)\([\w$]+,\{sessionRef:[\w$]+\}\)"""
+const rowOldRe =
+  re2"""function [\w$]+\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?([\w$]+)\(([\w$]+),\{children:\[[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\]\}\)\):[\w$]+\[\d+\]\}"""
+const rowNewRe =
+  re2"""function [\w$]+\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?[\w$]+\(([\w$]+),[\w$]+\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\)\)\}"""
+
+proc resolveAliases(pref, notice, row: string): Aliases =
+  let subOld = pref.findAll(subOldRe)
+  let subNew = pref.findAll(subNewRe)
+  let subscriber =
+    if subOld.len == 1 and subNew.len == 0:
+      subOld[0]
+    elif subNew.len == 1 and subOld.len == 0:
+      subNew[0]
+    else:
+      raise newException(
+        ValueError,
+        "preference subscriber: expected one anchor, got " & $(subOld.len + subNew.len),
+      )
+  let divM = unique(notice, divRe, "notice div")
+  let rowOld = row.findAll(rowOldRe)
+  let rowNew = row.findAll(rowNewRe)
+  let prefImports = vendorImports(pref)
   let imports = vendorImports(notice)
   let rowImports = vendorImports(row)
-  if rowImports.file != imports.file:
+  if prefImports.file != imports.file or rowImports.file != imports.file:
     raise newException(
-      ValueError, "notice and PR bar row import different vendor-frame files"
+      ValueError, "pref, notice and PR bar row import different vendor-frame files"
     )
   result.vendor = imports.file
+
+  var jsxOneLocal, jsxManyLocal, fragmentLocal: string
+  var jsxManyFromNotice = false
+  if rowOld.len == 1 and rowNew.len == 0:
+    jsxOneLocal = notice[divM.group(0)]
+    jsxManyLocal = row[rowOld[0].group(0)]
+    fragmentLocal = row[rowOld[0].group(1)]
+  elif rowNew.len == 1 and rowOld.len == 0:
+    if not notice[divM.group(2)].contains(re2"^(?:\[|[\w$]+\([\w$]+,[\w$]+\)$)"):
+      raise newException(
+        ValueError,
+        "notice div children is not multi-child in new layout: " & notice[divM.group(2)],
+      )
+    let onscreenM = unique(notice, onscreenRe, "notice onscreen jsx")
+    jsxOneLocal = notice[onscreenM.group(0)]
+    jsxManyLocal = notice[divM.group(0)]
+    jsxManyFromNotice = true
+    fragmentLocal = row[rowNew[0].group(0)]
+  else:
+    raise newException(
+      ValueError,
+      "PR bar row fragment: expected one anchor, got " & $(rowOld.len + rowNew.len),
+    )
+
+  let locals = [
+    pref[subscriber.group(0)],
+    pref[subscriber.group(1)],
+    jsxOneLocal,
+    jsxManyLocal,
+    fragmentLocal,
+  ]
   for i, local in locals:
-    let byLocal = if i < 3: imports.byLocal else: rowImports.byLocal
+    let byLocal =
+      if i < 2:
+        prefImports.byLocal
+      elif i == 2 or (i == 3 and jsxManyFromNotice):
+        imports.byLocal
+      else:
+        rowImports.byLocal
     if local notin byLocal:
       raise newException(
         ValueError, placeholders[i] & ": " & local & " is not a vendor-frame import"
@@ -161,7 +204,8 @@ proc applyNotice(s: string, aliases: Aliases): string =
     raise newException(ValueError, "notice div: not inside the archive notice")
   let name = s[site.group(0)]
   let arg = s[site.group(1)]
-  let jsxOne = s[jsx.group(0)]
+  let imports = vendorImports(s)
+  let jsxOne = imports.byExport[aliases.exports[2]]
   let declaration = "function " & name & "(" & arg & ")"
   if s.count(declaration) != 1:
     raise newException(ValueError, "notice declaration not unique")
@@ -186,7 +230,7 @@ proc applyRail(s: string, aliases: Aliases): string =
   # children array (the wrapper also guards with Array.isArray at run time).
   let aside = unique(
     body,
-    re2"""return [^;]*?([\w$]+)\("aside",\{ref:[\w$]+,"aria-label":[\w$]+,tabIndex:-1,onMouseDownCapture:[\w$]+,onClickCapture:[\w$]+,onDoubleClickCapture:[\w$]+,className:[\w$]+,children:\[[\w$]+,[\w$]+\]\}\)\):[\w$]+\[\d+\]\}$""",
+    re2"""return [^;]*?([\w$]+)\("aside",\{ref:[\w$]+,"aria-label":[\w$]+,tabIndex:-1,onMouseDownCapture:[\w$]+,onClickCapture:[\w$]+,onDoubleClickCapture:[\w$]+,className:[\w$]+,children:(?:\[[\w$]+,[\w$]+\]|[\w$]+\([\w$]+,[\w$]+\))\}\)\)?(?::[\w$]+\[\d+\])?\}$""",
     "session rail aside",
   )
   let returns = body.findAll(re2"""\breturn\b""").len
@@ -220,11 +264,15 @@ proc isRail(s: string): bool =
 proc isRow(s: string): bool =
   "repoKey:" in s and "sessionRepo:" in s and "isPrimary:" in s
 
+proc isPref(s: string): bool =
+  s.contains(subOldRe) or s.contains(subNewRe)
+
 when isMainModule:
   if paramCount() != 1:
     quit("Usage: add_feature_auto_archive_grace_ion <ion-dist>", 1)
-  var noticePath, railPath, noticeInput, railInput, rowInput: string
-  var notices, rails, rows = 0
+  var noticePath, railPath, prefPath, noticeInput, railInput, rowInput, prefInput:
+    string
+  var notices, rails, rows, prefs = 0
   for kind, file in walkDir(paramStr(1) / "assets" / "v1"):
     if kind != pcFile or not file.endsWith(".js"):
       continue
@@ -240,9 +288,13 @@ when isMainModule:
     if input.isRow:
       inc rows
       rowInput = input
-  if notices != 1 or rails != 1 or rows != 1 or noticePath == railPath:
+    if input.isPref:
+      inc prefs
+      prefPath = file
+      prefInput = input
+  if notices != 1 or rails != 1 or rows != 1 or prefs != 1 or noticePath == railPath:
     quit(
-      "[FAIL] archive grace UI: expected one notice, one PR bar row and one distinct session rail chunk",
+      "[FAIL] archive grace UI: expected one notice, one preference subscriber, one PR bar row and one distinct session rail chunk",
       1,
     )
   try:
@@ -250,9 +302,11 @@ when isMainModule:
     # original text and must re-apply byte-identically.
     let noticeOriginal = restoreNotice(noticeInput)
     let railOriginal = restoreRail(railInput)
-    # The row chunk is never written, unless it is the notice chunk itself.
+    # The row and pref chunks are never written, unless shared with notice.
     let aliases = resolveAliases(
-      noticeOriginal, if rowInput == noticeInput: noticeOriginal else: rowInput
+      if prefPath == noticePath: noticeOriginal else: prefInput,
+      noticeOriginal,
+      if rowInput == noticeInput: noticeOriginal else: rowInput,
     )
     let noticeOutput = applyNotice(noticeOriginal, aliases)
     let railOutput = applyRail(railOriginal, aliases)

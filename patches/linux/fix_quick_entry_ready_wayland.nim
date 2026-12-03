@@ -47,7 +47,7 @@ const TIMEOUT_MARKER = "_qeReadyRace"
 # Groups: 0 = FLAG, 1 = P, 2 = the whole catch callback, 3 = E (param),
 # 4 = E again inside `{error:E}` (must equal group 3).
 const PAT =
-  re2"""([\w$]+)\|\|await[ (]([\w$]+)\?\.catch\(\(?(([\w$]+)=>\{[\w$]+(?:\.[\w$]+)*\.error\([`"]Quick Entry: Error waiting for ready %o[`"],\{error:([\w$]+)\}\)\})\)?\)\)?"""
+  re2"""((?:[\w$]+\|\||![\w$]+&&\())await[ (]([\w$]+)\?\.catch\(\(?(([\w$]+)=>\{[\w$]+(?:\.[\w$]+)*\.error\([`"]Quick Entry: Error waiting for ready %o[`"],\{error:([\w$]+)\}\)\})\)?\)\)?"""
 
 proc apply*(input: string): string =
   if strutils.contains(input, TIMEOUT_MARKER):
@@ -63,15 +63,15 @@ proc apply*(input: string): string =
       break
 
   if found:
-    let flagVar = input[match.group(0)]
+    let prefix = input[match.group(0)]
     let promiseVar = input[match.group(1)]
     let catchCb = input[match.group(2)]
     let newStr =
-      flagVar & "||await Promise.race([" & promiseVar & "?.catch(" & catchCb &
+      prefix & "await Promise.race([" & promiseVar & "?.catch(" & catchCb &
       "),new Promise(" & TIMEOUT_MARKER & "=>setTimeout(" & TIMEOUT_MARKER & ",100))])"
     result =
       input[0 ..< match.boundaries.a] & newStr & input[match.boundaries.b + 1 .. ^1]
-    echo "  [OK] ready-to-show timeout (100ms) added (vars: " & flagVar & ", " &
+    echo "  [OK] ready-to-show timeout (100ms) added (vars: " & prefix & ", " &
       promiseVar & ")"
   else:
     echo "  [FAIL] ready-to-show wait pattern not found"

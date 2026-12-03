@@ -677,12 +677,12 @@
     };
   }
 
-  // The managed-config key catalog of Claude Desktop v6.28899.2 (237 keys), read out of the
+  // The managed-config key catalog of Claude Desktop v18.19841.1 (245 keys), read out of the
   // bundle's own schema (flat key, zod leaf type, scopes, title). Upstream drives
   // its 3P Setup wizard from that schema; we cannot reach it from here (it is
-  // module-scoped in index.pre.js), so this is a PINNED COPY and is therefore
+  // module-scoped in managedConfigSchemas.js since v18.19841.1), so this is a PINNED COPY and is therefore
   // version-sensitive: re-extract it on an upstream bump with
-  //   grep -ao 'flatKey:[`"][A-Za-z0-9_]*[`"]' .vite/build/index.pre.js | sort -u   (grep -a: rg finds nothing on bundles)
+  //   grep -ao 'flatKey:[`"][A-Za-z0-9_]*[`"]' .vite/build/managedConfigSchemas.js | sort -u   (grep -a: rg finds nothing on bundles)
   // (since v1.26832.0 the minifier emits backtick string literals)
   // A key that no longer exists is silently dropped by the local config reader,
   // but it INVALIDATES a whole /etc managed file - which is exactly why the page
@@ -886,6 +886,9 @@
     { key: "selfHostedToken", kind: "secret", group: "connection", scope: "3p",
       label: "Self-hosted bearer token",
       note: "Static token sent as Authorization: Bearer. Prefer a helper script or a sign-in." },
+    { key: "downloadsMirrorUrl", kind: "text", group: "connection", scope: "3p",
+      label: "Trusted mirror for updates and files",
+      lock: "upstream marks it public-undocumented and hidden in its own wizard (predicates.show returns false, added in v18.19841.1, availableInVersion @next), so this page never writes it" },
 
     // --- usage limits -------------------------------------------------------
     { key: "inferenceMaxTokensPerWindow", kind: "int", group: "limits", scope: "3p",
@@ -905,6 +908,9 @@
     { key: "codeSessionRetentionDays", kind: "int", group: "limits", scope: "3p", max: 3650,
       label: "Code retention period (days)",
       note: "Deletes Code sessions, conversation included, after this many days without activity. Uncommitted work stays on disk." },
+    { key: "codeSessionRetentionIncludeSshAndWsl", kind: "bool", group: "limits", scope: "3p",
+      label: "Delete idle SSH and WSL Code sessions",
+      note: "Deletes idle SSH and WSL sessions from this computer 7 days past the Code retention period (added in v18.19841.1, availableInVersion @next)." },
     { key: "sessionRetentionHold", kind: "bool", group: "limits", scope: "3p",
       label: "Suspend session deletion",
       note: "Legal hold: pauses all three retention periods without clearing them." },
@@ -1138,6 +1144,18 @@
       label: "Allow notifications, shortcuts, tray items and floating windows for artifact apps", note: "Added in v6.28899.2, available since 6.6395.0." },
     { key: "isArtifactAppFullAccessEnabled", kind: "bool", group: "sandbox", scope: "1p",
       label: "Allow artifact apps full access to the computer", note: "Added in v6.28899.2, available since 6.6395.0." },
+    { key: "artifactsConnectorsEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
+      label: "Reserved setting 11 (artifact connectors)",
+      lock: "upstream titles it \"Reserved setting 11\" (public-undocumented, availableInVersion 7.37095.0, added in v18.19841.1) for self-hosted sessions, so this page never writes it" },
+    { key: "sharingPolicy", kind: "json", group: "sandbox", scope: "3p",
+      label: "Reserved setting 12 (sharing policy)",
+      lock: "upstream titles it \"Reserved setting 12\" (public-undocumented, availableInVersion 7.37095.0, added in v18.19841.1) for self-hosted sessions, so this page never writes it" },
+    { key: "artifactsSharedConnectorsAlwaysAsk", kind: "bool", group: "sandbox", scope: "3p",
+      label: "Reserved setting 13 (shared artifact connectors always ask)",
+      lock: "upstream titles it \"Reserved setting 13\" (public-undocumented, availableInVersion 7.37095.0, added in v18.19841.1) for self-hosted sessions, so this page never writes it" },
+    { key: "screenRecordingEnabled", kind: "bool", group: "sandbox", scope: "1p", dflt: true,
+      label: "Allow screen recording for Claude",
+      note: "When false, Record a skill cannot record this computer's screen (added in v18.19841.1, availableInVersion @next)." },
     { key: "ExtensionSettings", kind: "json", group: "sandbox", scope: "both",
       label: "Administrator setting (browser extension policy)",
       lock: "internal-only upstream (hidden in its own wizard, read from the device's own configuration, availableInVersion @next in v5.1231.0), so this page never writes it" },
@@ -1181,6 +1199,12 @@
     { key: "mcpAppWidgetsEnabled", kind: "bool", group: "connectors", scope: "3p",
       label: "Show widgets from session host connectors",
       note: "For self-hosted sessions only: lets the session host pass connector widgets to the app; no session host reads it yet (in the schema since v4.4212.0, which marks it for an upcoming release)." },
+    { key: "mcpAppWidgetWriteToolsEnabled", kind: "bool", group: "connectors", scope: "3p",
+      label: "Let widgets call write tools with no approval prompt",
+      note: "Self-hosted sessions only: lets a widget call write tools without asking (added in v18.19841.1, availableInVersion 7.37095.0)." },
+    { key: "mcpFileUploadsEnabled", kind: "bool", group: "connectors", scope: "3p",
+      label: "Allow file uploads to managed MCP servers",
+      note: "Self-hosted sessions only: allows sending session files to managed MCP servers (added in v18.19841.1, availableInVersion @next)." },
     { key: "claudeInChromeEnabled", kind: "bool", group: "connectors", scope: "3p",
       label: "Enable Claude in Chrome",
       // Linux only: the downstream Windows build carries this file unedited and

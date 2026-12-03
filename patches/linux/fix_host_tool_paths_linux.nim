@@ -33,11 +33,7 @@
 import std/[os, strformat, strutils]
 import regex
 
-const TOOLS = [
-  ("/usr/bin/busctl", "busctl"),
-  ("/usr/bin/secret-tool", "secret-tool"),
-  ("/usr/bin/kwallet-query", "kwallet-query"),
-]
+const TOOLS = [("/usr/bin/busctl", "busctl"), ("/usr/bin/secret-tool", "secret-tool")]
 
 # Not at the literal path: the absolute path the shared resolver
 # (globalThis.__cdbToolPath, patches/core/add_tool_path_resolver.nim) finds on

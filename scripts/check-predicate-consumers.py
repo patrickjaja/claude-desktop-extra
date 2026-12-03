@@ -148,15 +148,32 @@ class Bundle:
         return hits[0] if len(hits) == 1 else None
 
     def export_getter_local(self, fn, key):
-        pat = re.compile(rb'Object\.defineProperty\(exports,["`]' + re.escape(key) +
+        s = self.raw[fn]
+        ek = re.escape(key)
+        pat = re.compile(rb'Object\.defineProperty\(exports,["`]' + ek +
                          rb'["`],\{enumerable:!0,get:function\(\)\{return (' + ID + rb")\}\}\)")
-        hits = {m.group(1) for m in pat.finditer(self.raw[fn])}
+        hits = {m.group(1) for m in pat.finditer(s)}
+        pat2 = re.compile(rb"(?<![\w$.])exports\." + ek + rb"=(" + ID + rb")(?=[,;\s}]|$)")
+        ch = None
+        for m in pat2.finditer(s):
+            ch = ch or self.lex(fn)
+            if not ch.in_literal(m.start()) and ch.enclosing_function(m.start()) is None:
+                hits.add(m.group(1))
         return hits.pop() if len(hits) == 1 else None
 
     def export_keys(self, fn, local):
+        s = self.raw[fn]
+        el = re.escape(local)
         pat = re.compile(rb'Object\.defineProperty\(exports,["`](' + ID +
-                         rb')["`],\{enumerable:!0,get:function\(\)\{return ' + re.escape(local) + rb"\}\}\)")
-        return [m.group(1) for m in pat.finditer(self.raw[fn])]
+                         rb')["`],\{enumerable:!0,get:function\(\)\{return ' + el + rb"\}\}\)")
+        keys = [m.group(1) for m in pat.finditer(s)]
+        pat2 = re.compile(rb"(?<![\w$.])exports\.(" + ID + rb")=" + el + rb"(?=[,;\s}]|$)")
+        ch = None
+        for m in pat2.finditer(s):
+            ch = ch or self.lex(fn)
+            if not ch.in_literal(m.start()) and ch.enclosing_function(m.start()) is None and m.group(1) not in keys:
+                keys.append(m.group(1))
+        return keys
 
 
 _CHUNK_BIND = re.compile(rb"(?<![\w$.])(" + ID + rb")=(?:[\w$.]+\()?require\(" + Q + rb"\./(index[^\"'`]*\.js)" + Q + rb"\)")
@@ -444,7 +461,7 @@ def module_regexes(target):
         "req": re.compile(req),
         "mod": re.compile(mod),
         "bind": re.compile(rb"^(?:(?:const|let|var) )?(" + ID + rb")=" + mod + rb"$"),
-        "destr": re.compile(rb"^(?:(?:const|let|var) )?\{([^{}]*)\}=" + mod + rb"$"),
+        "destr": re.compile(rb"^(?:(?:const|let|var) ?)?\{([^{}]*)\}=" + mod + rb"$"),
         "inline": re.compile(req + rb"(?:\?\.|\.)(" + ID + rb")"),
     }
 
@@ -639,6 +656,10 @@ def collect(bundle, p, keys_seen):
             p.members.setdefault(m.group(1), f"namespace entry in {fn}")
             return
         if before.endswith(b"get:function(){return ") and src.startswith(b"}})", pos + ref_len):
+            return
+        if kind == "local" and re.search(rb"(?:^|[^\w$.])exports\." + ID + rb"=$", before) and \
+                src[pos + ref_len:pos + ref_len + 1] in (b",", b";", b"", b"\n", b"\r", b"}") and \
+                c.enclosing_function(pos) is None:
             return
         add(fn, pos, kind)
 

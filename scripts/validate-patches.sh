@@ -111,18 +111,23 @@ header_value() {
 # optional suffix after the stem to cover both chunk families (index.chunk-*,
 # index2.chunk-*). Any other file is copied as is.
 stage_file() {
-    local stem base suffix=""
+    local stem base suffix="" dir
     stem="$(path_stem "$1")"
     base="${1##*/}"
+    dir="${1%/*}"
     [ "$stem" = "$1" ] || suffix=".${base##*.}"
     {
         cat "$1"
-        find "${1%/*}" -mindepth 1 -maxdepth 1 -name "${stem##*/}*.chunk-*$suffix" |
-            LC_ALL=C sort |
-            while IFS= read -r chunk; do
-                printf '\n/*__CDB_SPLIT__%s__*/\n' "${chunk##*/}"
-                cat "$chunk"
-            done
+        local chunks
+        chunks=$(find "$dir" -mindepth 1 -maxdepth 1 -name "${stem##*/}*.chunk-*$suffix" | LC_ALL=C sort)
+        if [ -z "$chunks" ] && [[ "$dir" == *-worker ]]; then
+            chunks=$(find "$dir" -mindepth 1 -maxdepth 1 -name "*$suffix" ! -name "$base" | LC_ALL=C sort)
+        fi
+        printf '%s\n' "$chunks" | while IFS= read -r chunk; do
+            [ -n "$chunk" ] || continue
+            printf '\n/*__CDB_SPLIT__%s__*/\n' "${chunk##*/}"
+            cat "$chunk"
+        done
     } >"$2"
 }
 

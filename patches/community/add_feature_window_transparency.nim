@@ -161,7 +161,7 @@ proc apply*(input: string): string =
     quit(1)
   var n = 0
   result = result.replace(
-    re2"""((?:^|[^\w$.])([\w$]+)\(\{\.\.\.[^{}]*(?:\{[^{}]*\}[^{}]*)*?backgroundColor:[\w$]+(?:\.[\w$]+)*\((?:\{[\w$]+:[\w$]+\})?\),opacity:[^,{}]+)\}""",
+    re2"""((?:^|[^\w$.])([\w$]+)\(\{\.\.\.[^{}]*(?:\{[^{}]*\}[^{}]*)*?backgroundColor:[\w$]+(?:\.[\w$]+)*(?:\((?:\{[\w$]+:[\w$]+\})?\))?,opacity:[^,{}]+)\}""",
     proc(m: RegexMatch2, s: string): string =
       if s[m.group(1)] != builders[0]:
         return s[m.boundaries]

@@ -290,18 +290,39 @@ proc waylandPredicateDefs(content, name: string): int =
   )
 
 proc exportTarget(part, alias: string): string =
-  ## The local an `exports.<alias>` getter of this part returns, "" unless the
-  ## getter is defined exactly once.
+  ## The local an `exports.<alias>` binding of this part returns, "" unless
+  ## defined once (supports both `Object.defineProperty(exports,...)` and direct
+  ## `exports.<alias>=<local>`).
+  let aEsc = escapeRe(alias)
   let pat = re(
-    """Object\.defineProperty\(exports,(["`])""" & escapeRe(alias) &
-      """\1,\{enumerable:!0,get:function\(\)\{return ([\w$]+)\}\}\)"""
+    """(?:Object\.defineProperty\(exports,(["`])""" & aEsc &
+      """\1,\{enumerable:!0,get:function\(\)\{return ([\w$]+)\}\}\)|(?<![\w$.])exports\.""" &
+      aEsc & """=([\w$]+)(?![\w$.]))"""
   )
   var names: seq[string] = @[]
   for m in part.findIter(pat):
-    names.add m.captures[1]
+    if 1 in m.captureBounds:
+      names.add m.captures[1]
+    elif 2 in m.captureBounds:
+      names.add m.captures[2]
   if names.len != 1:
     return ""
   return names[0]
+
+proc exportKeyFor(part, local: string): seq[string] =
+  ## Export keys in `part` that expose `local`, via either
+  ## `Object.defineProperty(exports,...)` or direct `exports.<key>=<local>`.
+  let lEsc = escapeRe(local)
+  let pat = re(
+    """(?:Object\.defineProperty\(exports,(["`])([A-Za-z_$][\w$]*)\1,\{enumerable:!0,get:function\(\)\{return """ &
+      lEsc & """\}\}\)|(?<![\w$.])exports\.([A-Za-z_$][\w$]*)\=""" & lEsc &
+      """(?![\w$.]))"""
+  )
+  for m in part.findIter(pat):
+    if 1 in m.captureBounds:
+      result.add m.captures[1]
+    elif 2 in m.captureBounds:
+      result.add m.captures[2]
 
 proc requiredChunk(part, ns: string): string =
   ## The chunk file `ns=require("./<file>")` names in this part, "" unless
@@ -533,26 +554,9 @@ proc endStateMarkers(): seq[EndStateMarker] =
       """\}\}\n/\*__cdbSshDeny\*/if\([\w$]+(?:\.[\w$]+)?\([\w$]+\)\)\{\(globalThis\.__cdbDiag\|\|console\.log\)\("\[claude-cu\] tool call denied: this session's Claude Code runs on another computer over SSH"\);return\{isError:!0,content:\[\{type:"text",text:[\w$]+\}\]\}\}""",
     ),
     rx(
-      "7b teach controller init",
-      """\)\{if\(process\.platform==="linux"&&globalThis\.__linuxExecutor\?\.__initTeachController\)\{globalThis\.__linuxExecutor\.__initTeachController\([\w$]+,[\w$]+\);return;\}""",
-    ),
-    rx(
       "7c side-panel init",
       """\)\{if\(process\.platform==="linux"&&globalThis\.__linuxExecutor\?\.__initDockController\)\{globalThis\.__linuxExecutor\.__initDockController\([\w$]+\);return;\}""",
     ),
-    rx(
-      "8 teach overlay mouse",
-      """\(process\.platform==="linux"\?\([\w$]+\.setIgnoreMouseEvents=function\(\)\{\},globalThis\.__isVM&&[\w$]+\.setOpacity\(\.15\)\):""",
-    ),
-    rx(
-      "9a show handler",
-      """function [\w$]+\([\w$]+,[\w$]+\)\{\(process\.platform!=="linux"&&[\w$]+\.setIgnoreMouseEvents\(!0,\{forward:!0\}\)\)""",
-    ),
-    rx(
-      "9b working handler",
-      """\(process\.platform!=="linux"&&[\w$]+\.setIgnoreMouseEvents\(!0,\{forward:!0\}\)\),[\w$]+(?:\.[\w$]+)*\.getDispatcher\(""",
-    ),
-    lit("10 overlay transparency", "transparent:!globalThis.__isVM"),
     rx(
       "10b1 glow display switch",
       r"\{[\w$]+===[\w$]+\.currentHolder&&[\w$]+\(" & escapeRe(DID_HEAD) &
@@ -562,16 +566,6 @@ proc endStateMarkers(): seq[EndStateMarker] =
       "10b2 glow display at lock",
       r"let ([\w$]+)=" & escapeRe(DID_HEAD) &
         r"[\w$]+\([\w$]+\)\);\1===void 0&&![\w$]+\.isDestroyed\(\)&&\(\1=[\w$]+\.screen\.getDisplayMatching\(",
-    ),
-    rx(
-      "10b3 teach display at teach start",
-      r"let ([\w$]+)=" & escapeRe(DID_HEAD) &
-        r"[\w$]+\.getSession\([\w$]+\)\?\.cuSelectedDisplayId\);\1===void 0&&",
-    ),
-    rx(
-      "10b4 teach display switch",
-      r"\.on\([""`]cuSelectedDisplayChanged[""`],\(\(\{sessionId:([\w$]+),displayId:([\w$]+)\}\)=>\{\1===[\w$]+&&[\w$]+\(" &
-        escapeRe(DID_HEAD) & r"\2\)\)\}\)\)",
     ),
     rx(
       "10b5 target label display",
@@ -647,10 +641,6 @@ proc endStateMarkers(): seq[EndStateMarker] =
       "13b.kwin-alias",
       """[\w$]+=globalThis\.__cuKwinMode\?[\w$]+\.map\(v=>v==="org\.kde\.plasmashell"\?"plasmashell":v\):[\w$]+,""",
     ),
-    rx(
-      "13b.kwin-alias-teach",
-      """\(globalThis\.__cuKwinMode\?[\w$]+\.map\(v=>v==="org\.kde\.plasmashell"\?"plasmashell":v\):[\w$]+\)""",
-    ),
     lit(
       "13b.kwin-shell-hint",
       "(globalThis.__cuKwinMode?`The desktop shell is frontmost. Desktop icons, panels, launchers, and widgets belong to Plasma Shell.",
@@ -712,10 +702,6 @@ proc endStateMarkers(): seq[EndStateMarker] =
       """\$\{process\.platform==="linux"&&\(globalThis\.__cdbAxKey\?\.\(\)\|\|""\)\+\(globalThis\.__cdbCuConsent\?\.key\?\.\(\)\|\|""\)\|\|""\}`;""",
     ),
     rx(
-      "15c read-only tools",
-      """return!\([\w$]+\.has\(([\w$]+)\)\|\|process\.platform==="linux"&&\(\1==="app_ax_find"\|\|\1==="app_list_windows"\)\)\}""",
-    ),
-    rx(
       "15d.1 dispatch session id",
       """,__cdbAxSid:process\.platform==="linux"\?[\w$]+\.sessionId:void 0\}""",
     ),
@@ -760,7 +746,6 @@ proc endStateMarkers(): seq[EndStateMarker] =
       """screenshotFiltering:\(process\.platform==="linux"&&globalThis\.__cdbCuSharedScreen\?\.\(\)===!1\?globalThis\.__linuxExecutor\?\.capabilities\?\.screenshotFiltering\?\?"mask":[\w$]+\.[\w$]+\.screenshotFiltering\),(?:hostPlatform:[\w$]+\.[\w$]+\.platform,)?featureDisabled:!0""",
       2,
     ),
-    rx("7d teach gate", """/\*__cdbTeachKwin\*/"""),
     rx(
       "16d screen pseudo-grant",
       """\{if\(process\.platform==="linux"&&globalThis\.__cdbCuNoScreenGrant\?\.\(\)===!0\|\|[\w$]+\.[\w$]+!==[\w$]+\.[\w$]+\|\|""",
@@ -776,7 +761,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
     rx(
       # The runtime global's defining assignment, after upstream's function.
       "17f dialog-open predicate",
-      """\{return [\w$]+>0\}process\.platform==="linux"&&\(globalThis\.__cdbCuDialogOpen=[\w$]+\);""",
+      """\{return (?:[\w$]+>0|[\w$]+\.size>0)\}process\.platform==="linux"&&\(globalThis\.__cdbCuDialogOpen=[\w$]+\);""",
     ),
     rx(
       # Inside upstream's guard install branch (Wayland sessions only).
@@ -798,10 +783,6 @@ proc endStateMarkers(): seq[EndStateMarker] =
       "5e no-screenshot coordinate frame",
       """let __cdbCx=process\.platform==="linux"\?globalThis\.__linuxExecutor:null,__cdbCf=typeof __cdbCx\?\.__coldFrame==="function"\?\(__cdbF=>__cdbF&&__cdbF\.imgW>0&&__cdbF\.imgH>0\?__cdbF:!1\)\(__cdbCx\.__coldFrame\(([\w$]+),!0\)\):null,[\w$]+=__cdbCf\?Math\.round\([\w$]+\*\(\1\.width/__cdbCf\.imgW\)\)\+\1\.originX:__cdbCf===!1\?1/0:Math\.round\([\w$]+/\1\.scaleFactor\)\+\1\.originX,""",
     ),
-    rx(
-      "5d teach-step refusal text",
-      """return ([\w$]+)\.isError\?process\.platform==="linux"\?\{content:\[\{type:"text",text:JSON\.stringify\(([\w$]+)\)\},\.\.\.\1\.content\]\}:[\w$]+\(\2\):\{content:""",
-    ),
   ]
 
 # ─── main patch ─────────────────────────────────────────────────────────────
@@ -811,7 +792,7 @@ proc apply*(input: string): string =
   let original = input
   var patchesApplied = 0
   var changes = 0
-  const EXPECTED_PATCHES = 70
+  const EXPECTED_PATCHES = 59
 
   let gateSet = cuPlatformSetName(content)
   if gateSet == "":
@@ -1216,13 +1197,7 @@ proc apply*(input: string): string =
         echo &"  [FAIL] 4e CU lock instance in the handler's chunk: {lockNames.len} matches, expected 1"
       else:
         let lockName = lockNames[0]
-        let exportPat = re(
-          """Object\.defineProperty\(exports,(["`])([A-Za-z_$][\w$]*)\1,\{enumerable:!0,get:function\(\)\{return """ &
-            escapeRe(lockName) & """\}\}\)"""
-        )
-        var exportKeys: seq[string] = @[]
-        for m in part.findIter(exportPat):
-          exportKeys.add m.captures[1]
+        let exportKeys = exportKeyFor(part, lockName)
         if exportKeys.len != 1:
           echo &"  [FAIL] 4e export getter for lock '{lockName}': {exportKeys.len} matches, expected 1"
         else:
@@ -1489,7 +1464,7 @@ proc apply*(input: string): string =
     # and its `isAborted?.()===!0` first decl - the permission callbacks
     # (`?async(e,t,n)=>{`) and the serializer (`h=async(e,t)=>{`) do not match it.
     let seedPat =
-      re"""[\w$]+=async\(([\w$]+),[\w$]+,[\w$]+\)=>\{let [\w$]+=[\w$]+\.isAborted\?\.\(\)===!0,[\s\S]{0,12000}?(?:const|let|var) ([\w$]+)=([\w$]+)\?void 0:[\w$]+(?:\.[\w$]+)*\.getLastScreenshotDims\?\.\(\),([\w$]+)=new AbortController(?:,[\w$]+=setTimeout\(\(?\(\)=>\4\.abort\(\)\)?,[\w$]+\))?(?:,[\w$]+=(?:[^{},]{1,200}|\(\)=>\{(?:[^{}]|\{[^{}]{0,400}\}){1,600}\}))*,([\w$]+)=\{"""
+      re"""[\w$]+=async\(([\w$]+),[\w$]+,[\w$]+\)=>\{let [\w$]+=[\w$]+\.isAborted\?\.\(\)===!0,[\s\S]{0,12000}?(?:const|let|var) ([\w$]+)=([\w$]+)\?void 0:[\w$]+(?:\.[\w$]+)*\.getLastScreenshotDims\?\.\(\),([\w$]+)=new AbortController(?:,[\w$]+=(?:setTimeout\(\(?\(\)=>\4\.abort\(\)\)?,[\w$]+\)|[\w$]+\([\w$]+,[\w$]+,\(?[\w$]+=>\4\.abort\([\w$]+\)\)?\)))?(?:,[\w$]+=(?:[^{},]{1,200}|\(\)=>\{(?:[^{}]|\{[^{}]{0,400}\}){1,600}\}))*,([\w$]+)=\{"""
     let maybeSeed = content.find(seedPat)
     if maybeSeed.isNone:
       echo "  [FAIL] screenshot intro note: wrapper seed anchor not found"
@@ -1558,7 +1533,7 @@ proc apply*(input: string): string =
     # upstream's handleToolCall preamble also denies with per call, and the
     # Linux block mirrors that deny. Only this (v6.28899.2) shape is accepted.
     let htcStart =
-      re"""(([\w$]+)=\{[^{}]{0,80}isEnabled:([\w$]+)=>!([\w$]+(?:\.[\w$]+)?)\(\3\)&&\([\w$]+\.sessionType===["`]ccd["`]\?[\w$]+(?:\.[\w$]+)?\((?:\{[\w$]+:![01]\})?\)(?:&&![\w$]+\.[\w$]+)?(?:&&!\([^()]{0,80}\([^()]{0,40}\)\))?:[\w$]+(?:\.[\w$]+)?\((?:\{[\w$]+:![01]\})?\)\),handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+)?\)=>\{)"""
+      re"""(([\w$]+)=\{[^{}]{0,80}isEnabled:([\w$]+)=>!([\w$]+(?:\.[\w$]+)?)\(\3\)&&\([\w$]+\.sessionType===["`]ccd["`]\?[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)(?:&&![\w$]+\.[\w$]+)?(?:&&!\([^()]{0,80}\([^()]{0,40}\)\))?(?:\|\|[\w$]+\(\3\))?:[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)\),handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+)?\)=>\{)"""
     var htcHits: seq[RegexMatch] = @[]
     for m in content.findIter(htcStart):
       htcHits.add m
@@ -1748,38 +1723,6 @@ proc apply*(input: string): string =
     inc changes
     inc patchesApplied
 
-  var overlayVarOpt: Option[string]
-
-  # ── Patch 7b (kwin-wayland): teach overlay bridge-backed init ──────────
-  block:
-    let markerIdx = findStringMarker(content, "[cu-teach] controller initialized")
-    if markerIdx == -1:
-      echo "  [FAIL] teach overlay controller marker: not found"
-    else:
-      let fnInfoOpt = findFunctionBeforeMarker(content, markerIdx)
-      if fnInfoOpt.isNone:
-        echo "  [FAIL] teach overlay controller init header: not found"
-      else:
-        let fnInfo = fnInfoOpt.get
-        let headerPat = re"""^function [\w$]+\(([\w$]+),([\w$]+)\)\{$"""
-        let headerMatch = fnInfo.header.find(headerPat)
-        let bodyOK =
-          fnInfo.body.contains(re"""\.on\(["`]teachModeChanged["`]""") and
-          fnInfo.body.contains(re"""\.on\(["`]teachStepRequested["`]""")
-        if headerMatch.isNone or not bodyOK:
-          echo "  [FAIL] teach overlay controller init function shape: unexpected"
-        else:
-          let manager = headerMatch.get().captures[0]
-          let mainWindow = headerMatch.get().captures[1]
-          let injected =
-            &"if(process.platform===\"linux\"&&globalThis.__linuxExecutor?.__initTeachController){{globalThis.__linuxExecutor.__initTeachController({manager},{mainWindow});return;}}"
-          content =
-            content[0 .. fnInfo.headerEnd] & injected &
-            content[fnInfo.headerEnd + 1 ..^ 1]
-          echo "  [OK] teach overlay controller: Linux bridge-backed init"
-          inc changes
-          inc patchesApplied
-
   # ── Patch 7c (kwin-wayland): side-panel bridge-backed init ─────────────
   block:
     let markerIdx = findStringMarker(content, "[cu-side-panel] initialized")
@@ -1807,218 +1750,11 @@ proc apply*(input: string): string =
           inc changes
           inc patchesApplied
 
-  # ── Patch 7d (kwin-wayland): teach mode on KDE Wayland ────────────────
-  # Upstream turns teach mode off on every Wayland session: its overlay is an
-  # Electron click-through window (4.23118.1, k6x_9PBk):
-  #   Z2r=!WO()                          CLICK_THROUGH_WINDOWS
-  #   function t3r(){return Z2r?f4r()?!0:(e3r??=wx(EU,"teachModeEnabled",!0,O()),e3r):!1}
-  #                                      getChicagoTeachModeEnabled
-  # so in kwin mode the teach tools were never listed (session server tool
-  # builder `teachMode:t.iF()`, local agent `hn=dn&&t.iF()`) and 7b's
-  # bridge-backed teach controller never ran. The KWin executor draws teach
-  # steps through kwin-portal-bridge's own overlay and says so with
-  # `__teachOverlay: true` (js/executor_linux.js). The first term becomes
-  # `Z2r || (Linux && kwin mode && that flag)`; the rest of the getter (the
-  # override and the server-side teachModeEnabled value) is kept verbatim.
-  # Anchor: the getter, exactly once. Cross-checks: its first term is
-  # CLICK_THROUGH_WINDOWS (namespace key, once) and is defined once as
-  # `=!M()` with M the XDG_SESSION_TYPE Wayland check.
-  block:
-    let pat =
-      re"""function ([\w$]+)\(\)\{return ([\w$]+)\?([\w$]+)\(\)\?!0:\(([\w$]+)\?\?=([\w$]+)\(([\w$]+),["'`]teachModeEnabled["'`],!0,([\w$]+)\(\)\),\4\):!1\}"""
-    var hits: seq[RegexMatch] = @[]
-    for m in content.findIter(pat):
-      hits.add m
-    if hits.len != 1:
-      echo &"  [FAIL] 7d teach gate (`function G(){{return C?O()?!0:(v??=r(n,\"teachModeEnabled\",!0,o()),v):!1}}`): {hits.len} matches, expected 1"
-    else:
-      let fnName = hits[0].captures[0]
-      let ct = hits[0].captures[1]
-      let ctEsc = escapeRe(ct)
-      let keyHits =
-        countMatches(content, re("""CLICK_THROUGH_WINDOWS:\(\)=>""" & ctEsc & "[,}]"))
-      let defPat = re("(?<![\\w$.])" & ctEsc & """=!([\w$]+)\(\)""")
-      var defs: seq[string] = @[]
-      for m in content.findIter(defPat):
-        defs.add m.captures[0]
-      if keyHits != 1:
-        echo &"  [FAIL] 7d teach gate {fnName}: {ct} is not CLICK_THROUGH_WINDOWS ({keyHits} namespace keys, expected 1) - re-audit"
-      elif defs.len != 1 or waylandPredicateDefs(content, defs[0]) != 1:
-        echo &"  [FAIL] 7d teach gate {fnName}: {ct} is not defined once as `=!M()` with M the XDG_SESSION_TYPE Wayland check ({defs.len} definitions) - re-audit"
-      else:
-        let n = replaceFirst(
-          content,
-          pat,
-          proc(m: RegexMatch): string =
-            let whole = m.match
-            let head = "function " & m.captures[0] & "(){return " & m.captures[1] & "?"
-            "function " & m.captures[0] & "(){return(" & m.captures[1] &
-              "||/*__cdbTeachKwin*/process.platform===\"linux\"&&globalThis.__cuKwinMode===!0&&globalThis.__linuxExecutor?.__teachOverlay===!0)?" &
-              whole[head.len ..^ 1],
-        )
-        if n == 1:
-          echo &"  [OK] 7d teach gate: {fnName}() also on in kwin mode with the bridge's teach overlay ({ct} = !{defs[0]}(), 1 match)"
-          inc changes
-          inc patchesApplied
-        else:
-          echo "  [FAIL] 7d teach gate: replacement did not apply"
-
-  # ── Patch 8: teach overlay mouse — tooltip-bounds polling on Linux ─────
-  # v6.28899.2 moved the creation-time click-through call into a one-line
-  # helper (`function SKs(e){e.setIgnoreMouseEvents(!0,{forward:!0})}`, also
-  # used by mouseLeave, the reassert-hover callback and the hide timeout):
-  # creation is now `o9.setAlwaysOnTop(!0,"screen-saver"),o9.setFullScreenable(!1),SKs(o9)`.
-  # Accept the inline call or a call of that helper (asserted to be exactly
-  # that one-statement function). Stubbing the window's own
-  # setIgnoreMouseEvents on Linux also covers every later helper call.
-  var overlayVar: string
-  block:
-    let overlayVarPat =
-      re"""([\w$]+)\.setAlwaysOnTop\(!0,["`]screen-saver["`]\),\1\.setFullScreenable\(!1\),(\1\.setIgnoreMouseEvents\(!0,\{forward:!0\}\)|([\w$]+)\(\1\))"""
-    var ovHits: seq[RegexMatch] = @[]
-    for m in content.findIter(overlayVarPat):
-      ovHits.add m
-    var helperOk = true
-    if ovHits.len == 1 and ovHits[0].captures.contains(2):
-      let helper = ovHits[0].captures[2]
-      let helperDefs = countMatches(
-        content,
-        re(
-          "function " & escapeRe(helper) &
-            """\(([\w$]+)\)\{\1\.setIgnoreMouseEvents\(!0,\{forward:!0\}\)\}"""
-        ),
-      )
-      if helperDefs != 1:
-        helperOk = false
-        echo &"  [FAIL] teach overlay mouse: {helper} is not `function {helper}(e){{e.setIgnoreMouseEvents(!0,{{forward:!0}})}}` ({helperDefs} definitions) - re-audit"
-    if ovHits.len != 1:
-      echo &"  [FAIL] teach overlay mouse: overlay variable pattern not found ({ovHits.len} matches, expected 1)"
-    elif helperOk:
-      let m0 = ovHits[0]
-      overlayVar = m0.captures[0]
-      overlayVarOpt = some(overlayVar)
-      let callBounds = m0.captureBounds[1]
-      let oldInit = content[callBounds.a .. callBounds.b]
-      let newInit =
-        "(process.platform===\"linux\"?(" & overlayVar &
-        ".setIgnoreMouseEvents=function(){},globalThis.__isVM&&" & overlayVar &
-        ".setOpacity(.15)):" & oldInit & ")"
-      content = content[0 ..< callBounds.a] & newInit & content[callBounds.b + 1 ..^ 1]
-      echo &"  [OK] teach overlay mouse: tooltip-bounds polling for Linux ({overlayVar}, `{oldInit}`)"
-      inc changes
-      inc patchesApplied
-
-  # ── Patch 9a: neutralize setIgnoreMouseEvents in yJt ───────────────────
-  if overlayVarOpt.isSome:
-    block:
-      let pat =
-        re"""(function [\w$]+\([\w$]+,[\w$]+\)\{)([\w$]+)(\.setIgnoreMouseEvents\(!0,\{forward:!0\}\))"""
-      let n = replaceFirst(
-        content,
-        pat,
-        proc(m: RegexMatch): string =
-          let fnHead = m.captures[0]
-          let vvar = m.captures[1]
-          let rest = m.captures[2]
-          &"{fnHead}(process.platform!==\"linux\"&&{vvar}{rest})",
-      )
-      if n >= 1:
-        echo "  [OK] teach overlay: neutralized setIgnoreMouseEvents in show handler (yJt) for Linux"
-        inc changes
-        inc patchesApplied
-      else:
-        echo "  [FAIL] teach overlay: yJt pattern not found"
-
-    # ── Patch 9b: neutralize setIgnoreMouseEvents in SUn ─────────────────
-    # v1.26832.0 replaced the raw IPC channel send in the "working" handler
-    # (`<ov>.webContents.send("cu-teach:working")`) with a typed dispatcher call
-    # (`<ns>.getDispatcher(<ov>.webContents)?.dispatchWorking()`); the channel
-    # string "cu-teach:working" no longer exists anywhere in the bundle. The
-    # dispatch call is what now discriminates this site from the overlay-creation
-    # site, which shares the identical setIgnoreMouseEvents prefix.
-    block:
-      let ov = overlayVarOpt.get
-      let sunPat = re(
-        escapeRe(ov) & r"\.setIgnoreMouseEvents\(!0,\{forward:!0\}\)," &
-          r"([\w$]+(?:\.[\w$]+)*\.getDispatcher\(" & escapeRe(ov) &
-          r"\.webContents\)\?\.dispatchWorking\(\))"
-      )
-      let sunCount = replaceFirst(
-        content,
-        sunPat,
-        proc(m: RegexMatch): string =
-          "(process.platform!==\"linux\"&&" & ov &
-            ".setIgnoreMouseEvents(!0,{forward:!0}))," & m.captures[0],
-      )
-      if sunCount == 1:
-        echo "  [OK] teach overlay: neutralized setIgnoreMouseEvents in working handler (SUn) for Linux"
-        inc changes
-        inc patchesApplied
-      else:
-        echo "  [FAIL] teach overlay: SUn pattern not found"
-
-  # ── Patch 10: teach overlay VM-aware transparency ──────────────────────
-  block:
-    # Python walks ALL matches and picks the first whose 80-byte prefix contains "workArea".
-    let pat =
-      re"""(=new [\w$]+\.BrowserWindow\(\{[^}]*?)transparent:!0([^}]*?)backgroundColor:(["`])#00000000\3"""
-    var applied = false
-    for m in content.findIter(pat):
-      let matchStart = m.matchBounds.a
-      let preStart = max(0, matchStart - 80)
-      let before = content[preStart ..< matchStart]
-      if before.contains("workArea"):
-        let bounds = m.matchBounds
-        let old = content[bounds.a .. bounds.b]
-        let quote = content[m.captureBounds[2]]
-        var newS = old
-        newS = newS.replace("transparent:!0", "transparent:!globalThis.__isVM")
-        newS = newS.replace(
-          "backgroundColor:" & quote & "#00000000" & quote,
-          "backgroundColor:globalThis.__isVM?\"#000000\":\"#00000000\"",
-        )
-        # Single literal replacement
-        discard replaceLiteralFirst(content, old, newS)
-        echo "  [OK] teach overlay: VM-aware transparency (transparent on native, dark backdrop on VMs)"
-        inc changes
-        inc patchesApplied
-        applied = true
-        break
-    if not applied:
-      echo "  [FAIL] teach overlay transparency pattern not found"
-
   # ── Patches 10b1-10b5: the selected display reaches upstream as an Electron id
-  # Upstream's overlay display resolver (4.23118.1 names):
-  #   function xui(e){return e===null?u.screen.getPrimaryDisplay():
-  #     u.screen.getAllDisplays().find((t=>t.id===e))??u.screen.getPrimaryDisplay()}
-  # takes Electron display ids: the macOS executor's display ids are Electron
-  # ids. The Linux executor's are list indexes (the session's
-  # cuSelectedDisplayId, a screenshot's displayId), so they never matched and
-  # every overlay sat on Electron's primary. The resolver also receives REAL
-  # Electron ids (the main window's display, upstream's fallback), and on
-  # EDID-less X11 outputs Electron ids are small integers too, so the resolver
-  # cannot tell the two apart. The selected id is translated where it ENTERS
-  # the overlay code instead (DID_HEAD -> js/cu_linux_executor.js
-  # __cdbCuElectronDisplayId); the resolver and its main-window fallback stay
-  # byte-unchanged. The entries, every caller checked:
-  #   10b1 glow setter from cuSelectedDisplayChanged: Jvo(sid,id) (its three
-  #        registrations: two session managers' cuSelectedDisplayChanged and
-  #        the remote-tools callback FOa)
-  #   10b2 glow setter at lock: Yvo's cuLockChanged `let r=e(n)` (the session's
-  #        cuSelectedDisplayId ?? store ?? remote host), BEFORE the fallback
-  #   10b3 teach setter at teach start: `let n=e.getSession(t)?.cuSelectedDisplayId`
-  #   10b4 teach setter from cuSelectedDisplayChanged
-  #   10b5 the screenshot target label: Nui's `xui(e.displayId??null)`
-  # The glow setter (Wvo) and teach setter (Oyo) have no other callers.
-  # v5.1231.0 added a drawn-cursor redraw after the glow setter's setBounds:
-  #   function UUo(e){VUo=e??null,M7&&!M7.isDestroyed()&&(M7.setBounds(HUo().bounds),FQa())}
-  # (FQa repaints the pointer upstream draws in the glow, see 10d). Either
-  # shape is accepted; the selected id still enters through the same callers.
+  # (10b3/10b4 removed with Teach Mode in v18.19841.1.)
   block:
     let glowSetterRe =
       re"""function ([\w$]+)\(([\w$]+)\)\{[\w$]+=\2\?\?null,([\w$]+)&&!\3\.isDestroyed\(\)&&(?:\3\.setBounds\([\w$]+\(\)\.bounds\)|\(\3\.setBounds\([\w$]+\(\)\.bounds\),[\w$]+\(\)\))\}"""
-    let teachSetterRe =
-      re"""function ([\w$]+)\(([\w$]+)\)\{[\w$]+=\2\?\?null;let ([\w$]+)=[\w$]+\(\);\3&&\3\.setBounds\([\w$]+\(\)\.workArea\)\}"""
     let resolverRe =
       re"""function ([\w$]+)\(([\w$]+)\)\{return \2===null\?[\w$]+\.screen\.getPrimaryDisplay\(\):[\w$]+\.screen\.getAllDisplays\(\)\.find\(\(?([\w$]+)\)?=>\3\.id===\2\)?\)\?\?[\w$]+\.screen\.getPrimaryDisplay\(\)\}"""
     proc onlyName(c: string, pat: Regex, what: string): string =
@@ -2034,14 +1770,9 @@ proc apply*(input: string): string =
       content, glowSetterRe,
       "glow setter `function W(e){H=e??null,j&&!j.isDestroyed()&&(j.setBounds(U().bounds),R())}`",
     )
-    let teachSetter = onlyName(
-      content, teachSetterRe,
-      "teach setter `function O(e){T=e??null;let t=L();t&&t.setBounds(k().workArea)}`",
-    )
     let resolver = onlyName(content, resolverRe, "overlay display resolver")
-    if glowSetter != "" and teachSetter != "" and resolver != "":
+    if glowSetter != "" and resolver != "":
       let g = escapeRe(glowSetter)
-      let t = escapeRe(teachSetter)
       let r = escapeRe(resolver)
       # (label, pattern, rebuild from captures)
       type Site = tuple[label: string, pat: Regex, build: proc(m: RegexMatch): string]
@@ -2065,25 +1796,6 @@ proc apply*(input: string): string =
                 m.captures[2],
           ),
           (
-            "10b3 teach display at teach start",
-            re(
-              r"let ([\w$]+)=([\w$]+\.getSession\([\w$]+\)\?\.cuSelectedDisplayId);(\1===void 0&&([\w$]+)&&!\4\.isDestroyed\(\)&&\(\1=[\w$]+\.screen\.getDisplayMatching\(\4\.getBounds\(\)\)\.id\)," &
-                t & r"\(\1\))"
-            ),
-            proc(m: RegexMatch): string =
-              "let " & m.captures[0] & "=" & DID_HEAD & m.captures[1] & ");" &
-                m.captures[2],
-          ),
-          (
-            "10b4 teach display switch",
-            re(
-              r"(\.on\([""`]cuSelectedDisplayChanged[""`],\(\(\{sessionId:([\w$]+),displayId:([\w$]+)\}\)=>\{\2===[\w$]+&&" &
-                t & r"\()\3\)\}\)\)"
-            ),
-            proc(m: RegexMatch): string =
-              m.captures[0] & DID_HEAD & m.captures[2] & "))}))",
-          ),
-          (
             "10b5 target label display",
             re(
               r"(function [\w$]+\(([\w$]+)\)\{if\(\2\.mode===[""`]app[""`]\)return \2\.displayName;let [\w$]+=" &
@@ -2102,7 +1814,7 @@ proc apply*(input: string): string =
           continue
         let n = replaceFirst(content, site.pat, site.build)
         if n == 1:
-          echo &"  [OK] {site.label}: Linux display id -> Electron id (glow {glowSetter}, teach {teachSetter}, resolver {resolver}; 1 match)"
+          echo &"  [OK] {site.label}: Linux display id -> Electron id (glow {glowSetter}, resolver {resolver}; 1 match)"
           inc changes
           inc patchesApplied
         else:
@@ -2308,7 +2020,7 @@ proc apply*(input: string): string =
       let body = content[sm.matchBounds.a ..< min(content.len, sm.matchBounds.a + 2500)]
       # The getter the show sizes its window with, the window it shows.
       let boundsRe =
-        re"""\(([\w$]+)\.isDestroyed\(\)\|\|\(\1\.setBounds\(([\w$]+)\(\)\.bounds\),\1\.isVisible\(\)\|\|\1\.showInactive\(\)"""
+        re"""\(([\w$]+)\.isDestroyed\(\)\|\|\(\1\.setBounds\(([\w$]+)\(\)\.bounds\),(?:\1\.isVisible\(\)\|\||!\1\.isVisible\(\)&&[\w$]+===0&&)\1\.showInactive\(\)"""
       var getter = ""
       var boundsHits = 0
       for m in body.findIter(boundsRe):
@@ -2344,17 +2056,16 @@ proc apply*(input: string): string =
             """\(\)\.catch\(\(?[\w$]+\)?=>\{?[\w$]+\.warn\(["'`]\[cu-glow\] showGlow failed"""
         ),
       )
-      # Its export key, and the one namespace call through it (watch-record).
-      var exportKey = ""
-      var exportHits = 0
-      for m in content.findIter(
-        re(
-          """Object\.defineProperty\(exports,"([\w$]+)",\{enumerable:!0,get:function\(\)\{return """ &
-            escapeRe(showFn) & "\\}\\}\\)"
-        )
-      ):
-        inc exportHits
-        exportKey = m.captures[0]
+      # Its export key (scoped to showFn's chunk), and the one namespace call through it (watch-record).
+      let (sps, spe) = partSpan(content, sm.matchBounds.a)
+      let showPart = content[sps ..< spe]
+      let exportKeys = exportKeyFor(showPart, showFn)
+      let exportHits = exportKeys.len
+      let exportKey =
+        if exportHits == 1:
+          exportKeys[0]
+        else:
+          ""
       let watchCall =
         if exportKey == "":
           0
@@ -3116,35 +2827,6 @@ proc apply*(input: string): string =
     else:
       echo "  [FAIL] 13b.kwin-alias request_access alias: not found"
 
-  # 13b.kwin-alias-teach: plasmashell alias in request_teach_access
-  #
-  # v1.26832.0 dropped the intermediate `const <mapped>=<apps>,{needDialog:...}`
-  # binding: the raw apps array is now passed straight into the resolver call
-  # (`let{needDialog:...}=await X(ctx,<apps>,...)`), and it is its only use. So
-  # map the ARGUMENT instead of introducing a binding — that also keeps working
-  # whichever declarator upstream picks, since nothing is reassigned.
-  block:
-    # v1.32352.1: same optional arrow-wrapping parens as 13b.kwin-alias.
-    let pat =
-      re"""((?:const|let|var) ([\w$]+)=[\w$]+\.apps;if\(!Array\.isArray\(\2\)\|\|!\2\.every\(\(?([\w$]+)=>typeof \3==["`]string["`]\)\)?\)return [\w$]+\(['"`]"apps" must be an array of strings\.['"`],["`]bad_args["`]\);(?:const|let|var)\{needDialog:[\s\S]{0,400}?\}=await [\w$]+\([\w$]+,)\2(,)"""
-    let n = replaceFirst(
-      content,
-      pat,
-      proc(m: RegexMatch): string =
-        let prefix = m.captures[0]
-        let appsVar = m.captures[1]
-        let suffix = m.captures[3]
-        prefix & "(globalThis.__cuKwinMode?" & appsVar &
-          ".map(v=>v===\"org.kde.plasmashell\"?\"plasmashell\":v):" & appsVar & ")" &
-          suffix,
-    )
-    if n >= 1:
-      echo "  [OK] 13b.kwin-alias-teach request_teach_access: plasmashell alias (kwin-wayland mode)"
-      inc descChanges
-      inc patchesApplied
-    else:
-      echo "  [FAIL] 13b.kwin-alias-teach request_teach_access alias: not found"
-
   # 13b.kwin-shell-hint: desktop shell hint template
   block:
     # v1.28929.0: wording changed ("To click on the desktop, ...") and a second
@@ -3390,7 +3072,7 @@ proc apply*(input: string): string =
 
   if descChanges > 0:
     inc changes, descChanges
-    echo &"  [OK] {descChanges}/13 description patches applied (8 regular + 5 kwin-wayland KDE)"
+    echo &"  [OK] {descChanges}/12 description patches applied (8 regular + 4 kwin-wayland KDE)"
   else:
     echo "  [FAIL] No description patches applied (descriptions unchanged)"
 
@@ -3515,7 +3197,7 @@ proc apply*(input: string): string =
   # off: the key is upstream's byte for byte.
   block:
     let pat =
-      re"""(function [\w$]+\(\)\{let [\w$]+=`\$\{[\w$]+\(\)\}:\$\{[\w$]+(?:\.[\w$]+)?\(\)\}:\$\{[\w$]+(?:\.[\w$]+)?\(\)\.adaptiveResolution\})`;"""
+      re"""(function [\w$]+\(\)\{let [\w$]+=`\$\{[\w$]+\(\)\}:(?:\$\{[\w$]+(?:\.[\w$]+)?\(\)\}:)?\$\{[\w$]+(?:\.[\w$]+)?\(\)\.adaptiveResolution\})`;"""
     let n = countMatches(content, pat)
     if n != 1:
       echo &"  [FAIL] 15b tools/list cache key template: {n} matches, expected 1"
@@ -3531,28 +3213,7 @@ proc apply*(input: string): string =
       inc changes
       inc patchesApplied
 
-  # 15c: teach mode's read-only set (a tool outside it counts as an action and
-  # ends a teach step). app_ax_find / app_list_windows only read. Linux only:
-  # on macOS upstream's own app_* tools keep upstream's classification.
-  block:
-    let pat =
-      re"""(if\(([\w$]+)===(["`])computer_batch\3\)\{let ([\w$]+)=[\w$]+\.input\?\.actions;return Array\.isArray\(\4\)\?\4\.some\(\(?([\w$]+)=>typeof \5\?\.action==(["`])string\6&&!([\w$]+)\.has\(\5\.action\)\)\)?:!1\}return!)\7\.has\(\2\)\}"""
-    let n = countMatches(content, pat)
-    if n != 1:
-      echo &"  [FAIL] 15c read-only tool set (computer_batch arm + `return!SET.has(name)}}`): {n} matches, expected 1"
-    else:
-      discard replaceFirst(
-        content,
-        pat,
-        proc(m: RegexMatch): string =
-          let nm = m.captures[1]
-          m.captures[0] & "(" & m.captures[6] & ".has(" & nm &
-            ")||process.platform===\"linux\"&&(" & nm & "===\"app_ax_find\"||" & nm &
-            "===\"app_list_windows\"))}",
-      )
-      echo "  [OK] 15c read-only tool set: app_ax_find + app_list_windows on Linux (1 match)"
-      inc changes
-      inc patchesApplied
+  # (15c read-only tool set removed with Teach Mode in v18.19841.1.)
 
   # 15d: upstream's dispatch. Where upstream dispatches (kwin mode), our names
   # would hit its app_* branch, which needs executor.appScoped (darwin). Before
@@ -3566,7 +3227,7 @@ proc apply*(input: string): string =
     # and `holdRemoteDesktops:t.getHoldRemoteDesktops?.()` after it; the
     # dispatch builds its context with the adapter too (`o=wl(e,r)`).
     let sidPat =
-      re"""(typingWaitAllowance:([\w$]+)\.getTypingWaitAllowance\?\.\(\),(?:[\w$]+:[\w$]+,)?cuOnlyMode:\2\.cuOnlyMode(?:,[\w$]+:[\w$]+\.[\w$]+\?\.\(\))?)\}"""
+      re"""(typingWaitAllowance:([\w$]+)\.getTypingWaitAllowance\?\.\(\),(?:[\w$]+:[\w$]+,)?cuOnlyMode:\2\.cuOnlyMode(?:,[\w$]+:[\w$]+\.[\w$]+(?:\?\.\(\))?)*)\}"""
     # v5.11492.0: the tier check takes the session adapter first (for its
     # isDeniedBeyondSettings), `An(adapter,ctx,bundleId,tier)`, and opens its
     # not-granted branch with `{let i=ctx.policyDeniedBundleIds...`; before it
@@ -3574,7 +3235,7 @@ proc apply*(input: string): string =
     # Group 2 is the optional adapter parameter; the call below passes the
     # dispatch's adapter (qaPat group 2) only when upstream's takes one.
     let tierPat =
-      re"""function ([\w$]+)\((?:([\w$]+),)?([\w$]+),([\w$]+),([\w$]+)\)\{let ([\w$]+)=\3\.allowedApps\.find\(\(?([\w$]+)=>\7\.bundleId===\4\)\)?;if\(!\6\)(?:return |\{let [\w$]+=)\3\.policyDeniedBundleIds"""
+      re"""function ([\w$]+)\((?:([\w$]+),)?([\w$]+),([\w$]+),([\w$]+)\)\{let ([\w$]+)=\3\.allowedApps\.find\(\(?([\w$]+)=>\7\.bundleId===\4\)\)?;if\(!\6\)(?:return |\{let (?:[\w$]+=[^;{}]{1,120},)?[\w$]+=(?:[\w$]+\|\|)?)\3\.policyDeniedBundleIds"""
     let qaPat =
       re"""(async function [\w$]+\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{let\{logger:[\w$]+,serverName:[\w$]+\}=\2,([\w$]+)=[\w$]+\((?:\2,)?\5\);[\s\S]{0,1500}?,([\w$]+)=[\w$]+\(\4\);[\s\S]{0,1500}?if\(([\w$]+)\(\3\)\)\{)(let [\w$]+=\2\.executor\.appScoped;return )"""
     let nSid = countMatches(content, sidPat)
@@ -4080,40 +3741,50 @@ proc apply*(input: string): string =
   # (issue #326). Nothing is called here. Pre-assert: the counter is the one
   # the dialog wrapper counts.
   block:
-    let pat =
-      re"""(function [\w$]+\(\)\{if\(([\w$]+)>0\)throw Error\((["'`])A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\.\3\)\}function ([\w$]+)\(\)\{return \2>0\})"""
-    var hits: seq[RegexMatch] = @[]
-    for m in content.findIter(pat):
-      hits.add m
-    if hits.len != 1:
-      echo &"  [FAIL] 17f dialog-open predicate (`function F(){{if(N>0)throw Error(\"A Claude dialog is open on the screen; ...\")}}function G(){{return N>0}}`): {hits.len} matches, expected 1 - re-audit"
+    let throwPat =
+      re"""function [\w$]+\(\)\{if\(([\w$]+)\(\)\)throw Error\((["'`])A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\.\2\)\}"""
+    var throwHits: seq[RegexMatch] = @[]
+    for m in content.findIter(throwPat):
+      throwHits.add m
+    if throwHits.len != 1:
+      echo &"  [FAIL] 17f dialog-open thrower: {throwHits.len} matches, expected 1 - re-audit"
     else:
-      let counter = hits[0].captures[1]
-      let fn = hits[0].captures[3]
-      let wrapHits = countMatches(
-        content,
-        re(
-          """\[(["'`])showMessageBox\1,\1showOpenDialog\1,\1showSaveDialog\1\]\)\{[^}]{0,200}?""" &
-            escapeRe(counter) & """\+\+,[\w$]+\.finally\(\(?\(\)=>\{""" &
-            escapeRe(counter) & """--\}\)?\)"""
-        ),
+      let fn = throwHits[0].captures[0]
+      let fnEsc = escapeRe(fn)
+      let (dps, dpe) = partSpan(content, throwHits[0].matchBounds.a)
+      let dPart = content[dps ..< dpe]
+      let defPat = re(
+        "(?<=[;}])(function " & fnEsc & """\(\)\{return ([\w$]+)(?:>0|\.size>0)\})"""
       )
-      if wrapHits != 1:
-        echo &"  [FAIL] 17f dialog-open predicate {fn}: the showMessageBox/showOpenDialog/showSaveDialog wrapper does not count {counter} ({wrapHits} matches, expected 1) - re-audit"
+      var defHits: seq[RegexMatch] = @[]
+      for m in dPart.findIter(defPat):
+        defHits.add m
+      if defHits.len != 1:
+        echo &"  [FAIL] 17f dialog-open predicate {fn}: {defHits.len} definitions in chunk, expected 1 - re-audit"
       else:
-        let n = replaceFirst(
-          content,
-          pat,
-          proc(m: RegexMatch): string =
-            m.captures[0] &
-              "process.platform===\"linux\"&&(globalThis.__cdbCuDialogOpen=" & fn & ");",
+        let stateVar = defHits[0].captures[1]
+        let svEsc = escapeRe(stateVar)
+        let wrapHits = countMatches(
+          dPart,
+          re(
+            """\[(["'`])showMessageBox\1,\1showOpenDialog\1,\1showSaveDialog\1\]\)\{[^}]{0,240}?(?:""" &
+              svEsc & """\+\+,[\w$]+\.finally\(\(?\(\)=>\{""" & svEsc & """--\}\)?\)|""" &
+              svEsc & """\.set\(([\w$]+),[\w$]+\[0\]\),[\w$]+\.finally\(\(?\(\)=>\{""" &
+              svEsc & """\.delete\(\2\))"""
+          ),
         )
-        if n == 1:
-          echo &"  [OK] 17f dialog-open predicate: {fn} (counter {counter}, counted by upstream's dialog wrapper) exposed as globalThis.__cdbCuDialogOpen on Linux (1 match)"
+        if wrapHits != 1:
+          echo &"  [FAIL] 17f dialog-open predicate {fn}: the showMessageBox/showOpenDialog/showSaveDialog wrapper does not track {stateVar} ({wrapHits} matches, expected 1) - re-audit"
+        else:
+          let absStart = dps + defHits[0].matchBounds.a
+          let absEnd = dps + defHits[0].matchBounds.b
+          let injected =
+            defHits[0].captures[0] &
+            "process.platform===\"linux\"&&(globalThis.__cdbCuDialogOpen=" & fn & ");"
+          content = content[0 ..< absStart] & injected & content[absEnd + 1 ..^ 1]
+          echo &"  [OK] 17f dialog-open predicate: {fn} (state {stateVar}, tracked by upstream's dialog wrapper) exposed as globalThis.__cdbCuDialogOpen on Linux (1 match)"
           inc changes
           inc patchesApplied
-        else:
-          echo "  [FAIL] 17f dialog-open predicate: replacement did not apply"
 
   # ─── Patch 17g: upstream's own-input marker for its Wayland input guard ─
   # Upstream (4.23118.1, index.chunk-k6x_9PBk.js) installs, at module load and
@@ -4459,55 +4130,7 @@ proc apply*(input: string): string =
       else:
         echo &"  [FAIL] 5c mask note: replacements did not apply ({ns}/2 screenshot, {nz}/1 zoom)"
 
-  # ─── Patch 5d: a refused teach-step screenshot keeps its text (issue #329) ──
-  # Upstream (5.1231.2) ends teach_step / teach_batch with the screenshot
-  # handler and drops its answer when that is an error:
-  #   async function ha(e,t,n,r){let i=await Ca(t,n,r);return i.isError?B(e):{content:[{type:"text",text:JSON.stringify(e)},...i.content],screenshot:i.screenshot}}
-  # so a masked capture refused with a reason ("no window of the approved apps
-  # can be shown ...") reached the model as the step results alone. On Linux
-  # the error's text follows the step results (still no image).
-  # v6.28899.2 runs the handler through the session's one-at-a-time display
-  # serializer: `let i=await Fs(n,"a teach step",(()=>Sc(t,n,r))),a=i.ran?
-  # i.value:Ns();return a.isError?B(e):{...a.content...}` (Ns: the "Not run:
-  # another screen, mouse or keyboard call ... is still in progress" refusal,
-  # whose text now also reaches the model on Linux). Pre-assert:
-  # the called function is the screenshot handler (it refuses "No
-  # applications are granted for this session.").
-  block:
-    let teachPat =
-      re"""(async function [\w$]+\(([\w$]+),[\w$]+,[\w$]+,[\w$]+\)\{let ([\w$]+)=await [\w$]+\([\w$]+,["`]a teach step["`],\(\(\)=>([\w$]+)\([\w$]+,[\w$]+,[\w$]+\)\)\),([\w$]+)=\3\.ran\?\3\.value:[\w$]+\(\);return \5\.isError\?)([\w$]+\(\2\))(:\{content:\[\{type:"text",text:JSON\.stringify\(\2\)\},\.\.\.\5\.content\],screenshot:\5\.screenshot\}\})"""
-    var hits: seq[RegexMatch] = @[]
-    for m in content.findIter(teachPat):
-      hits.add m
-    if hits.len != 1:
-      echo &"  [FAIL] 5d teach-step screenshot answer (`return i.isError?B(e):{{content:[...JSON.stringify(e)...,...i.content],...}}`): {hits.len} matches, expected 1 - re-audit"
-    else:
-      let shotFn = hits[0].captures[3]
-      let isHandler = countMatches(
-        content,
-        re(
-          "async function " & escapeRe(shotFn) &
-            """\([\w$,]+\)\{if\([\w$]+\.grants\.isEmpty\(\)\)return [\w$]+\("No applications are granted for this session\."""
-        ),
-      )
-      if isHandler != 1:
-        echo &"  [FAIL] 5d teach-step: {shotFn} is not the screenshot handler ({isHandler} matches) - re-audit"
-      else:
-        let n = replaceFirst(
-          content,
-          teachPat,
-          proc(m: RegexMatch): string =
-            m.captures[0] &
-              "process.platform===\"linux\"?{content:[{type:\"text\",text:JSON.stringify(" &
-              m.captures[1] & ")},..." & m.captures[4] & ".content]}:" & m.captures[5] &
-              m.captures[6],
-        )
-        if n == 1:
-          echo &"  [OK] 5d teach-step: a refused screenshot ({shotFn}) keeps its text after the step results on Linux"
-          inc changes
-          inc patchesApplied
-        else:
-          echo "  [FAIL] 5d teach-step: replacement did not apply"
+  # (5d teach-step screenshot refusal removed with Teach Mode in v18.19841.1.)
 
   # ─── Patch 5e: a coordinate before any screenshot uses the capture frame ──
   # Upstream's pixels-mode mapping (every click, scroll, drag, move and teach

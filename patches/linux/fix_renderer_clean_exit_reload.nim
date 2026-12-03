@@ -212,11 +212,13 @@ proc apply*(input: string): string =
   #     ||e.reason==="killed"&&rb()?"teardown":"needs recovery"}
   # The token head (`return M()?` or `let t=M();return t?`) and the push's
   # argument list are matched generically; group numbers are unchanged.
-  const TokenHead = """\{(?:let [\w$]+=|return )([\w$]+)\(\)(?:;return [\w$]+)?\?"""
-  const TokenHeadNc = """\{(?:let [\w$]+=|return )[\w$]+\(\)(?:;return [\w$]+)?\?"""
+  const TokenHead =
+    """\{(?:let [\w$]+=|return )([\w$]+)\([^()]*\)(?:;return [\w$]+)?\?"""
+  const TokenHeadNc =
+    """\{(?:let [\w$]+=|return )[\w$]+\([^()]*\)(?:;return [\w$]+)?\?"""
   let filterRe = re2(
-    """function ([\w$]+)\(([\w$]+)\)""" & TokenHead & """\(\(([\w$]+)\.reason===""" &
-      Reasons & """\|\|([\w$]+)\.reason===""" & Reasons &
+    """function ([\w$]+)\(([\w$]+)(?:,[\w$]+)?\)""" & TokenHead &
+      """\(\(([\w$]+)\.reason===""" & Reasons & """\|\|([\w$]+)\.reason===""" & Reasons &
       """\)&&([\w$]+)\([^()]{0,80}\),["`]own kill["`]\):([\w$]+)\.reason===["`]clean-exit["`]\|\|""" &
       """([\w$]+)\.reason===["`]killed["`]&&([\w$]+)\(\)\?["`]teardown["`]:""" &
       """["`]needs recovery["`]\}"""
@@ -230,8 +232,8 @@ proc apply*(input: string): string =
   # The whole patched filter (token branch still upstream's "own kill"), to
   # recover its name for the handler cross-check.
   let filterPatchedRe = re2(
-    """function ([\w$]+)\(([\w$]+)\)""" & TokenHeadNc & """\(\([\w$]+\.reason===""" &
-      Reasons & """\|\|[\w$]+\.reason===""" & Reasons &
+    """function ([\w$]+)\(([\w$]+)(?:,[\w$]+)?\)""" & TokenHeadNc &
+      """\(\([\w$]+\.reason===""" & Reasons & """\|\|[\w$]+\.reason===""" & Reasons &
       """\)&&[\w$]+\([^()]{0,80}\),["`]own kill["`]\):[\w$]+\.reason===""" &
       """["`]clean-exit["`]&&!globalThis\.__cdbCleanExitRecoverable\([\w$]+,[\w$]+\)\|\|""" &
       """[\w$]+\.reason===["`]killed["`]&&[\w$]+\(\)\?["`]teardown["`]:["`]needs recovery["`]\}"""
@@ -316,7 +318,7 @@ proc apply*(input: string): string =
   #   let ...,a=Ltr(n);if(a!=="needs recovery"){...;return}
   let callRe = re2(
     """[,;]([\w$]+)=""" & rxEscape(filterFn) & """\(""" & rxEscape(details) &
-      """\);if\(([\w$]+)!==["`]needs recovery["`]\)\{"""
+      """(?:,[\w$]+)?\);if\((?:[\w$]+=[\w$]+,)?([\w$]+)!==["`]needs recovery["`]\)\{"""
   )
   var callOk = 0
   for m in result.findAll(callRe):

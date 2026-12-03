@@ -199,21 +199,33 @@ proc apply*(input: string): string =
   # v1.26832.0 switched the minifier to backtick literals for a while; the
   # quote character is captured and re-emitted verbatim.
   let pattern = re2(
-    r"""([\w$]+)\|\|\(([\w$]+)=new ([\w$]+)\.BrowserWindow\(\{titleBarStyle:(["`])hidden"""
+    r"""(?:([\w$]+)\|\|\(([\w$]+)=|!([\w$]+)\)\{((?:[\w$]+=!1,)?)([\w$]+)=)new ([\w$]+)\.BrowserWindow\(\{titleBarStyle:(["`])hidden"""
   )
   var count = 0
   result = result.replace(
     pattern,
     proc(m: RegexMatch2, s: string): string =
-      let w1 = s[m.group(0)]
-      let w2 = s[m.group(1)]
-      let electronVar = s[m.group(2)]
-      let q = s[m.group(3)]
-      if w1 != w2:
-        return s[m.boundaries]
-      inc count
-      w1 & "||(" & w2 & "=new ((" & WRAPPER & ")(" & electronVar & ".BrowserWindow," &
-        electronVar & ".app))({titleBarStyle:" & q & "hidden",
+      let electronVar = s[m.group(5)]
+      let q = s[m.group(6)]
+      if m.group(0).a >= 0:
+        let w1 = s[m.group(0)]
+        let w2 = s[m.group(1)]
+        if w1 != w2:
+          return s[m.boundaries]
+        inc count
+        return
+          w1 & "||(" & w2 & "=new ((" & WRAPPER & ")(" & electronVar & ".BrowserWindow," &
+          electronVar & ".app))({titleBarStyle:" & q & "hidden"
+      else:
+        let w1 = s[m.group(2)]
+        let reset = s[m.group(3)]
+        let w2 = s[m.group(4)]
+        if w1 != w2:
+          return s[m.boundaries]
+        inc count
+        return
+          "!" & w1 & "){" & reset & w2 & "=new ((" & WRAPPER & ")(" & electronVar &
+          ".BrowserWindow," & electronVar & ".app))({titleBarStyle:" & q & "hidden",
   )
   if count != 1:
     echo "  [FAIL] Expected 1 Quick Entry constructor, got " & $count

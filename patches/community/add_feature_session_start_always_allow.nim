@@ -54,14 +54,30 @@ proc partNamed(input, name: string): Part =
     e = input.len
   (name, a, e)
 
-proc exportTarget(part: string, name: string): string =
-  ## Local name behind `Object.defineProperty(exports,"<name>",...)`, once.
-  var hits = 0
+const IdentChars = {'a' .. 'z', 'A' .. 'Z', '0' .. '9', '_', '$', '.'}
+
+iterator iterExports(part: string): tuple[exportName, localName: string] =
+  ## Yield `(exportName, localName)` for both `Object.defineProperty(exports,"K",...)`
+  ## and direct `exports.K=X` assignments in `part`.
   for m in part.findAll(
     re2"""Object\.defineProperty\(exports,"([\w$]+)",\{enumerable:!0,get:function\(\)\{return ([\w$]+)\}\}\)"""
   ):
-    if part[m.group(0)] == name:
-      result = part[m.group(1)]
+    yield (part[m.group(0)], part[m.group(1)])
+  for m in part.findAll(re2"""exports\.([\w$]+)=([\w$]+)"""):
+    let a = m.boundaries.a
+    let b = m.boundaries.b
+    if a > 0 and part[a - 1] in IdentChars:
+      continue
+    if b + 1 < part.len and (part[b + 1] in IdentChars or part[b + 1] == '('):
+      continue
+    yield (part[m.group(0)], part[m.group(1)])
+
+proc exportTarget(part: string, name: string): string =
+  ## Local name behind an export of `name`, once.
+  var hits = 0
+  for exportName, localName in iterExports(part):
+    if exportName == name:
+      result = localName
       inc hits
   if hits != 1:
     raise newException(
@@ -182,11 +198,9 @@ proc apply*(input: string): string =
     )
   var mainExport = ""
   var mainExports = 0
-  for m in apiSrc.findAll(
-    re2"""Object\.defineProperty\(exports,"([\w$]+)",\{enumerable:!0,get:function\(\)\{return ([\w$]+)\}\}\)"""
-  ):
-    if apiSrc[m.group(1)] == mainVar:
-      mainExport = apiSrc[m.group(0)]
+  for exportName, localName in iterExports(apiSrc):
+    if localName == mainVar:
+      mainExport = exportName
       inc mainExports
   if mainExports != 1:
     raise newException(
@@ -215,11 +229,9 @@ proc apply*(input: string): string =
   let matcherName = input[matchers[0].group(0)]
   var matcherExport = ""
   var matcherExports = 0
-  for m in input.findAll(
-    re2"""Object\.defineProperty\(exports,"([\w$]+)",\{enumerable:!0,get:function\(\)\{return ([\w$]+)\}\}\)"""
-  ):
-    if input[m.group(1)] == matcherName:
-      matcherExport = input[m.group(0)]
+  for exportName, localName in iterExports(input):
+    if localName == matcherName:
+      matcherExport = exportName
       inc matcherExports
   if matcherExports != 1:
     raise
@@ -244,7 +256,7 @@ proc apply*(input: string): string =
       "session-start: native start gate is not in the broker's chunk " & brokerPart.name,
     )
   let anchors = input.findAll(
-    re2"let ([\w$]+)=\(0,([\w$]+)\.randomUUID\)\(\),([\w$]+)=([\w$]+)\(([\w$]+)\?\.toolUseID\),"
+    re2"let ([\w$]+)=\(0,([\w$]+)\.randomUUID\)\(\),(?:[\w$]+=(?:[\w$]+\.)?[\w$]+\(\),)?([\w$]+)=([\w$]+)\(([\w$]+)\?\.toolUseID\),"
   )
   var hits = 0
   var anchor = ""

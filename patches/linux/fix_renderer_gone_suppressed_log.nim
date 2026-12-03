@@ -131,7 +131,7 @@ proc apply*(input: string): string =
   #   the handler carries one (and the idempotency invariant stays "all of them").
   #   Statements before the verdict `let` are matched as brace-free runs.
   let pattern =
-    re2"""(\.on\(["`]render-process-gone["`],\(?async\(([\w$]+),([\w$]+)\)=>\{)((?:if\([^{}]{1,100}\)\{[^{}]{0,100}[^{}]{0,100}[^{}]{0,100}return\})?)((?:[^;{}]{1,100}[^;{}]{0,100};)*?let (?:[^;]*,)?([\w$]+)=([\w$]+)\(([\w$]+)\);)(if\(([\w$]+)!==["`]needs recovery["`]\)\{[^{}]{0,100}return\})((?:[\w$]+(?:\.[\w$]+)*\([^()]*\)[,;]|let [^;]*;)*)(let [^;]*;)((?:if\([^{}]{1,100}[^{}]{0,100}[^{}]{0,100}\)(?:return;|\{[^{}]{0,100}return\}))+)(([\w$]+(?:\.[\w$]+)*)\.info\(["`]Main webview render process gone: %o)"""
+    re2"""(\.on\(["`]render-process-gone["`],\(?async\(([\w$]+),([\w$]+)\)=>\{)((?:if\([^{}]{1,100}\)\{[^{}]{0,100}[^{}]{0,100}[^{}]{0,100}return\})?)((?:[^;{}]{1,100}[^;{}]{0,100};)*?let (?:[^;]*,)?([\w$]+)=([\w$]+)\(([\w$]+)(?:,[\w$]+)?\);)(if\((?:[\w$]+=[\w$]+,)?([\w$]+)!==["`]needs recovery["`]\)\{[^{}]{0,100}return\})((?:[\w$]+(?:\.[\w$]+)*\([^()]*\)[,;]|let [^;]*;)*)(let [^;]*;)((?:if\([^{}]{1,100}[^{}]{0,100}[^{}]{0,100}\)(?:return;|\{[^{}]{0,100}return\}))+)(([\w$]+(?:\.[\w$]+)*)\.info\(["`]Main webview render process gone: %o)"""
   var count = 0
   var guardCount = 0
   result = input.replace(

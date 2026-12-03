@@ -138,12 +138,14 @@ function lockInPart(body) {
   if (names.length !== 1) return { names };
   const esc = names[0].replace(/\$/g, "\\$");
   const exportRe = new RegExp(
-    'Object\\.defineProperty\\(exports,(["`])([A-Za-z_$][\\w$]*)\\1,\\{enumerable:!0,get:function\\(\\)\\{return ' +
+    '(?:Object\\.defineProperty\\(exports,(["`])([A-Za-z_$][\\w$]*)\\1,\\{enumerable:!0,get:function\\(\\)\\{return ' +
       esc +
-      "\\}\\}\\)",
+      '\\}\\}\\)|(?:^|[^\\w$.])exports\\.([A-Za-z_$][\\w$]*)=' +
+      esc +
+      '(?=[,;\\s}]|$))',
     "g"
   );
-  const keys = [...body.matchAll(exportRe)].map((m) => m[2]);
+  const keys = [...body.matchAll(exportRe)].map((m) => m[2] || m[3]);
   return { names, keys };
 }
 
@@ -681,7 +683,7 @@ if (patchMissing || !existsSync(stub)) {
     check("they all call one exported function", callerExports.size, 1);
     const exportKey = [...callerExports][0] || "\u0000";
     const exportGetterRe = new RegExp(
-      'Object\\.defineProperty\\(exports,(["`])' + esc(exportKey) + '\\1,\\{enumerable:!0,get:function\\(\\)\\{return ' + esc(unhideFn) + '\\}\\}\\)'
+      '(?:Object\\.defineProperty\\(exports,(["`])' + esc(exportKey) + '\\1,\\{enumerable:!0,get:function\\(\\)\\{return ' + esc(unhideFn) + '\\}\\}\\)|(?:^|[^\\w$.])exports\\.' + esc(exportKey) + '=' + esc(unhideFn) + '(?=[,;\\s}]|$))'
     );
     check(`exports.${exportKey} is ${unhideFn}`, exportGetterRe.test(pristine.bodies[uIdx] || ""), true);
     const lockReleaseRe = /releaseTurnScopedState\([\w$]+\)\{[^{}]{0,120}\.release\([\w$]+\.sessionId\)/;

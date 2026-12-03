@@ -87,7 +87,10 @@ proc showFnRe(showFn: string): Regex2 =
 # `function Ewi(){ywi("tray_menu"),OSi(),Kz()}`.
 # Group 0 = the last callee (the restore routine), always called bare.
 proc showWrapperRe(showFn: string): Regex2 =
-  re2("function " & escapeRe(showFn) & """\(\)\{(?:[\w$]+\([^()]*\),)+([\w$]+)\(\)\}""")
+  re2(
+    "function " & escapeRe(showFn) &
+      """\([^()]*\)\{(?:[\w$]+\([^()]*\),)+([\w$]+)\(\)\}"""
+  )
 
 proc allMatches(s: string, r: Regex2): seq[RegexMatch2] =
   for m in findAll(s, r):

@@ -127,6 +127,11 @@ def chunk_parts(target_path: Path) -> list[Path] | None:
     (index*.chunk-*) so both layouts are staged the same way.
     """
     chunks = sorted(target_path.parent.glob(f"{target_path.stem}*.chunk-*{target_path.suffix}"))
+    if not chunks and target_path.parent.name.endswith("-worker"):
+        chunks = sorted(
+            p for p in target_path.parent.glob(f"*{target_path.suffix}")
+            if p != target_path
+        )
     return [target_path] + chunks if chunks else None
 
 

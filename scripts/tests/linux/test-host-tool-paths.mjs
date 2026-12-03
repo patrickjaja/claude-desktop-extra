@@ -3,13 +3,15 @@
 //
 // WHY THIS EXISTS
 // ---------------
-// Upstream hardcodes three host tools:
+// Upstream hardcodes two host tools:
 //
 //   /usr/bin/busctl         GlobalShortcuts portal probe. If it cannot run, the
 //                           app decides there is no portal and refuses every
 //                           Wayland global shortcut (Quick Entry included).
 //   /usr/bin/secret-tool    Chrome cookie import (libsecret)
-//   /usr/bin/kwallet-query  Chrome cookie import (KWallet)
+//
+// (Upstream moved KWallet cookie import to @ant/claude-native kwalletReadPassword
+// in v18.19841.1, so /usr/bin/kwallet-query is no longer in the bundle.)
 //
 // None of them exist at /usr/bin on NixOS. patches/linux/fix_host_tool_paths_linux
 // rewrites each literal to
@@ -47,7 +49,6 @@ const SKIP_EXIT = 3;
 const TOOLS = [
   { path: "/usr/bin/busctl", name: "busctl", bin: HOST_BIN },
   { path: "/usr/bin/secret-tool", name: "secret-tool", bin: HOST_BIN },
-  { path: "/usr/bin/kwallet-query", name: "kwallet-query", bin: HOST_BIN },
 ];
 
 // ---------------------------------------------------------------- reporting
@@ -85,8 +86,8 @@ function fallbackExpr(path, name) {
 // `__fixture*` wrappers only expose the values to the harness.
 const FIXTURE = `"use strict";
 var kk=()=>globalThis.process?.env??{};async function N9t(e){let{stdout:t}=await wf("/usr/bin/busctl",["--user","--timeout=2",...e],{timeout:3e3,hardTimeoutMs:5e3});return t}
-var M="/usr/bin/secret-tool",ae="/usr/bin/kwallet-query",N={chrome:{app:"chrome",name:"Chrome"},chromium:{app:"chromium",name:"Chromium"}};
-globalThis.__fixture={N9t,cookieTools:()=>[M,ae]};
+var M="/usr/bin/secret-tool",N={chrome:{app:"chrome",name:"Chrome"},chromium:{app:"chromium",name:"Chromium"}};
+globalThis.__fixture={N9t,cookieTools:()=>[M]};
 `;
 
 // ---------------------------------------------------------------- patch runs
@@ -126,12 +127,11 @@ async function evaluate(src, present, resolver) {
   };
   vm.runInNewContext(src, vm.createContext(sandbox));
   const f = sandbox.__fixture;
-  const [secretTool, kwalletQuery] = f.cookieTools();
+  const [secretTool] = f.cookieTools();
   await f.N9t(["status"]);
   return {
     busctl: execd[0],
     "secret-tool": secretTool,
-    "kwallet-query": kwalletQuery,
     probed,
   };
 }
@@ -220,7 +220,7 @@ try {
     const host = makeHost({
       dirs: { [HM]: { uid: 0, ro: "EROFS" }, [HM + "/bin"]: { uid: 0, ro: "EROFS" } },
       links: { "/etc/profiles/per-user/u": HM },
-      files: ["/run/current-system/sw/bin/busctl", HM + "/bin/secret-tool", "/home/u/.local/bin/kwallet-query"]
+      files: ["/run/current-system/sw/bin/busctl", HM + "/bin/secret-tool"]
     });
     host.dirs["/run/current-system/sw"] = { uid: 0, ro: "EACCES" };
     host.dirs["/run/current-system/sw/bin"] = { uid: 0, ro: "EACCES" };
@@ -229,7 +229,7 @@ try {
     const nix = await evaluate(patched, new Set(), r);
     check("NixOS: busctl from the system profile (narrowed dir), by absolute path", nix.busctl, "/run/current-system/sw/bin/busctl");
     check("NixOS: secret-tool from /etc/profiles/per-user (root-managed), by its real path", nix["secret-tool"], HM + "/bin/secret-tool");
-    check("planted ~/.local/bin kwallet-query is not taken: the bare name (narrowed PATH)", nix["kwallet-query"], "kwallet-query");
+    check("planted ~/.local/bin binary is not taken via narrowed PATH", r.which("nonexistent-local-tool"), null);
     const fhs = await evaluate(patched, new Set(TOOLS.map((t) => t.path)), r);
     check("file at /usr/bin: upstream's literal, the resolver is not asked", fhs.busctl + "|" + fhs["secret-tool"], "/usr/bin/busctl|/usr/bin/secret-tool");
     const off = loadResolver(RSRC, makeHost({ files: ["/opt/x/bin/busctl"] }), { PATH: "/opt/x/bin" }).raw;

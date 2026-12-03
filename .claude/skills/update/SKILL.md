@@ -34,6 +34,12 @@ Use sequential thinking and delegate independent analysis (diff, flag audit, ion
 - On Arch there is no `dpkg-deb`: `ar x <deb> && tar -xf data.tar.*` inside an empty directory (control files: `control.tar.*`).
 - `fnm` may not be installed; plain `node` runs the feature tests.
 - The shell's `grep` may be a ugrep shim that rejects long context patterns (`.{0,200}` fails with "exceeds complexity limits"; `.{0,60}` works). For wide context windows use python: `python3 -I -c 'import re,sys;d=open(sys.argv[1],"rb").read().decode("latin1");[print(m) for m in sorted(set(re.findall(r".{0,200}ANCHOR.{0,200}",d)))]' "$NEW"`.
+- Since v18.19841.1, managed-config `flatKey:` Zod schemas live in `.vite/build/managedConfigSchemas.js` (not `index.pre.js`) — check both files during schema/platform sweeps.
+- Upstream chunks can emit direct `exports.<K>=<local>` assignments (in addition to `Object.defineProperty(exports,"<K>",...)`) and rolldown-split worker directories (`*-worker/*.js`); `apply_patches.py`, `validate-patches.sh`, and `check-predicate-consumers.py` must handle both.
+- `ion-dist` chunk count and `vendor-frame` globals (`fe`/`J`) shift on major bumps; keep `fix_ion_dist_linux.nim` anchored on content signatures rather than chunk counts or fixed minified names.
+- Since v18.19841.1, managed-config `flatKey:` Zod schemas live in `.vite/build/managedConfigSchemas.js` (not `index.pre.js`) — check both files during schema/platform sweeps.
+- Upstream chunks can emit direct `exports.<K>=<local>` assignments (in addition to `Object.defineProperty(exports,"<K>",...)`) and rolldown-split worker directories (`*-worker/*.js`); `apply_patches.py`, `validate-patches.sh`, and `check-predicate-consumers.py` must handle both.
+- `ion-dist` chunk count and `vendor-frame` globals (`fe`/`J`) shift on major bumps; keep `fix_ion_dist_linux.nim` anchored on content signatures rather than chunk counts or fixed minified names.
 
 ## Step 0 - clean slate
 ```bash

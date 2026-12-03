@@ -641,10 +641,16 @@ try {
     const apiSrc = parts.get(apiChunk);
     const matcher = apiSrc.match(/function ([\w$]+)\(e,t\)\{let n=0,r=0,i=-1,a=0;[^{}]*return n===e\.length\}function ([\w$]+)\(e,t\)\{let n=e\.trim\(\)\.split\("\("\)\[0\]\.trim\(\),r=t\.indexOf\("__",5\),[^}]*\}/);
     assert.ok(matcher, "real rule matcher found");
-    const matcherExport = apiSrc.match(new RegExp(`"([\\w$]+)",\\{enumerable:!0,get:function\\(\\)\\{return ${matcher[2].replace(/\$/g, "\\$")}\\}\\}`))[1];
+    const exportRe = sym => new RegExp(`(?:"(${"[\\w$]+"})",\\{enumerable:!0,get:function\\(\\)\\{return ${sym}\\}\\}|(?:^|[^\\w$.])exports\\.([\\w$]+)=${sym}(?=[,;\\s}]|$))`);
+    const matchExport = (sym, label) => {
+      const m = apiSrc.match(exportRe(sym.replace(/\$/g, "\\$")));
+      assert.ok(m, label);
+      return m[1] || m[2];
+    };
+    const matcherExport = matchExport(matcher[2], "matcher export found");
     assert.ok(method.includes(`${api}.${matcherExport}(`), "the hook calls the real matcher export");
     const mainVar = apiSrc.match(/function [\w$]+\(([\w$]+)\)\{return ([\w$]+)=\1,[\w$]+\(\2\.webContents,[\w$]+\.MAIN_WINDOW\)/)[2];
-    const mainExport = apiSrc.match(new RegExp(`"([\\w$]+)",\\{enumerable:!0,get:function\\(\\)\\{return ${mainVar.replace(/\$/g, "\\$")}\\}\\}`))[1];
+    const mainExport = matchExport(mainVar, "MAIN_WINDOW export found");
     for (const n of [tfName, hmName, kName, qnName]) assert.ok(method.includes(`${api}.${n}(`), "the hook calls " + n);
     assert.ok(method.includes(`${api}.${mainExport}`), "the hook parents the dialog to the MAIN_WINDOW export");
 

@@ -103,8 +103,12 @@ function splitParts(blob) {
   return { names, bodies };
 }
 function exportTarget(body, alias) {
-  const all = [...body.matchAll(new RegExp("Object\\.defineProperty\\(exports,([\"`])" + esc(alias) + "\\1,\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)", "g"))];
-  return all.length === 1 ? all[0][2] : null;
+  const a = esc(alias);
+  const all = [
+    ...body.matchAll(new RegExp("Object\\.defineProperty\\(exports,([\"`])" + a + "\\1,\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)", "g")),
+    ...body.matchAll(new RegExp("(?:^|[^\\w$.])exports\\." + a + "=([\\w$]+)(?=[,;\\s}]|$)", "g")),
+  ];
+  return all.length === 1 ? (all[0][2] || all[0][1]) : null;
 }
 function requiredChunk(body, ns) {
   // Any quote style: upstream's minifier has switched between them before.
@@ -130,8 +134,8 @@ const UP_WL_FRONT_RE = /async getFrontmostApp\(\)\{return ([\w$]+)\.([\w$]+)\(\)
 const CTX_RE = /\{sessionId:[\w$]+,skipFirstRequestWarnings:!0,getAllowedApps:\(\)=>([\w$]+)\(([\w$]+)\.grants\),getGrantFlags:/;
 const PATCHED_CTX_RE = /getAllowedApps:\(\)=>process\.platform==="linux"&&typeof globalThis\.__cdbCuWithScreenGrant=="function"\?globalThis\.__cdbCuWithScreenGrant\(([\w$]+)\(([\w$]+)\.grants\),([\w$]+)\.([\w$]+)\(\),([\w$]+)\.([\w$]+),\5\.([\w$]+),([\w$]+)\.([\w$]+),([\w$]+)\.([\w$]+)\(\)\.getHoldRemoteDesktops\?\.\(\)\):\1\(\2\.grants\),/;
 const PATCHED_STORE_RE = /([\w$]+)\.apps=process\.platform==="linux"\?\[\.\.\.([\w$]+)\]\.filter\(__cuScr=>__cuScr\.bundleId!==([\w$]+)\.([\w$]+)\):\[\.\.\.\2\],\1\.flags=/;
-const DIALOG_FN_RE = /function [\w$]+\(\)\{if\(([\w$]+)>0\)throw Error\("A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\."\)\}function ([\w$]+)\(\)\{return \1>0\}/;
-const PATCHED_DIALOG_RE = /\{return [\w$]+>0\}process\.platform==="linux"&&\(globalThis\.__cdbCuDialogOpen=([\w$]+)\);/;
+const DIALOG_FN_RE = /function [\w$]+\(\)\{if\(([\w$]+)(?:>0|\.size>0|\(\))\)throw Error\("A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\."\)\}(?:function ([\w$]+)\(\)\{return \1>0\})?/;
+const PATCHED_DIALOG_RE = /\{return (?:[\w$]+>0|[\w$]+\.size>0)\}process\.platform==="linux"&&\(globalThis\.__cdbCuDialogOpen=([\w$]+)\);/;
 
 let bundle = null;
 let skipped = false;
@@ -194,7 +198,7 @@ if (bundle) {
       ok(!!suffixLocal && new RegExp("(?<![\\w$.])" + esc(suffixLocal) + "=\" \\(dialog\\)\"").test(nsP.body), "its dialog suffix is \" (dialog)\"");
       const dlgLocal = nsP && exportTarget(nsP.body, um[2]);
       const dfm = DIALOG_FN_RE.exec(bundle.blob);
-      ok(!!dfm && dfm[2] === dlgLocal, "its dialog check is the predicate 17f exposes", dlgLocal + " vs " + (dfm && dfm[2]));
+      ok(!!dfm && (dfm[2] || dfm[1]) === dlgLocal, "its dialog check is the predicate 17f exposes", dlgLocal + " vs " + (dfm && (dfm[2] || dfm[1])));
     }
     ok(countRe(bundle.blob, CTX_RE) === 1, "the cloud dispatch context reads its grants once (`getAllowedApps:()=>G(i.grants)`)");
     disp = { name: d.name, body: d.body, fn: fm && fm[1], nsName: sm && sm[1], nsFile, screenAlias: sm && sm[2], deniedNs: dm && dm[1], deniedAlias: dm && dm[2] };
@@ -217,7 +221,7 @@ if (bundle) {
     ok(r1.status === 0 && !/\[FAIL\]/.test(r1.out), "first run exits 0 without [FAIL]", r1.out.split("\n").filter((l) => /FAIL|Error/.test(l)).join(" | "));
     ok(r1.out.includes(`[PASS] ${EXPECTED_PATCHES}/${EXPECTED_PATCHES} sub-patches applied`), `[PASS] ${EXPECTED_PATCHES}/${EXPECTED_PATCHES}`);
     ok(/\[OK\] 16f cloud screen pseudo-grant: .*\(2 sites\)/.test(r1.out), "16f reported [OK] (2 sites)");
-    ok(/\[OK\] 17f dialog-open predicate: [\w$]+ \(counter [\w$]+, counted by upstream's dialog wrapper\)/.test(r1.out), "17f reported [OK]");
+    ok(/\[OK\] 17f dialog-open predicate: [\w$]+ \((?:counter|state) [\w$]+, tracked by upstream's dialog wrapper\)/.test(r1.out), "17f reported [OK]");
     ok(/\[OK\] 17g own-input marker: [\w$]+ \(counts [\w$]+, read by the guard [\w$]+ installs\) exposed as globalThis\.__cdbCuMarkInput where the guard is installed/.test(r1.out), "17g reported [OK]");
     ok(/\[OK\] 16d screen pseudo-grant: .* unless the backend shares the whole screen without a hit test and upstream's gate checks/.test(r1.out), "16d reported [OK] with the shared predicate");
     patchedBlob = readFileSync(r1.file, "utf8");
@@ -262,7 +266,7 @@ if (bundle) {
       const r8 = run(patchedBlob.replace(gm[0], gm[1]), "missing_17g.js");
       ok(r8.status !== 0 && /half-patched input: .*missing: 17g own-input marker/.test(r8.out), "bundle without 17g's assignment: refused as half-patched, missing 17g");
     }
-    const r9 = run(bundle.blob.replace(/(\.app\.on\()"web-contents-created"(,\(\(([\w$]+),([\w$]+)\)=>[\w$]+\(\4\)\)\)\}var [\w$]+=0;)/, '$1"web-contents-gone"$2'), "guard_moved.js");
+    const r9 = run(bundle.blob.replaceAll(/(\b[\w$]+\.on\()"web-contents-created"(,\(\(([\w$]+),([\w$]+)\)=>[\w$]+\(\4\)\){2,3}\})/g, '$1"web-contents-gone"$2'), "guard_moved.js");
     ok(r9.status !== 0 && /\[FAIL\] 17g guard install branch/.test(r9.out) && !/\[PASS\]/.test(r9.out), "pristine bundle whose guard no longer hooks web-contents-created: [FAIL] 17g, no [PASS]");
     // Rule 6: no false success.
     const dm = PATCHED_DIALOG_RE.exec(patchedBlob);
@@ -274,7 +278,7 @@ if (bundle) {
     const r5 = run(bundle.blob.replace(CTX_RE, (s) => s.replace("skipFirstRequestWarnings:!0", "skipFirstRequestWarnings:!1")), "ctx_moved.js");
     ok(r5.status !== 0 && /\[FAIL\] 16f cloud dispatch context/.test(r5.out) && !/\[PASS\]/.test(r5.out), "pristine bundle whose cloud context moved: [FAIL] 16f, no [PASS]");
     const r6 = run(bundle.blob.replace("throw Error(\"A Claude dialog is open on the screen;", "throw Error(\"A Claude dialog is open on screen;"), "dialog_moved.js");
-    ok(r6.status !== 0 && /\[FAIL\] 17f dialog-open predicate/.test(r6.out) && !/\[PASS\]/.test(r6.out), "pristine bundle whose dialog check moved: [FAIL] 17f, no [PASS]");
+    ok(r6.status !== 0 && /\[FAIL\] 17f dialog-open (?:predicate|thrower)/.test(r6.out) && !/\[PASS\]/.test(r6.out), "pristine bundle whose dialog check moved: [FAIL] 17f, no [PASS]");
     const r7 = run(bundle.blob.replace(/(\.apps=)\[\.\.\.([\w$]+)\],([\w$]+\.flags=[\w$]+,[\w$]+\.flagsGrantedAt=)/, "$1[].concat($2),$3"), "store_moved.js");
     ok(r7.status !== 0 && /\[FAIL\] 16f cloud context: `onAllowedAppsChanged/.test(r7.out) && !/\[PASS\]/.test(r7.out), "pristine bundle whose grant store moved: [FAIL] 16f, no [PASS]");
   }
@@ -299,6 +303,9 @@ function loadDispatcher(electronStub) {
     const chordRe = /let ([\w$]+)=([\w$]+)\.([\w$]+)\([\w$]+\);return \2\.[\w$]+\([\w$]+\)\|\|\1\.length===1&&\1\[0\]==="tab"&&\2\.([\w$]+)\([\w$]+\)\.every/;
     const cm = chordRe.exec(disp.body);
     if (cm && requiredChunk(disp.body, cm[2]) === file) { known[cm[3]] = () => []; known[cm[4]] = () => []; }
+    for (const fm of disp.body.matchAll(/([\w$]+)\.([\w$]+)\([^()]*\)\.flatMap\(/g)) {
+      if (requiredChunk(disp.body, fm[1]) === file && !(fm[2] in known)) known[fm[2]] = () => [];
+    }
     const p = new Proxy(known, { get(t, k) { if (k in t) return t[k]; if (typeof k === "symbol") return undefined; return stubFn(); } });
     nsCache.set(file, p);
     return p;

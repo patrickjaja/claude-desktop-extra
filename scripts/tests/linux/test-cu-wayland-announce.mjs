@@ -132,12 +132,12 @@ function splitParts(blob) {
 }
 // The local an `exports.<alias>` getter of a part returns, or null.
 function exportTarget(body, alias) {
-  const m = new RegExp(
-    "Object\\.defineProperty\\(exports,([\"`])" + esc(alias) + "\\1,\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)",
-    "g"
-  );
-  const all = [...body.matchAll(m)];
-  return all.length === 1 ? all[0][2] : null;
+  const a = esc(alias);
+  const all = [
+    ...body.matchAll(new RegExp("Object\\.defineProperty\\(exports,([\"`])" + a + "\\1,\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)", "g")),
+    ...body.matchAll(new RegExp("(?:^|[^\\w$.])exports\\." + a + "=([\\w$]+)(?=[,;\\s}]|$)", "g")),
+  ];
+  return all.length === 1 ? (all[0][2] || all[0][1]) : null;
 }
 // The chunk file `ns=require("./<file>")` names in a part, or null.
 function requiredChunk(body, ns) {
@@ -154,7 +154,10 @@ function predicateConsumers(parts, defName, name) {
   for (const m of body.matchAll(new RegExp("(?<![\\w$.])" + esc(name) + "\\(", "g"))) {
     if (body.slice(Math.max(0, m.index - 9), m.index) !== "function ") out.push(defName + ": " + name + "()");
   }
-  const aliases = [...body.matchAll(new RegExp("Object\\.defineProperty\\(exports,\"([\\w$]+)\",\\{enumerable:!0,get:function\\(\\)\\{return " + esc(name) + "\\}\\}\\)", "g"))].map((m) => m[1]);
+  const aliases = [
+    ...[...body.matchAll(new RegExp("Object\\.defineProperty\\(exports,\"([\\w$]+)\",\\{enumerable:!0,get:function\\(\\)\\{return " + esc(name) + "\\}\\}\\)", "g"))].map((m) => m[1]),
+    ...[...body.matchAll(new RegExp("(?:^|[^\\w$.])exports\\.([\\w$]+)=" + esc(name) + "(?=[,;\\s}]|$)", "g"))].map((m) => m[1]),
+  ];
   parts.bodies.forEach((b, i) => {
     if (i === di) return;
     for (const r of b.matchAll(new RegExp("(?<![\\w$.])([\\w$]+)=require\\(\"\\./" + defName.replace(/[.$-]/g, "\\$&") + "\"\\)", "g"))) {
@@ -268,8 +271,8 @@ if (patchMissing || !existsSync(stub)) {
     const defName = pristine.names[pristine.bodies.findIndex((b) => b.includes("function " + termFn + "(){return!" + mo + "()}"))];
     const consumers = predicateConsumers(pristine, defName, termFn || "\u0000");
     console.log("  consumers: " + JSON.stringify(consumers));
-    check(`${termFn}() consumers (alias aware: call, export alias, namespace key)`, consumers.length, 3);
-    check("one consumer is the device-bridge guard's alias call", consumers.filter((c) => /: [\w$]+\.[\w$]+\(\)$/.test(c)).length, 1);
+    check(`${termFn}() consumers (alias aware: call, 2 export aliases, namespace key)`, consumers.length, 4);
+    check("two consumers are export-alias calls (device-bridge guard + chicagoOnByDefault)", consumers.filter((c) => /: [\w$]+\.[\w$]+\(\)$/.test(c)).length, 2);
     check("one consumer destructures the namespace key", consumers.filter((c) => c.includes("{isBridgeComputerUsePlatform:")).length, 1);
     check("device-bridge guard present once", countRe(blob, GUARD_RE), 1);
     console.log(`  (gate ${gateFn} in ${pristine.names[gIdx]}, term ${termFn} = !${mo} in ${defName})`);

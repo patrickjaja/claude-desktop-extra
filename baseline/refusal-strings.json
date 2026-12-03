@@ -36,6 +36,13 @@
       "reason": "macOS/Windows-specific path or wording (app-scoped mode, AX, keychain, TCC, ...): on Linux it is not taken, or the statement is true."
     },
     {
+      "id": "6090475ea8d3",
+      "text": "${}, and computer use needs a one-time set-up in the Claude desktop app on the computer running this session, which no other device can do.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Remote-control one-time on-device Computer Use consent requirement (chicagoOnByDefault); same on every platform."
+    },
+    {
       "id": "777bf42ae97b",
       "text": "${}= ${} (for new sessions on this computer: the model behind the alias \"opus\", the retry after a refused request, and Auto mode's check in a Fable or Mythos session when Sonnet ${} is not available)",
       "status": "accepted",
@@ -48,6 +55,13 @@
       "status": "accepted",
       "sites": 2,
       "reason": "Command-line sanitising regex that mentions --xdg-portal-required-version; not a refusal."
+    },
+    {
+      "id": "ea79190b1a8c",
+      "text": "(not read on this computer: applies only on self-hosted installs, where the session host\\u2019s policy document sets it)",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Diagnostic report annotation for self-hosted-only managed settings; platform-neutral documentation text."
     },
     {
       "id": "b1bc046e4ab8",
@@ -183,6 +197,13 @@
       "reason": "Session kind / approval / server-side condition; platform-neutral."
     },
     {
+      "id": "5c2ebc960b15",
+      "text": "[relaunch] no Linux relaunch helper (%s): the next Claude and what it starts cannot use sudo or open a Snap",
+      "status": "accepted",
+      "sites": 2,
+      "reason": "Fallback warning log if the Linux relaunch helper (resources/disclaimer, shipped verbatim in our packages) fails to start; falls back to app.relaunch."
+    },
+    {
       "id": "baabc6941c25",
       "text": "[RemoteServerController] host power ledger unavailable; where the OS parks awake timers (macOS) no connect can be judged sleep-interrupted without it:",
       "status": "accepted",
@@ -232,6 +253,13 @@
       "reason": "Watch-record is darwin/win32 only upstream; true on Linux."
     },
     {
+      "id": "eb9af3ae8318",
+      "text": "[x11-dialogs] can't tell what lies over a window here",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "One-shot fallback warning log in X11 dialog-overlay watcher (skipped on Wayland via !qP()) when claude-native ownedDialogs returns nothing; falls back gracefully without blocking."
+    },
+    {
       "id": "02d2d52d3436",
       "text": "\\n\\n[Note: ${} connected folder(s) (network or otherwise unsupported locations) are not mounted in this shell and do not appear under $HOME/mnt/. They are still reachable via device_list_dir / device_stage_files / device_commit_files, by their paths on this device.]",
       "status": "accepted",
@@ -244,6 +272,13 @@
       "status": "accepted",
       "sites": 1,
       "reason": "System-prompt note when the user's CU switch is off (cuOptedOutSettings); true on every platform. Rewording of the v5 'Settings -> This computer -> Computer use' text."
+    },
+    {
+      "id": "4927acea06e4",
+      "text": "\\n\\nIf a task needs a desktop app and \\`mcp__computer-use__request_access\\` is among your tools, call it: where computer use is off, the user gets a prompt to turn it on. Use the browser tools for websites.\\n",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "System-prompt guidance to call mcp__computer-use__request_access for desktop apps; not a refusal, platform-neutral."
     },
     {
       "id": "941aaa7b50ac",
@@ -265,6 +300,13 @@
       "status": "accepted",
       "sites": 1,
       "reason": "macOS/Windows-specific path or wording (app-scoped mode, AX, keychain, TCC, ...): on Linux it is not taken, or the statement is true."
+    },
+    {
+      "id": "c635db756554",
+      "text": "A macOS pop-up came up during your last tool call and is still open. What it asks isn't known here. Only a person at this computer can decide it, and the user may be away. If that call hung or was refused, it's the likely reason: say which step waits, and don't answer it, dismiss it or urge Allow.",
+      "status": "unreachable",
+      "sites": 1,
+      "reason": "macOS system pop-up mid-turn note (Mo/No); its only producer is Km (tellClaudeOfPopUp), whose gate Hm() is compiled to ()=>!1 in the Linux build."
     },
     {
       "id": "869f610e3ce4",
@@ -295,10 +337,17 @@
       "reason": "Admin or organisation policy; same on every platform."
     },
     {
+      "id": "c35fd2cefb6d",
+      "text": "App ${} is blocked by policy and cannot be used with computer use.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Admin or organization app denylist for computer use (refactored 1st site of 61192ac3bf34); same on every platform."
+    },
+    {
       "id": "61192ac3bf34",
       "text": "App ${} is blocked by policy and cannot be used with computer use. Do not attempt to work around this restriction \\u2014 never use scripting, automation tools, shell commands, or any other method to send clicks or keystrokes to this app.",
       "status": "accepted",
-      "sites": 2,
+      "sites": 1,
       "reason": "Admin or organisation policy; same on every platform."
     },
     {
@@ -341,14 +390,14 @@
       "text": "bundles are installed on macOS only",
       "status": "unreachable",
       "sites": 1,
-      "reason": "Artifact Apps macOS .app bundle installer helper (gr); fix_artifact_apps_linux.nim replaces the install and icon-update paths (Sl/kl) with Linux XDG .desktop entry generation, so this throw is unreachable on Linux."
+      "reason": "Artifact Apps macOS .app bundle installer helper; upstream now ships native Linux XDG .desktop entry generation in v18.19841.1, so this macOS-only throw is unreachable on Linux."
     },
     {
       "id": "dc22d070a064",
       "text": "bundles are sealed on macOS only",
       "status": "unreachable",
       "sites": 1,
-      "reason": "Artifact Apps macOS .app bundle code-signing hash helper (zr); fix_artifact_apps_linux.nim replaces the install and icon-update paths (Sl/kl) with Linux XDG .desktop entries, so this throw is unreachable on Linux."
+      "reason": "Artifact Apps macOS .app bundle code-signing hash helper; upstream now ships native Linux XDG .desktop entries in v18.19841.1, so this macOS-only throw is unreachable on Linux."
     },
     {
       "id": "13b5c5440c5f",
@@ -442,11 +491,11 @@
       "reason": "Session kind / approval / server-side condition; platform-neutral."
     },
     {
-      "id": "9cb8babc1300",
-      "text": "Computer use exists only on installs signed in to claude.ai, which a self-hosted install never is",
-      "status": "unreachable",
-      "sites": 2,
-      "reason": "Managed-settings schema metadata (computerUseEnabled support.selfHosted.why, execution 'none'); the only reader of selfHosted.why prints it for execution 'server', so this text is never shown."
+      "id": "710d0bbfe130",
+      "text": "Computer Use is available but not enabled, and the enable prompt can't be shown for this call. Let the user know you can't complete this without computer use, and that they can turn it on in Settings.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "CU_ENABLE_CARD_UNAVAILABLE_MESSAGE: enable prompt unavailable in Bypass mode or while another enable card is open; platform-neutral."
     },
     {
       "id": "5049254e1b77",
@@ -461,6 +510,13 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Session kind / approval / server-side condition; platform-neutral."
+    },
+    {
+      "id": "c646a16e90b2",
+      "text": "Computer Use is available but not enabled. The enable prompt is shown only for a message sent from the Claude desktop app on this computer, with no background work running. Tell the user to ask again there, or to turn computer use on in that app's Settings.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "CU_ENABLE_AT_THE_COMPUTER_MESSAGE: in-chat enable prompt requires a message sent from this app with no background work running; platform-neutral."
     },
     {
       "id": "250d22c83c36",
@@ -482,6 +538,13 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Session kind / approval / server-side condition; platform-neutral."
+    },
+    {
+      "id": "b463446b51c4",
+      "text": "Computer use is not available here right now. The user's organization may have turned it off, or its answer could not be checked. Do not retry this turn. Tell the user to look under Computer use in this app's Settings, or to ask their admin. Go on with your other tools if the task allows.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "CU_ORG_OFF_MESSAGE: Computer Use disabled or unchecked by organization policy; platform-neutral."
     },
     {
       "id": "9df3ea87c825",
@@ -517,6 +580,13 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Admin or organisation policy; same on every platform."
+    },
+    {
+      "id": "17c4dc6598dd",
+      "text": "Computer Use is still off, and the enable prompt won't be shown again in this session. Let the user know you can't complete this without computer use, and that they can turn it on in Settings.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "CU_ENABLE_DECLINED_MESSAGE: user declined the in-chat Computer Use enable prompt in this session; platform-neutral."
     },
     {
       "id": "61f39f7504ba",
@@ -558,11 +628,18 @@
       "reason": "CU_UNAVAILABLE_POST_DIALOG_MESSAGE: availability collapsed after the enable dialog (isComputerUseEnabled, covered on Linux: false only under the HIPAA gate)."
     },
     {
-      "id": "540477cdd928",
-      "text": "Computer-use access to ${} can't be approved during a scheduled run. To grant it, send a message in this conversation (the approval card will appear), or add ${} to the scheduled task's settings. (Retrying returns this same result.)",
+      "id": "fa0b0d5cb111",
+      "text": "Computer-use access to ${} can't be approved during a scheduled run. To grant it, send a message in this conversation (the approval card will appear), or add ${} to the scheduled task's settings.",
       "status": "accepted",
       "sites": 1,
-      "reason": "Session kind / approval / server-side condition; platform-neutral."
+      "reason": "Session kind / unattended approval condition during a scheduled run (replaces 540477cdd928 after '(Retrying returns this same result.)' moved outside the template literal); platform-neutral."
+    },
+    {
+      "id": "087d9b5f0be5",
+      "text": "Computer-use access to ${} can't be approved with nobody here to answer. To grant it, send a message in this conversation (the approval card will appear).",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Session kind / unattended approval condition (terminal host); sibling of fa0b0d5cb111, platform-neutral."
     },
     {
       "id": "539f511e2e80",
@@ -712,6 +789,13 @@
       "reason": "Android pane: Google publishes the Android CLI only for macOS and Linux x64; true on Linux aarch64, Linux x64 gets the commands."
     },
     {
+      "id": "ee7d954be29d",
+      "text": "In this organization, computer use is not available in this kind of session, such as a routine, a Project thread or an SSH session. Do not retry. Tell the user that it works in a new Code session that they start on this computer. Go on with your other tools if the task allows.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "CU_ORG_SESSION_KIND_MESSAGE: organization restricts Computer Use to local Code sessions (not routines, Project threads, or SSH); platform-neutral."
+    },
+    {
       "id": "10560aedf737",
       "text": "Inside the Linux environment only (the user cannot see that location):",
       "status": "accepted",
@@ -796,11 +880,11 @@
       "reason": "Admin or organisation policy; same on every platform."
     },
     {
-      "id": "fc1f38c2d39b",
-      "text": "Local sessions are not available on this device because your organization\\u2019s configuration has not loaded yet.",
+      "id": "03d69f40caf3",
+      "text": "Local sessions are not available on this device because your organization\\u2019s configuration has not loaded. Try again once it loads. If this goes on, tell your IT team.",
       "status": "accepted",
       "sites": 7,
-      "reason": "Admin or organisation policy (configuration server has not applied yet); same on every platform. 7 sites: the message constant, the error classifier, the deep-link error i18n (compare + default message), the CLI download gate log, the prepare-result compare and the Code-tab host CLI runner."
+      "reason": "Admin or organisation policy (configuration server has not applied yet; rewording of fc1f38c2d39b at the same 7 sites); same on every platform."
     },
     {
       "id": "7eab7ab08781",
@@ -808,6 +892,13 @@
       "status": "accepted",
       "sites": 1,
       "reason": "macOS/Windows-specific path or wording (app-scoped mode, AX, keychain, TCC, ...): on Linux it is not taken, or the statement is true."
+    },
+    {
+      "id": "2dc142ce2ecd",
+      "text": "macOS Accessibility / Screen Recording permissions aren't granted, and the grant prompt can't be shown with nobody here to answer. Ask the user to grant them in System Settings. (Retrying returns this same result.)",
+      "status": "unreachable",
+      "sites": 1,
+      "reason": "Unattended terminal-host macOS TCC refusal inside cc(); tccState is populated only when !ensureOsPermissions().granted, and upstream's ensureOsPermissions returns {granted:!0} unconditionally on Linux."
     },
     {
       "id": "c4c405381870",
@@ -901,11 +992,11 @@
       "reason": "3P Claude in Chrome (managed mcp.claudeInChromeEnabled): upstream's Linux build compiles the platform check away; only the CLAUDE_E2E_LOCAL_PAIRING_* test override passes and the hybrid checks after it are dead code. True for the Linux build; 1P Claude in Chrome is unaffected. Re-check when upstream ships the Linux branch."
     },
     {
-      "id": "d2b0fd13fa73",
-      "text": "not_main_window.not_claude_page.not_served.no_press_watch.computer_use_active.starting.hourly_limit.too_soon.card_just_up.no_recent_press.extension_not_added.start_failed.connected_here.timed_out.replaced.window_gone.flag_off.not_macos.signed_out.account_switched.device_not_registered.device_keyless.device_lookup_failed.key_not_hardware_backed.could_not_sign.reconnect_needed.session_id_malformed.cancelled.bad_input.out_of_time.debugging_on.debugging_turned_on.not_found.credential_not_allowed.request_origin_not_allowed.device_proof_invalid.nonce_invalid.session_not_linked.turn_not_owners.allow_not_found.allow_lapsed.account_mismatch.organization_not_served.other_workspace.no_fill_call.provenance_unwired.managers_own_site.invalid_request.rate_limited.unavailable.unreadable_answer.no_answer.unknown",
+      "id": "6dd3e0902c6f",
+      "text": "not_main_window.not_claude_page.not_served.no_press_watch.computer_use_active.starting.hourly_limit.too_soon.card_just_up.no_recent_press.extension_not_added.extension_install_failed.start_failed.connected_here.timed_out.replaced.window_gone.flag_off.not_macos.signed_out.account_switched.device_not_registered.device_keyless.device_lookup_failed.key_not_hardware_backed.could_not_sign.reconnect_needed.session_id_malformed.cancelled.bad_input.out_of_time.debugging_on.debugging_turned_on.not_found.credential_not_allowed.request_origin_not_allowed.device_proof_invalid.nonce_invalid.session_not_linked.turn_not_owners.allow_not_found.allow_lapsed.account_mismatch.organization_not_served.other_workspace.no_fill_call.provenance_unwired.managers_own_site.invalid_request.rate_limited.unavailable.unreadable_answer.no_answer.unknown",
       "status": "accepted",
       "sites": 1,
-      "reason": "Log-step reason list of the 1Password connect flow, not a message; its not_macos code comes from upstream's Linux build, where the 1Password login fill is macOS-only. v6 adds card_just_up to the v5 list."
+      "reason": "Log-step reason list of the 1Password connect flow, not a message; its not_macos code comes from upstream's Linux build, where the 1Password login fill is macOS-only. v18 adds extension_install_failed to the d2b0fd13fa73 list."
     },
     {
       "id": "0b02983c3fab",
@@ -920,13 +1011,6 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Product feature availability on this device (connectors, browser tools, cloud, tasks, policy helpers); platform-neutral wording, not a Linux session gate."
-    },
-    {
-      "id": "7b1875773ee1",
-      "text": "Office add-in integration is only available on macOS and Windows",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Office add-in integration is macOS/Windows only upstream; true on Linux."
     },
     {
       "id": "41c0b9ce49bf",
@@ -952,6 +1036,13 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Cowork folder-mount note: a renamed folder waits for the person at this device to answer the prompt; platform-neutral."
+    },
+    {
+      "id": "e4825306d773",
+      "text": "Only on their press of Install does it download Android CLI from dl.google.com into a private temporary folder, check that file (Google's signature on a Mac, Google's published checksum on Linux), run it to install what check finds missing, and remove the folder.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Android pane setup notes for the model describing Android CLI download verification (signature on macOS, checksum on Linux); documentation text, not a refusal."
     },
     {
       "id": "f3626bc00c63",
@@ -1036,6 +1127,13 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Product feature availability on this device (connectors, browser tools, cloud, tasks, policy helpers); platform-neutral wording, not a Linux session gate."
+    },
+    {
+      "id": "34801944b84f",
+      "text": "Shutdown is not supported for this device.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Device simulator/emulator capability: shutdownDevice refuses remote attached mobile devices (kind==='remote'); not a Linux desktop gate."
     },
     {
       "id": "75d2393b3a38",
@@ -1150,6 +1248,13 @@
       "reason": "Product feature availability on this device (connectors, browser tools, cloud, tasks, policy helpers); platform-neutral wording, not a Linux session gate."
     },
     {
+      "id": "7fc2da7a13f6",
+      "text": "The cause isn't reported: the folder may not exist, it may be a location that can't be granted, or, on macOS, it may be listable only after a grant.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Cowork device_list_dir failure explanation for the model; platform-neutral wording with a macOS TCC caveat."
+    },
+    {
       "id": "b18462d243da",
       "text": "The Cowork artifact store is not available on this device.",
       "status": "accepted",
@@ -1213,18 +1318,18 @@
       "reason": "Session kind / approval / server-side condition; platform-neutral."
     },
     {
+      "id": "cd2050f7a402",
+      "text": "This device's credential for the organization's session host is unavailable right now. Try again shortly.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Enterprise session-host transient credential availability error; platform-neutral."
+    },
+    {
       "id": "13dbd9a0b9c3",
       "text": "This feature requires macOS 14.0 or higher",
       "status": "accepted",
       "sites": 1,
       "reason": "macOS/Windows-specific path or wording (app-scoped mode, AX, keychain, TCC, ...): on Linux it is not taken, or the statement is true."
-    },
-    {
-      "id": "d4719625deff",
-      "text": "This session runs on a remote host over SSH, and these tools manage the disk of the computer the Claude app runs on, so they are unavailable here. Tell the user they can do this from Settings \\u203a This computer \\u203a Storage in the app.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Session kind / approval / server-side condition; platform-neutral."
     },
     {
       "id": "fb549f807b6a",
@@ -1339,11 +1444,25 @@
       "reason": "Chromium switch name / test regex for the xdg portal version; not a refusal."
     },
     {
+      "id": "700601f7cfe2",
+      "text": "You asked Claude not to ask again before making ${n}.`}}var ne=500,hc=250,Ur=\"input, textarea, select\",rb=/^(text|search|url|email|tel|number|password|date|time|month|week|datetime-local)$/,mc=()=>/win32|win64|windows|wince/i.test(navigator.userAgent)||navigator.userAgent.includes(\" Electron/\")||!window.matchMedia?.(\"(pointer: coarse)\").matches||!(navigator.maxTouchPoints>0),pc=()=>/Linux/.test(navigator.platform)&&!/Android|CrOS/.test(navigator.userAgent)&&mc(),jr=()=>pc()?\"form\":\"group\";function Vr(t){pc()&&typeof Reflect.get(window,\"mozInnerScreenX\")==\"number\"&&!t.matches(Ur)&&Document.prototype.getSelection.call(document)?.collapse(t,0),t.focus({preventScroll:!0})}var ob=()=>navigator.userAgent.includes(\"Android\")||/Mac/.test(navigator.platform)&&!(navigator.maxTouchPoints>0),Gt=document.documentElement,gc;Gt.addEventListener(\"keydown\",t=>{t.key===\"Escape\"&&gc?.()});var di;function sb(){di?.()}var bc=new WeakSet;function Gr(t){if(!t||bc.has(t))return!1;const e=n=>Element.prototype.getAttribute.call(t,n);return Zg.some(n=>n===e(\"data-source\"))&&!e(\"class\")?.includes(\"elicit-submitted\")}function ui(){try{Gt.toggleAttribute(\"data-steps\",Gr(document.querySelector(\"form.elicit\")))}catch{}}function ab(t){Gr(t.querySelector(\"form.elicit\"))&&t.querySelector(\"form.elicit .elicit-body\")?.addEventListener(\"click\",()=>{})}var mn=(t,e)=>t!==e&&Node.prototype.contains.call(t,e),Xr=new WeakMap,lb=t=>Xr.has(t);function fi(t,e){const n=Xr.get(t);return!n||[...n].some(i=>mn(i,e))}function cb(t,e){if(di=void 0,!Gr(t))return;const n={on:!0};try{return db(t,e,n)}catch{n.on=!1,di=void 0,bc.add(t),Gt.removeAttribute(\"data-steps\"),document.querySelector(\"form.elicit > .elicit-pager\")?.remove(),document.querySelectorAll(\".elicit-group[inert]\").forEach(i=>i.removeAttribute(\"inert\")),document.querySelector(\".elicit-submit[data-idle]\")?.removeAttribute(\"data-idle\");return}}function db(t,e,n){const i=[...t.querySelectorAll(\".elicit-group\")],r=t.querySelector(\".elicit-body\"),o=t.querySelector(\".elicit-submit\"),s=t.querySelector(\".elicit-skip\");if(!r||!o||i.length===0||i.some(f=>f.parentElement!==r)||[...t.querySelectorAll(\"[data-name], .elicit-other\")].some(f=>!i.some(w=>mn(w,f)))||[...document.querySelectorAll(\"label\")].some(f=>f.control&&t.contains(f.control)&&!i.some(w=>mn(w,f)&&mn(w,f.control)))||t.querySelector(\".elicit-file-tile\")||[\"getAttribute\",\"contains\",\"toggleAttribute\",\"removeAttribute\"].some(f=>typeof t[f]!=\"function\"))throw new Error(\"not a form to page through\");t.querySelectorAll(\"button, input\").forEach(f=>{(f.type===\"submit\"||f.type===\"image\")&&(f.type=\"button\")}),t.addEventListener(\"reset\",f=>f.preventDefault());const a=r.style,l=i.length-1;let c=0,d=0,u=!1,h;const A=f=>f.preventDefault(),p=()=>{d=Date.now(),Gt.setAttribute(\"data-resting\",\"\"),Gt.addEventListener(\"pointerdown\",p,!0),Gt.addEventListener(\"mousedown\",A,!0),clearTimeout(h),h=setTimeout(()=>{Gt.removeAttribute(\"data-resting\"),Gt.removeEventListener(\"pointerdown\",p,!0),Gt.removeEventListener(\"mousedown\",A,!0)},ne)};di=p;const y=new Set,k=f=>[...f.querySelectorAll(\".elicit-pill:not([hidden])\")],B=f=>[...f.querySelectorAll(\"input:not([type=file], [type=hidden], [hidden]), textarea:not([hidden]), select:not([hidden])\")],m=f=>f!==i[l]&&f.querySelector(\".elicit-pills\")?.dataset.multi!==\"true\"&&f.querySelectorAll(\"[data-name]\").length===1&&k(f).length>0,S=f=>f.querySelector(\\'.elicit-pill[aria-pressed=\"true\"], .elicit-file-tile\\')!==null||B(f).some(w=>w.value.trim()!==\"\");let x=0,g={n:0,time:0,x:0,y:0};const C=f=>{if(x=0,(f.detail>0||\"pointerType\"in f&&f.pointerType)&&f.target!==t){const N=Date.now()-g.time<ne&&Math.hypot(f.clientX-g.x,f.clientY-g.y)<10;x=Math.max(f.detail,N?g.n+1:1),g={n:x,time:Date.now(),x:f.clientX,y:f.clientY}}},b=()=>x>1||x>0&&Date.now()-d<ne,T=()=>o.getAttribute(\"aria-disabled\")===\"true\"||/elicit-(submitted|transitioning)/.test(t.getAttribute(\"class\")??\"\"),O=f=>{const w=document.createElement(\"button\");return w.type=\"button\",w.addEventListener(\"click\",()=>{!T()&&(x===0||x%2===1)&&P(c+f,!0)}),w},D=O(-1),q=O(1),tt=document.createElement(\"span\"),F=document.createElement(\"button\");F.type=\"button\";const K=document.createElement(\"span\");K.className=\"elicit-tip\",K.setAttribute(\"aria-hidden\",\"true\"),F.append(K),F.addEventListener(\"click\",f=>{f.target!==K&&!T()&&!b()&&It(!0)}),gc=()=>F.setAttribute(\"data-hushed\",\"\");for(const f of[\"pointerenter\",\"focus\"])F.addEventListener(f,()=>F.removeAttribute(\"data-hushed\"));const ut=document.createElement(\"div\");ut.className=\"elicit-pager\",ut.append(D,tt,q,F);const et=document.createElement(\"span\");et.id=\"elicit-place\",et.className=\"sr-only\",ob()&&et.setAttribute(\"aria-hidden\",\"true\"),l>0&&t.prepend(ut);const V=window.matchMedia?.(\"(pointer: coarse), (hover: none)\").matches,J=i.map((f,w)=>{const N=f.querySelector(\".elicit-pills\")??(V?void 0:B(f)[0])??f,H=f.querySelector(\".elicit-question\");let $=N.getAttribute(\"aria-labelledby\");if(!$&&H&&!N.hasAttribute(\"aria-label\")&&(H.id||(H.id=`elicit-question-${w+1}`),$=H.id),$?N.setAttribute(\"aria-labelledby\",l>0?`${$} ${et.id}`:$):l>0&&N.setAttribute(\"aria-describedby\",et.id),!N.matches(Ur)&&(N.tabIndex=-1,(N.getAttribute(\"role\")??\"group\")===\"group\")){const X=$||N.getAttribute(\"aria-label\")?.trim();N.setAttribute(\"role\",X&&l>0?jr():\"group\")}return N}),L=()=>{const f=i[c];o.toggleAttribute(\"data-idle\",m(f)&&!f.querySelector(\\'.elicit-pill[aria-pressed=\"true\"]\\')&&!B(f).some(w=>w.value.trim()!==\"\"))};let I=0;function Y(){I!==t.offsetWidth&&(I=t.offsetWidth,a.removeProperty(\"--elicit-held\"));const f=rm(),w=N=>N.replace(\"{current}\",String(c+1)).replace(\"{total}\",String(l+1));for(const[N,H]of[[D,f.previous],[q,f.next],[F,f.leave]])N.getAttribute(\"aria-label\")!==H&&N.setAttribute(\"aria-label\",H);for(const[N,H]of[[tt,w(f.count)],[et,w(f.place)],[K,f.leave]])N.textContent!==H&&(N.textContent=H)}function P(f,w){if(f<0||f>l)return;const N=w&&f!==c?f<c?\"back\":\"on\":\"\";c=f,i.forEach(($,X)=>{$.toggleAttribute(\"inert\",X!==c),X===c?$.setAttribute(\"data-step\",N):$.removeAttribute(\"data-step\")}),t.setAttribute(\"data-step\",String(c+1)),u=!1,Y(),D.disabled=c===0,q.disabled=c===l,w&&document.activeElement===o?setTimeout(L):L();const H=Yg[c];if(H&&l>0&&e(H),l>0){const $=!J[c].matches(Ur);et.hidden=!$,$?J[c].prepend(et):tt.after(et)}w&&(Vr(J[c]),document.activeElement!==J[c]&&(i[c].tabIndex=-1,i[c].focus({preventScroll:!0})),ut.scrollIntoView({block:\"nearest\"}),p())}let z=!1;const It=(f,w)=>{const N=i.filter(st=>!y.has(st)).flatMap(st=>[...st.querySelectorAll(\"[data-name]\")]).map(st=>[st,st.getAttribute(\"data-name\")??\"\"]),H=i.filter(st=>y.has(st)&&S(st)).length,$=f&&H===0&&s||o;t.contains(document.activeElement)&&document.activeElement!==s&&($.removeAttribute(\"data-idle\"),$.focus({preventScroll:!0})),N.forEach(([st])=>st.removeAttribute(\"data-name\")),t.toggleAttribute(\"data-part\",H>0&&H<=l);const X=()=>{t.removeAttribute(\"data-part\"),N.forEach(([st,at])=>st.setAttribute(\"data-name\",at))};if($===w)return t.addEventListener(\"click\",X,{once:!0}),!0;z=!0;try{$.click()}finally{z=!1,X()}return!1},At=(f=!1,w)=>c===l?It(f,w):(P(c+1,!0),!1),Wt=f=>{y.delete(f),k(f).forEach(w=>w.setAttribute(\"aria-pressed\",\"false\")),B(f).forEach(w=>{w.value=w.defaultValue??\"\"}),f.querySelector(\"[data-other]\")&&f.querySelectorAll(\".elicit-other\").forEach(w=>{w.value=w.defaultValue??\"\",w.hidden=!0}),f.querySelectorAll(\".elicit-file-tile .remove\").forEach(w=>w.click())};let _=!1;const E=(f,w)=>{const N=f.getBoundingClientRect();return Math.abs(w.clientX-N.left-N.width/2)<3&&Math.abs(w.clientY-N.top-N.height/2)<3};t.addEventListener(\"pointerdown\",f=>{_=f.pointerType===\"mouse\"&&f.buttons===0&&document.activeElement===J[c]&&J[c].matches(\".elicit-pills\")&&E(J[c],f)},!0),t.addEventListener(\"click\",f=>{a.setProperty(\"--elicit-held\",`${r.offsetHeight}px`),C(f);const w=f.target instanceof Element?f.target.closest(\".elicit-body, .elicit-submit, .elicit-skip, .elicit-optout\"):null,N=_&&x>0;if(_=!1,!n.on||z||!w)return;const{target:H}=f,$=H instanceof Element&&i.find(st=>mn(st,H)),X=H instanceof Element&&H.matches(\".elicit-summary .elicit-summary-more\");b()||N||$&&$!==i[c]||w===r&&T()&&!X?(f.stopPropagation(),N&&H instanceof Element&&H.closest(\".elicit-pill\")?.focus({preventScroll:!0})):(w===o||w===s)&&!T()&&(w===o?y.add(i[c]):c<l?Wt(i[c]):y.delete(i[c]),At(w!==o,w)||f.stopPropagation())},!0);const R=f=>{const w=f.target instanceof Element?f.target.closest(\".elicit-group\"):null;w===i[c]&&(y.add(w),Date.now()-d>=hc&&(u=!0),L())};r.addEventListener(\"input\",R),r.addEventListener(\"change\",R),r.addEventListener(\"click\",f=>{const w=f.target instanceof Element?f.target.closest(\".elicit-pill\"):null;!w||!n.on||T()||!i[c].contains(w)||(R(f),m(i[c])&&!w.hasAttribute(\"data-other\")?(w.setAttribute(\"aria-pressed\",\"true\"),At()):L())});let j=null,Z=-1/0;return t.addEventListener(\"compositionend\",f=>{Z=f.timeStamp}),t.addEventListener(\"keydown\",f=>{const w=f.target instanceof HTMLElement?f.target:null,N=/Apple Computer/.test(navigator.vendor)&&Math.abs(f.timeStamp-Z)<ne;if(Z=-1/0,!f.repeat)j=f.target;else if(f.key!==\"Tab\"&&(f.target!==j||w?.matches(\"button\"))){f.preventDefault();return}if(!n.on||!w||T()||f.key===\"Tab\")return;const H=Date.now()-d,$=f.key===\"Enter\"||f.key===\" \",X=f.altKey||f.ctrlKey||f.metaKey?\"\":f.key,st=X?.length===1&&X!==\" \";if(!r.contains(w)){(st||$&&H<ne)&&w!==D&&w!==q&&(f.preventDefault(),p());return}const at=w.matches(\"textarea\")||w instanceof HTMLInputElement&&rb.test(w.type);if(!at&&w.matches(\"input, select\")){H<ne&&f.preventDefault();return}const nt=k(i[c]),yt=nt.indexOf(w),lt=getComputedStyle(t).direction===\"rtl\",U=!at&&/^[1-9]$/.test(X);let G;if(at){const le=w instanceof HTMLTextAreaElement,as=f.ctrlKey||f.metaKey;if(f.key===\"Enter\"&&!f.altKey&&(!le||!f.shiftKey&&(as||w.matches(\".elicit-other\")&&mc()))&&!f.isComposing&&f.keyCode!==229&&(as||!N)){const Py=(le||w instanceof HTMLInputElement)&&w.value.trim()===\"\";G=()=>{Py&&!as&&w.matches(\".elicit-other\")||(y.add(i[c]),c<l?At():(o.focus(),p()))}}}else X===\"ArrowDown\"?G=()=>nt[Math.min(yt+1,nt.length-1)]?.focus():X===\"ArrowUp\"?G=()=>nt[yt<0?nt.length-1:Math.max(yt-1,0)]?.focus():X===\"ArrowLeft\"||X===\"ArrowRight\"?G=()=>P(c+(X===\"ArrowRight\"===lt?-1:1),!0):U&&(G=()=>{nt[Number(X)-1]?.focus(),nt[Number(X)-1]?.click()});const wt=!at&&st&&!U,it=U||wt||$&&(!at||G!==void 0),pt=wt||!(at&&u)&&H<(it?ne:hc);(G||it&&pt)&&f.preventDefault(),!f.repeat&&(pt?it&&p():G?.())}),P(0,!1),Xr.set(t,y),Y}var hi=new Set,Kr;Vt(({toolInfo:t})=>{const e=t&&typeof t==\"object\"&&\"id\"in t?t.id:void 0;typeof e==\"string\"&&e.startsWith(\"toolu_\")&&(Kr=e)});var Yr=!1,vc=document.documentElement;Vt(({_hostTakesFiles:t})=>{typeof t==\"boolean\"&&(Yr=!t,vc.toggleAttribute(\"data-host-no-files\",Yr))});function Zr(){return jt().platform!==\"mobile\"&&!Yr}function pn(t){const e=t?.getAttribute(\"data-source\");return e?uc.find(n=>n===e)??\"other\":\"none\"}var mi;Vt(()=>{const{platform:t}=jt();t!==void 0&&(mi??(mi=t===\"web\"||t===\"desktop\"))});function ub(t){return t===\"submitted_part\"?\"submitted\":t===\"boxed_part\"?\"boxed_submit\":Gg.find(e=>e===t)}function Pe(t,e){try{const n=pn(e),i=mi?t:ub(t);if(!i)return;const r=mi||n===\"none\"?n:\"other\";app.sendNotification({method:\"notifications/message\",params:{level:\"info\",logger:Qg(i,r),data:{event:i,source:r}}})}catch{}}function yc(t){const e=t.dataTransfer,n=e?.types.includes(\"text/uri-list\")?\"input, textarea\":\"input[type=\\'file\\']\";return!t.defaultPrevented&&e?.types.includes(\"Files\")&&!(t.target instanceof Element&&t.target.matches(n))?e:void 0}function Qr(t){const e=yc(t);e&&document.querySelector(\"form.elicit\")&&(t.preventDefault(),t.type!==\"dragenter\"&&(e.dropEffect=\"none\"))}window.addEventListener(\"dragenter\",Qr),window.addEventListener(\"dragover\",Qr),window.addEventListener(\"drop\",Qr);var gn=new Map,Jr=new Map,De,fb=150,wc=8e3,bn=!1;Vt(({_hostSaysKeptInBox:t})=>{typeof t==\"boolean\"&&(bn=t)});var pi,to=\"\",vn;Vt(({_elicitWentAhead:t,locale:e})=>{typeof e==\"string\"&&(to=e),t!==void 0&&(pi=typeof t==\"string\"&&t.trim()?t:void 0,vn?.())});var gi=300,hb=2e3,mb=1e4,Sc;function Fe(t){const e=document.querySelector(\"body > #elicit-said\");e&&(e.textContent=t,clearTimeout(Sc),Sc=setTimeout(()=>{e.textContent=\"\"},mb))}function pb(t){const e=\"pointerType\"in t?t.pointerType:void 0,n=t.button===0&&t.buttons===1&&e===\"mouse\"&&\"sourceCapabilities\"in t&&!t.sourceCapabilities;return(e===void 0?t.detail>0:!!e)&&!n}function eo(t){return t.replace(/\\\\\\\\/g,\"\\\\\\\\\\\\\\\\\").replace(/\"/g,\\'\\\\\\\\\"\\').replace(/[\\",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Minified inline JS inside ui://imagine/show-widget.html (elicit form pagination + Linux desktop ARIA/focus helper); not a refusal (sentence-split slice matched Linux + disabled)."
+    },
+    {
       "id": "e1e3ace8eee3",
       "text": "Your organization allows SSH sessions only on Linux hosts it has set up for Claude.",
       "status": "accepted",
       "sites": 1,
       "reason": "Organization SSH policy: only preinstalled Linux REMOTE hosts; a property of the remote host, the same from every client platform."
+    },
+    {
+      "id": "25b699b5506e",
+      "text": "Your organization runs Code sessions off this computer, and this app is not set up for that here, so a session cannot start. Ask your IT team about claudeBinaryPath, which needs claudeCodeProcessWrapperEnabled and is not supported on Windows.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Enterprise managed launcher (claudeBinaryPath) misconfiguration notice; platform-neutral admin policy (and notes Windows is unsupported)."
     }
   ]
 }

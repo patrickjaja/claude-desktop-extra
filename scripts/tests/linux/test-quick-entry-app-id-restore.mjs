@@ -148,6 +148,19 @@ try {
   writeFileSync(noAnchor, `var WY=null;WY||(WY=new u.BrowserWindow({width:1}));`);
   check("missing anchor fails", run(noAnchor).status, 1);
 
+  // v18.19841.1+ `if (!b7) { x7 = !1, b7 = new u.BrowserWindow(...) }` shape.
+  const v18Fixture = join(work, "v18.js");
+  writeFileSync(v18Fixture, `"use strict";var b7=null,x7=!0;globalThis.__qeShow18=function(){if(!b7){x7=!1,b7=new u.BrowserWindow({titleBarStyle:"hidden",skipTaskbar:!0})}return b7};`);
+  const r18 = run(v18Fixture);
+  check("v18 !b7){x7=!1,b7=... shape exits 0", r18.status, 0);
+  const v18Patched = readFileSync(v18Fixture, "utf8");
+  const t18 = makeEnv("com.anthropic.Claude.desktop");
+  vm.runInContext(v18Patched, t18.ctx);
+  const w18 = t18.ctx.__qeShow18();
+  check("v18 constructed with claude-quick-entry and restored", [t18.log.constructedWith, t18.env.CHROME_DESKTOP, w18 instanceof t18.FakeBrowserWindow], [[QE], "com.anthropic.Claude.desktop", true]);
+  check("v18 second run idempotent", run(v18Fixture).status, 0);
+  check("v18 second run is a no-op", readFileSync(v18Fixture, "utf8") === v18Patched, true);
+
   // Pristine run for value comparison.
   const pristine = makeEnv("com.anthropic.Claude.desktop");
   vm.runInContext(FIXTURE, pristine.ctx);

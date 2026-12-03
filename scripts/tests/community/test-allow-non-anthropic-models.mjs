@@ -156,45 +156,60 @@ const jsoncPath = (dir) => join(dir, "claude-desktop-extra.jsonc");
 // helpers trimmed to a small denylist, patched by the real binary, then
 // evaluated with the switch on and off. OFF must match the unpatched fixture.
 const BIN = join(ROOT, "patches/community/add_feature_allow_non_anthropic_models");
+const SCHEMAS_BIN = join(ROOT, "patches/community/add_feature_allow_non_anthropic_models_schemas");
 const GUARD = "(globalThis.__cdbAllowNonAnthropicModels&&globalThis.__cdbAllowNonAnthropicModels())";
 const MARKER = "__CDB_ALLOW_NONANTHROPIC__";
 const MARKS = ["/*cdb-mb:validator*/", "/*cdb-mb:tier-pin*/", "/*cdb-mb:setup-window*/"];
-const MARK_E = MARKS[2];
+const MARK_B = MARKS[0], MARK_D = MARKS[1], MARK_E = MARKS[2];
 const ION_FLAG = 'cdbAllowNonAnthropicModels:{status:"supported"}';
 const count = (hay, needle) => hay.split(needle).length - 1;
-let binRunnable = false;
+let binRunnable = false, schemasBinRunnable = false;
 try { accessSync(BIN, constants.X_OK); binRunnable = true; } catch {}
+try { accessSync(SCHEMAS_BIN, constants.X_OK); schemasBinRunnable = true; } catch {}
 
-const FIXTURE = [
+const INDEX_FIXTURE = [
+  '"use strict";',
+  // Discovery precondition: index.js imports its validator from ./managedConfigSchemas.js via Q("<digest>").
+  'var{values:V}=require("./managedConfigSchemas.js"),Q=k=>{if(!Object.hasOwn(V,k))throw Error(`./managedConfigSchemas.js has no export ${k}`);return V[k]},Mo=Q("0123456789ab");',
+  'function ZEn(l,a,d){let p=d===void 0?a:"gateway";return l=l.filter((e=>Mo(p,e.id).ok||e.anthropicFamilyTier)),{ok:!0,models:l}}',
+  // E: the Setup window's BrowserWindow options (trimmed), additionalArguments (with v18 optional spread)
+  'function DH(){return{launch:{status:"supported"}}}function dEx(){return{disableBlinkFeatures:"Auxclick"}}var X=()=>({formatMessage:e=>e.defaultMessage});var n={default:{join:(...e)=>e.join("/")}};var a={app:{getAppPath:()=>"/app"}};',
+  'function setupOpts(){return{title:X().formatMessage({defaultMessage:"Configure Third-Party Inference\\u2026",id:"9GRz7bC+rr"}),webPreferences:{preload:n.default.join(a.app.getAppPath(),".vite/build/mainView.js"),...dEx(),additionalArguments:[`--desktop-features=${JSON.stringify(DH())}`]}}}',
+  'globalThis.__fx={disc:ZEn,setupOpts:setupOpts};'
+].join("\n");
+
+const SCHEMAS_FIXTURE = [
   '"use strict";',
   'var NCe=/deepseek|glm|qwen|kimi|moonshot|gpt/;var Yo=/^(sonnet|opus|haiku|fable|mythos)(-[\\d.]+)?$/;var MCe=["claude","sonnet","opus","haiku"];',
   'function PCe(e){return NCe.test(e.toLowerCase())}function FCe(e){let t=e.toLowerCase();return MCe.some((e=>t.includes(e)))}function Xo(e){let t=e.toLowerCase();return NCe.test(t)?!1:Yo.test(t)||MCe.some((e=>t.includes(e)))}',
   // B: the gateway/mantle validator
   'function HCe(e){return Xo(e)?{ok:!0}:{ok:!1,reason:"expected a gateway model route referencing an Anthropic model (e.g. claude-sonnet-4-5, anthropic/claude-*). Name routes to match the underlying model."}}',
-  // Discovery: no guard of its own. v5 filters the discovered rows with the
-  // provider validator `Mo` (whose gateway/mantle arm calls the guarded HCe),
-  // so B covers it; the patch asserts this chain at build time.
+  // Discovery precondition: per-provider validator `Mo` whose gateway/mantle arm calls HCe, exported with 12-hex digest.
   'var QEe=/^(sonnet|opus|haiku|fable)(-[\\d.]+)?$/;function oDe(e){return{ok:!0}}function sDe(e){return{ok:!0}}function cDe(e){return{ok:!0}}',
   'function Mo(e,t){if(e===void 0||QEe.test(t.toLowerCase()))return{ok:!0};switch(e){case"anthropic":return{ok:!0};case"bedrock":return oDe(t);case"vertex":return sDe(t);case"foundry":return cDe(t);case"gateway":case"mantle":return HCe(t)}}',
+  'var _exp={"0123456789ab":Mo};',
   'function ZEn(l,a,d){let p=d===void 0?a:"gateway";return l=l.filter((e=>Mo(p,e.id).ok||e.anthropicFamilyTier)),{ok:!0,models:l}}',
-  // D: the [custom-3p] tier-pin check `pIe` (v5.11492.0+) and the sanitizer
-  // that logs its verdict; the denylist branch runs for a provider that is not
-  // Bedrock/Vertex/Anthropic (`fIe` false).
+  // D: the [custom-3p] tier-pin check `pIe` and sanitizer
   'var warned=[];var P={warn:e=>warned.push(e)};var dIe=/^(opus-tier)$/;',
   'function fIe(e){return e==="bedrock"||e==="vertex"||e==="anthropic"}function Bo(e,t){return FCe(t)?{ok:!0}:{ok:!1,reason:"not for provider"}}',
   'function pIe(e,t){if(dIe.test(t.trim().toLowerCase()))return{ok:!1,why:"tier_alias"};if(!fIe(e))return PCe(t)&&!FCe(t)?{ok:!1,why:"not_anthropic"}:{ok:!0,unverified:!1};let n=Bo(e,t);return n.ok?{ok:!0,unverified:!1}:{ok:!1,why:"not_for_provider",reason:n.reason}}',
   'function san(e,t,n,r=e=>P.warn(e)){let i=pIe(e,n);if(i.ok)return n;switch(i.why){case"tier_alias":r(`[custom-3p] ${t}: "${n}" is a tier alias, not a provider model ID; ignoring.`);break;case"not_anthropic":r(`[custom-3p] ${t}: value matches a known non-Anthropic model fragment; ignoring.`)}}',
-  // E: the Setup window's BrowserWindow options (trimmed), additionalArguments
-  'function DH(){return{launch:{status:"supported"}}}var X=()=>({formatMessage:e=>e.defaultMessage});var n={default:{join:(...e)=>e.join("/")}};var a={app:{getAppPath:()=>"/app"}};',
-  'function setupOpts(){return{title:X().formatMessage({defaultMessage:"Configure Third-Party Inference\\u2026",id:"9GRz7bC+rr"}),webPreferences:{preload:n.default.join(a.app.getAppPath(),".vite/build/mainView.js"),additionalArguments:[`--desktop-features=${JSON.stringify(DH())}`]}}}',
-  'globalThis.__fx={HCe:HCe,disc:ZEn,san:san,warned:warned,setupOpts:setupOpts};'
+  'globalThis.__fx={HCe:HCe,disc:ZEn,san:san,warned:warned};'
 ].join("\n");
 
 const IDS = ["melious/deepseek-v4.1-flash", "inceptron/zai-org/GLM-5.3", "evroc/gpt-oss-120b",
              "anthropic/claude-sonnet-4-5", "sonnet", "acme/llama-4"];
-function runFixture(src, flag) {
-  // A predefined global makes the injected module return early, so the guards
-  // read exactly this switch.
+function runIndexFixture(src, flag) {
+  const sb = {
+    process: { platform: "linux", env: {} }, console,
+    require: (m) => (m === "./managedConfigSchemas.js" ? { values: { "0123456789ab": () => ({ ok: true }) } } : {}),
+    __cdbAllowNonAnthropicModels: () => flag
+  };
+  sb.globalThis = sb;
+  vm.runInNewContext(src, vm.createContext(sb));
+  return { setupArgs: sb.__fx.setupOpts().webPreferences.additionalArguments };
+}
+function runSchemasFixture(src, flag) {
   const sb = { process: { platform: "linux", env: {} }, console,
                __cdbAllowNonAnthropicModels: () => flag };
   sb.globalThis = sb;
@@ -206,27 +221,45 @@ function runFixture(src, flag) {
     disc: fx.disc(rows, "gateway").models.map((m) => m.id),
     san: IDS.map((id) => { const v = fx.san("gateway", "opusModel", id); return v === undefined ? null : v; }),
     san1p: [fx.san("anthropic", "opusModel", "melious/deepseek-v4.1-flash") ?? null, fx.san("anthropic", "opusModel", "claude-opus-4") ?? null],
-    warned: fx.warned.length,
-    setupArgs: fx.setupOpts().webPreferences.additionalArguments
+    warned: fx.warned.length
   };
 }
 
-if (!binRunnable) {
-  console.log("  skip fixture + real bundle (patch binary not compiled - cd patches && make)");
+if (!binRunnable || !schemasBinRunnable) {
+  console.log("  skip fixture + real bundle (patch binaries not compiled - cd patches && make)");
 } else {
   const dir = mkdtempSync(join(tmpdir(), "cdb-mb-fx-"));
-  const f = join(dir, "staged_index.js");
-  writeFileSync(f, FIXTURE);
-  const out = execFileSync(BIN, [f], { encoding: "utf8" });
-  ok(/\[PASS\]/.test(out) && !/\[FAIL\]/.test(out), "fixture: the binary applies all 4 parts");
-  const patched = readFileSync(f, "utf8");
-  ok(patched.startsWith('"use strict";') && count(patched, MARKER) === 1, "fixture: module injected after \"use strict\"");
-  ok(count(patched, GUARD) === 3 && MARKS.every((m) => count(patched, m + (m === MARK_E ? "(" : "") + GUARD) === 1), "fixture: one guard per site");
+  const fi = join(dir, "staged_index.js");
+  writeFileSync(fi, INDEX_FIXTURE);
+  const outI = execFileSync(BIN, [fi], { encoding: "utf8" });
+  ok(/\[PASS\]/.test(outI) && !/\[FAIL\]/.test(outI), "index fixture: the binary applies A + B-precondition + E");
+  const patchedI = readFileSync(fi, "utf8");
+  ok(patchedI.startsWith('"use strict";') && count(patchedI, MARKER) === 1, "index fixture: module injected after \"use strict\"");
+  ok(count(patchedI, MARK_E + "(" + GUARD) === 1, "index fixture: setup-window guard lands once");
 
-  const stock = runFixture(FIXTURE, false);
-  const off = runFixture(patched, false);
-  const on = runFixture(patched, true);
-  ok(JSON.stringify(off) === JSON.stringify(stock), "switch OFF behaves exactly as the unpatched code: " + JSON.stringify(off));
+  const stockI = runIndexFixture(INDEX_FIXTURE, false);
+  const offI = runIndexFixture(patchedI, false);
+  const onI = runIndexFixture(patchedI, true);
+  const feats = (r) => JSON.parse(r.setupArgs[0].slice("--desktop-features=".length));
+  ok(offI.setupArgs.length === 1 && JSON.stringify(feats(offI)) === JSON.stringify(feats(stockI)) && !("cdbAllowNonAnthropicModels" in feats(offI)),
+     "E OFF: the Setup window's --desktop-features is the stock JSON: " + offI.setupArgs[0]);
+  ok(onI.setupArgs.length === 1 && feats(onI).cdbAllowNonAnthropicModels?.status === "supported" && feats(onI).launch?.status === "supported",
+     "E ON: --desktop-features keeps upstream's keys and adds the switch: " + onI.setupArgs[0]);
+  const againI = readFileSync(fi, "utf8");
+  execFileSync(BIN, [fi], { encoding: "utf8" });
+  ok(readFileSync(fi, "utf8") === againI, "index fixture: a second run is a no-op");
+
+  const fsFile = join(dir, "managedConfigSchemas.js");
+  writeFileSync(fsFile, SCHEMAS_FIXTURE);
+  const outS = execFileSync(SCHEMAS_BIN, [fsFile], { encoding: "utf8" });
+  ok(/\[PASS\]/.test(outS) && !/\[FAIL\]/.test(outS), "schemas fixture: the binary applies B + D");
+  const patchedS = readFileSync(fsFile, "utf8");
+  ok(count(patchedS, GUARD) === 2 && count(patchedS, MARK_B + GUARD) === 1 && count(patchedS, MARK_D + GUARD) === 1, "schemas fixture: one guard per site");
+
+  const stock = runSchemasFixture(SCHEMAS_FIXTURE, false);
+  const off = runSchemasFixture(patchedS, false);
+  const on = runSchemasFixture(patchedS, true);
+  ok(JSON.stringify(off) === JSON.stringify(stock), "schemas switch OFF behaves exactly as the unpatched code: " + JSON.stringify(off));
   ok(JSON.stringify(stock.hce) === JSON.stringify([false, false, false, true, true, false]), "stock validator rejects the denylisted and non-Anthropic-shaped routes");
   ok(on.hce.every((v) => v === true), "B ON: the gateway validator accepts every route");
   ok(!stock.disc.includes("melious/deepseek-v4.1-flash") && stock.disc.includes("acme/qwen-x"),
@@ -235,40 +268,29 @@ if (!binRunnable) {
   ok(stock.san[0] === null && stock.warned === 3, "stock tier-pin sanitizer ignores denylisted values and warns");
   ok(on.san.every((v, i) => v === IDS[i]) && on.warned === 0, "D ON: the tier-pin sanitizer returns every value, no warning");
   ok(JSON.stringify(on.san1p) === JSON.stringify([null, "claude-opus-4"]) && JSON.stringify(off.san1p) === JSON.stringify(on.san1p), "D: the 1P-provider branch is untouched");
-  const feats = (r) => JSON.parse(r.setupArgs[0].slice("--desktop-features=".length));
-  ok(off.setupArgs.length === 1 && JSON.stringify(feats(off)) === JSON.stringify(feats(stock)) && !("cdbAllowNonAnthropicModels" in feats(off)),
-     "E OFF: the Setup window's --desktop-features is the stock JSON: " + off.setupArgs[0]);
-  ok(on.setupArgs.length === 1 && feats(on).cdbAllowNonAnthropicModels?.status === "supported" && feats(on).launch?.status === "supported",
-     "E ON: --desktop-features keeps upstream's keys and adds the switch: " + on.setupArgs[0]);
 
-  const again = readFileSync(f, "utf8");
-  execFileSync(BIN, [f], { encoding: "utf8" });
-  ok(readFileSync(f, "utf8") === again, "fixture: a second run is a no-op");
+  const againS = readFileSync(fsFile, "utf8");
+  execFileSync(SCHEMAS_BIN, [fsFile], { encoding: "utf8" });
+  ok(readFileSync(fsFile, "utf8") === againS, "schemas fixture: a second run is a no-op");
 
   // Half-patched: drop one site's guard and the binary must refuse.
   const half = join(dir, "half.js");
-  writeFileSync(half, again.replace(MARKS[1] + GUARD + "&&", ""));
+  writeFileSync(half, againS.replace(MARK_B + GUARD + "||", ""));
   let refused = false;
-  try { execFileSync(BIN, [half], { encoding: "utf8" }); } catch (e) { refused = /half-patched/.test(String(e.stdout)); }
-  ok(refused, "a half-patched bundle (one site missing) fails loud");
+  try { execFileSync(SCHEMAS_BIN, [half], { encoding: "utf8" }); } catch (e) { refused = /half-patched/.test(String(e.stdout)); }
+  ok(refused, "schemas: a half-patched bundle (one site missing) fails loud");
   rmSync(dir, { recursive: true, force: true });
 }
 
-// --- Part C: the REAL code-split bundle, patched by the compiled Nim binary ----
-// Stages the extract as the orchestrator does, applies the patch, checks each
-// site's end-state, evals the spliced expressions taken from the real bundle
-// with the switch on and off, checks every changed chunk parses, and re-runs.
-// Skipped when the binary is not compiled or no extract exists - the build job
-// is the authoritative gate.
+// --- Part C: the REAL code-split bundle + managedConfigSchemas.js ------------
 {
   const MARKER_RE = /\n\/\*__CDB_SPLIT__([^*\n]+?)__\*\/\n/;
   const buildDir = join(ROOT, "tmp/app.asar.contents/.vite/build");
   const stub = join(buildDir, "index.js");
-  if (!binRunnable || !existsSync(stub)) {
-    console.log("  skip real bundle (" + (binRunnable ? "no extract under tmp/app.asar.contents/" : "patch binary not compiled (cd patches && make)") + ")");
+  const schemasPath = join(buildDir, "managedConfigSchemas.js");
+  if (!binRunnable || !schemasBinRunnable || !existsSync(stub) || !existsSync(schemasPath)) {
+    console.log("  skip real bundle (" + (binRunnable && schemasBinRunnable ? "no extract under tmp/app.asar.contents/" : "patch binary not compiled (cd patches && make)") + ")");
   } else {
-    // Stage exactly as the orchestrator does: stub + every index*.chunk-* sibling
-    // as ONE file, each sibling preceded by its boundary marker.
     const parts = [stub];
     const chunks = [];
     for (const d of readdirSync(buildDir)) {
@@ -284,14 +306,19 @@ if (!binRunnable) {
     const dir = mkdtempSync(join(tmpdir(), "cdb-mb-"));
     const copy = join(dir, "staged_index.js");
     writeFileSync(copy, blob);
+    const copySchemas = join(dir, "managedConfigSchemas.js");
+    writeFileSync(copySchemas, readFileSync(schemasPath, "utf8"));
 
-    const out = execFileSync(BIN, [copy], { encoding: "utf8" });
-    ok(/\[PASS\]/.test(out) && !/\[FAIL\]/.test(out), "patch binary applies cleanly to the pristine staged bundle: " + out.trim().split("\n").pop());
+    const outI = execFileSync(BIN, [copy], { encoding: "utf8" });
+    ok(/\[PASS\]/.test(outI) && !/\[FAIL\]/.test(outI), "index binary applies cleanly to the pristine staged bundle: " + outI.trim().split("\n").pop());
+    const outS = execFileSync(SCHEMAS_BIN, [copySchemas], { encoding: "utf8" });
+    ok(/\[PASS\]/.test(outS) && !/\[FAIL\]/.test(outS), "schemas binary applies cleanly to managedConfigSchemas.js: " + outS.trim().split("\n").pop());
 
-    const patched = readFileSync(copy, "utf8");
-    ok(count(patched, MARKER) === 1, "the injected module marker lands exactly once");
-    ok(count(patched, GUARD) === 3, "the guard text lands exactly three times");
-    for (const m of MARKS) ok(count(patched, m + (m === MARK_E ? "(" : "") + GUARD) === 1, "site " + m + " guarded exactly once");
+    const patchedI = readFileSync(copy, "utf8");
+    const patchedS = readFileSync(copySchemas, "utf8");
+    ok(count(patchedI, MARKER) === 1, "the injected module marker lands exactly once in index");
+    ok(count(patchedI, MARK_E + "(" + GUARD) === 1, "site " + MARK_E + " guarded exactly once in index");
+    ok(count(patchedS, GUARD) === 2 && count(patchedS, MARK_B + GUARD) === 1 && count(patchedS, MARK_D + GUARD) === 1, "sites B and D guarded once in managedConfigSchemas.js");
 
     const evalWith = (src, flag, stubs) => {
       const sb = Object.assign({ __cdbAllowNonAnthropicModels: () => flag }, stubs);
@@ -300,8 +327,8 @@ if (!binRunnable) {
     };
     const isAnthropic = (id) => /claude|sonnet|opus|haiku/.test(String(id).toLowerCase()) && !/deepseek|glm|qwen|gpt/.test(String(id).toLowerCase());
 
-    // B: the whole patched gateway validator function.
-    const b = /function ([\w$]+)\(([\w$]+)\)\{return ?\/\*cdb-mb:validator\*\/\(globalThis[^?]*\|\|([\w$]+)\(\2\)\?\{ok:!0\}:\{ok:!1,reason:"[^"]*"\}\}/.exec(patched);
+    // B: the whole patched gateway validator function in managedConfigSchemas.js.
+    const b = /function ([\w$]+)\(([\w$]+)\)\{return ?\/\*cdb-mb:validator\*\/\(globalThis[^?]*\|\|([\w$]+)\(\2\)\?\{ok:!0\}:\{ok:!1,reason:"[^"]*"\}\}/.exec(patchedS);
     ok(!!b, "B: the real patched validator is extractable: " + (b ? b[0].slice(0, 140) : "no match"));
     if (b) {
       const fn = (flag) => evalWith("(" + b[0] + ")", flag, { [b[3]]: isAnthropic });
@@ -310,31 +337,28 @@ if (!binRunnable) {
       ok(fn(false)("anthropic/claude-sonnet-4-5").ok === true, "B real: OFF still accepts an Anthropic route");
     }
 
-    // Discovery: the real v5 filter `l.filter((e=>Mo(p,e.id).ok||e.anthropicFamilyTier))`
-    // with the real provider validator (its gateway/mantle arm calls the real
-    // patched function B guards). Run rows through it with the switch off and on.
-    const f = /\.filter\(\(+([\w$]+)=>([\w$]+)\(([\w$]+),\1\.id\)\.ok\|\|\1\.anthropicFamilyTier\)\)/.exec(patched);
-    ok(!!f, "discovery: the real filter is extractable: " + (f ? f[0] : "no match"));
-    const vd = f && new RegExp("function " + f[2].replace(/\$/g, "\\$") + "\\(([\\w$]+),([\\w$]+)\\)\\{.{0,100}?switch\\(\\1\\)\\{.{0,300}?case\"gateway\":case\"mantle\":return ([\\w$]+)\\(\\2\\)\\}\\}").exec(patched);
-    ok(!!vd, "discovery: the real provider validator is extractable: " + (vd ? vd[0].slice(0, 120) : "no match"));
-    ok(!!b && !!vd && vd[3] === b[1], "discovery: the validator's gateway arm calls the function B guards (" + (vd ? vd[3] : "?") + " vs " + (b ? b[1] : "?") + ")");
-    if (f && vd && b) {
+    // Discovery: filter in index, validator `Mo` in managedConfigSchemas.js.
+    const f = /\.filter\(\(+([\w$]+)=>[\w$.]+\(([\w$]+),\1\.id\)\.ok\|\|\1\.anthropicFamilyTier\)\)/.exec(patchedI);
+    ok(!!f, "discovery: the real filter is extractable in index: " + (f ? f[0] : "no match"));
+    const vd = /function ([\w$]+)\(([\w$]+),([\w$]+)\)\{.{0,120}?switch\(\2\)\{.{0,300}?case"gateway":case"mantle":return ([\w$]+)\(\3\)\}\}/.exec(patchedS);
+    ok(!!vd, "discovery: the real provider validator is extractable in managedConfigSchemas.js: " + (vd ? vd[0].slice(0, 120) : "no match"));
+    ok(!!b && !!vd && vd[4] === b[1], "discovery: the validator's gateway arm calls the function B guards (" + (vd ? vd[4] : "?") + " vs " + (b ? b[1] : "?") + ")");
+    if (vd && b) {
       const pre = /([\w$]+)\.test\(\w+\.toLowerCase\(\)\)\)return\{ok:!0\}/.exec(vd[0]);
       const run = (flag, rows) => {
         const sb = { __cdbAllowNonAnthropicModels: () => flag, [b[3]]: isAnthropic };
         if (pre) sb[pre[1]] = /^(sonnet|opus|haiku|fable)(-[\d.]+)?$/;
         sb.globalThis = sb;
         vm.runInNewContext(b[0] + ";" + vd[0], vm.createContext(sb));
-        return vm.runInNewContext("(function(l," + f[3] + "){return l" + f[0] + "})", vm.createContext(sb))(rows, "gateway").map((r) => r.id);
+        return vm.runInNewContext(`(function(l,p){return l.filter(e=>${vd[1]}(p,e.id).ok||e.anthropicFamilyTier)})`, vm.createContext(sb))(rows, "gateway").map((r) => r.id);
       };
       const rows = [{ id: "melious/deepseek-v4.1-flash" }, { id: "acme/qwen-x", anthropicFamilyTier: "opus" }, { id: "anthropic/claude-opus-4" }];
       ok(JSON.stringify(run(false, rows)) === JSON.stringify(["acme/qwen-x", "anthropic/claude-opus-4"]), "discovery real: OFF drops the untiered non-Anthropic row (stock), keeps the tiered and the Anthropic one: " + JSON.stringify(run(false, rows)));
       ok(run(true, rows).length === 3, "discovery real: ON keeps every row (through B)");
     }
 
-    // D: the spliced non-1P branch of the tier-pin check (v5.11492.0+),
-    // `if(!fIe(e))return!G&&PCe(t)&&!FCe(t)?{ok:!1,why:"not_anthropic"}:{ok:!0,unverified:!1}`.
-    const d = /if\(!([\w$]+)\(([\w$]+)\)\)return ?!\/\*cdb-mb:tier-pin\*\/\(globalThis[^)]*\(\)\)&&([\w$]+)\(([\w$]+)\)&&!([\w$]+)\(\4\)\?\{ok:!1,why:"not_anthropic"\}:\{ok:!0,unverified:!1\}/.exec(patched);
+    // D: the spliced non-1P branch of the tier-pin check in managedConfigSchemas.js.
+    const d = /if\(!([\w$]+)\(([\w$]+)\)\)return ?!\/\*cdb-mb:tier-pin\*\/\(globalThis[^)]*\(\)\)&&([\w$]+)\(([\w$]+)\)&&!([\w$]+)\(\4\)\?\{ok:!1,why:"not_anthropic"\}:\{ok:!0,unverified:!1\}/.exec(patchedS);
     ok(!!d, "D: the real patched tier-pin check is extractable: " + (d ? d[0].slice(0, 160) : "no match"));
     if (d) {
       const src = "(function(" + d[2] + "," + d[4] + "){" + d[0] + ";return 'one-p'})";
@@ -346,30 +370,34 @@ if (!binRunnable) {
       ok(chk(true, "anthropic", "melious/deepseek-v4.1-flash") === "one-p", "D real: a 1P provider skips the branch either way");
     }
 
-    // E: the spliced --desktop-features template of the Setup window.
-    const e = /Configure Third-Party Inference\\u2026[^`]{0,200}?additionalArguments:\[(`--desktop-features=\$\{JSON\.stringify\(\/\*cdb-mb:setup-window\*\/\(\(globalThis[^?]*\?\{\.\.\.([\w$]+)\(\),cdbAllowNonAnthropicModels:\{status:"supported"\}\}:\2\(\)\)\)\}`)\]/.exec(patched);
+    // E: the spliced --desktop-features template of the Setup window (with optional leading webPreferences spread).
+    const e = /Configure Third-Party Inference\\u2026[^`]{0,200}?(?:\.\.\.[\w$]+\(\),)?additionalArguments:\[(`--desktop-features=\$\{JSON\.stringify\(\/\*cdb-mb:setup-window\*\/\(\(globalThis[^?]*\?\{\.\.\.([\w$]+)\(\),cdbAllowNonAnthropicModels:\{status:"supported"\}\}:\2\(\)\)\)\}`)\]/.exec(patchedI);
     ok(!!e, "E: the real patched Setup-window argument is extractable: " + (e ? e[1] : "no match"));
     if (e) {
-      const arg = (flag) => JSON.parse(evalWith(e[1], flag, { JSON, [e[2]]: () => ({ launch: { status: "supported" } }) }).slice("--desktop-features=".length));
+      const stubs = { JSON, [e[2]]: () => ({ launch: { status: "supported" } }) };
+      const arg = (flag) => JSON.parse(evalWith(e[1], flag, stubs).slice("--desktop-features=".length));
       ok(arg(true).cdbAllowNonAnthropicModels?.status === "supported" && arg(true).launch?.status === "supported", "E real: ON adds the switch to upstream's features");
       ok(!("cdbAllowNonAnthropicModels" in arg(false)) && arg(false).launch?.status === "supported", "E real: OFF is upstream's features unchanged");
     }
 
-    // Each part that the patch changed must still parse on its own - the
-    // per-chunk gate, exactly as the orchestrator splits it back.
-    const pieces = patched.split(MARKER_RE);
+    const pieces = patchedI.split(MARKER_RE);
     const bodies = pieces.filter((_, i) => i % 2 === 0);
     for (let i = 0; i < parts.length; i++) {
-      if (bodies[i] === original[i]) continue; // unchanged part
+      if (bodies[i] === original[i]) continue;
       const cf = join(dir, parts[i].split("/").pop());
       writeFileSync(cf, bodies[i]);
       execFileSync("node", ["--check", cf]);
-      ok(true, "changed chunk parses: " + parts[i].split("/").pop());
+      ok(true, "changed index chunk parses: " + parts[i].split("/").pop());
     }
+    execFileSync("node", ["--check", copySchemas]);
+    ok(true, "patched managedConfigSchemas.js parses");
 
-    const before = readFileSync(copy, "utf8");
+    const beforeI = readFileSync(copy, "utf8");
     execFileSync(BIN, [copy], { encoding: "utf8" });
-    ok(readFileSync(copy, "utf8") === before, "a second run is a no-op (positive-end-state idempotency)");
+    ok(readFileSync(copy, "utf8") === beforeI, "index: a second run is a no-op (positive-end-state idempotency)");
+    const beforeS = readFileSync(copySchemas, "utf8");
+    execFileSync(SCHEMAS_BIN, [copySchemas], { encoding: "utf8" });
+    ok(readFileSync(copySchemas, "utf8") === beforeS, "schemas: a second run is a no-op (positive-end-state idempotency)");
     rmSync(dir, { recursive: true, force: true });
   }
 }

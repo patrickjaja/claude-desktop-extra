@@ -505,11 +505,19 @@ function fnSource(body, name) {
   return null;
 }
 function exportOf(body, alias) {
-  const all = [...body.matchAll(new RegExp('Object\\.defineProperty\\(exports,"' + escRe(alias) + '",\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)', "g"))];
+  const a = escRe(alias);
+  const all = [
+    ...body.matchAll(new RegExp('Object\\.defineProperty\\(exports,"' + a + '",\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)', "g")),
+    ...body.matchAll(new RegExp('(?:^|[^\\w$.])exports\\.' + a + '=([\\w$]+)(?=[,;\\s}]|$)', "g")),
+  ];
   return all.length === 1 ? all[0][1] : null;
 }
 function aliasesOf(body, local) {
-  return [...body.matchAll(new RegExp('Object\\.defineProperty\\(exports,"([\\w$]+)",\\{enumerable:!0,get:function\\(\\)\\{return ' + escRe(local) + "\\}\\}\\)", "g"))].map((m) => m[1]);
+  const l = escRe(local);
+  return [
+    ...[...body.matchAll(new RegExp('Object\\.defineProperty\\(exports,"([\\w$]+)",\\{enumerable:!0,get:function\\(\\)\\{return ' + l + "\\}\\}\\)", "g"))].map((m) => m[1]),
+    ...[...body.matchAll(new RegExp('(?:^|[^\\w$.])exports\\.([\\w$]+)=' + l + "(?=[,;\\s}]|$)", "g"))].map((m) => m[1]),
+  ];
 }
 // The real js/cu_linux_executor.js on an X11 session with an x11-bridge that
 // masks (stubbed child_process / electron / fs; one display, two windows).

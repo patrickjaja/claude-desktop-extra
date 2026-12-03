@@ -200,14 +200,6 @@ proc apply*(input: string): string =
   # bgCall is captured from the main-window options site and only ever emitted
   # back into that same object (patch 1), where its argument is in scope; the
   # shadowing guard below asserts that.
-  let bgCall = result.capture(
-    re2"""backgroundColor:([\w$]+(?:\.[\w$]+)*\((?:\{[\w$]+:[\w$]+\})?\)),opacity:""",
-    "backgroundColor call",
-  )
-  # The electron alias is NOT captured: the first `X.nativeTheme` in the staged
-  # stub+chunks file can live in another chunk with a different alias (v2.9939.4
-  # captured `i` while the options site uses `a` -> TypeError, no window).
-  # require("electron") is always valid in the main process.
   let electron = "require(\"electron\")"
 
   # Patch 1: main BrowserWindow options. Since v6.28899.2 they are built in two
@@ -233,10 +225,6 @@ proc apply*(input: string): string =
   # `icon:` (in the builder, after the spread), and the last key wins, so ours
   # would be silently discarded. Upstream's icon.png ships in the tree we
   # repackage, so there is nothing to fix. See the shadowing guard below.
-  let overlayStyle =
-    "{color:" & bgCall & ",symbolColor:" & electron &
-    ".nativeTheme.shouldUseDarkColors?\"#fff\":\"#000\",height:36}"
-
   # 1a. The builder: `function B(e,t){return{...e,title:F(),titleBarStyle:"hidden",`
   # whose literal preloads .vite/build/mainWindow.js.
   var builder = ""
@@ -279,6 +267,13 @@ proc apply*(input: string): string =
     callLit = (a: lb, b: result.matchBrace(lb))
   if calls != 1 or callLit.b < 0:
     raise newException(ValueError, &"main window options builder call: {calls}/1")
+  let bgCall = result[callLit.a .. callLit.b].capture(
+    re2"""backgroundColor:([\w$]+(?:\.[\w$]+)*(?:\((?:\{[\w$]+:[\w$]+\})?\))?),opacity:""",
+    "backgroundColor call",
+  )
+  let overlayStyle =
+    "{color:" & bgCall & ",symbolColor:" & electron &
+    ".nativeTheme.shouldUseDarkColors?\"#fff\":\"#000\",height:36}"
   var n = 0
   block:
     let lit = result[callLit.a .. callLit.b]
@@ -294,7 +289,11 @@ proc apply*(input: string): string =
     if n != 1:
       raise newException(ValueError, &"main window pattern: {n}/1")
     result = result[0 ..< callLit.a] & newLit & result[callLit.b + 1 .. ^1]
-    callLit.b += newLit.len - lit.len
+    let delta = newLit.len - lit.len
+    callLit.b += delta
+    if callLit.a < builderLit.a:
+      builderLit.a += delta
+      builderLit.b += delta
   echo &"  [OK] main window options: {n}"
 
   # Guard: in a JS object literal the LAST key wins. The builder spreads the

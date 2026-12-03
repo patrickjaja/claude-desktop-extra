@@ -348,6 +348,26 @@ globalThis.__fixture={VEi};
     const used = s.ran[0] && s.ran[0].exec;
     check(`hyprctl [${kind}]: ${used ? "the cursor display comes from hyprctl" : "cascade moves on to Electron's cursor point"}`, used ? pos.x === 500 + 45 : pos.x === 1 + 45, JSON.stringify(pos));
   }
+  {
+    const QE_SHADOW = `"use strict";
+var u={screen:{getPrimaryDisplay:()=>({workAreaSize:{width:100,height:100},workArea:{x:0,y:0}}),getAllDisplays:()=>[],getDisplayNearestPoint:()=>({workAreaSize:{width:100,height:100},workArea:{x:100,y:200}}),getCursorScreenPoint:()=>({x:1,y:2})}},wo={get:()=>null},PEi=10,FEi=10,lastBounds=null;
+var WY={isDestroyed:()=>false,getBounds:()=>({width:10,height:10}),setBounds:(b)=>{lastBounds=b},show:()=>{},moveTop:()=>{},focus:()=>{},focusOnWebView:()=>{},webContents:{focus:()=>{},executeJavaScript:async()=>{}}};
+function VEi(){let e=u.screen.getPrimaryDisplay(),{width:t,height:n}=e.workAreaSize;return{x:(t-PEi)/2+e.workArea.x,y:(n-FEi)/2+e.workArea.y}}
+function BEi(){let e=wo.get("quickWindowPosition",null),t=u.screen.getAllDisplays();if(!(e&&e.absolutePointInWorkspace&&e.monitor&&e.relativePointFromMonitor))return VEi();return null}
+function SH(){let e=BEi();if(!WY)return!1;{let e=new Map();WY.show()}return WY.setPosition(Math.round(e.x),Math.round(e.y)),!0}
+globalThis.__fixture={SH,getBounds:()=>lastBounds};
+`;
+    const ps = runPatch("linux/fix_quick_entry_position", QE_SHADOW);
+    const ps2 = runPatch("linux/fix_quick_entry_position", ps.src);
+    check("shadowed-pos fixture: patch + idempotency pass node --check", ps.status === 0 && ps2.status === 0 && nodeCheck(ps.file), ps.out + ps2.out);
+    const s = siteCtx(scenario("distro", "hyprctl"));
+    s.ctx.process.resourcesPath = "/nonexistent";
+    s.ctx.process.argv = [];
+    vm.runInContext(ps.src, s.ctx);
+    s.ctx.__fixture.SH();
+    const b = s.ctx.__fixture.getBounds();
+    check("shadowed-pos fixture: setBounds receives finite coords from fallback VEi()", b && Number.isFinite(b.x) && Number.isFinite(b.y) && b.x === 145 && b.y === 245, JSON.stringify(b));
+  }
 
   // ---------------------------------------------------------------- D3 xdg-open
   section("D3: Chrome DevTools opener xdg-open (fix_browser_tools_linux)");

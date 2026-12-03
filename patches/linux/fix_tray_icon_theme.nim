@@ -78,12 +78,12 @@ const ALREADY_A =
 # Group 1 = everything up to and including `case"png":return`,
 # group 2 = upstream's png expression (incl. the fallback-param prefix).
 const PATTERN_A =
-  re2"""(switch\((?:[\w$]+|["`][\w-]+["`])\)\{case["`]ico["`]:return[^;]*["`]Tray-Win32-Dark\.ico["`]:["`]Tray-Win32\.ico["`];case["`]template-image["`]:return\s*["`]TrayIconTemplate\.png["`];case["`]png["`]:return)\s*((?:[\w$]+\|\|)?[\w$]+(?:\.[\w$]+)*\(\)===["`]gnome["`]\|\|[\w$]+(?:\.[\w$]+)*\.shouldUseDarkColors\?["`]TrayIconLinux-Dark\.png["`]:["`]TrayIconLinux\.png["`])\}"""
+  re2"""(switch\((?:[\w$]+|["`][\w-]+["`])\)\{case["`]ico["`]:return[^;]*(?:["`]Tray-Win32-Dark\.ico["`]:["`]Tray-Win32\.ico["`]|[\w$]+\.dark:[\w$]+\.light);case["`]template-image["`]:return\s*["`]TrayIconTemplate\.png["`];case["`]png["`]:return)\s*((?:[\w$]+\|\|)?[\w$]+(?:\.[\w$]+)*\(\)===["`]gnome["`]\|\|[\w$]+(?:\.[\w$]+)*\.shouldUseDarkColors\?["`]TrayIconLinux-Dark\.png["`]:["`]TrayIconLinux\.png["`])\}"""
 
 # The selector's name, read from its head - the same three case labels, so it
 # matches before and after sub-patch A. Group 1 = the selector function.
 const SELECTOR_HEAD =
-  re2"""function ([\w$]+)\((?:[\w$]+|\{[^{}()]*\})\)\{switch\((?:[\w$]+|["`][\w-]+["`])\)\{case["`]ico["`]:return[^;]*["`]Tray-Win32\.ico["`];case["`]template-image["`]:return\s*["`]TrayIconTemplate\.png["`];case["`]png["`]:return"""
+  re2"""function ([\w$]+)\((?:[\w$]+|\{[^{}()]*\})\)\{switch\((?:[\w$]+|["`][\w-]+["`])\)\{case["`]ico["`]:return[^;]*(?:["`]Tray-Win32\.ico["`]|[\w$]+\.dark:[\w$]+\.light);case["`]template-image["`]:return\s*["`]TrayIconTemplate\.png["`];case["`]png["`]:return"""
 
 # Since v6.28899.2 the selector takes one options object
 #   function E7s({flavor:e,safeIcon:t,theme:n,taskbarIsDark:r,linuxFlavor:i}){switch(e){...}}

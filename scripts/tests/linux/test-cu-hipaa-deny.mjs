@@ -354,7 +354,9 @@ async function testSshHostDeny() {
       "upstream's own preamble denies with the same predicate, session and text");
     const file = (new RegExp("(?<![\\w$.])" + ns.replace(/\$/g, "\\$") + "=require\\([\"`]\\./([^\"`]+)[\"`]\\)").exec(part) || [])[1];
     const target = file ? parts[names.indexOf(file)] || "" : "";
-    const local = (new RegExp('Object\\.defineProperty\\(exports,"' + key + '",\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)').exec(target) || [])[1];
+    const localM = new RegExp('Object\\.defineProperty\\(exports,"' + key + '",\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)').exec(target)
+      || new RegExp('(?:^|[^\\w$.])exports\\.' + key + '=([\\w$]+)(?=[,;\\s}]|$)').exec(target);
+    const local = (localM || [])[1];
     const pm = local && new RegExp("function " + local.replace(/\$/g, "\\$") + "\\(([\\w$]+)\\)\\{return \\1\\.cliOnSshHost===!0&&([\\w$]+)\\(\\)\\}").exec(target);
     ok(!!pm, `${ns}.${key} is \`return e.cliOnSshHost===!0&&flag()\``, file + ":" + local);
     const tm = new RegExp("(?<![\\w$.])" + textName.replace(/\$/g, "\\$") + '="([^"]*)"').exec(part);

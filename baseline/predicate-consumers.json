@@ -337,6 +337,180 @@
       "consumers": 1,
       "verdict": "upstream-ok",
       "reason": "Read side of the same Design/Slides cover rule (v6.28899.2): the thumbnail reader returns null for a typed artifact under native Wayland instead of reading the stored cover, so the card list matches the refused capture. Same user-visible effect: no cover pictures on native Wayland."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "anchor": "folder_request",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Folder-access consent dialog (new in v18.19841.1): skips the cursor-did-not-move keyboard-dismissal heuristic on Wayland because Electron's screen.getCursorScreenPoint() returns a static point there and would otherwise falsely treat mouse Cancel clicks as keyboard dismissals."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "anchor": "Artifact shortcut pressed while the screen is locked; not passed on",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps globalShortcut registration (new in v18.19841.1): refuses on Wayland sessions because Electron's globalShortcut.register cannot grab arbitrary dynamic accelerators there (neither under native Wayland nor XWayland); matches our existing Wayland global-shortcut design."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "\\.setBounds\\(\\{\\.\\.\\.[\\w$]+,x:[\\w$]+\\.x\\+1\\}\\)",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "Dev-build-only (guarded by app.isPackaged in its sole caller) 1 px bounds nudge for WebContentsView owner-window repaints (new in v18.19841.1): skips the restoring setBounds when maximized/fullscreen on X11; unreachable in packaged builds, no Computer Use relevance."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "^\\{[\\w$]+\\([\\w$]+\\)&&\\([\\w$]+\\([\\w$]+\\)\\|\\|[\\w$]+(?:\\.[\\w$]+)?\\(\\)\\)&&[\\w$]+\\([\\w$]+\\)\\}$",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "Focus-deferred caller of the same dev-build-only (guarded by app.isPackaged) 1 px bounds nudge for WebContentsView repaints (new in v18.19841.1); unreachable in packaged builds, no Computer Use relevance."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "saidBlind:!0",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "Artifact-prompt message-box wait helper (new in v18.19841.1): checks claude-native shownBoxes() only under Ozone Wayland when re-asking after a covered dialog (returns false immediately on X11/XWayland, and also returns false if shownBoxes reports blind); consent-dialog polling only, no Computer Use relevance."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "isX11ConnectionLost",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "App-quit handler (new in v18.19841.1): checks claude-native isX11ConnectionLost() only off Ozone Wayland so a dead X11 server flushes storage and exits without teardown; under Ozone Wayland there is no X11 connection to lose."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "Object\\.defineProperty\\([\\w$]+,[\\\"`]show[\\\"`],\\{configurable:!0,writable:!0,",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Window.show() wrapper (new in v18.19841.1): on X11/XWayland turns show() on an already-visible non-minimized window into focus() to avoid re-mapping flicker; skipped under Ozone Wayland where focus() alone cannot activate/raise without show()."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "[page-popups] count failed",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "X11 modal-dialog watcher ([page-popups] / [x11-dialogs], new in v18.19841.1): disables X11 ownedDialogs() polling under Ozone Wayland because X11 window-tree inspection does not apply there."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "Reset Window Position",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Hides the 'Reset Window Position' menu item under Ozone Wayland (new in v18.19841.1) because Wayland compositors do not let applications position their own top-level windows."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "^\\{[\\w$]+(?:\\.[\\w$]+)?\\(\\)&&[\\w$]+\\.once\\([\\\"`]focus[\\\"`],\\(?\\(\\)\\s*=>[\\w$]+\\.add\\([\\w$]+\\)\\)?\\)\\}$",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps Ozone Wayland focus-activation workaround (new in v18.19841.1): records once a window has been focused under Ozone Wayland so later activations can hide/show-bounce if the compositor ignores focus(); no-op on X11/XWayland."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "getCursorScreenPoint",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps context-menu guard (new in v18.19841.1): under Ozone Wayland checks isFocused() && takeGesture() instead of comparing screen.getCursorScreenPoint() against window bounds, because Wayland does not expose global pointer or window coordinates."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "styled dialog unavailable",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps styled modal dialog (new in v18.19841.1): under Ozone Wayland exits fullscreen on tiling WMs, bounces dialog visibility on parent focus, and omits move listeners that Wayland does not emit."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "[\\w$]+\\.hide\\(\\),[\\w$]+\\.hide\\(\\),[\\w$]+\\.add\\([\\w$]+\\)",
+      "consumers": 2,
+      "verdict": "intentional",
+      "reason": "Artifact Apps hide-to-tray / minimize helper (new in v18.19841.1): skips showInactive() before minimize() and requires isMinimized() before hiding under Ozone Wayland so compositors do not flash or drop the window state."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "moveTop",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps shim-handoff visibility restore (new in v18.19841.1): under Ozone Wayland delegates straight to the Wayland reveal helper instead of X11 showInactive()/minimize()/moveTop() sequencing."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "overlay",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps window-rebuild deferral (new in v18.19841.1): under Ozone Wayland defers destroying/recreating an unfocused, away, or unmapped window until focus so Wayland activation works cleanly; X11/XWayland swaps immediately."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "notJustBack",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps window-rebuild swap (new in v18.19841.1): under Ozone Wayland shows the replacement window with show() (deferred until focused) instead of X11 showInactive()/putAway()/minimize()."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "isMinimized\\(\\)&&![\\w$]+\\.isHeld\\(\\)",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps Wayland reveal helper (new in v18.19841.1, via zn = Ozone Wayland && (!isVisible || isMinimized)): when a window is minimized under Ozone Wayland, uses focus-aware restore/show instead of showInactive()."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "^\\{if\\([\\w$]+\\([\\w$]+\\.window\\)\\)\\{[\\w$]+\\([\\w$]+\\.window\\)&&![\\w$]+\\(\\)&&[\\w$]+\\([\\w$]+,!1\\);return\\}let [\\w$]+=[\\w$]+\\.isAway\\(\\);",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps inactive-reveal helper (new in v18.19841.1, via zn): avoids calling showInactive() on an unmapped/minimized window under Ozone Wayland, moving tray-hidden windows to minimized on non-tiling WMs instead."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "putAway",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps putAway() method (new in v18.19841.1, via zn): on tiling WMs without a tray item, tears down an already-unmapped Wayland window instead of calling showInactive()."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "overlay",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps window-rebuild deferral (new in v18.19841.1, via zn): also treats an unmapped/minimized Ozone Wayland window as needing deferral until focus."
+    },
+    {
+      "predicate": "desktopEnvironment",
+      "anchor": "createFromBitmap",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps template tray-icon tinting (new in v18.19841.1): renders white template icons on GNOME (dark top bar) or dark nativeTheme, and dark icons on light non-GNOME panels."
+    },
+    {
+      "predicate": "desktopEnvironment",
+      "anchor": "A tray item needs an icon or a title.",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps tray tooltip formatting (new in v18.19841.1): omits the multi-line subtitle on GNOME AppIndicator, using the app title only."
+    },
+    {
+      "predicate": "desktopEnvironment",
+      "anchorRegex": "^\\{let [\\w$]+=[\\w$]+\\(\\)\\?[\\w$]+:[\\w$]+,[\\w$]+=Date\\.now\\(\\)\\+[\\w$]+,[\\w$]+=\\(\\)=>Math\\.min\\([\\w$]+\\+[\\w$]+,[\\w$]+\\)-Date\\.now\\(\\);",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps .desktop-file settle delay after install (new in v18.19841.1, via Na = desktopEnvironment === 'gnome'): waits 6 s on GNOME vs 2 s elsewhere so GNOME Shell indexes the new .desktop entry before the window opens."
+    },
+    {
+      "predicate": "desktopEnvironment",
+      "anchor": "[artifactApps] installed the app %o",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Artifact Apps post-install confirmation dialog (new in v18.19841.1, via Na): on GNOME shows an interim 'It opens in a moment' notice during the longer 6 s .desktop settle wait instead of a post-open dialog."
     }
   ],
   "coveredSites": [
@@ -363,12 +537,6 @@
       "shape": "screenshotFiltering:\\(process\\.platform===[\"`]linux[\"`]&&globalThis\\.__cdbCuSharedScreen\\?\\.\\(\\)===!1\\?globalThis\\.__linuxExecutor\\?\\.capabilities\\?\\.screenshotFiltering\\?\\?[\"`]mask[\"`]:@@\\.screenshotFiltering\\)",
       "consumers": 2,
       "reason": "Enable-prompt card (16e, session server and local agent canUseTool): on Linux, when __cdbCuSharedScreen() is false, the live executor's screenshotFiltering (mask / native) replaces the preset's none."
-    },
-    {
-      "predicate": "isWaylandSession",
-      "shape": "function [\\w$]+\\(\\)\\{return\\(@@\\|\\|/\\*__cdbTeachKwin\\*/process\\.platform===[\"`]linux[\"`]&&globalThis\\.__cuKwinMode===!0&&globalThis\\.__linuxExecutor\\?\\.__teachOverlay===!0\\)\\?",
-      "consumers": 1,
-      "reason": "Teach-mode getter getChicagoTeachModeEnabled (7d), rewritten at its definition: on Wayland (CLICK_THROUGH_WINDOWS false) our term enables teach mode exactly when the kwin bridge drives the teach overlay; X11 keeps upstream's click-through overlay. Covering the getter's own read means its consumers inherit it."
     },
     {
       "predicate": "isWaylandSession",
@@ -446,6 +614,20 @@
       "scope": "function",
       "count": 1,
       "reason": "Ours: fix_computer_use_linux's Code-tab access text picks the kwin/Wayland wording (globalThis.__cuKwinMode||XDG_SESSION_TYPE==='wayland') in front of upstream's fallback text; it sits at the boundary with upstream's string, so the both-sided ours check cannot claim it."
+    },
+    {
+      "token": "XDG_CURRENT_DESKTOP",
+      "anchor": "(i3|sway|hyprland|niri)",
+      "scope": "function",
+      "count": 1,
+      "reason": "Artifact Apps tiling-WM detector (new in v18.19841.1): checks XDG_CURRENT_DESKTOP / I3SOCK for i3, sway, Hyprland, or niri to adapt dialog fullscreen/minimize/hide-to-tray behavior on tiling WMs; not a session or Computer Use gate."
+    },
+    {
+      "token": "ozone-platform",
+      "anchor": "password-store=[a-z0-9-]+|ozone-platform=x11",
+      "scope": "function",
+      "count": 1,
+      "reason": "Artifact Apps CLI-flag forwarder (new in v18.19841.1): filters process.argv for --password-store=<val> and --ozone-platform=x11 to carry into generated .desktop Exec= lines; not a session test or gate."
     }
   ]
 }

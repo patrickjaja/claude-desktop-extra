@@ -180,29 +180,39 @@ proc apply*(input: string): string =
   else:
     let h = escapeRe(helperName)
     let mainDone = re2(
-      r"[\w$]+\?" & h & r"\(([\w$]+),([\w$]+)\):__cdbFocusNoRaise\(([\w$]+),([\w$]+)\),"
+      r"[\w$]+\?" & h &
+        r"\(([\w$]+),([\w$]+)\):(?:\(![\w$]+\|\|([\w$]+)\.isVisible\(\)\)&&)?__cdbFocusNoRaise\(([\w$]+),([\w$]+)\),"
     )
     var doneHits = 0
     for m in result.findAll(mainDone):
-      if result[m.group(0)] == result[m.group(2)] and
-          result[m.group(1)] == result[m.group(3)]:
+      if result[m.group(0)] == result[m.group(3)] and
+          result[m.group(1)] == result[m.group(4)] and
+          (m.group(2).a < 0 or result[m.group(2)] == result[m.group(0)]):
         inc doneHits
     if doneHits == 1:
       echo "  [INFO] main window focus function already rewritten"
       patchesApplied += 1
     else:
-      let mainPat =
-        re2(r"([\w$]+)\?" & h & r"\(([\w$]+),([\w$]+)\):([\w$]+)\.focus\(\),")
+      let mainPat = re2(
+        r"([\w$]+)\?" & h &
+          r"\(([\w$]+),([\w$]+)\):((?:\(![\w$]+\|\|([\w$]+)\.isVisible\(\)\)&&)?)([\w$]+)\.focus\(\),"
+      )
       var count = 0
       result = result.replace(
         mainPat,
         proc(m: RegexMatch2, s: string): string =
           let w = s[m.group(1)]
           let c = s[m.group(2)]
-          if s[m.group(3)] != c:
+          let guard = s[m.group(3)]
+          let gw =
+            if m.group(4).a >= 0:
+              s[m.group(4)]
+            else:
+              ""
+          if s[m.group(5)] != c or (gw.len > 0 and gw != w):
             return s[m.boundaries]
           inc count
-          &"{s[m.group(0)]}?{helperName}({w},{c}):__cdbFocusNoRaise({w},{c}),",
+          &"{s[m.group(0)]}?{helperName}({w},{c}):{guard}__cdbFocusNoRaise({w},{c}),",
       )
       if count == 1 and doneHits == 0:
         echo "  [OK] main window focus function rewritten (1 match)"

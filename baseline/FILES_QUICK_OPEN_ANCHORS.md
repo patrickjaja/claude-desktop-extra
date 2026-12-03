@@ -14,6 +14,8 @@ channel**, not remote markup - the preload (`.vite/build/mainView.js`) exposes i
 site `add_feature_files_quick_open_worker.nim` rewrites). Verified on 1.40609.0. Only the DOM and
 fiber rows are genuinely remote.
 
+**Local rows re-verified statically on v18.19841.1 (2026-12-03, pristine extract):** the generic worker-host fork moved into wrapper `function Kgn(e,t,n){return t.utilityProcess.fork(e,[],{serviceName:n,stdio:"pipe"})}` (still matched by `add_feature_files_quick_open.nim` sub-patch B); `fileIndexWorker.js` was rolldown-split into `file-index-worker/fileIndexWorker.js` + `file-index-worker/sdk-CIFjjcBn.js` (`of this.index.search(` still appears once in `fileIndexWorker.js`); `fetchMentionOptions` eIPC channel unchanged.
+
 **Local rows re-verified statically on v2.26454.0 (2026-10-07, pristine extract):** the generic
 worker-host fork is still exactly one `utilityProcess.fork(r,[],{serviceName:t,stdio:"pipe"})` (the
 other three fork sites keep their shapes: MCP host `fork(e,t,{...o,env:s})`, the shell extractor with a

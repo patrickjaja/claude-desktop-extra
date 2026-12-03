@@ -288,8 +288,6 @@ const CORE_SITES = {
   tierFor: [/let [\w$]+=([\w$]+)\.[\w$]+\([\w$]+(?:,[\w$]+\.[\w$]+)?\),[\w$]+=[\w$]+=>(?:\{let [\w$]+=)?\1\.([\w$]+)\([\w$]+\.bundleId,[\w$]+\.displayName[,)]/, 2, () => "full"],
   // ||e.AI(t.bundleId,t.displayName)))
   policyDenied: [/\|\|([\w$]+)\.([\w$]+)\([\w$]+\.bundleId,[\w$]+\.displayName\)\)\)/, 2, () => false],
-  // {...e.MI,...r.getGrantFlags()}
-  defaultFlags: [/\{\.\.\.([\w$]+)\.([\w$]+),\.\.\.[\w$]+\.getGrantFlags\(\)\}/, 2, {}],
   // deniedBundleIds:[...e.CI,
   deniedIds: [/deniedBundleIds:\[\.\.\.([\w$]+)\.([\w$]+),/, 2, []],
   // scale:{type:"number",description:e.TI}
@@ -342,6 +340,8 @@ function makeCtx(opts = {}) {
     performance,
     setTimeout: opts.setTimeout || setTimeout,
     clearTimeout: opts.clearTimeout || clearTimeout,
+    setInterval: opts.setInterval || setInterval,
+    clearInterval: opts.clearInterval || clearInterval,
     AbortController,
     URL,
     Buffer,
@@ -373,8 +373,9 @@ function loadChunk(ctx, src) {
 // move between releases).
 function exportKeyFor(src, fn) {
   const esc = fn.replace(/\$/g, "\\$");
-  const m = new RegExp(`Object\\.defineProperty\\(exports,(["\`])([\\w$]+)\\1,\\{enumerable:!0,get:function\\(\\)\\{return ${esc}\\}\\}\\)`).exec(src);
-  return m ? m[2] : null;
+  const m = new RegExp(`Object\\.defineProperty\\(exports,(["\`])([\\w$]+)\\1,\\{enumerable:!0,get:function\\(\\)\\{return ${esc}\\}\\}\\)`).exec(src)
+    || new RegExp(`(?:^|[^\\w$.])exports\\.([\\w$]+)=${esc}(?=[,;\\s}]|$)`).exec(src);
+  return m ? (m[2] || m[1]) : null;
 }
 function loadAx(ctx) {
   vm.runInContext(readFileSync(AX_JS, "utf8"), ctx);
@@ -419,7 +420,7 @@ if (patchMissing || !existsSync(stubPath)) {
       out1.includes(`[PASS] ${EXPECTED_PATCHES}/${EXPECTED_PATCHES} sub-patches applied`),
       true
     );
-    for (const id of ["15a", "15b", "15c", "15d"])
+    for (const id of ["15a", "15b", "15d"])
       check(`${id} reported [OK]`, new RegExp(`\\[OK\\] ${id} `).test(out1), true);
     if (r1.status !== 0) console.log(out1.split("\n").filter((l) => /FAIL|Error/.test(l)).join("\n"));
     const patchedBlob = readFileSync(staged, "utf8");
@@ -433,7 +434,6 @@ if (patchMissing || !existsSync(stubPath)) {
     const findPart = (re) => [...patched.keys()].find((k) => re.test(patched.get(k)));
     const builderChunk = [...pristine.keys()].find((k) => /\.\.\.[\w$]+\.appScoped\?[\w$]+\([\w$]+\.appScoped\.supportsRawInput/.test(pristine.get(k)));
     const keyChunk = findPart(/__cdbAxKey\?\.\(\)/) || [...pristine.keys()].find((k) => /\.adaptiveResolution\}`;/.test(pristine.get(k)));
-    const roChunk = [...pristine.keys()].find((k) => /===(["`])computer_batch\1\)\{let [\w$]+=[\w$]+\.input\?\.actions;/.test(pristine.get(k)));
     const handlerChunk = [...pristine.keys()].find((k) => /handleToolCall:async\([\w$]+,[\w$]+,[\w$]+,[\w$]+(?:,[\w$]+)?\)=>\{let [\w$]+=[\w$]+\([\w$]+\);(?:if\()?[\w$]+\([\w$]+\.sessionId,[\w$]+\.sessionType\)/.test(pristine.get(k)));
     const bsrc = builderChunk ? pristine.get(builderChunk) : "";
     const coreMissing = bindCoreNames(bsrc);
@@ -443,8 +443,8 @@ if (patchMissing || !existsSync(stubPath)) {
     const BKEY = builderFn && exportKeyFor(bsrc, builderFn);
     const DKEY = bindFn && exportKeyFor(bsrc, bindFn);
     check("builder + per-session dispatcher exported by the chunk", !!BKEY && !!DKEY, true);
-    console.log(`  (builder ${builderChunk} ${builderFn} as exports.${BKEY}, dispatcher ${bindFn} as exports.${DKEY}, cache key ${keyChunk}, read-only set ${roChunk}, handler ${handlerChunk})`);
-    for (const name of ["index.js", builderChunk, keyChunk, roChunk]) {
+    console.log(`  (builder ${builderChunk} ${builderFn} as exports.${BKEY}, dispatcher ${bindFn} as exports.${DKEY}, cache key ${keyChunk}, handler ${handlerChunk})`);
+    for (const name of ["index.js", builderChunk, keyChunk]) {
       if (!name) continue;
       const f = join(scratch, "check-" + name);
       writeFileSync(f, patched.get(name));
@@ -530,20 +530,20 @@ if (patchMissing || !existsSync(stubPath)) {
     // Cross-chunk export names (`t.wP()`, `t.zP`, ...) change every release:
     // capture them instead of pinning them.
     const VA_RE =
-      /function (?<va>[\w$]+)\(\)\{let (?<loc>[\w$]+)=`\$\{(?<fa>[\w$]+)\(\)\}:\$\{(?<ns>[\w$]+)\.(?<teach>[\w$]+)\(\)\}:\$\{\k<ns>\.(?<adapt>[\w$]+)\(\)\.adaptiveResolution\}(?:\$\{process\.platform==="linux"&&\(globalThis\.__cdbAxKey\?\.\(\)\|\|""\)\+\(globalThis\.__cdbCuConsent\?\.key\?\.\(\)\|\|""\)\|\|""\})?`;\k<loc>!==(?<key>[\w$]+)&&\((?<ma>[\w$]+)=void 0,(?<ga>[\w$]+)=!1,\k<key>=\k<loc>\)\}/;
+      /function (?<va>[\w$]+)\(\)\{let (?<loc>[\w$]+)=`\$\{(?<fa>[\w$]+)\(\)\}:\$\{(?<ns>[\w$]+)\.(?<adapt>[\w$]+)\(\)\.adaptiveResolution\}(?:\$\{process\.platform==="linux"&&\(globalThis\.__cdbAxKey\?\.\(\)\|\|""\)\+\(globalThis\.__cdbCuConsent\?\.key\?\.\(\)\|\|""\)\|\|""\})?`;\k<loc>!==(?<key>[\w$]+)&&\((?<ma>[\w$]+)=void 0,(?<ga>[\w$]+)=!1,\k<key>=\k<loc>\)\}/;
     const PA_RE =
-      /function (?<pa>[\w$]+)\((?<arg>[\w$]+)\)\{return (?<ha>[\w$]+)=[\w$]+\(\),(?<bns>[\w$]+)\.(?<bm>[\w$]+)\(\{\.\.\.(?<ns>[\w$]+)\.(?<caps>[\w$]+),teachMode:\k<ns>\.(?<teach>[\w$]+)\(\),adaptiveResolution:\k<ns>\.(?<adapt>[\w$]+)\(\)\.adaptiveResolution,appScoped:\k<ha>\?\{supportsRawInput:![01](?:,[\w$]+:![01])*\}:void 0\},\k<ns>\.(?<mode>[\w$]+)\(\),\k<arg>\)\.map\(\(\k<arg>=>\(\{name:\k<arg>\.name,description:\k<arg>\.description\?\?"",inputSchema:\k<arg>\.inputSchema\}\)\)\)\}/;
+      /function (?<pa>[\w$]+)\((?<arg>[\w$]+)\)\{return (?<ha>[\w$]+)=[\w$]+\(\),(?<bns>[\w$]+)\.(?<bm>[\w$]+)\(\{\.\.\.(?<ns>[\w$]+)\.(?<caps>[\w$]+),adaptiveResolution:\k<ns>\.(?<adapt>[\w$]+)\(\)\.adaptiveResolution,appScoped:\k<ha>\?\{supportsRawInput:![01](?:,[\w$]+:![01])*\}:void 0\},\k<ns>\.(?<mode>[\w$]+)\(\),\k<arg>\)\.map\(\(\k<arg>=>\(\{name:\k<arg>\.name,description:\k<arg>\.description\?\?"",inputSchema:\k<arg>\.inputSchema\}\)\)\)\}/;
     const keyRig = (src, ctx, builder) => {
       const va = VA_RE.exec(src);
       const pa = PA_RE.exec(src);
       if (!va || !pa) return null;
       const g = va.groups;
       const h = pa.groups;
-      if (g.ns !== h.ns || g.teach !== h.teach || g.adapt !== h.adapt) return null;
+      if (g.ns !== h.ns || g.adapt !== h.adapt) return null;
       ctx.__keyBuilder = builder;
       return vm.runInContext(
         `(function(){var ${g.key},${g.ma},${g.ga},${h.ha};function ${g.fa}(){return!1}` +
-          `var ${g.ns}={${g.teach}:function(){return!1},${g.adapt}:function(){return{adaptiveResolution:!0}},${h.caps}:${JSON.stringify(LINUX_CAPS)},${h.mode}:function(){return"pixels"}};` +
+          `var ${g.ns}={${g.adapt}:function(){return{adaptiveResolution:!0}},${h.caps}:${JSON.stringify(LINUX_CAPS)},${h.mode}:function(){return"pixels"}};` +
           `var ${h.bns}={${h.bm}:function(){return __keyBuilder.apply(null,arguments)}};${va[0]}${pa[0]}` +
           `return{va:${g.va},pa:${h.pa},key:function(){return ${g.key}},cached:function(){return ${g.ma}},cache:function(v){${g.ma}=v}}})()`,
         ctx
@@ -581,48 +581,7 @@ if (patchMissing || !existsSync(stubPath)) {
       );
     }
 
-    // ---------------------------------------------------------------- [4]
-    console.log("\n[4] upstream's teach-mode action classifier");
-    const WU_RE =
-      /function ([\w$]+)\(([\w$]+)\)\{let\{name:([\w$]+)\}=\2;if\(([\w$]+)\(\3\)\)return!1;if\(!([\w$]+)\(\3\)\)return!0;let ([\w$]+)=([\w$]+)\(\3\);if\(\6===(["`])computer_batch\8\)/;
-    const wuRig = (src, plat) => {
-      const m = WU_RE.exec(src);
-      if (!m) return null;
-      const [, wu, , , hu, bu, , zu] = m;
-      const piece = (re) => (re.exec(src) || [""])[0];
-      const esc = (s) => s.replace(/\$/g, "\\$");
-      const zuSrc = piece(new RegExp(`function ${esc(zu)}\\(([\\w$]+)\\)\\{return \\1\\.includes\\([^{}]*\\}`));
-      const buSrc = piece(new RegExp(`function ${esc(bu)}\\(([\\w$]+)\\)\\{return \\1\\.startsWith\\([^{}]*\\}`));
-      const huM = new RegExp(`function ${esc(hu)}\\(([\\w$]+)\\)\\{return ${esc(bu)}\\(\\1\\)&&([\\w$]+)\\.has\\(${esc(zu)}\\(\\1\\)\\)\\}`).exec(src);
-      if (!huM) return null;
-      const setSrc = (n) => piece(new RegExp(`(?<![\\w$.])${esc(n)}=new Set\\(\\[[^\\]]*\\]\\)`));
-      const start = m.index;
-      const endM = /return!(?:\([\w$]+\.has\([\w$]+\)\|\|process\.platform==="linux"&&\([^)]*\)\)|[\w$]+\.has\([\w$]+\))\}/g;
-      endM.lastIndex = start;
-      const e = endM.exec(src);
-      const usedSet = /return!\(?([\w$]+)\.has/.exec(e[0])[1];
-      const ctx = makeCtx({ process: { platform: plat } });
-      return vm.runInContext(
-        `(function(){var ${setSrc(huM[2])},${setSrc(usedSet)};${zuSrc}${buSrc}${huM[0]}${src.slice(start, e.index + e[0].length)}return ${wu}})()`,
-        ctx
-      );
-    };
-    const roSrcP = pristine.get(roChunk);
-    const roSrcQ = patched.get(roChunk);
-    const wuP = wuRig(roSrcP, "linux");
-    const wuQ = wuRig(roSrcQ, "linux");
-    const wuD = wuRig(roSrcQ, "darwin");
-    check("classifier spliced (pristine, patched)", !!wuP && !!wuQ && !!wuD, true);
-    if (wuP && wuQ && wuD) {
-      const isAction = (f, n) => f({ name: "mcp__computer-use__" + n });
-      check("pristine: app_ax_find counts as an action", isAction(wuP, "app_ax_find"), true);
-      check("linux: app_ax_find read-only", isAction(wuQ, "app_ax_find"), false);
-      check("linux: app_list_windows read-only", isAction(wuQ, "app_list_windows"), false);
-      check("linux: app_click still an action", isAction(wuQ, "app_click"), true);
-      check("linux: app_type still an action", isAction(wuQ, "app_type"), true);
-      check("linux: screenshot still read-only", isAction(wuQ, "screenshot"), false);
-      check("darwin: app_ax_find unchanged (action)", isAction(wuD, "app_ax_find"), true);
-    }
+    // (Teach mode was removed upstream in v18.19841.1; sub-patch 15c retired.)
 
     // ---------------------------------------------------------------- [5]
     console.log("\n[5] kwin mode through upstream's dispatcher");
