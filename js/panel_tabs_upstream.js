@@ -16,7 +16,7 @@
   function warnOnce(key, msg) {
     if (warned[key]) return;
     warned[key] = true;
-    try { console.warn("[cdb-tabs] " + msg); } catch (e) {}
+    try { console.warn("[cdb-tabs] " + key + ": " + msg); } catch (e) {}
   }
 
   function fiberOf(node) {

@@ -1443,11 +1443,11 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
         </div>
         <div class="cf-row pc-row" id="patch-add_feature_panel_tabs" data-tier="community">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_panel_tabs.nim">add_feature_panel_tabs.nim</a> <span class="cf-hint badge-exp">Community</span></div>
-          <div class="cf-note">Turns the Code tab&#x27;s side panels into a tab strip instead of a shrinking split, so each panel gets the full width and keeps its state when you switch away</div>
+          <div class="cf-note">Switches the Code tab&#x27;s side panel to Anthropic&#x27;s own tabbed view (a tab row, a <strong>+</strong> menu and a launcher when no panel is open), which the Linux build ships behind a server gate, instead of a shrinking split</div>
         </div>
         <div class="cf-row pc-row" id="patch-add_feature_panel_tabs_bridge" data-tier="community">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_panel_tabs_bridge.nim">add_feature_panel_tabs_bridge.nim</a> <span class="cf-hint badge-exp">Community</span></div>
-          <div class="cf-note">The narrow preload bridge the tab strip talks through: one fixed channel per call, because the page behind it is remote code</div>
+          <div class="cf-note">The narrow preload bridge the page script reads the switch through: one fixed channel per call, because the page behind it is remote code</div>
         </div>
         <div class="cf-row pc-row" id="patch-add_feature_files_quick_open" data-tier="community">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_files_quick_open.nim">add_feature_files_quick_open.nim</a> <span class="cf-hint badge-exp">Community</span></div>

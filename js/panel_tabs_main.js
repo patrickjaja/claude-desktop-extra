@@ -2,10 +2,9 @@
  * panel_tabs_main.js - main-process half of the panel tabs feature.
  *
  * Owns the opt-in pref and injects the page script on dom-ready. The page half
- * (js/panel_tabs_layout.js, _store.js, _harvest.js, _page.js, concatenated by
- * patches/add_feature_panel_tabs.nim) polls state() and mounts or removes its
- * bar from what it reports, which is what makes the switch live with no
- * restart.
+ * (js/panel_tabs_upstream.js, embedded by patches/add_feature_panel_tabs.nim)
+ * polls state() and switches each session's side panel to upstream's tabbed
+ * mode while it reports enabled, which is what makes turning it on live.
  *
  * SECURITY: the caller is remote claude.ai code. Every handler validates the
  * sender's ORIGIN (not a substring test of the URL - see okSender below) and
@@ -194,9 +193,9 @@
   });
 
   // ---- page injection ---------------------------------------------------------
-  // Injected in BOTH pref states: the page polls state() itself and mounts or
-  // removes its bar from what it reports (slowly, for the life of the page),
-  // which is what makes the settings toggle apply live with no restart. With
+  // Injected in BOTH pref states: the page polls state() itself and switches the
+  // side panel to upstream's tabbed mode while it reports enabled, which is what
+  // makes turning the setting on apply live with no restart. With
   // no bridge present the page degrades silently (no throw, no warn spam,
   // feature off) - this handler is what makes it live at all.
   //
@@ -205,7 +204,7 @@
   // does nothing sensitive - it only defines globals and polls state(), which
   // re-validates the sender origin strictly, above). It is looser than
   // the shared sender guard (js/sender_guard.js) on purpose: any claude.ai/claude.com subdomain gets the
-  // injection, so an upstream move to another subdomain does not kill the bar.
+  // injection, so an upstream move to another subdomain does not kill the feature.
   // app://localhost (exact, no port) is the main window in 3P mode.
   function injectHost(rawUrl) {
     var u;
@@ -235,6 +234,6 @@
   setTimeout(function () {
     var disk = readPrefFromDisk();
     log("installed (main); pref " + PREF_KEY + "=" + disk.value + " (source: " + disk.source + ")" +
-      (disk.value ? "" : " - opt-in feature is off: no bar, no layout writes"));
+      (disk.value ? "" : " - opt-in feature is off: the side panel stays as upstream serves it"));
   }, 0);
 })();

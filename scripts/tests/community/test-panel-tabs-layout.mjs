@@ -104,7 +104,7 @@ console.log("[2] switching to tabbed mode");
   ok(s.sidePanelHidesEmpty === undefined, "sidePanelHidesEmpty is left to upstream (the empty panel shows the launcher)");
   env.api.sweep(); env.api.sweep();
   ok(store.calls.length === 1, "later sweeps are a no-op on a store already switched");
-  ok(env.warns.some((w) => w === "[cdb-tabs] switched the side panel to upstream's tabbed mode"), "logs the switch once under [cdb-tabs]");
+  ok(env.warns.some((w) => w === "[cdb-tabs] flipped: switched the side panel to upstream's tabbed mode"), "logs the switch once under [cdb-tabs]");
   ok(env.api.state().enabled === true && env.api.state().flipped === 1, "state() reports enabled and one switched store");
 }
 {
@@ -121,7 +121,7 @@ console.log("[2] switching to tabbed mode");
   const env = makeEnv({ nodes: [node({ pane: true }, fiberChain(1, { value: native }))] });
   env.api.start({ force: true });
   ok(native.calls.length === 0, "a store upstream already runs tabbed is never written");
-  ok(env.warns.some((w) => /already runs tabbed mode/.test(w)), "and that is logged once, so the patch can be retired");
+  ok(env.warns.some((w) => /^\[cdb-tabs\] native: .*already runs tabbed mode/.test(w)), "and that is logged once, so the patch can be retired");
 }
 
 console.log("[3] the Settings switch");
@@ -158,14 +158,14 @@ console.log("[3] the Settings switch");
   env.intervals[0]();
   await flush();
   ok(store.calls.length === 1 && store.getState().sidePanelTabbed === true, "switching OFF live does not write the store back");
-  ok(env.warns.some((w) => /reload the window/.test(w)), "it logs that a reload returns the tiled layout");
+  ok(env.warns.some((w) => /^\[cdb-tabs\] off: .*reload the window/.test(w)), "it logs that a reload returns the tiled layout");
 }
 
 console.log("[4] degraded paths");
 {
   const env = makeEnv({ nodes: [node({ pane: true }, fiberChain(3, { className: "no store here" }))] });
   env.api.start({ force: true });
-  ok(env.warns.some((w) => /no side-pane store was found/.test(w)), "a mounted pane without a findable store warns once (the anchor moved)");
+  ok(env.warns.some((w) => /^\[cdb-tabs\] store-missing: .*no side-pane store was found/.test(w)), "a mounted pane without a findable store warns once (the anchor moved)");
 }
 {
   const env = makeEnv({ nodes: [] });

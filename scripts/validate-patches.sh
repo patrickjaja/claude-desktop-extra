@@ -343,7 +343,7 @@ done
 
 # A clean patch run says nothing about the features' LIVE behaviour: whether the
 # theme engine re-themes every open window, whether the picker groups its
-# sections, whether the panel tabs bar mounts into remote epitaxy DOM, whether
+# sections, whether panel tabs finds the side-pane store in remote epitaxy code, whether
 # the "Extra" settings area renders, or whether the Deployment panel writes the
 # file the 1P/3P bootstrap reads. The feature test harnesses under
 # scripts/tests/{community,core}/ cover exactly that, and scripts/run-feature-tests.sh

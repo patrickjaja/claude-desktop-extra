@@ -746,7 +746,6 @@ function openPopout(r, opener, name, opts) {
      "the CSS gives iframes and webviews without a bg-* utility an opaque backing");
   ok(/html \.dframe-root \.cds-pane-ground\{background:transparent!important\}/.test(css), "the CSS clears the docked .cds-pane-ground inside the frame");
   ok(/html \.dframe-root \.rounded-composer\.bg-surface-1:not\(#_\)\{background-color:var\(--cds-surface-1\)!important\}/.test(css), "the CSS keeps notice cards in the composer stack solid");
-  ok(/html \.dframe-root \.cdb-tabs-bar\{background:transparent!important\}/.test(css), "the CSS clears our panel-tabs bar inside the frame");
   ok(/html \.dframe-root \.bg-surface-1:is\(\.shadow-panel-md,\.shadow-panel-lg,\.shadow-popover\):not\(#_\)\{background-color:var\(--cds-surface-1\)!important\}/.test(css) &&
      !/shadow-panel-sm/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")), "the CSS makes elevated cards solid again, and shadow-panel-sm is not one of them");
   ok(/\[data-cds-part=toolbar-ground\],html \.dframe-root \[data-cds=Page\] \[data-cds-part=page-header-ground\]\{--_toolbar-ground-fill:80%!important;background-color:color-mix\(in srgb,var\(--cds-page-bg\) 80%,transparent\)!important\}/.test(css),

@@ -4224,8 +4224,8 @@
   //     the git IPC rewrite stops or starts at once; the page half re-reads
   //     state() on a 5s poll and mounts or tears down the dropdown and the
   //     expand button with it.
-  //   * panel tabs - same shape: the page half polls state() every 5s and
-  //     setEnabled(false) removes the tab bar and untags the columns.
+  //   * panel tabs - the page half polls state() and switches the side panel
+  //     to upstream's tabbed mode; switching it off takes a window reload.
   //   * theme picker - the hotkey re-reads the config file on every press.
   //   * tray icon - the set handler re-runs upstream's crash-contained tray
   //     update (globalThis.__cdbTrayRefresh), which re-asks the patched selector.

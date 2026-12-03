@@ -582,8 +582,6 @@
       // Notice cards in the composer stack (usage limit and the like) sit over
       // the scrolling transcript: they keep a solid ground like the composer.
       "html .dframe-root .rounded-composer.bg-surface-1:not(#_){background-color:var(--cds-surface-1)!important}" +
-      // Our own panel-tabs bar is part of the one see-through layer.
-      "html .dframe-root .cdb-tabs-bar{background:transparent!important}" +
       // The header ground of a toolbar or page header (z-index -1, behind the
       // title row) hides the transcript scrolling under it, so like the sticky
       // strips below it takes the page colour at the window alpha instead of

@@ -221,7 +221,7 @@ Settings → **Extra** holds everything this project adds, no config file or `su
 Three Community switches make the Code tab work like VS Code:
 
 - **Files quick open** - <kbd>Ctrl</kbd>+<kbd>P</kbd> finds a file and opens it in the Files panel; `path:42` jumps to a line, and words match in any order (`user service` finds `user-service.spec.ts`).
-- **Panel tabs** - diff, terminal, browser and files open as tabs instead of a shrinking split; each gets the full width and keeps its state, <kbd>Ctrl</kbd>+<kbd>1</kbd>-<kbd>9</kbd> switches.
+- **Panel tabs** - turns on Anthropic's own tabbed side panel from the macOS app: diff, terminal, browser and files open as tabs instead of a shrinking split.
 - **Diff view modes** - the diff panel shows Working tree, Branch changes or Latest turn, against the branch you actually forked from, with expand/collapse all.
 
 Off by default; turn them on in Settings → Extra → Community. Details: [docs/code-tab.md](docs/code-tab.md).

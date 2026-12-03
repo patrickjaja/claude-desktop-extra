@@ -17,16 +17,12 @@ It searches Anthropic's own file index, the one behind the Files panel's filter,
 
 ## Panel tabs
 
-The side panels (diff, terminal, browser, files, artifacts, background tasks) open as tabs instead of squeezing into a split.
+The side panel uses Anthropic's own tabbed view, the one the macOS app shows: the side panels (diff, terminal, browser, files, side chat, background tasks) open as tabs in one row instead of squeezing into a split. The Linux build ships this view but keeps it off behind a server switch; this setting turns it on.
 
-![The Terminal panel as a tab next to File](code-tab/panel-tabs-terminal.png)
-
-- Each panel gets the full width of the panel area.
-- Open panels the usual way, with the toolbar buttons or the session menu. Each one arrives as a new tab and becomes the active one.
-- <kbd>Ctrl</kbd>+<kbd>1</kbd>-<kbd>9</kbd> jumps to a tab. It goes by key position, so AZERTY and similar layouts work too.
-- Switching tabs is instant, and every panel keeps its state: the terminal its scrollback, the diff panel its expanded files. A hidden panel keeps running, so a live preview goes on rendering in the background.
-- The first panel opens at half the window. Drag the divider to resize; opening or closing a panel does not move it.
-- The expand control at the right end of the tab bar spans the active panel across the window, and it stays expanded while you switch tabs.
+- The **+** at the end of the tab row opens another panel, and an empty panel shows a launcher.
+- Tabs close, reorder and expand the way they do on macOS, and upstream keeps each session's tabs.
+- Turning the switch on applies at once. Turning it off brings the split layout back after the window reloads.
+- With a custom theme, the panel takes the theme's background. Diff cards and the terminal keep the code theme.
 
 ## Diff view modes
 

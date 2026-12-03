@@ -4,7 +4,7 @@
 # WHY THIS EXISTS
 # ---------------
 # The harnesses exercise what a clean patch run cannot prove: that the injected
-# theme engine, the picker page, the panel tabs bar, the Extra settings area and
+# theme engine, the picker page, panel tabs, the Extra settings area and
 # the Deployment panel actually BEHAVE. They used to be manual tools nobody ran,
 # so a regression only surfaced after a release. This runner is what CI executes.
 #
@@ -29,7 +29,7 @@ TESTS_DIR="$SCRIPT_DIR/tests"
 # `git mv` changes what gets discovered, this fails rather than quietly reporting
 # a green run over a shrunken suite - the same reasoning as EXPECTED_PATCH_COUNT
 # in scripts/apply_patches.py. Bump this when you add or remove a harness.
-EXPECTED_TEST_HARNESSES=103
+EXPECTED_TEST_HARNESSES=102
 
 CATEGORIES=(community core linux)
 

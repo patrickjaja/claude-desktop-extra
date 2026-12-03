@@ -661,7 +661,7 @@
     // holding Ctrl+P strobes the modal open/closed ~15x a second, each cycle
     // re-running a full synchronous probe and re-driving the session menu
     // (which is itself a toggle). Bail BEFORE preventDefault: a repeat is never
-    // treated as "handled". Same rule and rationale as js/panel_tabs_page.js.
+    // treated as "handled".
     if (ev.repeat) return;
     // During an IME composition the keyboard belongs to the IME, and Chromium
     // reports key "Process" here - so this is belt and braces for the hotkey,
