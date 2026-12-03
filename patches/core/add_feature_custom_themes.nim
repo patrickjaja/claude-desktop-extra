@@ -714,8 +714,12 @@ for(var bi=0;bi<bgKeys.length;bi++)reassert.push(bgKeys[bi]+":var(--cdb-"+bgKeys
 css+=".dframe-content-inner{"+reassert.join(";")+"}";
 __cdb_log("Inner-scope re-assert on .dframe-content-inner: "+bgKeys.join(","));
 }
-if(v.light["--bg-100"]&&v.dark["--bg-100"])
+if(v.light["--bg-100"]&&v.dark["--bg-100"]){
 css+=".dframe-root{--df-bg-page-hsl:var(--cdb-bg-100)!important;--df-bg-page:hsl(var(--cdb-bg-100))!important}";
+// Tabbed side panel: a code theme with its own ground puts its colours in the pane's inline style;
+// !important beats inline. Upstream derives the strip and fence shades from --code-theme-bg.
+css+=".dframe-root [data-pane-root][data-code-theme-ground]{--code-theme-light-bg:hsl(var(--cdb-bg-100))!important;--code-theme-dark-bg:hsl(var(--cdb-bg-100))!important;--code-theme-bg:hsl(var(--cdb-bg-100))!important;--strip-end-ground:var(--code-theme-sunk-bg)!important}";
+}
 var font=(theme&&theme.chatFont)||(v.light&&v.light.chatFont)||(cfg&&cfg.chatFont),fontFlag=false;
 if(font){
 css+="html .font-claude-response-body,html .font-claude-response-title,html .font-claude-response,[data-user-message-bubble],[data-user-message-bubble] *{font-family:"+font+"!important}";

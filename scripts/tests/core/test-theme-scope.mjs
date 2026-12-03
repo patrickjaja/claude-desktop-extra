@@ -251,6 +251,13 @@ await runSuite(async () => {
     "sheet re-asserts --bg-100 on .dframe-content-inner");
   r.ok(sheet.includes(".dframe-root{--df-bg-page-hsl:var(--cdb-bg-100)!important"),
     "sheet puts the frame page-bg token on the theme");
+  const paneRule = (sheet.match(/\.dframe-root \[data-pane-root\]\[data-code-theme-ground\]\{[^}]*\}/g) || []);
+  r.ok(paneRule.length === 1 && paneRule[0].includes("--code-theme-light-bg:hsl(var(--cdb-bg-100))!important;--code-theme-dark-bg:hsl(var(--cdb-bg-100))!important;--code-theme-bg:hsl(var(--cdb-bg-100))!important"),
+    "tabbed side panel: a pane with a code-theme ground gets the theme bg over its inline colours");
+  r.ok(paneRule.length === 1 && paneRule[0].includes("--strip-end-ground:var(--code-theme-sunk-bg)!important"),
+    "tabbed side panel: the strip end under the panel toggle matches the tab row");
+  r.ok(!/\[data-pane-root\]\[data-pane-root\]|code-theme-sunk-bg:color-mix/.test(sheet),
+    "tabbed side panel: panes without a code-theme ground are left to upstream, and its shade steps are not copied");
 
   // v1.49585.0 CDS layer: the sheet must carry the token map (upstream inverts the neutral
   // ramp in dark, so the page side is per mode; the text side and the semantic fills are shared).
@@ -312,6 +319,8 @@ await runSuite(async () => {
     "a token both variants define is re-asserted");
   r.ok(!halfSheet.includes("--bg-100:var(--cdb-bg-100)"),
     "a token only the dark variant defines is not");
+  r.ok(!halfSheet.includes("[data-code-theme-ground]{--code-theme"),
+    "a theme without --bg-100 in both variants gets no side-panel rule");
 
   const out = mkdtempSync(join(tmpdir(), "cdb-theme-scope-"));
   // Stock frame grays for [data-darker-default][data-mode=dark] .dframe-root[data-variant=web]
