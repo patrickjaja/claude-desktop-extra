@@ -14,6 +14,11 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **Bundle split & native KWallet:** upstream moved all 245 managed-config Zod `flatKey:` schemas into `.vite/build/managedConfigSchemas.js` — split out [`add_feature_allow_non_anthropic_models_schemas.nim`](patches/community/add_feature_allow_non_anthropic_models_schemas.nim) to keep **Allow non-Anthropic models** working on those schemas — and moved KWallet cookie decryption into `@ant/claude-native` (`kwalletReadPassword`), dropping `/usr/bin/kwallet-query` from [`fix_host_tool_paths_linux.nim`](patches/linux/fix_host_tool_paths_linux.nim). Updated `apply_patches.py`, `validate-patches.sh`, and `check-predicate-consumers.py` for rolldown-split `*-worker/` directories and direct `exports.<K>=<local>` chunk exports.
 - Refreshed the GrowthBook flag catalog (`1,426` store-consulted flags; `js/growthbook_overrides.js`, `docs/claude-desktop-extra.jsonc`), **Extra → Deployment** schema (`245` `flatKey`s in `js/extra_settings_main.js`), `baseline/*` audits, and `docs/patches.md` / `site/index.html` (`78` patches).
 
+### Panel tabs: upstream's own tabbed side panel
+
+- **Panel tabs** now switches the Code tab's side panel to Anthropic's own tabbed mode (the tab row, **+** menu and empty-panel launcher of the macOS app), which v18.19841.1 ships on Linux behind a server gate. [`js/panel_tabs_upstream.js`](js/panel_tabs_upstream.js) sets `sidePanelTabbed` / `sidePanelServed` on each session's side-pane store instead of drawing our own bar. Turning the switch off takes effect after a window reload.
+- Custom themes now paint the side panel: [`add_feature_custom_themes.nim`](patches/core/add_feature_custom_themes.nim) overrides a code theme's pane ground (`--code-theme-*-bg`) with the theme background, and the strip end under the panel toggle matches the tab row.
+
 ## 2026-11-25
 
 ### Jira tracker: Code-tab sidebar scoping & "Edit sidebar" / "More" integration
