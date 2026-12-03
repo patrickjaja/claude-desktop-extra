@@ -266,7 +266,7 @@
       return ipcRenderer.invoke("cdb-diff:pref-set", enabled === true);
     },
 
-    // Panel tabs (the Code tab's side-panel tab strip). BOTH channels are owned
+    // Panel tabs (upstream's tabbed side panel on the Code tab). BOTH channels are owned
     // by patches/add_feature_panel_tabs.nim, not by the settings patch - the same
     // cross-patch arrangement as diffViewsRead/Set above. set() takes a plain
     // boolean and the main side re-validates the type.
