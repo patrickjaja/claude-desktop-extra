@@ -1,21 +1,19 @@
 # @patch-target: app.asar.contents/.vite/build/index.js
 # @patch-type: nim
 #
-# Panel tabs for the Code tab's side panels. Injects js/panel_tabs_main.js with
-# the four page modules embedded, in dependency order (layout, store, harvest,
-# page). Counterpart preload bridge: patches/add_feature_panel_tabs_bridge.nim.
+# Panel tabs for the Code tab's side panel: switches it to upstream's OWN tabbed
+# mode (tab row, + menu, empty-panel launcher) while the Settings switch is on.
+# Injects js/panel_tabs_main.js with js/panel_tabs_upstream.js embedded as the
+# page script. Counterpart preload bridge: patches/add_feature_panel_tabs_bridge.nim.
 #
 # Break risk: VERY LOW for the injection (stable "use strict"; anchor, no regex
-# on minified code). The page half keys off remote epitaxy DOM and fiber props
-# and degrades to a no-op on a claude.ai redeploy.
+# on minified code). The page half finds the side-pane store through remote
+# claude.ai fibers and degrades to upstream's tiled layout on a redeploy.
 
 import std/[os, strutils]
 
 const MAIN_JS = staticRead("../../js/panel_tabs_main.js")
-const LAYOUT_JS = staticRead("../../js/panel_tabs_layout.js")
-const STORE_JS = staticRead("../../js/panel_tabs_store.js")
-const HARVEST_JS = staticRead("../../js/panel_tabs_harvest.js")
-const PAGE_JS = staticRead("../../js/panel_tabs_page.js")
+const UPSTREAM_JS = staticRead("../../js/panel_tabs_upstream.js")
 
 const MARKER = "__CDB_PANEL_TABS__"
 const PLACEHOLDER = "\"__CDB_TABS_PAGE_SRC__\""
@@ -30,11 +28,8 @@ proc escapeJs(s: string): string =
 proc buildInjection(): string =
   if PLACEHOLDER notin MAIN_JS:
     raise newException(ValueError, "panel_tabs_main.js lost its page-src placeholder")
-  # ORDER MATTERS: page.js reads __cdbTabsLayout / __cdbTabsStore / __cdbTabsHarvest
-  # at evaluation time and bails if any is missing. All four are evaluated as ONE
-  # string, so dependency order is simply file order.
-  let pageSrc = LAYOUT_JS & "\n;\n" & STORE_JS & "\n;\n" & HARVEST_JS & "\n;\n" &
-    PAGE_JS & "\n;\nif(window.__cdbTabsPage)window.__cdbTabsPage.start();\n"
+  let pageSrc = UPSTREAM_JS &
+    "\n;\nif(window.__cdbTabsUpstream)window.__cdbTabsUpstream.start();\n"
   MAIN_JS.replace(PLACEHOLDER, "\"" & escapeJs(pageSrc) & "\"")
 
 proc apply*(input: string): string =

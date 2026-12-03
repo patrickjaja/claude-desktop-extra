@@ -1345,7 +1345,7 @@
   function renderPanelTabsRow(panel) {
     return renderToggleRow(panel, {
       title: "Panel tabs",
-      note: "Shows the Code tab's side panels as tabs, so the panel you are using gets the full width. Off gives you the normal split layout back. Applies live.",
+      note: "Switches the Code tab's side panel to Anthropic's own tabbed view (a tab row, a + menu and a launcher when no panel is open), as the macOS app shows it. Turning it on applies live; turning it off returns the split layout after the window reloads.",
       keywords: "layout split divider resize background live preview side by side",
       ariaLabel: "show the Code tab's side panels as tabs instead of a split layout",
       read: "panelTabsRead",
@@ -1360,8 +1360,8 @@
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
-          ? "Panel tabs on - the Code tab's side panels are now a tab strip"
-          : "Panel tabs off - the side panels are split again";
+          ? "Panel tabs on - the Code tab's side panel now uses tabs"
+          : "Panel tabs off - reload the window to get the split layout back";
       },
       errorPrefix: "Could not change panel tabs: "
     });
