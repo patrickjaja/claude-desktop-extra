@@ -147,6 +147,7 @@
     });
     root.style.colorScheme = /^(light|dark|light dark|dark light|normal)$/.test(String(t.scheme || "")) ? t.scheme : "";
     if (t.scheme === "light" || t.scheme === "dark") root.setAttribute("data-scheme", t.scheme); else root.removeAttribute("data-scheme");
+    if (t.seeThrough === true) root.setAttribute("data-see-through", "1"); else root.removeAttribute("data-see-through");
   }
 
   function resultsCol() {

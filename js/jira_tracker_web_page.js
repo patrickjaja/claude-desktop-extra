@@ -239,7 +239,15 @@
     });
     return row;
   }
+  function setOpenAttr(on) {
+    var root = document.documentElement;
+    if (!root) return;
+    if (typeof root.toggleAttribute === "function") root.toggleAttribute("data-cdb-jira-open", on);
+    else if (on && typeof root.setAttribute === "function") root.setAttribute("data-cdb-jira-open", "");
+    else if (!on && typeof root.removeAttribute === "function") root.removeAttribute("data-cdb-jira-open");
+  }
   function paint() {
+    setOpenAttr(active);
     var row = ours();
     if (!row) return;
     var target = targetOf(row);
@@ -477,11 +485,16 @@
     if (ev.target.closest && ev.target.closest("a,button,[role=button],[role=link]")) close();
   }
   function open() {
+    setOpenAttr(true);
     var r = rect();
     return Promise.resolve(api.jiraOpen(r)).then(function (res) {
       if (res && res.ok) { active = true; paint(); }
+      else if (!active) setOpenAttr(false);
       return !!(res && res.ok);
-    }, function () { return false; });
+    }, function () {
+      if (!active) setOpenAttr(false);
+      return false;
+    });
   }
   function close() {
     active = false;
@@ -503,6 +516,7 @@
     document.removeEventListener("transitionend", onMotion, true);
     document.removeEventListener("animationend", onMotion, true);
     window.removeEventListener("resize", onWindowResize);
+    setOpenAttr(false);
     active = false;
     delete window.__cdbJiraWeb;
   }

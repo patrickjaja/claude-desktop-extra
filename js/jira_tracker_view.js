@@ -153,6 +153,7 @@
         try { a = assets(); } catch (e) { log("view: cannot write the page"); return { ok: false, error: "The Jira page could not be written to the profile folder." }; }
         view = new deps.electron.WebContentsView({ webPreferences: { preload: a.preload, sandbox: true, contextIsolation: true, nodeIntegration: false,
           webviewTag: false, spellcheck: false } });
+        try { if (typeof view.setBackgroundColor === "function") view.setBackgroundColor("#00000000"); } catch (e) {}
         harden(view.webContents);
         view.webContents.loadFile(a.html);
       }

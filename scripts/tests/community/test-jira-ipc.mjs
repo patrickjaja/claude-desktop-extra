@@ -715,8 +715,8 @@ try {
     const emitApp = (n, ...a) => (appEvents[n] || []).forEach((f) => f(...a));
     const wc = (id, url) => { const w = new FakeWC(id, url); all.push(w); emitApp("web-contents-created", {}, w); return w; };
     class WebContentsView {
-      constructor(o) { this.opts = o; this.bounds = null; this.visible = true; views.push(this); this.webContents = wc(1000 + views.length, "file://" + dir + "/cdb-jira-tracker/tracker.html"); }
-      setBounds(b) { this.bounds = b; } getBounds() { return this.bounds; } setVisible(v) { this.visible = v; }
+      constructor(o) { this.opts = o; this.bounds = null; this.visible = true; this.backgroundColor = null; views.push(this); this.webContents = wc(1000 + views.length, "file://" + dir + "/cdb-jira-tracker/tracker.html"); }
+      setBounds(b) { this.bounds = b; } getBounds() { return this.bounds; } setVisible(v) { this.visible = v; } setBackgroundColor(c) { this.backgroundColor = c; }
     }
     const kids = (list) => ({ children: list, addChildView(v) { const i = list.indexOf(v); if (i >= 0) list.splice(i, 1); list.push(v); }, removeChildView(v) { const i = list.indexOf(v); if (i >= 0) list.splice(i, 1); } });
     const electron = {
@@ -840,15 +840,19 @@ try {
     assert.equal((await w.call("cdb-jira-pref:read", foreign)).ok, false);
     assert.match((await w.call("cdb-jira:search", w.claude, { preset: "assigned" })).error, /unrecognized sender/);
     assert.equal((await w.call("cdb-jira:open", w.claude, RECT)).ok, true);
+    assert.equal(w.views[0].backgroundColor, "#00000000", "tracker WebContentsView is alpha-capable");
+    assert.ok(w.claude.css.some((c) => c.includes("html[data-cdb-jira-open] .dframe-content-inner")), "ROW_CSS hides underlying content when Jira is open");
     const tracker = w.views[0].webContents;
     assert.equal((await w.call("cdb-jira:state", tracker)).ok, true);
     assert.match((await w.call("cdb-jira:open", tracker, RECT)).error, /unrecognized sender/);
     w.claude.jsResult = { vars: { "--cds-page-bg": "#101010", "--cds-text-primary": "rgb(1, 2, 3)", "--cds-evil": "url(https://x.test/a.png)", "--cds-semi": "red;}",
       "--cds-long": "a".repeat(201), "--cds-bs": "\\61", "--cds-lt": "<b>", "--cds-ex": "EXPRESSION(1)", "--notcds": "#fff", "--cds-bad name": "#000" },
-      scheme: "dark", font: "Inter, sans-serif", bg: "rgb(16, 16, 16)", fg: "expression(alert(1))" };
+      scheme: "dark", font: "Inter, sans-serif", bg: "rgb(16, 16, 16)", fg: "expression(alert(1))", seeThrough: "yes" };
     const pulled = await w.call("cdb-jira:theme", tracker);
     assert.deepEqual(pulled.theme, { vars: { "--cds-page-bg": "#101010", "--cds-text-primary": "rgb(1, 2, 3)" }, scheme: "dark", font: "Inter, sans-serif", bg: "rgb(16, 16, 16)", fg: "" },
-      "theme values: only --cds-* names, at most 200 characters, no url( expression( ; { } \\ < >");
+      "theme values: only --cds-* names, at most 200 characters, no url( expression( ; { } \\ < >, non-boolean seeThrough stripped");
+    w.claude.jsResult = { vars: { "--cds-page-bg": "#101010" }, scheme: "dark", font: "", bg: "", fg: "", seeThrough: true };
+    assert.equal((await w.call("cdb-jira:theme", tracker)).theme.seeThrough, true, "boolean seeThrough: true is forwarded");
     assert.ok(w.claude.js.some((c) => c.includes("getComputedStyle")), "the theme is read in the claude.ai view");
     assert.match((await w.call("cdb-jira:theme", w.claude)).error, /unrecognized sender/, "the claude.ai view cannot pull the theme");
     const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -885,6 +889,9 @@ try {
     w.claude.jsResult = { vars: { "--cds-page-bg": "#eff1f5" }, scheme: "light", font: "", bg: "rgb(239, 241, 245)", fg: "" };
     polls.shift()(); await tick();
     assert.deepEqual(pushed(), ["rgb(255, 255, 255)", "rgb(253, 246, 227)", "rgb(239, 241, 245)"], "a second light-to-light switch is pushed too");
+    w.claude.jsResult = { vars: { "--cds-page-bg": "#eff1f5" }, scheme: "light", font: "", bg: "rgb(239, 241, 245)", fg: "", seeThrough: true };
+    polls.shift()(); await tick();
+    assert.equal(tracker.sent.filter((x) => x[0] === "cdb-jira:theme").at(-1)[1].seeThrough, true, "toggling seeThrough while open pushes a fresh theme update");
     assert.equal((await w.call("cdb-jira:hide", tracker)).ok, true);
     while (polls.length) { polls.shift()(); await tick(); }
     assert.equal(polls.length, 0, "the checks stop once the page is closed");
@@ -1401,7 +1408,7 @@ try {
     await new Promise((r) => setTimeout(r, 5));
     assert.equal(w.claude.css.length, 2, "row CSS inserted with each injection");
     assert.equal(w.popout.css.length, 0);
-    for (const rule of w.claude.css[0].split("}").filter((s) => s.trim())) assert.match(rule.trim(), /^\[data-testid="sidebar"\] \.cdb-jira-row-active/, "every rule is scoped to our class under the sidebar");
+    for (const rule of w.claude.css[0].split("}").filter((s) => s.trim())) assert.match(rule.trim(), /^(?:\[data-testid="sidebar"\] \.cdb-jira-row-active|html\[data-cdb-jira-open\] \.dframe-content-inner)/, "every rule is scoped to our sidebar row or open-tracker content hide");
     assert.deepEqual(w.claude.cssRemoved, ["css-1"], "the second injection removes the first stylesheet");
     await w.call("cdb-jira:open", w.claude, RECT);
     const t = w.views[0].webContents;

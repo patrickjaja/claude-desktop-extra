@@ -251,6 +251,11 @@ main.split #results .col { max-width: none; }
 .card.dragging { opacity: .35; }
 .card.pending { opacity: .6; }
 .card.ghost { position: fixed; z-index: 20; pointer-events: none; margin: 0; opacity: .95; box-shadow: var(--cds-shadow-popover, 0 8px 24px rgba(0,0,0,.25)); }
+:root[data-see-through="1"], :root[data-see-through="1"] body { background: transparent; }
+:root[data-see-through="1"] .head { background: transparent; }
+:root[data-see-through="1"] .tile { background: var(--field); }
+:root[data-see-through="1"] .card { background: color-mix(in srgb, var(--bg) 72%, transparent); }
+:root[data-see-through="1"] .card.ghost { background: var(--bg); }
 .card .ctop { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .card .ctop svg { color: var(--faint); }
 .card .ctop .more { margin-left: auto; width: 24px; height: 24px; opacity: 0; }
