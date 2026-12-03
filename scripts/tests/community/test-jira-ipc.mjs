@@ -371,6 +371,7 @@ try {
       await new Promise((r) => setTimeout(r, 5));
       assert.deepEqual(plain(calls[0]), ["open", { x: 279, y: 36, width: 721, height: 664 }]);
       assert.equal(btn.getAttribute("aria-current"), "page");
+      assert.equal(row.getAttribute("data-selected"), "focused");
       assert.ok(btn.getAttribute("class").split(" ").includes("cdb-jira-row-active"));
       assert.equal(row.hasAttribute("data-cdb-jira-active"), true);
       dom.pointAt(h("div", { class: "dframe-pane-scroller" }));
@@ -384,6 +385,7 @@ try {
       await new Promise((r) => setTimeout(r, 5));
       assert.deepEqual(plain(calls[2]), ["close"]);
       assert.equal(btn.hasAttribute("aria-current"), false);
+      assert.equal(row.hasAttribute("data-selected"), false);
       assert.equal(btn.getAttribute("class").split(" ").includes("cdb-jira-row-active"), false);
     }
     {
@@ -1408,7 +1410,8 @@ try {
     await new Promise((r) => setTimeout(r, 5));
     assert.equal(w.claude.css.length, 2, "row CSS inserted with each injection");
     assert.equal(w.popout.css.length, 0);
-    for (const rule of w.claude.css[0].split("}").filter((s) => s.trim())) assert.match(rule.trim(), /^(?:\[data-testid="sidebar"\] \.cdb-jira-row-active|html\[data-cdb-jira-open\] \.dframe-content-inner)/, "every rule is scoped to our sidebar row or open-tracker content hide");
+    assert.ok(w.claude.css.some((c) => c.includes("html[data-cdb-jira-open] [data-testid=\"sidebar\"]")), "ROW_CSS suppresses stale upstream selection when Jira is open");
+    for (const rule of w.claude.css[0].split("}").filter((s) => s.trim())) assert.match(rule.trim(), /^(?:\[data-testid="sidebar"\] \[data-cdb-jira-row\]|html\[data-cdb-jira-open\] \[data-testid="sidebar"\]|html\[data-cdb-jira-open\] \.dframe-content-inner)/, "every rule is scoped to our sidebar row or open-tracker rules");
     assert.deepEqual(w.claude.cssRemoved, ["css-1"], "the second injection removes the first stylesheet");
     await w.call("cdb-jira:open", w.claude, RECT);
     const t = w.views[0].webContents;

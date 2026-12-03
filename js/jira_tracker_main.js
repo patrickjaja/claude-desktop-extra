@@ -157,7 +157,9 @@
   function notify(text) {
     try { if (_e.Notification && _e.Notification.isSupported()) new _e.Notification({ title: "Jira", body: text }).show(); } catch (e) {}
   }
-  var ROW_CSS = '[data-testid="sidebar"] .cdb-jira-row-active{background:var(--cds-fill-ghost-hover,rgba(127,127,127,.14));color:var(--cds-text-primary,currentColor)}' +
+  var ROW_CSS = '[data-testid="sidebar"] [data-cdb-jira-row].cdb-jira-row-active,[data-testid="sidebar"] [data-cdb-jira-row]:not([data-row]) .cdb-jira-row-active{background:var(--df-selected,var(--cds-fill-ghost-selected,var(--cds-fill-ghost-hover,rgba(127,127,127,.14))));color:var(--cds-text-primary,currentColor)}' +
+    'html[data-cdb-jira-open] [data-testid="sidebar"] :is([data-selected],[aria-current="page"]):not([data-cdb-jira-row]):not([data-cdb-jira-row] *):not(:hover){background-color:transparent!important;background-image:none!important;box-shadow:none!important;border-color:transparent!important}' +
+    'html[data-cdb-jira-open] [data-testid="sidebar"] .hit-row[data-selected]:not([data-cdb-jira-row]):not([data-cdb-jira-row] *)::after{display:none!important}' +
     'html[data-cdb-jira-open] .dframe-content-inner,html[data-cdb-jira-open] .dframe-content-inner *{visibility:hidden!important}';
   var rowCss = new WeakMap();
   function dropRowCss(wc) {

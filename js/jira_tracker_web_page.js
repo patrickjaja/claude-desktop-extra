@@ -251,7 +251,13 @@
     var row = ours();
     if (!row) return;
     var target = targetOf(row);
-    if (active) target.setAttribute("aria-current", "page"); else target.removeAttribute("aria-current");
+    if (active) {
+      row.setAttribute("data-selected", "focused");
+      target.setAttribute("aria-current", "page");
+    } else {
+      row.removeAttribute("data-selected");
+      target.removeAttribute("aria-current");
+    }
     setClass(target, ACTIVE_CLASS, active);
     row.toggleAttribute("data-cdb-jira-active", active);
   }
