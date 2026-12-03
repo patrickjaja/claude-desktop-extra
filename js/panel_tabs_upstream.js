@@ -6,12 +6,29 @@
 
   var ANCHORS = "[data-pane-root],[data-route-scope],textarea,[contenteditable=\"true\"]";
   var MAX_HOPS = 300;
+  var PREF_POLL_MS = 5000;
   var SWEEP_MS = 1500;
   var seen = typeof WeakSet === "function" ? new WeakSet() : null;
-  var flipped = [];
+  var flippedSet = typeof WeakSet === "function" ? new WeakSet() : null;
+  var flippedList = flippedSet ? null : [];
+  var flippedCount = 0;
   var enabled = false;
   var started = false;
+  var sweepTimer = null;
+  var observer = null;
+  var pending = null;
   var warned = {};
+
+  function hasFlipped(store) {
+    return flippedSet ? flippedSet.has(store) : flippedList.indexOf(store) >= 0;
+  }
+
+  function markFlipped(store) {
+    if (hasFlipped(store)) return;
+    if (flippedSet) flippedSet.add(store);
+    else flippedList.push(store);
+    flippedCount++;
+  }
 
   function warnOnce(key, msg) {
     if (warned[key]) return;
@@ -65,12 +82,15 @@
 
   function flip(store) {
     var st = store.getState();
+    // Skip popout, simulator, and project-thread stores where upstream deliberately
+    // sets hasSidePanes:false (those do not mount a tabbed side panel).
+    if (st.hasSidePanes === false) return false;
     if (st.sidePanelTabbed === true) {
-      if (flipped.indexOf(store) < 0) warnOnce("native", "upstream already runs tabbed mode here; nothing to do");
+      if (!hasFlipped(store)) warnOnce("native", "upstream already runs tabbed mode here; nothing to do");
       return false;
     }
     store.setState({ sidePanelTabbed: true, sidePanelServed: true });
-    flipped.push(store);
+    markFlipped(store);
     warnOnce("flipped", "switched the side panel to upstream's tabbed mode");
     return true;
   }
@@ -101,36 +121,60 @@
     return p.then(function (r) { return !!(r && r.enabled === true); }, function () { return false; });
   }
 
+  function attachActive() {
+    if (!sweepTimer) sweepTimer = setInterval(sweep, SWEEP_MS);
+    if (!observer && typeof MutationObserver === "function" && document.body) {
+      observer = new MutationObserver(function () {
+        if (!enabled || pending) return;
+        pending = setTimeout(function () { pending = null; sweep(); }, 250);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  function detachActive() {
+    if (sweepTimer) {
+      try { clearInterval(sweepTimer); } catch (e) {}
+      sweepTimer = null;
+    }
+    if (pending) {
+      try { clearTimeout(pending); } catch (e) {}
+      pending = null;
+    }
+    if (observer) {
+      try { observer.disconnect(); } catch (e) {}
+      observer = null;
+    }
+  }
+
   function setEnabled(next) {
     if (next === enabled) return;
     enabled = next;
-    if (enabled) sweep();
-    else if (flipped.length) warnOnce("off", "switched off: reload the window to return the side panel to the tiled layout");
+    if (enabled) {
+      attachActive();
+      sweep();
+    } else {
+      detachActive();
+      if (flippedCount > 0) warnOnce("off", "switched off: reload the window to return the side panel to the tiled layout");
+    }
   }
 
   function start(opts) {
     if (started) return;
     started = true;
     var force = !!(opts && opts.force);
-    var tick = function () {
+    var pollTick = function () {
       if (force) { setEnabled(true); sweep(); return; }
-      readPref().then(function (on) { setEnabled(on); if (on) sweep(); });
+      readPref().then(function (on) { setEnabled(on); });
     };
-    tick();
-    setInterval(tick, SWEEP_MS);
-    if (typeof MutationObserver === "function" && document.body) {
-      var pending = null;
-      new MutationObserver(function () {
-        if (!enabled || pending) return;
-        pending = setTimeout(function () { pending = null; sweep(); }, 250);
-      }).observe(document.body, { childList: true, subtree: true });
-    }
+    setInterval(pollTick, PREF_POLL_MS);
+    pollTick();
   }
 
   window.__cdbTabsUpstream = {
     start: start,
     sweep: sweep,
     findStores: findStores,
-    state: function () { return { enabled: enabled, flipped: flipped.length }; }
+    state: function () { return { enabled: enabled, flipped: flippedCount }; }
   };
 })();

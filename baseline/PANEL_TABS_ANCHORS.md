@@ -18,7 +18,7 @@ grep -ao 'sidePanelTabbed:[^,]*,sidePanelServed:[^,]*' <extract>/usr/lib/claude-
 
 | Anchor | What we rely on | If it moves |
 |---|---|---|
-| Side-pane store | An object with `getState()` / `setState()` whose state has `sidePanelTabbed` and `tileLayout` | `[cdb-tabs] store-missing` warning; the panel stays tiled |
+| Side-pane store | An object with `getState()` / `setState()` whose state has `sidePanelTabbed` and `tileLayout` (skipping stores with `hasSidePanes: false` such as popouts and project threads) | `[cdb-tabs] store-missing` warning; the panel stays tiled |
 | Store reachable from React | Found by walking `fiber.return` from `[data-pane-root]`, `[data-route-scope]`, `textarea` or `[contenteditable="true"]`, checking `memoizedProps`, `.value`, `.store` and `.sidePaneStore` (at most 300 hops) | same as above |
 | Live reads | Every consumer reads `sidePanelTabbed` and `sidePanelServed` from the live state, so `setState({sidePanelTabbed:true, sidePanelServed:true})` switches the mode. The store sets both once at creation from server-side flags (the chain to GrowthBook `__gb__2285377532` is not fully traced) | the flip has no visible effect; re-check that consumers still read the store and not a cached copy |
 | Tab state | Upstream persists it in `localStorage["epitaxy.sidePaneStore.v1"]` (`sidePanelBySession`); we store nothing | - |
@@ -41,7 +41,7 @@ window.__cdbTabsUpstream.findStores().map(s => [s.getState().sidePanelTabbed, s.
 
 | Anchor | What we rely on |
 |---|---|
-| `[data-pane-root][data-code-theme-ground]` | A code theme with its own ground (Dracula, for example) sets `data-code-theme-ground` on the pane and writes `--code-theme-light-bg`, `--code-theme-dark-bg` and `--code-theme-bg` into its inline style. The default Claude code theme sets neither, and our rule does not apply there |
+| `[data-pane-root][data-code-theme-ground]` | A code theme with its own ground (Dracula, for example) sets `data-code-theme-ground` on the pane and writes `--code-theme-light-bg`, `--code-theme-dark-bg` and `--code-theme-bg` into its inline style. Upstream only sets `data-code-theme-ground` when `sidePanelTabbed` or `sidePanelServed` is active (never in split layout when Panel tabs is off); the default Claude code theme sets neither |
 | Pane background | Inline `background: light-dark(var(--code-theme-light-bg, ...), var(--code-theme-dark-bg, ...))`. Our `!important` overrides of those variables beat the inline values |
 | Shades | Upstream's `[data-code-theme-ground]` rule derives `--code-theme-sunk-bg` (tab strip, code fences) and `--code-theme-raised-bg` from `--code-theme-bg` on the same element, so we do not copy its 96% / 82% / 92% steps |
 | Strip end under the window's panel toggle | `[data-pane-corner-row][data-top-right]::after { background: var(--strip-end-ground, ...) }`; upstream sets `--strip-end-ground: var(--df-bg-page)`, we set it to `var(--code-theme-sunk-bg)` |

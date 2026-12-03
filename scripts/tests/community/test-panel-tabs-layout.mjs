@@ -41,6 +41,8 @@ function node(attrs, fiber) {
 function makeEnv({ nodes = [], prefEnabled = null } = {}) {
   const warns = [];
   const intervals = [];
+  const intervalSpecs = [];
+  const observers = [];
   const document = {
     body: {},
     querySelectorAll: () => nodes,
@@ -48,16 +50,31 @@ function makeEnv({ nodes = [], prefEnabled = null } = {}) {
   };
   const window = {};
   if (prefEnabled !== null) window.cdbTabs = { state: () => Promise.resolve({ ok: true, enabled: prefEnabled }) };
+  function FakeMutationObserver(cb) {
+    const rec = { cb, observed: 0, disconnected: 0 };
+    observers.push(rec);
+    this.observe = () => { rec.observed++; };
+    this.disconnect = () => { rec.disconnected++; };
+  }
   const ctx = {
     window, document,
     console: { warn: (m) => warns.push(String(m)), log() {} },
-    setInterval: (fn, ms) => { intervals.push(fn); return intervals.length; },
+    setInterval: (fn, ms) => {
+      intervals.push(fn);
+      intervalSpecs.push({ fn, ms, cleared: false });
+      return intervals.length;
+    },
+    clearInterval: (id) => {
+      if (intervalSpecs[id - 1]) intervalSpecs[id - 1].cleared = true;
+    },
     setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+    MutationObserver: FakeMutationObserver,
     WeakSet, Promise
   };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
-  return { ctx, api: window.__cdbTabsUpstream, warns, intervals };
+  return { ctx, api: window.__cdbTabsUpstream, warns, intervals, intervalSpecs, observers };
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -123,6 +140,14 @@ console.log("[2] switching to tabbed mode");
   ok(native.calls.length === 0, "a store upstream already runs tabbed is never written");
   ok(env.warns.some((w) => /^\[cdb-tabs\] native: .*already runs tabbed mode/.test(w)), "and that is logged once, so the patch can be retired");
 }
+{
+  const popout = makeStore({ hasSidePanes: false });
+  const env = makeEnv({ nodes: [node({ pane: true }, fiberChain(1, { value: popout }))] });
+  env.api.start({ force: true });
+  ok(popout.calls.length === 0, "a store with hasSidePanes:false (popout/project thread) is never written");
+  ok(env.warns.length === 0, "and emits no native or store-missing warning");
+  ok(env.api.state().flipped === 0, "state().flipped stays 0");
+}
 
 console.log("[3] the Settings switch");
 {
@@ -132,6 +157,8 @@ console.log("[3] the Settings switch");
   await flush();
   ok(store.calls.length === 0, "switch OFF: the store keeps upstream's tiled mode");
   ok(env.api.state().enabled === false, "state() reports disabled");
+  ok(env.intervalSpecs.length === 1 && env.intervalSpecs[0].ms === 5000, "switch OFF: only the 5000ms pref poll is registered");
+  ok(env.observers.length === 0, "switch OFF: no MutationObserver is attached");
 }
 {
   const store = makeStore();
@@ -139,6 +166,8 @@ console.log("[3] the Settings switch");
   env.api.start();
   await flush();
   ok(store.getState().sidePanelTabbed === true, "switch ON (read through window.cdbTabs.state()): tabbed mode");
+  ok(env.observers.length === 1 && env.observers[0].observed === 1 && env.observers[0].disconnected === 0, "switch ON: attaches one MutationObserver");
+  ok(env.intervalSpecs.some((s) => s.ms === 1500 && !s.cleared), "switch ON: starts the 1500ms sweep timer");
 }
 {
   const store = makeStore();
@@ -159,6 +188,8 @@ console.log("[3] the Settings switch");
   await flush();
   ok(store.calls.length === 1 && store.getState().sidePanelTabbed === true, "switching OFF live does not write the store back");
   ok(env.warns.some((w) => /^\[cdb-tabs\] off: .*reload the window/.test(w)), "it logs that a reload returns the tiled layout");
+  ok(env.observers.length === 1 && env.observers[0].disconnected === 1, "switching OFF live disconnects the MutationObserver");
+  ok(env.intervalSpecs.some((s) => s.ms === 1500 && s.cleared), "switching OFF live clears the 1500ms sweep timer");
 }
 
 console.log("[4] degraded paths");

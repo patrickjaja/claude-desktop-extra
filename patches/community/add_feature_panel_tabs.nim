@@ -28,8 +28,8 @@ proc escapeJs(s: string): string =
 proc buildInjection(): string =
   if PLACEHOLDER notin MAIN_JS:
     raise newException(ValueError, "panel_tabs_main.js lost its page-src placeholder")
-  let pageSrc = UPSTREAM_JS &
-    "\n;\nif(window.__cdbTabsUpstream)window.__cdbTabsUpstream.start();\n"
+  let pageSrc =
+    UPSTREAM_JS & "\n;\nif(window.__cdbTabsUpstream)window.__cdbTabsUpstream.start();\n"
   MAIN_JS.replace(PLACEHOLDER, "\"" & escapeJs(pageSrc) & "\"")
 
 proc apply*(input: string): string =
