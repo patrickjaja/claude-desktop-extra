@@ -494,10 +494,15 @@
       // Sub-2x displays ([data-own-scroll-layers], @media (resolution <= 1.99x))
       // give .dframe-nav-scroll and in-app .own-scroll-layer scrollers an opaque
       // local background when [data-engine-glass] is absent (stock, Backdrop: Off,
-      // or custom themes without a backdrop - issue #340). :where() keeps this at
-      // (0,0,1) !important: beats upstream's non-!important rules while losing to
-      // every solid dialog, menu, listbox, popover and elevated-card rule here.
-      "html :where(.dframe-root) :where(.dframe-nav-scroll,.own-scroll-layer,.own-scroll-layer-in-host,.epitaxy-own-scroll-layer){background:transparent!important}" +
+      // or custom themes without a backdrop - issue #340), and live claude.ai's
+      // hub chat scroller ([data-claude-chat-column], [data-testid=chat-column]
+      // [data-autoscroll-container]) paints `background: var(--ground) local`
+      // without .own-scroll-layer (plus .dframe-content-inner::before's 1px top
+      // strip). :where() keeps this at (0,0,1) !important: beats upstream's
+      // non-!important rules while losing to every solid dialog, menu, listbox,
+      // popover and elevated-card rule here.
+      "html :where(.dframe-root) :where(.dframe-nav-scroll,.own-scroll-layer,.own-scroll-layer-in-host,.epitaxy-own-scroll-layer,[data-claude-chat-column],[data-testid=chat-column] [data-autoscroll-container]){background:transparent!important}" +
+      "html :where(.dframe-root) :where(.dframe-content-inner)::before{background:transparent!important}" +
       "html .bg-surface-0{background-color:" + mix("--cds-surface-0") + "!important}" +
       "html .bg-surface-1{background-color:" + mix("--cds-surface-1") + "!important}" +
       "html .bg-page,html [data-cds-dock-masked] .in-data-cds-dock-masked\\:bg-page{background-color:" + mix("--cds-page-bg") + "!important}" +
@@ -517,6 +522,7 @@
       // (transparentChatComposer); !important still beats upstream's own fills.
       "html .dframe-root :where([data-chat-input-container],[data-cds=ChatComposer],.rounded-composer:has([data-cds=ChatComposer]),[data-testid=transcript-bottom-fade],[data-testid=transcript-bottom-backing-start],[data-testid=transcript-bottom-backing-end],[data-testid=transcript-bottom-gap],[data-testid=chat-column] [data-disclaimer],[data-cds-dock-card],[data-cds-dock-item],[data-composer-block-stack]){background:transparent!important}" +
       "html .dframe-root [data-cds-dock-masked] .in-data-cds-dock-masked\\:bg-page,html .dframe-root [data-chat-input-container] [data-composer-card-holder]{background:transparent!important}" +
+      "html .dframe-root [data-cds-dock-masked] .in-data-cds-dock-masked\\:bg-ground{background:transparent!important}" +
       "html .dframe-root :where([data-chat-input-container],[data-cds-dock-card],[data-cds-dock-item],[data-transcript-cards])::before,html .dframe-root :where([data-chat-input-container])::after,html .dframe-root :where([data-cds=ChatComposerChin]){background:transparent!important;box-shadow:none!important}" +
       "html .dframe-root :where([data-transcript-fade-strip],[data-scroll-fade],[data-docked-column-edge]){background-image:none!important;background-color:transparent!important}" +
       "html .dframe-root :where([data-code-composer-column],[data-docked-column-backing],[data-docked-column-edge]){--epitaxy-transcript-surface:transparent!important;background-color:transparent!important}" +

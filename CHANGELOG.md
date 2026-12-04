@@ -2,6 +2,12 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-04
+
+### Custom themes & Transparent window: clear hub chat scroll canvas
+
+- Live `claude.ai` conversation pages now render the scroll canvas as `[data-claude-chat-column]` / `[data-autoscroll-container]` with an un-gated `background: var(--ground) local` rule, alongside masked `in-data-cds-dock-masked:bg-ground` dock wrappers and `.dframe-content-inner::before`'s 1 px top divider strip. Cleared those surfaces under `[data-engine-backdrop-on]` in [`add_feature_custom_themes.nim`](patches/core/add_feature_custom_themes.nim) and in [`js/window_transparency.js`](js/window_transparency.js) so custom-theme animated backdrops and **Transparent window** show through the right canvas again.
+
 ## 2026-12-03
 
 ### Upstream v18.19841.1 compatibility update

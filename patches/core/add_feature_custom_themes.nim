@@ -595,7 +595,7 @@ return css
 }
 function __cdb_backdropCss(){
 return ""
-+".dframe-root:where([data-engine-backdrop-on]) .dframe-content,.dframe-root:where([data-engine-backdrop-on]) .dframe-main,.dframe-root:where([data-engine-backdrop-on]) main.dframe-main,.dframe-root:where([data-engine-backdrop-on]) .dframe-content-inner,.dframe-root:where([data-engine-backdrop-on]) [data-testid=\"chat-column\"],.dframe-root:where([data-engine-backdrop-on]) .epitaxy-root{background:transparent!important;background-color:transparent!important}"
++".dframe-root:where([data-engine-backdrop-on]) .dframe-content,.dframe-root:where([data-engine-backdrop-on]) .dframe-main,.dframe-root:where([data-engine-backdrop-on]) main.dframe-main,.dframe-root:where([data-engine-backdrop-on]) .dframe-content-inner,.dframe-root:where([data-engine-backdrop-on]) .dframe-content-inner::before,.dframe-root:where([data-engine-backdrop-on]) [data-testid=\"chat-column\"],.dframe-root:where([data-engine-backdrop-on]) [data-claude-chat-column],.dframe-root:where([data-engine-backdrop-on]) [data-testid=\"chat-column\"] [data-autoscroll-container],.dframe-root:where([data-engine-backdrop-on]) .epitaxy-root{background:transparent!important;background-color:transparent!important}"
 +".dframe-root:where([data-engine-backdrop-on]) .dframe-content{isolation:isolate!important}"
 +".dframe-root:where([data-engine-backdrop-on]) .dframe-content>[data-engine-backdrop]{top:0!important}"
 +".dframe-root:where([data-engine-backdrop-on]){--tile-page-ground:transparent!important}"
@@ -606,6 +606,7 @@ return ""
 +".dframe-root:where([data-engine-backdrop-on]) [data-chat-input-container]::before,.dframe-root:where([data-engine-backdrop-on]) [data-chat-input-container]::after{background:transparent!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}"
 +".dframe-root:where([data-engine-backdrop-on]) [data-chat-input-container] :where([data-composer-card-holder],[data-cds=ChatComposer],.rounded-composer:has([data-cds=ChatComposer])){background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}"
 +".dframe-root:where([data-engine-backdrop-on]) [data-chat-input-container] [data-cds=ChatComposerChin]{background:transparent!important;box-shadow:none!important}"
++".dframe-root:where([data-engine-backdrop-on]) [data-cds-dock-masked] :where(.in-data-cds-dock-masked\\:bg-page,.in-data-cds-dock-masked\\:bg-ground){background:transparent!important}"
 +".dframe-root:where([data-engine-backdrop-on]) :is([data-transcript-fade-strip],[data-scroll-fade],[data-docked-column-edge],.epitaxy-top-scrim,.epitaxy-bottom-scrim){background-image:none!important;background:transparent!important}"
 +".dframe-root:where([data-engine-backdrop-on]) :is([data-code-composer-column],[data-docked-column-backing],[data-docked-column-edge],.epitaxy-titlebar){--epitaxy-transcript-surface:transparent!important;background-color:transparent!important}"
 +".dframe-root:where([data-engine-backdrop-on]) [data-cds=Toolbar]>[data-cds-part=toolbar-ground],.dframe-root:where([data-engine-backdrop-on]) [data-cds=Page] [data-cds-part=page-header-ground]{background-color:transparent!important;background-image:none!important}"

@@ -31,19 +31,23 @@ await runSuite(async () => {
       [data-cds=ChatComposerChin]{background:#14111d;box-shadow:0 0 0 32px #14111d}
       [data-approval-card-root]{background:#34303d}
       [data-testid=transcript-bottom-fade]{background:linear-gradient(to top,#14111d,transparent)}
+      .hub-scroll-layer{--ground:#0e1722;background:var(--ground) local;will-change:scroll-position}
+      [data-cds-dock-masked] .in-data-cds-dock-masked\:bg-ground{background-color:#0e1722}
+      .dframe-content-inner::before{content:"";position:absolute;inset:44px 0 auto 232px;height:1px;background:#0e1722}
     </style><style>${css}</style></head><body>
-    <div class="dframe-root" ${enabled ? 'data-engine-backdrop-on data-engine-glass' : ''}><div data-testid="chat-column">
-    <div data-chat-input-container id="outer"><div data-composer-card-holder id="holder"><div data-cds="ChatComposer" id="shell">
+    <div class="dframe-root" ${enabled ? 'data-engine-backdrop-on data-engine-glass' : ''}><div class="dframe-content-inner" id="inner"><div data-testid="chat-column">
+    <div id="hubscroll" class="hub-scroll-layer" data-log="true" data-autoscroll-container="true" data-claude-chat-column="true"></div>
+    <div data-chat-input-container id="outer"><div data-cds-dock-masked><div id="dockground" class="in-data-cds-dock-masked:bg-ground"></div></div><div data-composer-card-holder id="holder"><div data-cds="ChatComposer" id="shell">
     <div class="rounded-composer" id="field"><div data-cds="ChatComposerEditor"><div contenteditable="true" id="edit">Draft</div></div></div>
     <div data-cds="ChatComposerChin" id="chin"><button id="send">Send</button></div></div>
     <div data-approval-card-root id="approval">Allow tool?</div></div></div>
     <div data-testid="transcript-bottom-fade" id="fade"><div data-testid="transcript-bottom-backing-start" class="bg-page" id="start"></div><div data-testid="transcript-bottom-backing-end" class="bg-page" id="end"></div><div data-testid="transcript-bottom-gap" class="bg-page" id="gap"></div></div>
-    <div data-disclaimer id="disclaimer">Claude is AI and can make mistakes.</div></div></div>
+    <div data-disclaimer id="disclaimer">Claude is AI and can make mistakes.</div></div></div></div>
     <pre id="probe"></pre><script>
     const s=id=>getComputedStyle(document.getElementById(id));
-    const surfaces=Object.fromEntries(['outer','holder','shell','chin','start','end','gap','disclaimer'].map(id=>[id,{bg:s(id).backgroundColor,blur:s(id).backdropFilter}]));
+    const surfaces=Object.fromEntries(['outer','holder','shell','chin','start','end','gap','disclaimer','hubscroll','dockground'].map(id=>[id,{bg:s(id).backgroundColor,blur:s(id).backdropFilter}]));
     document.getElementById('edit').focus();let clicks=0;document.getElementById('send').onclick=()=>clicks++;document.getElementById('send').click();
-    document.getElementById('probe').textContent=JSON.stringify({pseudo:['::before','::after'].map(p=>{const s=getComputedStyle(document.getElementById('outer'),p);return {bg:s.backgroundColor,blur:s.backdropFilter,shadow:s.boxShadow}}),surfaces,fade:s('fade').backgroundImage,chinShadow:s('chin').boxShadow,field:{bg:s('field').backgroundColor,blur:s('field').backdropFilter,radius:s('field').borderRadius,border:s('field').borderTopWidth},approval:s('approval').backgroundColor,focused:document.activeElement.id,draft:document.getElementById('edit').textContent,clicks});
+    document.getElementById('probe').textContent=JSON.stringify({pseudo:['::before','::after'].map(p=>{const s=getComputedStyle(document.getElementById('outer'),p);return {bg:s.backgroundColor,blur:s.backdropFilter,shadow:s.boxShadow}}),innerBefore:getComputedStyle(document.getElementById('inner'),'::before').backgroundColor,surfaces,fade:s('fade').backgroundImage,chinShadow:s('chin').boxShadow,field:{bg:s('field').backgroundColor,blur:s('field').backdropFilter,radius:s('field').borderRadius,border:s('field').borderTopWidth},approval:s('approval').backgroundColor,focused:document.activeElement.id,draft:document.getElementById('edit').textContent,clicks});
     </script></body></html>`;
     const path = join(out, name + '.html'); writeFileSync(path, page);
     const lines = readProbe(dumpDom(chromium, path), 'probe');
@@ -55,9 +59,14 @@ await runSuite(async () => {
         r.ok(surface.bg === 'rgba(0, 0, 0, 0)' && surface.blur === 'none', name + ': ' + id + ' stays clear', JSON.stringify(surface));
       }
       r.ok(probe.fade === 'none' && probe.chinShadow === 'none', name + ': footer/fade backings removed');
+      r.ok(probe.innerBefore === 'rgba(0, 0, 0, 0)', name + ': .dframe-content-inner::before stays clear', probe.innerBefore);
       r.ok(probe.field.bg !== 'rgba(0, 0, 0, 0)' && probe.field.blur === 'blur(20px) saturate(1.2)', name + ': rounded field retains glass');
     } else {
-      r.ok(Object.values(probe.surfaces).every(s => s.bg === 'rgb(20, 17, 29)' && s.blur === 'none'), name + ': original solid backing is unchanged');
+      for (const [id, surface] of Object.entries(probe.surfaces)) {
+        const wantBg = (id === 'hubscroll' || id === 'dockground') ? 'rgb(14, 23, 34)' : 'rgb(20, 17, 29)';
+        r.ok(surface.bg === wantBg && surface.blur === 'none', name + ': ' + id + ' original solid backing is unchanged', JSON.stringify(surface));
+      }
+      r.ok(probe.innerBefore === 'rgb(14, 23, 34)', name + ': .dframe-content-inner::before original solid backing is unchanged', probe.innerBefore);
       r.ok(probe.fade !== 'none' && probe.chinShadow !== 'none', name + ': original fade and footer shadow unchanged');
     }
     r.ok(probe.field.radius === '14px' && probe.field.border === '1px', name + ': native corners and border preserved');
