@@ -1,35 +1,13 @@
-/* Main-view renderer recovery helpers (issues #287 and #299).
+/* Main-view renderer hang-kill escalation helper (issue #299).
  *
- * fix_renderer_clean_exit_reload.nim inlines this expression once, as a
- * statement in front of upstream's main-webview reason filter, in the chunk
- * that holds the filter, the unresponsive watchdog and the render-process-gone
- * handler. It installs two globals; each is defined with ||= so a second
- * evaluation keeps the first instance (and its state).
+ * fix_renderer_clean_exit_reload.nim inlines this expression once, right
+ * before upstream's `forcefullyCrashRenderer()` call in the hang-kill helper.
+ * It installs one global (`||=` + early return so re-entry is a no-op).
  *
- * Upstream's reason filter (v5.1231.0 names Ltr / Mtr / eI, re-minified every
- * release) first asks Mtr(), which takes one "we crashed it ourselves" token;
- * with a token its verdict is own kill, without one a clean-exit and a
- * `killed` while quitting are teardown, everything else needs recovery. The
- * unresponsive watchdog adds a token each time it starts a kill attempt on the
- * main view; the token expires 10 s after the attempt, or 5 min later while
- * upstream's recovery reload is pending. The watchdog reloads the view 1 s
- * after its crash request when no death was reported, and again when the
- * own-kill death arrives later; a 30 s re-check reloads once more when no page
- * committed (at most 3 times per 5 min, then its error card). eI() is
- * upstream's own quitting predicate.
- * (Spelled out in words on purpose: this comment is inlined into the bundle
- * and must not match the patch's own anchors.)
+ * (Sub-patches A & B — clean-exit reload & 300 ms clean-exit grace, #287 —
+ * were absorbed upstream in v18.35363.2 and removed.)
  *
- * 1. __cdbCleanExitRecoverable(details, isQuitting)       (#287, sub-patch A)
- *    Asked in the filter's clean-exit term. On Linux the main view's renderer
- *    can exit with reason clean-exit / exitCode 0 on its own; upstream drops
- *    that unconditionally and the window stays blank. Returns true only for a
- *    clean-exit on Linux while the app is not quitting, at most 3 times per
- *    10 minutes (a renderer that exits cleanly in a loop falls back to
- *    upstream behavior: suppressed, no reload spin). The timestamps live in
- *    globalThis.__cdbCleanExitReloads so DevTools can inspect or reset them.
- *
- * 2. __cdbHungKillEscalate(webContents)                   (#299, sub-patch D)
+ * __cdbHungKillEscalate(webContents)                      (#299, sub-patch D)
  *    Called right before upstream's crash request, after upstream's own spare
  *    check decided to kill. On Linux Electron sends that request to the
  *    renderer, which crashes itself on its IO thread: that works while only
@@ -48,55 +26,20 @@
  *    WebContents (WeakSet) cancels a pending kill, and one probe at most is in
  *    flight per WebContents. Never throws.
  *
- * Both are Linux only (process.platform), with no session, compositor or
- * GPU gating. One [cdb-renderer] line per decision goes to claude-patches.log
- * via __cdbDiag.
+ * Linux only (process.platform), with no session, compositor or GPU gating.
+ * One [cdb-renderer] line per decision goes to claude-patches.log via __cdbDiag.
  * Comments are block comments only: the expression is inlined into a minified
  * line, where a // comment would swallow the code after it.
  */
 (function () {
-  /*__cdb_clean_exit_reload_v3__*/
-  var MAX_RELOADS = 3;
-  var WINDOW_MS = 10 * 60 * 1000;
+  /*__cdb_clean_exit_reload_v4__*/
+  if (globalThis.__cdbHungKillEscalate) return;
   var ESCALATE_MS = 5000;
   function log(msg) {
     try {
       (globalThis.__cdbDiag || console.log)("[cdb-renderer] " + msg);
     } catch (_) {}
   }
-  function quittingNow(isQuitting) {
-    try {
-      return typeof isQuitting === "function" && !!isQuitting();
-    } catch (_) {
-      return false;
-    }
-  }
-
-  globalThis.__cdbCleanExitRecoverable ||= function (details, isQuitting) {
-    if (!details || details.reason !== "clean-exit") return false;
-    if (process.platform !== "linux") return false;
-    var tag = "main view clean-exit (exitCode " + details.exitCode + ")";
-    if (quittingNow(isQuitting)) {
-      log(tag + ": app is quitting, leaving it suppressed");
-      return false;
-    }
-    var reloads = (globalThis.__cdbCleanExitReloads = globalThis.__cdbCleanExitReloads || []);
-    var now = Date.now();
-    while (reloads.length && now - reloads[0] > WINDOW_MS) reloads.shift();
-    if (reloads.length >= MAX_RELOADS) {
-      log(
-        tag + ": " + reloads.length + " reloads in the last " + WINDOW_MS / 60000 +
-          " min, leaving it suppressed (upstream behavior)"
-      );
-      return false;
-    }
-    reloads.push(now);
-    log(
-      tag + ": not app-initiated, handing it to the reload path (" + reloads.length + "/" +
-        MAX_RELOADS + " in " + WINDOW_MS / 60000 + " min)"
-    );
-    return true;
-  };
 
   var PROBE_MS = 2000;
   function errText(e) {

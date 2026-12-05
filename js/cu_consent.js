@@ -95,7 +95,7 @@ function text(k){
     case"screenshot":return m.filtering==="mask"
       ?"Take a screenshot of the primary display. Apps the user did not approve are covered by solid rectangles - their content is hidden, the rectangle only shows where the window is."+(m.gaps.length?" "+gapSentence(m).trim():"")
       :"Take a screenshot of the primary display. On this session screenshots are not filtered: all open windows are visible, including apps the user did not approve - do not act in those.";
-    case"shotSuffix":return" Returns an error until the user has approved at least one app. The returned image is what subsequent click coordinates are relative to.";
+    case"shotSuffix":return" Returns an error until the user has approved at least one app. This screenshot becomes the coordinate reference for subsequent clicks.";
     case"openApp":return"The app must be one the user approved for this session - call request_access first.";
   }
   return"";

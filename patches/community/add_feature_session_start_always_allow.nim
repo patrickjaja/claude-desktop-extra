@@ -242,7 +242,7 @@ proc apply*(input: string): string =
       ValueError, "session-start: native rule matcher is not exported from " & apiChunk
     )
   let startGates = input.findAll(
-    re2"""function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(![\w$]+\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)>=10\}"""
+    re2"""function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(![\w$]+\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|(?:[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)\|\|)?[\w$]+\([\w$]+,[\w$]+,[\w$]+\)(?:\+[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)>10|>=10)\}"""
   )
   if startGates.len != 1:
     raise newException(

@@ -1,49 +1,27 @@
 #!/usr/bin/env node
-// Main-view renderer recovery: a clean-exit nobody asked for (issue #287) must
-// reach upstream's reload path, and a renderer whose whole process is stalled,
-// so the unresponsive watchdog's crash request never runs (issue #299), must
-// still die and be reloaded.
+// Main-view renderer hang-kill escalation: a renderer whose whole process is
+// stalled, so the unresponsive watchdog's crash request never runs (issue #299),
+// must still die and be reloaded.
 //
-// WHY THIS EXISTS
-// ---------------
-// Upstream's main-webview render-process-gone handler runs every death
-// through a reason filter that returns a verdict. Without a pending "we
-// crashed it ourselves" token a `clean-exit` is "teardown" unconditionally; on
-// Linux the main view's renderer can exit with reason clean-exit / exitCode 0
-// on its own, and the window then stays blank (#287). With a token every
-// reason is "own kill", which the handler hands to the watchdog's post-kill
-// reload. The unresponsive watchdog adds a token per kill attempt, reloads 1 s
-// after its crash request when no death was reported, and arms a 30 s re-check
-// that reloads again when no page committed. On Linux its
-// forcefullyCrashRenderer() asks the renderer to crash itself on its IO
-// thread: that works while only the main thread is hung, and does nothing when
-// the whole renderer process is stalled; every reload then goes to the same
-// stalled renderer and upstream ends on its Restart-only error card (#299).
+// (Sub-patches A & B — reloading after an unexpected clean-exit and widening
+// the 300 ms `killed` grace to clean-exit, issue #287 — were absorbed upstream
+// in v18.35363.2 and removed; sub-patch C was retired in v4.29.0.)
 //
 // patches/linux/fix_renderer_clean_exit_reload:
-//   A. the filter's clean-exit term asks __cdbCleanExitRecoverable
-//   B. the 300 ms `killed` grace also covers clean-exit
-//   D. __cdbHungKillEscalate(e) runs before e.forcefullyCrashRenderer() in the
-//      hang-kill helper: it SIGKILLs the renderer pid 5 s later unless the view
-//      recovered (a liveness probe at the deadline that answers also counts as
-//      recovered). The `killed` that follows carries upstream's token, so the
-//      handler calls it an own kill and upstream's post-kill reload runs.
-// (both helpers in js/renderer_clean_exit.js; sub-patch C, which handed a
-// tokened death straight to the reload path, is retired). Everything after
-// the filter is upstream's own path.
+//   D. <helper>,globalThis.__cdbHungKillEscalate(e), runs before
+//      e.forcefullyCrashRenderer() in the hang-kill helper: it SIGKILLs the
+//      renderer pid 5 s later unless the view recovered (a liveness probe at
+//      the deadline that answers also counts as recovered). The `killed` that
+//      follows carries upstream's token, so the handler calls it an own kill
+//      and upstream's post-kill reload runs.
 //
-// This harness runs the compiled patch against the v5.1231.0 shapes it targets
-// (filter and its expiring tokens, quitting predicate, reload helper, and the
-// whole function holding the unresponsive watchdog and the handler, verbatim)
+// This harness runs the compiled patch against the upstream shapes it targets
 // and then drives the PATCHED code with a stubbed WebContents:
 //
 //   [1]  apply on pristine, idempotent 2nd run (positive [OK] lines), node --check,
-//        retired C helper absent
-//   [2]  clean-exit, app idle            -> reload
-//   [3]  clean-exit while quitting        -> suppressed
-//   [4]  clean-exit, view destroyed in grace -> suppressed
-//   [5]  4th clean-exit within 10 min     -> suppressed (upstream behavior)
-//   [6]  no token: crashed / killed keep upstream's verdicts
+//        retired A/B/C helpers absent
+//   [2-5] (removed: clean-exit reload & grace absorbed upstream in v18.35363.2)
+//   [6]  no token: crashed / killed / clean-exit keep upstream's verdicts
 //   [7]  token pending, no kill attempt in flight -> dropped (upstream)
 //   [8]  a death from elsewhere during a kill attempt -> upstream's post-kill
 //        reload, D stands down
@@ -52,7 +30,7 @@
 //   [9c] upstream's own spare check runs first: a spared renderer never arms it
 //   [10] watchdog -> 1 s reload into the stalled renderer -> SIGKILL -> `killed`
 //        handed to upstream's post-kill reload
-//   [11] refusals: absorbed filter, missing anchors, foreign or stale end-state -> exit 1
+//   [11] refusals: missing anchors, retired/stale helpers or foreign end-state -> exit 1
 //   [12] fix_renderer_gone_suppressed_log composes, in both orders
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync, accessSync, constants } from "node:fs";
@@ -141,11 +119,11 @@ const PATCHED_GRACE =
 const HANDLER_HEAD =
   '(async(t,n)=>{Ker(e);let r=Date.now(),i=Ner(r),a=Ltr(n);if(a!=="needs recovery"){a==="own kill"&&w("death notice");return}';
 const UPSTREAM_KILL = "e.forcefullyCrashRenderer();let r=";
-const PATCHED_KILL = "globalThis.__cdbHungKillEscalate(e),e.forcefullyCrashRenderer();let r=";
+const PATCHED_KILL_CALL = "globalThis.__cdbHungKillEscalate(e),e.forcefullyCrashRenderer();let r=";
 // The hang-kill helper's timing log that follows the crash request.
 const KILL_TIMING = ';let r=Math.round(performance.now()-t);return P.info("The hang kill blocked the main process for %d ms';
 const OWN_KILL = 'a==="own kill"&&w("death notice");';
-const MARKER = "__cdb_clean_exit_reload_v3__";
+const MARKER = "__cdb_clean_exit_reload_v4__";
 
 function runPatch(bin, file) {
   const r = spawnSync(bin, [file], { encoding: "utf8" });
@@ -367,7 +345,7 @@ try {
     process.exit(SKIP_EXIT);
   }
 
-  console.log("\n[1] the compiled patch applies to the v5.1231.0 shapes, idempotently");
+  console.log("\n[1] the compiled patch applies to the upstream shapes, idempotently");
   const pristineFile = join(scratch, "index-pristine.js");
   writeFileSync(pristineFile, FIXTURE);
   let pristineOk = true;
@@ -377,7 +355,6 @@ try {
     pristineOk = false;
   }
   check("verbatim upstream fixture passes node --check", pristineOk, true);
-  check("fixture carries the verbatim upstream filter", FIXTURE.includes(UPSTREAM_FILTER), true);
   check("fixture carries the verbatim handler head", FIXTURE.includes(HANDLER_HEAD), true);
   const file = join(scratch, "index.js");
   writeFileSync(file, FIXTURE);
@@ -385,22 +362,16 @@ try {
   check("first run exits 0", r1.status, 0);
   check("no [FAIL] line", /\[FAIL\]/.test(r1.out), false);
   check("no 'already' line on pristine input", /already/i.test(r1.out), false);
-  check("A applied", r1.out.includes("[OK] A: clean-exit term of Ltr now consults __cdbCleanExitRecoverable (quitting=eI)"), true);
-  check("B applied", r1.out.includes("[OK] B: 300 ms grace now covers clean-exit (details=n quitting=eI)"), true);
-  check("no C line (sub-patch C retired)", /\bC:/.test(r1.out), false);
+  check("no A/B/C lines (A/B absorbed upstream, C retired)", /\b[ABC]:/.test(r1.out), false);
   check("D applied", r1.out.includes("[OK] D: SIGKILL fallback armed before e.forcefullyCrashRenderer() (hang-kill helper)"), true);
-  check("3/3 reported", r1.out.includes("3/3 patches applied"), true);
+  check("1/1 reported", r1.out.includes("1/1 patches applied"), true);
   const patched = readFileSync(file, "utf8");
-  check("filter rewritten (A only, token branch still upstream's \"own kill\")", patched.includes(PATCHED_FILTER), true);
   check(`retired ${RETIRED} absent from the patched output`, patched.includes(RETIRED), false);
-  check("upstream filter gone", patched.includes(UPSTREAM_FILTER), false);
-  check("grace widened", patched.includes(PATCHED_GRACE), true);
-  check("upstream grace gone", patched.includes(UPSTREAM_GRACE), false);
-  check("hang-kill helper escalates before forcefullyCrashRenderer", patched.includes(PATCHED_KILL), true);
+  check("retired __cdbCleanExitRecoverable absent from the patched output", patched.includes("__cdbCleanExitRecoverable"), false);
+  check("hang-kill helper escalates before forcefullyCrashRenderer", patched.includes(PATCHED_KILL_CALL), true);
   check("forcefullyCrashRenderer still called once", patched.split(".forcefullyCrashRenderer(").length - 1, 1);
-  check("helper inlined right in front of the filter", patched.includes("})();" + PATCHED_FILTER), true);
   check("marker injected once", patched.split(MARKER).length - 1, 1);
-  check("v1/v2 markers absent", /__cdb_clean_exit_reload_v[12]__/.test(patched), false);
+  check("v1/v2/v3 markers absent", /__cdb_clean_exit_reload_v[123]__/.test(patched), false);
   check("handler head untouched", patched.includes(HANDLER_HEAD), true);
   let syntaxOk = true;
   try {
@@ -411,99 +382,9 @@ try {
   check("patched fixture passes node --check", syntaxOk, true);
   const r2 = runPatch(PATCH_BIN, file);
   check("second run exits 0", r2.status, 0);
-  check("second run reports A already applied", r2.out.includes("[OK] A: clean-exit term already consults __cdbCleanExitRecoverable (" + MARKER + ")"), true);
-  check("second run reports B already applied", r2.out.includes("[OK] B: 300 ms grace already covers clean-exit"), true);
-  check("second run: no C line", /\bC:/.test(r2.out), false);
+  check("second run: no A/B/C lines", /\b[ABC]:/.test(r2.out), false);
   check("second run reports D already applied", r2.out.includes("[OK] D: SIGKILL fallback already armed before forcefullyCrashRenderer (" + MARKER + ")"), true);
   check("second run leaves the file byte-identical", readFileSync(file, "utf8") === patched, true);
-
-  console.log("\n[2] clean-exit while the app is idle -> the main view reloads");
-  {
-    const ctx = load(patched);
-    const wc = makeWc();
-    ctx.install(wc);
-    await wc.emit({ reason: "clean-exit", exitCode: 0 });
-    check("reload() called once", wc.reloads, 1);
-    check("upstream's own log line follows", ctx.log().includes("Main webview render process gone: %o"), true);
-    check("one [cdb-renderer] decision line", rendererLines(ctx).length, 1);
-    check("...saying it was handed on", ctx.diag[0].includes("handing it to the reload path (1/3"), true);
-  }
-  {
-    const ctx = load(FIXTURE);
-    const wc = makeWc();
-    ctx.install(wc);
-    await wc.emit({ reason: "clean-exit", exitCode: 0 });
-    check("unpatched upstream: the same clean-exit is dropped (the bug)", wc.reloads, 0);
-  }
-
-  console.log("\n[3] clean-exit while the app quits -> suppressed, as before");
-  {
-    const ctx = load(patched);
-    const wc = makeWc();
-    ctx.install(wc);
-    ctx.setQuitting(true);
-    await wc.emit({ reason: "clean-exit", exitCode: 0 });
-    check("no reload", wc.reloads, 0);
-    check("no upstream log line", ctx.log().includes("Main webview render process gone: %o"), false);
-    check("decision logged as quitting", ctx.diag.some((l) => l.includes("app is quitting, leaving it suppressed")), true);
-  }
-  {
-    // before-quit landing a moment after the renderer exit: the grace catches it.
-    const ctx = load(patched);
-    const wc = makeWc();
-    ctx.install(wc);
-    const p = wc.emit({ reason: "clean-exit", exitCode: 0 });
-    await sleep(50);
-    ctx.setQuitting(true);
-    await p;
-    check("quit within the 300 ms grace: no reload", wc.reloads, 0);
-  }
-
-  console.log("\n[4] clean-exit of a view that is destroyed within the grace -> suppressed");
-  {
-    const ctx = load(patched);
-    const wc = makeWc();
-    ctx.install(wc);
-    const p = wc.emit({ reason: "clean-exit", exitCode: 0 });
-    await sleep(50);
-    wc.destroyed = true;
-    await p;
-    check("no reload", wc.reloads, 0);
-    check("no upstream log line", ctx.log().includes("Main webview render process gone: %o"), false);
-  }
-
-  console.log("\n[5] a clean-exit loop falls back to upstream behavior after 3 reloads in 10 min");
-  {
-    const ctx = load(patched);
-    const wc = makeWc();
-    ctx.install(wc);
-    for (let k = 0; k < 3; k++) await wc.emit({ reason: "clean-exit", exitCode: 0 });
-    check("three reloads handed on", wc.reloads, 3);
-    await wc.emit({ reason: "clean-exit", exitCode: 0 });
-    check("4th within the window: still three", wc.reloads, 3);
-    check("...and logged as capped", ctx.diag.some((l) => l.includes("3 reloads in the last 10 min, leaving it suppressed")), true);
-    // Age our window out: timestamps older than 10 min are forgotten and the
-    // next clean-exit is handed on again. Upstream's own cap (3 reloads per 5
-    // minutes since the last event) then still holds in this run - the second
-    // layer that bounds a loop even if ours let everything through.
-    const arr = ctx.sandbox.__cdbCleanExitReloads;
-    for (let k = 0; k < arr.length; k++) arr[k] -= 11 * 60 * 1000;
-    await wc.emit({ reason: "clean-exit", exitCode: 0 });
-    check(
-      "after our window passed: handed on again (1/3)",
-      ctx.diag[ctx.diag.length - 1].includes("handing it to the reload path (1/3"),
-      true
-    );
-    check("...and upstream's own 5-minute cap takes over", ctx.log().includes("Recovery reload cap reached; not reloading again"), true);
-    check("...so still three reloads", wc.reloads, 3);
-  }
-  {
-    const ctx = load(patched, { platform: "darwin" });
-    const wc = makeWc();
-    ctx.install(wc);
-    await wc.emit({ reason: "clean-exit", exitCode: 0 });
-    check("non-Linux platform keeps upstream's verdict (no reload)", wc.reloads, 0);
-  }
 
   console.log("\n[6] no token pending: other reasons keep upstream's verdicts");
   {
@@ -869,21 +750,6 @@ try {
     readFileSync(join(repo, "js", "renderer_clean_exit.js"), "utf8").includes(".forcefullyCrashRenderer("),
     false
   );
-  refusal(
-    "upstream already reloads after clean-exit (absorbed)",
-    FIXTURE.replace('e.reason==="clean-exit"||e.reason==="killed"&&eI()?"teardown"', 'e.reason==="killed"&&eI()?"teardown"'),
-    "re-audit whether sub-patch A is absorbed and drop it (Rule 4)"
-  );
-  refusal(
-    "token branch no longer an own kill",
-    FIXTURE.replace('&&Ftr(),"own kill"):', '&&Ftr(),"teardown"):'),
-    "[FAIL] A: reason filter"
-  );
-  refusal(
-    "handler no longer returns early on the verdict",
-    FIXTURE.replace('if(a!=="needs recovery"){', 'if(a==="teardown"){'),
-    'guard(s) found, expected 1'
-  );
   const NO_TIMING = ';let r=0;return P.info("killed in %d ms';
   refusal(
     "hang-kill helper reshaped (no timing log after the crash request)",
@@ -900,31 +766,30 @@ try {
     FIXTURE.replace(OWN_KILL, 'a==="own kill";'),
     "[FAIL] D: the hang-kill helper's"
   );
-  refusal("grace missing", FIXTURE.replace(UPSTREAM_GRACE, "if(e.isDestroyed())return;"), "[FAIL] B:");
   refusal(
-    "patched calls present but the v3 helper missing (no false [OK])",
-    patched.replace(MARKER, "__cdb_clean_exit_reload_v2__"),
-    "[FAIL] A: reason filter"
+    "patched call present but the v4 marker missing (no false [OK])",
+    patched.replace(MARKER, "__cdb_clean_exit_reload_v3__"),
+    "retired helper/stale marker"
   );
   refusal(
-    "stale v2-style output with retired sub-patch C (no false [OK])",
-    patched.replace(PATCHED_FILTER, PATCHED_FILTER_V2).replace(MARKER, "__cdb_clean_exit_reload_v2__"),
-    "[FAIL] A: reason filter"
+    `v4 output plus the retired ${RETIRED} helper (no false [OK])`,
+    patched.replace(MARKER, RETIRED),
+    "retired helper/stale marker"
   );
   refusal(
-    `v3 output plus the retired ${RETIRED} helper (no false [OK])`,
-    patched.replace(PATCHED_FILTER, `globalThis.${RETIRED} ||= function(){return !0};` + PATCHED_FILTER),
-    `retired ${RETIRED} 1`
+    "v4 output plus retired __cdbCleanExitRecoverable (no false [OK])",
+    patched.replace(MARKER, "__cdbCleanExitRecoverable"),
+    "retired helper/stale marker"
   );
   refusal(
     "applied, plus a stray __cdbHungKillEscalate call elsewhere (no false [OK])",
-    patched.replace(PATCHED_FILTER, "globalThis.__cdbHungKillEscalate(x);" + PATCHED_FILTER),
-    "[FAIL] D: 1 __cdbHungKillEscalate call(s) in front of the hang-kill helper's crash request, 2 in total"
+    patched.replace(UPSTREAM_FILTER, "globalThis.__cdbHungKillEscalate(x);" + UPSTREAM_FILTER),
+    "[FAIL] D: 1 armed site(s), 2 __cdbHungKillEscalate call(s)"
   );
   refusal(
-    "filter patched but the watchdog call missing and the helper reshaped (no false [OK])",
-    patched.replace(PATCHED_KILL, UPSTREAM_KILL).replace(KILL_TIMING, NO_TIMING),
-    "[FAIL] D:"
+    "marker present without armed call (no false [OK])",
+    patched.replace("globalThis.__cdbHungKillEscalate(e),", ""),
+    "[FAIL] D: 0 armed site(s), 0 __cdbHungKillEscalate call(s)"
   );
 
   console.log("\n[12] fix_renderer_gone_suppressed_log composes with this patch, in both orders");
@@ -941,9 +806,7 @@ try {
     check("suppressed-log patch applies after ours", r.status, 0);
     check("...with its one match", r.out.includes("[OK] suppressed renderer-gone log: 1 match"), true);
     const both = readFileSync(file, "utf8");
-    check("our grace survives its rewrite", both.includes('if((n.reason==="killed"||n.reason==="clean-exit")&&(await new Promise('), true);
-    check("our filter survives its rewrite", both.includes(PATCHED_FILTER), true);
-    check("our watchdog call survives its rewrite", both.includes(PATCHED_KILL), true);
+    check("our watchdog call survives its rewrite", both.includes(PATCHED_KILL_CALL), true);
     const r3 = runPatch(PATCH_BIN, file);
     check("ours is still idempotent on the combined output", r3.status, 0);
     check("combined output byte-identical after our re-run", readFileSync(file, "utf8") === both, true);
@@ -955,7 +818,7 @@ try {
     writeFileSync(rev, FIXTURE);
     check("reverse order: log patch first", runPatch(LOG_PATCH_BIN, rev).status, 0);
     const rr = runPatch(PATCH_BIN, rev);
-    check("reverse order: ours applies 3/3", rr.status === 0 && rr.out.includes("3/3 patches applied"), true);
+    check("reverse order: ours applies 1/1", rr.status === 0 && rr.out.includes("1/1 patches applied"), true);
     check("reverse order: byte-identical to basename order", readFileSync(rev, "utf8") === both, true);
     let bothOk = true;
     try {
@@ -984,17 +847,6 @@ try {
       await wc.emit({ reason: "crashed", exitCode: 11 });
       check("combined: crashed on a destroyed view -> logged as suppressed", ctx.log().includes("Main webview render process gone (suppressed): %o"), true);
       check("combined: ...and not reloaded", wc.reloads, 0);
-    }
-    {
-      const ctx = load(both);
-      const wc = makeWc();
-      ctx.install(wc);
-      await wc.emit({ reason: "clean-exit", exitCode: 0 });
-      check("combined: clean-exit while idle still reloads", wc.reloads, 1);
-      ctx.setQuitting(true);
-      await wc.emit({ reason: "clean-exit", exitCode: 0 });
-      check("combined: clean-exit while quitting is logged as suppressed", ctx.log().includes("Main webview render process gone (suppressed): %o"), true);
-      check("combined: ...and not reloaded", wc.reloads, 1);
     }
     {
       const ctx = load(both);

@@ -121,8 +121,11 @@ proc apply*(input: string): string =
     # callback: reg(id, handler, onLocked)), so group 3 captures any trailing
     # `,arg` list up to the call's closing paren and the replacement re-emits it
     # as argument 3+ (handler stays argument 2).
+    # v18.35363.2: the fallback branch passes a string-literal telemetry
+    # reason (`uwl("shortcut")`), so optional call args allow `"..."` / `'...'`
+    # as well as dotted identifiers.
     let patA =
-      re2"([\w$]+(?:\.[\w$]+)*)\(([\w$]+(?:\.[\w$]+)*)\.QUICK_ENTRY,\(?(\(\)=>\{(?:[\w$]+(?:\.[\w$]+)*\(\)\|\|\()?[\w$]+(?:\.[\w$]+)*&&![\w$]+(?:\.[\w$]+)*\.isDestroyed\(\)&&[\w$]+(?:\.[\w$]+)*\.isFullScreen\(\)\?\([\w$]+(?:\.[\w$]+)*\.focus\(\),[\w$]+(?:\.[\w$]+)*\((?:[\w$]+(?:\.[\w$]+)*)?\)\):[\w$]+(?:\.[\w$]+)*\((?:[\w$]+(?:\.[\w$]+)*)?\)\)?\})\)?((?:,[\w$]+(?:\.[\w$]+)*)*)\)"
+      re2"""([\w$]+(?:\.[\w$]+)*)\(([\w$]+(?:\.[\w$]+)*)\.QUICK_ENTRY,\(?(\(\)=>\{(?:[\w$]+(?:\.[\w$]+)*\(\)\|\|\()?[\w$]+(?:\.[\w$]+)*&&![\w$]+(?:\.[\w$]+)*\.isDestroyed\(\)&&[\w$]+(?:\.[\w$]+)*\.isFullScreen\(\)\?\([\w$]+(?:\.[\w$]+)*\.focus\(\),[\w$]+(?:\.[\w$]+)*\((?:"[^"]*"|'[^']*'|[\w$]+(?:\.[\w$]+)*)?\)\):[\w$]+(?:\.[\w$]+)*\((?:"[^"]*"|'[^']*'|[\w$]+(?:\.[\w$]+)*)?\)\)?\})\)?((?:,[\w$]+(?:\.[\w$]+)*)*)\)"""
 
     var countA = 0
     var resultStr = ""

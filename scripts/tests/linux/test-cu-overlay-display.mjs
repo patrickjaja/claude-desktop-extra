@@ -716,13 +716,13 @@ if (!haveBin || !existsSync(path.join(BUILD_DIR, "index.js"))) {
       const name = (re) => (re.exec(slice) || [])[1];
       const clampN = name(/Math\.round\(([\w$]+)\([\w$]+\.baseMs\+/);
       const elbowN = name(/\{elbow:[\w$]+\}=([\w$]+)/);
-      const electronN = (/let [\w$]+=([\w$]+)\.screen\.getCursorScreenPoint\(\)/.exec(slice) || [])[1];
+      const electronN = (/([\w$]+)\.screen\.getCursorScreenPoint\(\)/.exec(slice) || [])[1];
       const motionN = name(/let [\w$]+=(?:[\w$]+&&)?!([\w$]+)\(\)&&/);
       const logN = name(/([\w$]+)\.warn\(["`]\[cu-glow\] drawing/);
       const nativeN = name(/try\{[\w$]+=([\w$]+)\(\)\?\.cuSetSystemPointerHidden/);
       const wrapSrc = fnSource(slice, wrapName) || "";
       const stateN = (/let [\w$]+=([\w$]+);try/.exec(wrapSrc) || [])[1];
-      const activateN = stateN && (new RegExp("function ([\\w$]+)\\(([\\w$]+),([\\w$]+)(?:,[\\w$]+)?\\)\\{" + esc(stateN) + "=\\2,(?:[\\w$]+=[\\w$]+,)?[\\w$]+\\(\\3\\)\\}").exec(slice) || [])[1];
+      const activateN = stateN && (new RegExp("function ([\\w$]+)\\(([\\w$]+),([\\w$]+)(?:,[\\w$]+){0,2}\\)\\{" + esc(stateN) + "=\\2,(?:[\\w$]+=[\\w$]+,)?(?:[\\w$]+!==[\\w$]+&&\\([\\s\\S]{0,120}?\\),)?[\\w$]+\\(\\3\\)\\}").exec(slice) || [])[1];
       const elbowSrc = elbowN && new RegExp("(?<![\\w$.])" + esc(elbowN) + "=\\{[^}]*elbow:\\{x:([\\d.]+),y:([\\d.]+)\\}").exec(dpChunk);
       check("module free names derived from the bundle", [elbowN, electronN, motionN, logN, nativeN, stateN, activateN].every(Boolean) && !!elbowSrc, true);
       // Load it; returns the glow show's arrow switch (NQa: the arrow on in a glow window).

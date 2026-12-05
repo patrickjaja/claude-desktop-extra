@@ -669,9 +669,9 @@ proc endStateMarkers(): seq[EndStateMarker] =
       "13f screenshot description",
       "(globalThis.__cdbCuConsent?.text(\"screenshot\")||\"Take a screenshot of the primary display. All open windows are visible.\")",
     ),
-    lit(
+    rx(
       "13g screenshot suffix",
-      "(process.platform===\"linux\"?(globalThis.__cdbCuConsent?.text(\"shotSuffix\")||\" The returned image is what subsequent click coordinates are relative to.\")",
+      """\(process\.platform==="linux"\?\(globalThis\.__cdbCuConsent\?\.text\("shotSuffix"\)\|\|" (?:The returned image is what subsequent click coordinates are relative to|This screenshot becomes the coordinate reference for subsequent clicks)\."\)""",
     ),
     lit(
       "14a same filesystem",
@@ -1991,7 +1991,7 @@ proc apply*(input: string): string =
   # optionally; js/cu_wl_glow.js does not get that presence bit.
   block:
     let showPat =
-      re"""(function ([\w$]+)\(([\w$]+)\)\{)(if\(!([\w$]+)\|\|process\.platform==="linux"&&globalThis\.__cdbCuGlowOff\?\.\(\)===!0\)return Promise\.resolve\(\);([\w$]+)&&=\(clearTimeout\(\6\),null\);let ([\w$]+)=\+\+([\w$]+);([\w$]+)\(!0\);let [\w$]+=\3\?\.showBadge\?\?!0,[\w$]+=\(\3\?\.claudeHasThePointer\?\?!0\)&&([\w$]+)\(\)(?:,[\w$]+=[\w$]+&&[\w$]+\(\))?;)"""
+      re"""(function ([\w$]+)\(([\w$]+)\)\{)(if\(!([\w$]+)\|\|process\.platform==="linux"&&globalThis\.__cdbCuGlowOff\?\.\(\)===!0\)return Promise\.resolve\(\);([\w$]+)&&=\(clearTimeout\(\6\),null\);let ([\w$]+)=\+\+([\w$]+);([\w$]+)\(!0\);let [\w$]+=\3\?\.showBadge\?\?!0,[\w$]+=\(\3\?\.claudeHasThePointer\?\?!0\)&&([\w$]+)\(\)(?:,[\w$]+=\3\?\.claudeHasThePointer\?\?!0\?[\w$]+\(\):void 0,[\w$]+=\([\w$]+\|\|!![\w$]+\)&&[\w$]+\(\)|,[\w$]+=[\w$]+&&[\w$]+\(\))?;)"""
     var shows: seq[RegexMatch] = @[]
     for m in content.findIter(showPat):
       shows.add m
@@ -3053,15 +3053,16 @@ proc apply*(input: string): string =
   # 13g: screenshot suffix — no allowlist error on Linux
   block:
     let pat =
-      re"""([\w$]+)\+["`] Returns an error if the allowlist is empty\. The returned image is what subsequent click coordinates are relative to\.["`]"""
+      re"""([\w$]+)\+["`] Returns an error if the allowlist is empty\. ((?:The returned image is what subsequent click coordinates are relative to|This screenshot becomes the coordinate reference for subsequent clicks)\.)["`]"""
     let n = replaceFirst(
       content,
       pat,
       proc(m: RegexMatch): string =
         let v = m.captures[0]
+        let tail = m.captures[1]
         &"{v}+(process.platform===\"linux\"" &
-          "?(globalThis.__cdbCuConsent?.text(\"shotSuffix\")||\" The returned image is what subsequent click coordinates are relative to.\")" &
-          ":\" Returns an error if the allowlist is empty. The returned image is what subsequent click coordinates are relative to.\")",
+          &"?(globalThis.__cdbCuConsent?.text(\"shotSuffix\")||\" {tail}\")" &
+          &":\" Returns an error if the allowlist is empty. {tail}\")",
     )
     if n >= 1:
       echo "  [OK] 13g screenshot suffix: no allowlist error on Linux"
@@ -3197,7 +3198,7 @@ proc apply*(input: string): string =
   # off: the key is upstream's byte for byte.
   block:
     let pat =
-      re"""(function [\w$]+\(\)\{let [\w$]+=`\$\{[\w$]+\(\)\}:(?:\$\{[\w$]+(?:\.[\w$]+)?\(\)\}:)?\$\{[\w$]+(?:\.[\w$]+)?\(\)\.adaptiveResolution\})`;"""
+      re"""(function [\w$]+\(\)\{let [\w$]+=`\$\{[\w$]+\(\)\}:(?:\$\{[\w$]+(?:\.[\w$]+)?\(\)\}:)?\$\{[\w$]+(?:\.[\w$]+)?\(\)\.adaptiveResolution\}(?::\$\{[\w$]+(?:\.[\w$]+)?\(\)\})*)`;"""
     let n = countMatches(content, pat)
     if n != 1:
       echo &"  [FAIL] 15b tools/list cache key template: {n} matches, expected 1"

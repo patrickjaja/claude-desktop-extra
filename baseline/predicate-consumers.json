@@ -179,9 +179,25 @@
       "predicate": "isWaylandSession",
       "anchor": "supportsRawInput",
       "via": "PLATFORM_CAPABILITIES",
-      "consumers": 4,
+      "consumers": 5,
       "verdict": "intentional",
-      "reason": "CU tool definitions (Code/Cowork session server and the device-bridge tools) spread the static preset: on Linux both arms carry screenshotFiltering 'none' (Wayland upstream, X11 via fix_computer_use_linux sub-patch 2b); what each backend really filters is told by our consent text and prompt suffix, not by this preset. v6.28899.2 adds two reads of PLATFORM_CAPABILITIES.platform in the device-bridge tool builder (the win32 app-names-list test and the win32 wording of the resolve-apps 'apps' description); both read only .platform, 'linux' in every Linux preset."
+      "reason": "CU tool definitions (Code/Cowork session server and the device-bridge tools) spread the static preset: on Linux both arms carry screenshotFiltering 'none' (Wayland upstream, X11 via fix_computer_use_linux sub-patch 2b); what each backend really filters is told by our consent text and prompt suffix, not by this preset. v6.28899.2 adds two reads of PLATFORM_CAPABILITIES.platform in the device-bridge tool builder (the win32 app-names-list test and the win32 wording of the resolve-apps 'apps' description); v18.35363.2 adds a second appScoped-capable CU tool builder chunk; all read only .platform, 'linux' in every Linux preset."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "anchor": "releasesFullControlOnce",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "v18.35363.2 derived helper rt() = t.yyt.platform === 'win32' && nt() && t.Xft() (consumed in appScoped.releasesFullControlOnce): reads only PLATFORM_CAPABILITIES.platform === 'win32', so always false on Linux."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "anchor": "adaptiveResolution",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "v18.35363.2 derived helper rt() = t.yyt.platform === 'win32' && nt() && t.Xft() in the tools/list cache key lt(): reads only PLATFORM_CAPABILITIES.platform === 'win32', so always false on Linux."
     },
     {
       "predicate": "isWaylandSession",

@@ -635,7 +635,7 @@ try {
     const preAsk = method.match(/(?:([\w$]+)=([\w$]+)\([\w$]+,[\w$]+,\1\),)?([\w$]+)=([\w$]+)\(\3\)[,;][^{}]{0,200}?[\w$]+(?:!==void 0)?&&[\w$]+\?\.length&&\(?(?:[\w$]+\|\|)?this\.askFirstSessionApprovals/);
     assert.ok(preAsk, "real pre-ask sanitizer site found");
     const identity = preAsk[4], suggestionFilter = preAsk[2];
-    const gate = brokerSrc.match(/function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(!([\w$]+)\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)>=10\}/);
+    const gate = brokerSrc.match(/function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(!([\w$]+)\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|(?:[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)\|\|)?[\w$]+\([\w$]+,[\w$]+,[\w$]+\)(?:\+[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)>10|>=10)\}/);
     assert.ok(gate && method.includes(gate[1] + "("), "real start gate found and called by the hook");
     const apiChunk = brokerSrc.match(new RegExp(`(?:^|[^\\w$.])${api.replace(/\$/g, "\\$")}=require\\("\\./(index[\\w.-]*\\.js)"\\)`))[1];
     const apiSrc = parts.get(apiChunk);

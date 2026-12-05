@@ -2,6 +2,16 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-05
+
+### Upstream v18.35363.2 compatibility update
+
+- Updated patches and baselines for **Claude Desktop v18.35363.2** (Electron 45.6.1, Claude Code CLI 2.1.335, Agent SDK 0.3.335).
+- **Upstreamed Linux `ion-dist` org-plugins path & platform ternary:** Anthropic now ships `linux:"/etc/claude-desktop/org-plugins"` and the `linux` mount-path branch in `ion-dist.asar`. Retired [`fix_ion_dist_linux.nim`](patches/linux/fix_ion_dist_linux.nim) (`78 -> 77` patches).
+- **Main-webview `clean-exit` recovery upstreamed:** upstream now recovers unexpected `clean-exit` renderer exits (`NNa(e)` and `clean-exit` grace in `render-process-gone`). Retired sub-patches A & B from [`fix_renderer_clean_exit_reload.nim`](patches/linux/fix_renderer_clean_exit_reload.nim) (issue #287), keeping sub-patch D's unresponsive-watchdog `SIGKILL` escalation on Linux (issue #299).
+- **Patch & test re-fits:** updated [`fix_computer_use_linux.nim`](patches/linux/fix_computer_use_linux.nim) (`13g` screenshot suffix text, `cu_glow` `show()` destructuring, `15b` tools/list cache key), [`fix_quick_entry_cli_toggle.nim`](patches/core/fix_quick_entry_cli_toggle.nim) (string telemetry argument), and [`add_feature_session_start_always_allow.nim`](patches/community/add_feature_session_start_always_allow.nim) (`startGates` condition), plus the Computer Use `linux` test harnesses and strict predicate/refusal census baselines.
+- Refreshed the GrowthBook flag catalog (`1,555` store-consulted flags, numerically sorted in [`js/growthbook_overrides.js`](js/growthbook_overrides.js) and [`docs/claude-desktop-extra.jsonc`](docs/claude-desktop-extra.jsonc)), **Extra → Deployment** schema (`248` `flatKey`s in [`js/extra_settings_main.js`](js/extra_settings_main.js)), `baseline/*` audits, and `docs/patches.md` / `site/index.html` (`77` patches).
+
 ## 2026-12-04
 
 ### Custom themes & Transparent window: clear hub chat scroll canvas

@@ -687,7 +687,9 @@ if (patchMissing || !existsSync(stub)) {
     );
     check(`exports.${exportKey} is ${unhideFn}`, exportGetterRe.test(pristine.bodies[uIdx] || ""), true);
     const lockReleaseRe = /releaseTurnScopedState\([\w$]+\)\{[^{}]{0,120}\.release\([\w$]+\.sessionId\)/;
-    check("releaseTurnScopedState releases the CU lock (our 4b.2 hook) before its unhide", lockReleaseRe.test(blob), true);
+    const lockWrapM = /releaseTurnScopedState\(([\w$]+)\)\{([\w$]+)\(\1\)\}/.exec(blob);
+    const lockHelperRe = lockWrapM && new RegExp("function " + esc(lockWrapM[2]) + "\\([\\w$]+\\)\\{[^{}]{0,120}\\.release\\([\\w$]+\\.sessionId\\)");
+    check("releaseTurnScopedState releases the CU lock (our 4b.2 hook) before its unhide", lockReleaseRe.test(blob) || (!!lockHelperRe && lockHelperRe.test(blob)), true);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
