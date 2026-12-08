@@ -2,6 +2,13 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-08
+
+### Community themes: ark-hangar, neon-rain and ink-seal (thanks @TT1nKer, #367)
+
+- Added three standalone dual light/dark community themes under [`themes/`](themes/): `ark-hangar` (Arknights-inspired terminal style with HUD backdrop, diamond spinner and UI overrides; see [`themes/ark-hangar/NOTICE.md`](themes/ark-hangar/NOTICE.md)), `neon-rain` (animated vector cyberpunk city skyline with rooftop cat and spinner), and `ink-seal` (rice-paper and ink palette with cinnabar accent and enso spinner). Drop any folder's `claude-desktop-extra.jsonc` into `~/.config/Claude/themes.d/` to enable it.
+- Deduplicated `ark-hangar`'s embedded backdrop image from four inline copies down to one using mode-scoped SVG CSS variables (~1.3 MB -> ~330 KB, works offline and under CSP in both 1P and 3P modes), removed `neon-rain`'s duplicate `darkSvg`, and gave `ark-hangar`'s scrollbar rules `!important` so they win over the theme engine's defaults.
+
 ## 2026-12-05
 
 ### Upstream v18.35363.2 compatibility update
