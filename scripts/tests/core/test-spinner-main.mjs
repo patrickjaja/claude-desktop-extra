@@ -56,9 +56,9 @@ await runSuite(async () => {
      "every entry carries a category string");
   const gslugs = Object.keys(gaming);
   const lslugs = Object.keys(linuxThemes);
-  r.ok(gslugs.length === 12 && gslugs.every((s) => by[s] && by[s].source === "builtin" &&
+  r.ok(gslugs.length === 13 && gslugs.every((s) => by[s] && by[s].source === "builtin" &&
        by[s].category === "gaming"),
-     "bundled gaming palettes (12) are builtin-tier, gaming-category",
+     "bundled gaming palettes (13) are builtin-tier, gaming-category",
      gslugs.length + " palettes: " + gslugs.join(","));
   r.ok(lslugs.length === 15 && lslugs.every((s) => by[s] && by[s].source === "builtin" &&
        by[s].category === "linux" && by[s].light && by[s].dark),
@@ -135,7 +135,7 @@ await runSuite(async () => {
       checkedBundled++;
     }
   }
-  r.ok(checkedBundled === 27, "all 27 bundled linux/gaming spinners were checked",
+  r.ok(checkedBundled === 28, "all 28 bundled linux/gaming spinners were checked",
      checkedBundled + " of " + (gslugs.length + lslugs.length));
   const cWithSpinner = cslugs.filter((s) => community[s].spinner);
   if (cWithSpinner.length === 0) {
@@ -180,8 +180,8 @@ await runSuite(async () => {
 
   r.section("[11] animated SVG backdrops + scene themes");
   const backdrops = T.backdrops();
-  r.ok(Array.isArray(backdrops) && backdrops.length === 48,
-     "backdrops() lists all 48 scenes (20 upstream + 15 linux + 13 gaming)",
+  r.ok(Array.isArray(backdrops) && backdrops.length === 50,
+     "backdrops() lists all 50 scenes (21 scenes + 15 linux + 14 gaming)",
      String(backdrops && backdrops.length));
   const sceneReg = globalThis.__cdbBackdropScenes;
   const dualCats = new Set(["linux", "gaming"]);
@@ -194,7 +194,7 @@ await runSuite(async () => {
              s.lightSvg !== s.darkSvg;
     }
     return true;
-  }), "all 48 scenes evaluate valid <svg> markup, and all 28 bespoke scenes have distinct lightSvg + darkSvg");
+  }), "all 50 scenes evaluate valid <svg> markup, and all 29 bespoke scenes have distinct lightSvg + darkSvg");
   function findTransformAnimCollisions(svg) {
     const styleMatch = /<style>([\s\S]*?)<\/style>/.exec(svg);
     if (!styleMatch) return [];
@@ -266,7 +266,7 @@ await runSuite(async () => {
     }
   }
   r.ok(bespokeBackdropGaps.length === 0,
-     "all 28 bespoke scenes include .cdb-flank-l, .cdb-flank-r, and width=3200 full-bleed layers in both lightSvg and darkSvg",
+     "all 29 bespoke scenes include .cdb-flank-l, .cdb-flank-r, and width=3200 full-bleed layers in both lightSvg and darkSvg",
      bespokeBackdropGaps.join("; "));
   const honuScene = sceneReg && sceneReg.get && sceneReg.get("honu-lagoon");
   const reefScene = sceneReg && sceneReg.get && sceneReg.get("night-reef");
@@ -291,7 +291,7 @@ await runSuite(async () => {
                              Array.isArray(gaming[id].spinner.paths2) && gaming[id].spinner.paths2.length > 0),
      "gta-iii..gta-vi ship 2-frame flip spinners with paths2");
   const sceneThemes = T.list().filter((e) => e.category === "scenes");
-  r.ok(sceneThemes.length === 20, "list() includes all 20 category='scenes' themes",
+  r.ok(sceneThemes.length === 21, "list() includes all 21 category='scenes' themes",
      String(sceneThemes.length));
   r.ok(sceneThemes.every((e) => e.backdrop === e.name && !!e.blurb),
      "every scene theme is paired with its own backdrop scene and blurb");
@@ -302,9 +302,9 @@ await runSuite(async () => {
     Array.isArray(t.spinner.paths) && t.spinner.paths.length > 0 &&
     t.spinner.paths.every((p) => typeof p.d === "string" && !("fill" in p))
   );
-  r.ok(sceneSpinnerSigs.size === 20 && sceneSpinnersOk,
-     "all 20 scene themes ship unique monochrome 0 0 100 100 spinners (no fill attribute)",
-     sceneSpinnerSigs.size + "/20 unique");
+  r.ok(sceneSpinnerSigs.size === 21 && sceneSpinnersOk,
+     "all 21 scene themes ship unique monochrome 0 0 100 100 spinners (no fill attribute)",
+     sceneSpinnerSigs.size + "/21 unique");
 
   // Applying a scene theme or gaming theme pushes its paired backdrop spec via __cdbBackdropApply
   T.apply("honu-lagoon");
@@ -368,7 +368,8 @@ await runSuite(async () => {
     ["final-fantasy", ["ffHand", "crystal"]],
     ["zelda", ["tri", "fairy", "#e11d48", "#10b981"]],
     ["warcraft", ["rune", "#d49b27", "#38bdf8"]],
-    ["dragonball", ["radarBlip", "orb"]]
+    ["dragonball", ["radarBlip", "orb"]],
+    ["ark-hangar", ["RHODES ISLAND", "DOCK-07"]]
   ];
   const hudGaps = [];
   for (const [id, markers] of hudChecks) {
@@ -384,6 +385,27 @@ await runSuite(async () => {
   r.ok(hudGaps.length === 0,
      "all upgraded gaming themes render their authentic HUD and sprite markers",
      hudGaps.join(", "));
+
+  r.ok(by["ark-hangar"] && by["ark-hangar"].source === "builtin" && by["ark-hangar"].category === "gaming" && by["ark-hangar"].backdrop === "ark-hangar",
+     "ark-hangar is listed as builtin gaming theme with ark-hangar backdrop");
+  T.apply("ark-hangar");
+  await settle();
+  r.ok(wc.sheet().includes("--ak-hazard") && T.effectiveBackdrop() === "ark-hangar",
+     "applying ark-hangar injects its customCss and ark-hangar backdrop");
+
+  r.ok(by["neon-rain"] && by["neon-rain"].source === "builtin" && by["neon-rain"].category === "scenes" && by["neon-rain"].backdrop === "neon-rain",
+     "neon-rain is listed as builtin scenes theme with neon-rain backdrop");
+  T.apply("neon-rain");
+  await settle();
+  r.ok(T.effectiveBackdrop() === "neon-rain",
+     "applying neon-rain pushes its neon-rain backdrop");
+
+  r.ok(by["ink-seal"] && by["ink-seal"].source === "builtin" && by["ink-seal"].category === "",
+     "ink-seal is listed as builtin Common theme");
+  T.apply("ink-seal");
+  await settle();
+  r.ok(T.effectiveBackdrop() === null && JSON.stringify(pushedSpec(wc)).includes("M71.0 13.6"),
+     "applying ink-seal pushes its enso spinner with no forced backdrop");
 
   r.done();
 });

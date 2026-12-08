@@ -6,8 +6,8 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ### Community themes: ark-hangar, neon-rain and ink-seal (thanks @TT1nKer, #367)
 
-- Added three standalone dual light/dark community themes under [`themes/`](themes/): `ark-hangar` (Arknights-inspired terminal style with HUD backdrop, diamond spinner and UI overrides; see [`themes/ark-hangar/NOTICE.md`](themes/ark-hangar/NOTICE.md)), `neon-rain` (animated vector cyberpunk city skyline with rooftop cat and spinner), and `ink-seal` (rice-paper and ink palette with cinnabar accent and enso spinner). Drop any folder's `claude-desktop-extra.jsonc` into `~/.config/Claude/themes.d/` to enable it.
-- Deduplicated `ark-hangar`'s embedded backdrop image from four inline copies down to one using mode-scoped SVG CSS variables (~1.3 MB -> ~330 KB, works offline and under CSP in both 1P and 3P modes), removed `neon-rain`'s duplicate `darkSvg`, and gave `ark-hangar`'s scrollbar rules `!important` so they win over the theme engine's defaults.
+- Prebundled three dual light/dark community themes into **Settings -> Extra -> Themes** and the <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> Theme Picker (bringing the built-in catalog to `141` palettes and `50` backdrops), alongside their standalone configs under [`themes/`](themes/): `ark-hangar` in **Gaming** ([`js/gaming_themes.json`](js/gaming_themes.json), [`js/backdrop_scenes.js`](js/backdrop_scenes.js); see [`themes/ark-hangar/NOTICE.md`](themes/ark-hangar/NOTICE.md)), `neon-rain` in **Scenes** ([`js/scene_themes.json`](js/scene_themes.json), [`js/backdrop_scenes.js`](js/backdrop_scenes.js)), and `ink-seal` in **Common** ([`patches/core/add_feature_custom_themes.nim`](patches/core/add_feature_custom_themes.nim)).
+- Deduplicated `ark-hangar`'s embedded backdrop image from four inline copies down to one (~1.3 MB -> ~330 KB, works offline and under CSP in both 1P and 3P modes), removed `neon-rain`'s duplicate `darkSvg`, and gave `ark-hangar`'s scrollbar rules `!important` so they win over the theme engine's defaults.
 
 ## 2026-12-05
 

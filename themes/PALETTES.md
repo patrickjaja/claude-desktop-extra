@@ -1,9 +1,9 @@
 # Palette catalog
 
-Every palette bundled with the package - **138** of them: the **7 curated built-in
-themes**, **15 Linux distro palettes** (`js/linux_themes.json`), **12 gaming
-palettes** (`js/gaming_themes.json`), **20 animated Scene palettes**
-(`js/scene_themes.json`), and **84 community palettes** (`118` swatch cards below).
+Every palette bundled with the package - **141** of them: the **8 curated built-in
+themes**, **15 Linux distro palettes** (`js/linux_themes.json`), **13 gaming
+palettes** (`js/gaming_themes.json`), **21 animated Scene palettes**
+(`js/scene_themes.json`), and **84 community palettes** (`120` swatch cards below).
 Nothing here needs a `themes` block in your config - each one is a complete dual
 light/dark token set that lives inside the package, so the app's own light/dark toggle
 (Settings -> Appearance) keeps working whichever you pick.
@@ -11,10 +11,10 @@ light/dark token set that lives inside the package, so the app's own light/dark 
 **Every one of them also ships a custom loading spinner**, drawn from the palette's name
 or colors: Claude's brand star becomes official distro logos for CachyOS / Arch / Ubuntu / Fedora / NixOS / Mint / LFS, a stag for Everdeer, a great-wave curl for Kanagawa, a curled cat for the Catppuccins, a d-pad for Game Boy. Switching theme reshapes the glyph immediately, in every open window. The shapes and their spec format are catalogued in [baseline/SPINNER_SHAPES.md](../baseline/SPINNER_SHAPES.md).
 
-Mario ships as one of the seven built-ins but carries `"category": "gaming"`, so the app
-groups it into the **Gaming** section alongside the twelve palettes in `js/gaming_themes.json`
+Mario ships as one of the eight built-ins but carries `"category": "gaming"`, so the app
+groups it into the **Gaming** section alongside the thirteen palettes in `js/gaming_themes.json`
 (`mario`, `playstation`, `gameboy`, `final-fantasy`, `zelda`, `warcraft`, `dragonball`,
-`gta-i`..`gta-vi`). The **Linux** section sits near the top after **Your themes**.
+`gta-i`..`gta-vi`, `ark-hangar`). The **Linux** section sits near the top after **Your themes**.
 
 ## How to activate a palette
 
@@ -75,7 +75,7 @@ surface, text, primary accent, secondary accent, error, warning, success, border
 ## Built-in themes
 
 The curated themes, each with a hand-drawn loading spinner. Details and the spinner spec
-are in [README.md](README.md#built-in-themes-dual-variant). Mario is the seventh; it is
+are in [README.md](README.md#built-in-themes-dual-variant). Mario is the eighth; it is
 catalogued under [Gaming](#gaming-themes).
 
 ### Sweet
@@ -113,6 +113,12 @@ catalogued under [Gaming](#gaming-themes).
 `"activeTheme": "catppuccin-latte"` - Catppuccin Latte (light) / Mocha (dark), coffee-cup spinner
 
 ![Catppuccin Latte palette](palettes/catppuccin-latte.svg)
+
+### Ink Seal
+
+`"activeTheme": "ink-seal"` - rice-paper white (light) / charcoal ink (dark) with cinnabar accent, enso brush-circle spinner
+
+![Ink Seal palette](palettes/ink-seal.svg)
 
 ## Linux themes
 
@@ -210,7 +216,7 @@ Fifteen minimal palettes drawn from popular Linux distributions, each with its o
 
 ## Gaming themes
 
-Thirteen palettes drawn from classic and modern games, each with a custom spinner and dual-mode animated SVG backdrop (`mario` + 12 entries in `js/gaming_themes.json`). They appear in the **Gaming** section.
+Fourteen palettes drawn from classic and modern games, each with a custom spinner and dual-mode animated SVG backdrop (`mario` + 13 entries in `js/gaming_themes.json`). They appear in the **Gaming** section.
 
 ### Mario
 
@@ -289,6 +295,12 @@ Thirteen palettes drawn from classic and modern games, each with a custom spinne
 `"activeTheme": "gta-vi"` - Leonida golden-hour peach and blush (light) / Vice City plum night with a coral-pink and indigo sunset gradient (dark), sunset-gradient VI block logo `flip` spinner with a sticker gleam.
 
 ![GTA VI palette](palettes/gta-vi.svg)
+
+### Ark Hangar
+
+`"activeTheme": "ark-hangar"` - Rhodes Island terminal style with light-grey / charcoal neutrals, cyan-blue accent, hazard stripe and dock HUD backdrop (see [`themes/ark-hangar/NOTICE.md`](ark-hangar/NOTICE.md)), diamond spinner.
+
+![Ark Hangar palette](palettes/ark-hangar.svg)
 
 ## Community palettes
 
