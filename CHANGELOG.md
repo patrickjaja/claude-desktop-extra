@@ -4,6 +4,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-08
 
+### Per-profile tray identity (#369)
+
+- Added [`fix_profile_tray_identity.nim`](patches/core/fix_profile_tray_identity.nim) (`78 -> 79` patches, Linux-only): named profiles now show `Claude (<profile>)` in the system tray tooltip (SNI and XEmbed hover) and as a disabled header item at the top of the tray context menu (covering click-to-menu hosts such as GNOME AppIndicator). The default profile is unchanged, and the SNI `Id` stays `Claude_status_icon_1` so OS keyring (`safeStorage`) decryption is preserved.
+
 ### About dialog & Help menu: Claude Desktop Extra identity (#366)
 
 - Added [`add_feature_about_extra.nim`](patches/core/add_feature_about_extra.nim) (`77 -> 78` patches, Linux-only): **Help → About Claude** now shows a **Claude Desktop Extra** rainbow-accented card below **Get support** with the installed release tag and package format (`cdb-release.json`, click-to-copy) plus **GitHub** and **Website** links, and the **Help** menu includes a **Claude Desktop Extra** entry directly below **About Claude**.
