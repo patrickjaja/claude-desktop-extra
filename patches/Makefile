@@ -173,6 +173,11 @@ core/add_feature_extra_settings: \
 
 core/add_feature_extra_settings_bridge: ../js/extra_settings_bridge.js
 
+core/add_feature_about_extra: \
+  ../js/about_extra_main.js \
+  ../js/about_extra_page.js \
+  ../js/about_extra_page.css
+
 # The flag catalog the Extra settings page renders is parsed out of this file's
 # .jsonc template at runtime.
 core/add_growthbook_overrides: ../js/growthbook_overrides.js

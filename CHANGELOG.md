@@ -4,6 +4,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-08
 
+### About dialog & Help menu: Claude Desktop Extra identity (#366)
+
+- Added [`add_feature_about_extra.nim`](patches/core/add_feature_about_extra.nim) (`77 -> 78` patches, Linux-only): **Help → About Claude** now shows a **Claude Desktop Extra** rainbow-accented card below **Get support** with the installed release tag and package format (`cdb-release.json`, click-to-copy) plus **GitHub** and **Website** links, and the **Help** menu includes a **Claude Desktop Extra** entry directly below **About Claude**.
+
 ### Community themes: ark-hangar, neon-rain and ink-seal (thanks @TT1nKer, #367)
 
 - Prebundled three dual light/dark community themes into **Settings -> Extra -> Themes** and the <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> Theme Picker (bringing the built-in catalog to `141` palettes and `50` backdrops), alongside their standalone configs under [`themes/`](themes/): `ark-hangar` in **Gaming** ([`js/gaming_themes.json`](js/gaming_themes.json), [`js/backdrop_scenes.js`](js/backdrop_scenes.js); see [`themes/ark-hangar/NOTICE.md`](themes/ark-hangar/NOTICE.md)), `neon-rain` in **Scenes** ([`js/scene_themes.json`](js/scene_themes.json), [`js/backdrop_scenes.js`](js/backdrop_scenes.js)), and `ink-seal` in **Common** ([`patches/core/add_feature_custom_themes.nim`](patches/core/add_feature_custom_themes.nim)).
