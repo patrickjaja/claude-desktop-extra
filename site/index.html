@@ -1985,7 +1985,7 @@ cp ~/.config/Claude/logs/claude-patches.log .   <span class="comment"># 3P mode:
     fetch('badges/version-check.json', { cache: 'no-store' }).then(function(r) {
       return r.ok ? r.json() : null;
     }).then(function(badge) {
-      var m = badge && typeof badge.message === 'string' && badge.message.match(/^v(\d+\.\d+\.\d+)/);
+      var m = badge && typeof badge.message === 'string' && badge.message.match(/^v(\d+\.\d+\.\d+-\d+)/);
       if (!m) return;
       var file = 'Claude_Desktop-' + m[1] + '-x86_64.AppImage';
       var url = 'https://github.com/patrickjaja/claude-desktop-extra/releases/latest/download/' + file;

@@ -4,6 +4,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-08
 
+### Consistent `pkgrel` in AppImage and tarball release filenames (#370)
+
+- AppImage releases (`Claude_Desktop-<version>-<pkgrel>-{x86_64,aarch64}.AppImage`, their `.zsync` files, and `X-AppImage-Version`) and pre-patched tarballs (`claude-desktop-<version>-<pkgrel>-linux{,-aarch64}.tar.gz`) now always include `-${PKGREL}` (including `-1`), matching `.deb`, `.rpm`, and `.pkg.tar.zst` assets. Updated CI packaging/release jobs, [`packaging/nix/package.nix`](packaging/nix/package.nix), [`site/index.html`](site/index.html), and `README.md` auto-update rules.
+
 ### Per-profile tray identity (#369)
 
 - Added [`fix_profile_tray_identity.nim`](patches/core/fix_profile_tray_identity.nim) (`78 -> 79` patches, Linux-only): named profiles now show `Claude (<profile>)` in the system tray tooltip (SNI and XEmbed hover) and as a disabled header item at the top of the tray context menu (covering click-to-menu hosts such as GNOME AppIndicator). The default profile is unchanged, and the SNI `Id` stays `Claude_status_icon_1` so OS keyring (`safeStorage`) decryption is preserved.

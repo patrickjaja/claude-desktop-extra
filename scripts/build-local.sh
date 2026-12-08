@@ -180,7 +180,7 @@ fi
 
 # Build the patched tarball (ingest the .deb)
 log_info "Building patched tarball from official .deb..."
-SKIP_SMOKE_TEST="$SKIP_SMOKE_TEST" "$SCRIPT_DIR/build-patched-tarball.sh" "$DEB_ARG" "$BUILD_DIR"
+SKIP_SMOKE_TEST="$SKIP_SMOKE_TEST" "$SCRIPT_DIR/build-patched-tarball.sh" "$DEB_ARG" "$BUILD_DIR" "${PKGREL:-1}"
 
 # Read build info
 # shellcheck disable=SC1091

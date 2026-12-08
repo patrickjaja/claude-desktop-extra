@@ -49,7 +49,7 @@ if [ -z "$TARBALL_PATH" ] || [ -z "$OUTPUT_DIR" ]; then
     echo ""
     echo "Arguments:"
     echo "  --arch        Target architecture (default: x86_64, also: aarch64)"
-    echo "  tarball_path  Path to claude-desktop-VERSION-linux[-aarch64].tar.gz"
+    echo "  tarball_path  Path to claude-desktop-VERSION[-PKGREL]-linux[-aarch64].tar.gz"
     echo "  output_dir    Directory to write .rpm package"
     echo "  pkgrel        Package release number (default: 1)"
     echo ""
@@ -64,7 +64,7 @@ if [ ! -f "$TARBALL_PATH" ]; then
 fi
 
 # Extract version from tarball filename (handles both -linux.tar.gz and -linux-aarch64.tar.gz)
-VERSION=$(basename "$TARBALL_PATH" | sed -E 's/claude-desktop-([0-9]+\.[0-9]+\.[0-9]+)-linux(-aarch64)?\.tar\.gz/\1/')
+VERSION=$(basename "$TARBALL_PATH" | sed -E 's/claude-desktop-([0-9]+\.[0-9]+\.[0-9]+)(-[0-9]+)?-linux(-aarch64)?\.tar\.gz/\1/')
 TARBALL_NAME=$(basename "$TARBALL_PATH")
 log_info "Building RPM package for version: $VERSION (arch: $RPM_ARCH)"
 

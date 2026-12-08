@@ -280,9 +280,9 @@ jobs:
       - name: Compare with the latest release asset
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          asset="claude-desktop-${version}-linux.tar.gz"
+          asset="claude-desktop-${version}-<pkgrel>-linux.tar.gz"
           digest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" \
-            --jq ".assets[] | select(.name == \"${asset}\") | .digest" || true)"
+            --jq --arg v "${version}" '[.assets[] | select(.name | test("^claude-desktop-" + ($v | gsub("\\."; "\\.")) + "(-[0-9]+)?-linux\\.tar\\.gz$"))][0].digest // empty' || true)"
           rel="${digest#sha256:}"
 
           case "${rel}" in

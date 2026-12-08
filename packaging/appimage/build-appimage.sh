@@ -52,12 +52,12 @@ if [ -z "$TARBALL_PATH" ] || [ -z "$OUTPUT_DIR" ]; then
     echo ""
     echo "Arguments:"
     echo "  --arch        Target architecture (default: x86_64, also: aarch64)"
-    echo "  tarball_path  Path to claude-desktop-VERSION-linux.tar.gz"
+    echo "  tarball_path  Path to claude-desktop-VERSION[-PKGREL]-linux[-aarch64].tar.gz"
     echo "  output_dir    Directory to write AppImage"
     echo "  pkgrel        Package release number (default: 1)"
     echo ""
     echo "Output:"
-    echo "  <output_dir>/Claude_Desktop-<version>-<arch>.AppImage"
+    echo "  <output_dir>/Claude_Desktop-<version>-<pkgrel>-<arch>.AppImage"
     exit 1
 fi
 
@@ -67,7 +67,7 @@ if [ ! -f "$TARBALL_PATH" ]; then
 fi
 
 # Extract version from tarball filename (handles both -linux.tar.gz and -linux-aarch64.tar.gz)
-VERSION=$(basename "$TARBALL_PATH" | sed -E 's/claude-desktop-([0-9]+\.[0-9]+\.[0-9]+)-linux(-aarch64)?\.tar\.gz/\1/')
+VERSION=$(basename "$TARBALL_PATH" | sed -E 's/claude-desktop-([0-9]+\.[0-9]+\.[0-9]+)(-[0-9]+)?-linux(-aarch64)?\.tar\.gz/\1/')
 log_info "Building AppImage for version: $VERSION (arch: $APPIMAGE_ARCH)"
 
 # Release tag for the stamp below: v<version>, or v<version>-<pkgrel> for a
@@ -211,7 +211,7 @@ SingleMainWindow=true
 Categories=Utility;Development;
 MimeType=x-scheme-handler/claude;application/vnd.anthropic.mcpb;application/vnd.anthropic.skill;
 Actions=NewChat;NewCode;
-X-AppImage-Version=${VERSION}
+X-AppImage-Version=${VERSION}-${PKGREL}
 
 [Desktop Action NewChat]
 Name=New chat
@@ -242,7 +242,7 @@ fi
 # Build AppImage
 log_info "Building AppImage..."
 mkdir -p "$OUTPUT_DIR"
-APPIMAGE_PATH="$OUTPUT_DIR/Claude_Desktop-${VERSION}-${APPIMAGE_ARCH}.AppImage"
+APPIMAGE_PATH="$OUTPUT_DIR/Claude_Desktop-${VERSION}-${PKGREL}-${APPIMAGE_ARCH}.AppImage"
 
 # Set architecture for appimagetool
 export ARCH=$APPIMAGE_ARCH

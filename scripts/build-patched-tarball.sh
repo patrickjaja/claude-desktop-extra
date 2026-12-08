@@ -135,17 +135,24 @@ fi
 # Parse arguments
 DEB_SOURCE="${1:-}"
 OUTPUT_DIR="${2:-}"
+PKGREL="${3:-1}"
 
 if [ -z "$DEB_SOURCE" ] || [ -z "$OUTPUT_DIR" ]; then
-    echo "Usage: $0 <deb-path-OR-apt-Packages-URL> <output_dir>"
+    echo "Usage: $0 <deb-path-OR-apt-Packages-URL> <output_dir> [pkgrel]"
     echo ""
     echo "Arguments:"
     echo "  deb-path-or-url  Path to a local claude-desktop_*.deb, OR an apt Packages index URL"
     echo "  output_dir       Directory to write the tarball and build-info.txt"
+    echo "  pkgrel           Package release number (default: 1)"
     echo ""
     echo "Output:"
-    echo "  <output_dir>/claude-desktop-<version>-linux.tar.gz          (amd64)"
-    echo "  <output_dir>/claude-desktop-<version>-linux-aarch64.tar.gz  (arm64)"
+    echo "  <output_dir>/claude-desktop-<version>-<pkgrel>-linux.tar.gz          (amd64)"
+    echo "  <output_dir>/claude-desktop-<version>-<pkgrel>-linux-aarch64.tar.gz  (arm64)"
+    exit 1
+fi
+
+if [[ ! $PKGREL =~ ^[1-9][0-9]*$ ]]; then
+    log_error "pkgrel '$PKGREL' must be a positive integer (1, 2, ...)"
     exit 1
 fi
 
@@ -974,9 +981,9 @@ fi
 
 # Create the tarball. amd64 → no suffix; arm64 → -aarch64 (matches PKGBUILD/Nix/release naming).
 case "$DEB_ARCH" in
-    arm64)  TARBALL_FILE="$OUTPUT_DIR/claude-desktop-${VERSION}-linux-aarch64.tar.gz" ;;
-    amd64)  TARBALL_FILE="$OUTPUT_DIR/claude-desktop-${VERSION}-linux.tar.gz" ;;
-    *)      TARBALL_FILE="$OUTPUT_DIR/claude-desktop-${VERSION}-linux-${DEB_ARCH}.tar.gz" ;;
+    arm64)  TARBALL_FILE="$OUTPUT_DIR/claude-desktop-${VERSION}-${PKGREL}-linux-aarch64.tar.gz" ;;
+    amd64)  TARBALL_FILE="$OUTPUT_DIR/claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz" ;;
+    *)      TARBALL_FILE="$OUTPUT_DIR/claude-desktop-${VERSION}-${PKGREL}-linux-${DEB_ARCH}.tar.gz" ;;
 esac
 log_info "Creating tarball: $TARBALL_FILE"
 

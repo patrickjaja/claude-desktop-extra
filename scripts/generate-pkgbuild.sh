@@ -36,7 +36,9 @@ fi
 # repository is renamed; the default stays the current name for local runs.
 GITHUB_REPO="${GITHUB_REPOSITORY:-patrickjaja/claude-desktop-extra}"
 if [ -z "$DOWNLOAD_URL" ]; then
-    DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/v${VERSION}/claude-desktop-${VERSION}-linux.tar.gz"
+    RELEASE_TAG="v${VERSION}"
+    [ "$PKGREL" = 1 ] || RELEASE_TAG="v${VERSION}-${PKGREL}"
+    DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
 fi
 
 # aarch64 tarball: env override or derive from x86_64 URL

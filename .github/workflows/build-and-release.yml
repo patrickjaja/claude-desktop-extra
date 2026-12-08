@@ -1014,6 +1014,8 @@ jobs:
 
       - name: Build Patched Tarball (ingest official amd64 .deb)
         id: build
+        env:
+          PKGREL: ${{ needs.check-version.outputs.pkgrel }}
         run: |
           echo "=== Ingesting official .deb + applying patches in Arch container ==="
 
@@ -1072,7 +1074,7 @@ jobs:
               # package so its declared depends() are resolved exactly as a user
               # would get them.
               ${BRIDGE_ENV} CLAUDE_GPG_VERIFY=0 SKIP_SMOKE_TEST=1 \
-                bash /input/scripts/build-patched-tarball.sh /input/claude.deb /output
+                bash /input/scripts/build-patched-tarball.sh /input/claude.deb /output "${PKGREL}"
 
               echo '=== Build completed ==='
             " 2>&1 | tee build-output.log
@@ -1193,6 +1195,8 @@ jobs:
 
       - name: Build aarch64 patched tarball (ingest official arm64 .deb)
         id: build
+        env:
+          PKGREL: ${{ needs.check-version.outputs.pkgrel }}
         run: |
           echo "=== Ingesting official arm64 .deb + applying patches ==="
 
@@ -1235,7 +1239,7 @@ jobs:
               # arm64 .deb already SHA-verified in check-version; skip smoke test
               # (arm64 Electron can't run in this amd64 container) + GPG (local file).
               ${BRIDGE_ENV} CLAUDE_GPG_VERIFY=0 SKIP_SMOKE_TEST=1 \
-                bash /input/scripts/build-patched-tarball.sh /input/claude.deb /output
+                bash /input/scripts/build-patched-tarball.sh /input/claude.deb /output "${PKGREL}"
             " 2>&1 | tee build-output-arm.log
 
           BUILD_EXIT=${PIPESTATUS[0]}
@@ -1318,10 +1322,10 @@ jobs:
           PKGREL: ${{ needs.check-version.outputs.pkgrel }}
         run: |
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
-            TARBALL="claude-desktop-${VERSION}-linux-aarch64.tar.gz"
+            TARBALL="claude-desktop-${VERSION}-${PKGREL}-linux-aarch64.tar.gz"
             ARCH_FLAG="--arch aarch64"
           else
-            TARBALL="claude-desktop-${VERSION}-linux.tar.gz"
+            TARBALL="claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
             ARCH_FLAG=""
           fi
 
@@ -1428,10 +1432,10 @@ jobs:
           PKGREL: ${{ needs.check-version.outputs.pkgrel }}
         run: |
           if [ "${{ matrix.arch }}" = "arm64" ]; then
-            TARBALL="claude-desktop-${VERSION}-linux-aarch64.tar.gz"
+            TARBALL="claude-desktop-${VERSION}-${PKGREL}-linux-aarch64.tar.gz"
             ARCH_FLAG="--arch arm64"
           else
-            TARBALL="claude-desktop-${VERSION}-linux.tar.gz"
+            TARBALL="claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
             ARCH_FLAG=""
           fi
 
@@ -1617,10 +1621,10 @@ jobs:
           PKGREL: ${{ needs.check-version.outputs.pkgrel }}
         run: |
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
-            TARBALL="claude-desktop-${VERSION}-linux-aarch64.tar.gz"
+            TARBALL="claude-desktop-${VERSION}-${PKGREL}-linux-aarch64.tar.gz"
             ARCH_FLAG="--arch aarch64"
           else
-            TARBALL="claude-desktop-${VERSION}-linux.tar.gz"
+            TARBALL="claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
             ARCH_FLAG=""
           fi
 
@@ -1771,13 +1775,15 @@ jobs:
         id: nix-build
         env:
           VERSION: ${{ needs.check-version.outputs.version }}
+          PKGREL: ${{ needs.check-version.outputs.pkgrel }}
         run: |
-          TARBALL="$(pwd)/claude-desktop-${VERSION}-linux.tar.gz"
+          TARBALL="$(pwd)/claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
 
           HASH=$(nix hash file --type sha256 --sri "$TARBALL")
           echo "nix_hash=${HASH}" >> $GITHUB_OUTPUT
 
           sed -i -E "s|version = \"[^\"]+\"|version = \"$VERSION\"|" packaging/nix/package.nix
+          sed -i -E "s|pkgrel = \"[0-9]+\"|pkgrel = \"$PKGREL\"|" packaging/nix/package.nix
           sed -i -E "s|hash = \"sha256-[^\"]+\"|hash = \"$HASH\"|" packaging/nix/package.nix
 
           awk -v tarball="$TARBALL" '
@@ -1894,8 +1900,8 @@ jobs:
           SHA256SUM_AARCH64: ${{ needs.build-aarch64-tarball.outputs.tarball_aarch64_sha256 }}
           REPO: ${{ github.repository }}
         run: |
-          PREBUILT_URL="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-linux.tar.gz"
-          export DOWNLOAD_URL_AARCH64="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-linux-aarch64.tar.gz"
+          PREBUILT_URL="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
+          export DOWNLOAD_URL_AARCH64="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-${PKGREL}-linux-aarch64.tar.gz"
           bash ./scripts/generate-pkgbuild.sh "${VERSION}" "${TARBALL_SHA256}" "$PREBUILT_URL" "${PKGREL}" > PKGBUILD
           # The artifact is flat (PKGBUILD next to its install= file).
           cp packaging/arch/claude-desktop-extra.install .
@@ -2027,6 +2033,7 @@ jobs:
       - name: Build package with makepkg (${{ matrix.arch }}, cross-device build dir)
         env:
           VERSION: ${{ needs.check-version.outputs.version }}
+          PKGREL: ${{ needs.check-version.outputs.pkgrel }}
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
           # The PKGBUILD has a SINGLE tarball source per arch (the tarball ships
@@ -2036,13 +2043,13 @@ jobs:
           # isn't published yet), and neutralize the OTHER arch's source so
           # nothing tries to fetch a URL that does not exist yet.
           if [ "$TARGET_ARCH" = "aarch64" ]; then
-            TARBALL="claude-desktop-${VERSION}-linux-aarch64.tar.gz"
+            TARBALL="claude-desktop-${VERSION}-${PKGREL}-linux-aarch64.tar.gz"
             sed -i "s|^source_aarch64=.*|source_aarch64=(\"${TARBALL}\")|" PKGBUILD
             sed -i "s|^sha256sums_aarch64=.*|sha256sums_aarch64=('SKIP')|" PKGBUILD
             sed -i "s|^source_x86_64=.*|source_x86_64=()|" PKGBUILD
             sed -i "s|^sha256sums_x86_64=.*|sha256sums_x86_64=()|" PKGBUILD
           else
-            TARBALL="claude-desktop-${VERSION}-linux.tar.gz"
+            TARBALL="claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
             sed -i "s|^source_x86_64=.*|source_x86_64=(\"${TARBALL}\")|" PKGBUILD
             sed -i "s|^sha256sums_x86_64=.*|sha256sums_x86_64=('SKIP')|" PKGBUILD
             sed -i "s|^source_aarch64=.*|source_aarch64=()|" PKGBUILD
@@ -2636,11 +2643,11 @@ jobs:
             **AppImage (Any Distro)**
             ```bash
             # x86_64
-            chmod +x Claude_Desktop-${{ needs.check-version.outputs.version }}-x86_64.AppImage
-            ./Claude_Desktop-${{ needs.check-version.outputs.version }}-x86_64.AppImage
+            chmod +x Claude_Desktop-${{ needs.check-version.outputs.version }}-${{ needs.check-version.outputs.pkgrel }}-x86_64.AppImage
+            ./Claude_Desktop-${{ needs.check-version.outputs.version }}-${{ needs.check-version.outputs.pkgrel }}-x86_64.AppImage
             # ARM64
-            chmod +x Claude_Desktop-${{ needs.check-version.outputs.version }}-aarch64.AppImage
-            ./Claude_Desktop-${{ needs.check-version.outputs.version }}-aarch64.AppImage
+            chmod +x Claude_Desktop-${{ needs.check-version.outputs.version }}-${{ needs.check-version.outputs.pkgrel }}-aarch64.AppImage
+            ./Claude_Desktop-${{ needs.check-version.outputs.version }}-${{ needs.check-version.outputs.pkgrel }}-aarch64.AppImage
             ```
 
             > **Update existing AppImage** (delta download — only changed blocks):
@@ -2848,10 +2855,11 @@ jobs:
         env:
           TAG: ${{ needs.check-version.outputs.tag }}
           VERSION: ${{ needs.check-version.outputs.version }}
+          PKGREL: ${{ needs.check-version.outputs.pkgrel }}
           EXPECTED_SHA: ${{ needs.build-tarball.outputs.tarball_sha256 }}
           REPO: ${{ github.repository }}
         run: |
-          URL="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-linux.tar.gz"
+          URL="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
 
           echo "Verifying release tarball at: ${URL}"
           for i in 1 2 3 4 5; do
@@ -2882,6 +2890,7 @@ jobs:
         id: nix-hash
         env:
           VERSION: ${{ needs.check-version.outputs.version }}
+          PKGREL: ${{ needs.check-version.outputs.pkgrel }}
           TAG: ${{ needs.check-version.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
@@ -2890,7 +2899,7 @@ jobs:
           # immutable - never re-uploaded or clobbered - so a pinned flake.lock
           # keeps working after later pkgrel releases (issue #214). Compute the
           # hash from the exact URL users will fetch.
-          NIX_URL="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-linux.tar.gz"
+          NIX_URL="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
 
           echo "Fetching tarball from Nix fetchurl URL: ${NIX_URL}"
           for i in 1 2 3 4 5; do
@@ -2925,8 +2934,8 @@ jobs:
           sed -i -E "s/claude-desktop-extra_[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?_arm64\.deb/claude-desktop-extra_${VERSION}-${PKGREL}_arm64.deb/g" README.md
           sed -i -E "s/claude-desktop-extra-[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?\.x86_64\.rpm/claude-desktop-extra-${VERSION}-${PKGREL}.x86_64.rpm/g" README.md
           sed -i -E "s/claude-desktop-extra-[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?\.aarch64\.rpm/claude-desktop-extra-${VERSION}-${PKGREL}.aarch64.rpm/g" README.md
-          sed -i -E "s/Claude_Desktop-[0-9]+\.[0-9]+\.[0-9]+-x86_64\.AppImage/Claude_Desktop-${VERSION}-x86_64.AppImage/g" README.md
-          sed -i -E "s/Claude_Desktop-[0-9]+\.[0-9]+\.[0-9]+-aarch64\.AppImage/Claude_Desktop-${VERSION}-aarch64.AppImage/g" README.md
+          sed -i -E "s/Claude_Desktop-[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?-x86_64\.AppImage/Claude_Desktop-${VERSION}-${PKGREL}-x86_64.AppImage/g" README.md
+          sed -i -E "s/Claude_Desktop-[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?-aarch64\.AppImage/Claude_Desktop-${VERSION}-${PKGREL}-aarch64.AppImage/g" README.md
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
