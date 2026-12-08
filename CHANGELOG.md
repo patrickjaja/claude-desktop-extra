@@ -15,6 +15,7 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 ### About dialog & Help menu: Claude Desktop Extra identity (#366)
 
 - Added [`add_feature_about_extra.nim`](patches/core/add_feature_about_extra.nim) (`77 -> 78` patches, Linux-only): **Help → About Claude** now shows a **Claude Desktop Extra** rainbow-accented card below **Get support** with the installed release tag and package format (`cdb-release.json`, click-to-copy) plus **GitHub** and **Website** links, and the **Help** menu includes a **Claude Desktop Extra** entry directly below **About Claude**.
+- Follow-up (#366): removed the redundant **Help → Claude Desktop Extra** menu item; the identity card stays in **Help → About Claude**.
 
 ### Community themes: ark-hangar, neon-rain and ink-seal (thanks @TT1nKer, #367)
 

@@ -88,6 +88,7 @@ function runPatch(name, src) {
 section("1. Patch apply, idempotency, and strictness checks");
 const p1 = runPatch("fixture.js", FIXTURE);
 check("applies to synthetic fixture (exit 0)", p1.status, 0);
+check("does not inject Help menu item marker", p1.text.includes("/*__CDB_ABOUT_HELP_ITEM__*/"), false);
 const nc = spawnSync(process.execPath, ["--check", p1.file], { encoding: "utf8" });
 check("patched fixture passes node --check", nc.status, 0);
 
@@ -98,15 +99,8 @@ check("idempotent run leaves file byte-identical", p2.text === p1.text, true);
 const pPartial = runPatch("partial.js", '"use strict";\nvar x="__cdb_about_extra";\n' + FIXTURE.slice(14));
 check("partial injection fails loudly", pPartial.status !== 0, true);
 
-const pMissingMenu = runPatch("missing-menu.js", '"use strict";\nfunction nope(){}\n');
-check("missing Help menu anchor fails loudly", pMissingMenu.status !== 0, true);
-
-const pDupMenu = runPatch(
-  "dup-menu.js",
-  FIXTURE +
-    '\nfunction dup(){return [{label:G().formatMessage({defaultMessage:"About {appName}",id:"L1/L8FdLWg"},{appName:u.app.name}),click:WKc}]}\n'
-);
-check("duplicate Help menu anchor fails loudly", pDupMenu.status !== 0, true);
+const pMissingStrict = runPatch("missing-use-strict.js", "function nope(){}\n");
+check('missing "use strict"; anchor fails loudly', pMissingStrict.status !== 0, true);
 
 // ============================================================================
 section("2. Main-process runtime behavior (cdb-release.json, platforms, nav guards, resize)");
@@ -243,18 +237,13 @@ for (const plat of ["win32", "darwin"]) {
   check(`${plat}: Help menu has no extra item`, menu.submenu.map((i) => i.label), ["Get Support", "About Claude"]);
 }
 
-// Linux Help menu item
+// Linux Help menu stays untouched
 {
   const sb = bootSandbox({ platform: "linux", releaseJson: { tag: "v18.35363.2", format: "pacman" } });
   const menu = sb.sandbox.makeHelpMenu();
-  check("linux: Help menu order", menu.submenu.map((i) => i.label), [
+  check("linux: Help menu has no extra item", menu.submenu.map((i) => i.label), [
     "Get Support",
     "About Claude",
-    "Claude Desktop Extra",
-  ]);
-  menu.submenu[2].click();
-  check("linux: Help menu click opens repo URL", sb.openedUrls, [
-    "https://github.com/patrickjaja/claude-desktop-extra",
   ]);
 }
 

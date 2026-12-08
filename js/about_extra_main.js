@@ -1,9 +1,9 @@
 /*
  * about_extra_main.js - main-process half of the About Claude Extra identity
- * card and Help menu entry. Injected into .vite/build/index.js by
+ * card. Injected into .vite/build/index.js by
  * patches/core/add_feature_about_extra.nim.
  *
- * Linux-only: downstream win32 builds skip this IIFE and the Help menu item.
+ * Linux-only: downstream win32 builds skip this IIFE.
  * The two placeholder string literals below are replaced at build time by the
  * Nim patch with the contents of js/about_extra_page.js and
  * js/about_extra_page.css.
