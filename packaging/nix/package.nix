@@ -68,7 +68,7 @@
 let
   # Updated automatically by CI (build-and-release.yml) on each release.
   version = "18.35363.2"; # pkgver: always the upstream Claude Desktop version
-  pkgrel = "3"; # Arch-style release counter: bumped on re-releases of the same upstream version, reset to 1 on version bumps
+  pkgrel = "4"; # Arch-style release counter: bumped on re-releases of the same upstream version, reset to 1 on version bumps
   hash = "sha256-D5oUexpXD4yKGN7zYdzOvtokKcjUCge+O4IOKYsaWBQ=";
   # Every release publishes under its own tag (v<version> for pkgrel 1,
   # v<version>-<pkgrel> for re-releases) and its assets are never overwritten
