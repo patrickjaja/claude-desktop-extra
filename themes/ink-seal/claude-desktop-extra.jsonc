@@ -1,0 +1,94 @@
+// ink-seal - rice-paper white and charcoal ink with a cinnabar seal accent (dark + light).
+// Palette only, plus a brush-circle (enso) loading glyph. Contrast checked against WCAG AA in both modes.
+{
+  "activeTheme": "ink-seal",
+  "themes": {
+    "ink-seal": {
+      "light": {
+        "--bg-000": "40 40% 98%",
+        "--bg-100": "40 33% 95%",
+        "--bg-200": "40 27% 92%",
+        "--bg-300": "40 23% 89.5%",
+        "--bg-400": "40 20% 87%",
+        "--bg-500": "40 18% 84%",
+        "--text-000": "30 10% 11%",
+        "--text-100": "30 10% 11%",
+        "--text-200": "30 7% 24%",
+        "--text-300": "30 7% 24%",
+        "--text-400": "30 6% 34%",
+        "--text-500": "30 6% 34%",
+        "--accent-brand": "6 72% 42%",
+        "--accent-000": "215 55% 46%",
+        "--accent-100": "215 55% 38%",
+        "--accent-200": "215 55% 38%",
+        "--accent-900": "215 60% 22%",
+        "--oncolor-100": "40 40% 98%",
+        "--oncolor-200": "40 40% 98%",
+        "--oncolor-300": "40 40% 98%",
+        "--border-100": "30 8% 15%",
+        "--border-200": "30 8% 15%",
+        "--border-300": "30 8% 15%",
+        "--border-400": "30 8% 15%",
+        "--claude-accent-clay": "#b82d1e",
+        "--claude-background-color": "#f6f4ee",
+        "--claude-foreground-color": "#1f1c19",
+        "--claude-secondary-color": "#413d39",
+        "--claude-text-100": "#1f1c19",
+        "--claude-text-200": "#413d39",
+        "--claude-text-400": "#5c5751",
+        "--claude-text-500": "#5c5751",
+        "--claude-description-text": "#5c5751",
+        "--claude-border": "#29262320",
+        "--claude-border-300": "#29262330",
+        "--claude-border-300-more": "#29262350"
+      },
+      "dark": {
+        "--bg-000": "30 5% 19%",
+        "--bg-100": "30 5% 15.5%",
+        "--bg-200": "30 5% 13%",
+        "--bg-300": "30 5% 11.5%",
+        "--bg-400": "30 6% 9.5%",
+        "--bg-500": "30 6% 7.5%",
+        "--text-000": "40 28% 92%",
+        "--text-100": "40 28% 92%",
+        "--text-200": "40 14% 78%",
+        "--text-300": "40 14% 78%",
+        "--text-400": "40 9% 65%",
+        "--text-500": "40 9% 65%",
+        "--accent-brand": "8 80% 64%",
+        "--accent-000": "212 70% 76%",
+        "--accent-100": "212 65% 68%",
+        "--accent-200": "212 65% 68%",
+        "--accent-900": "212 50% 30%",
+        "--oncolor-100": "30 8% 8%",
+        "--oncolor-200": "30 8% 8%",
+        "--oncolor-300": "30 8% 8%",
+        "--border-100": "40 16% 84%",
+        "--border-200": "40 16% 84%",
+        "--border-300": "40 16% 84%",
+        "--border-400": "40 16% 84%",
+        "--claude-accent-clay": "#ed6d5a",
+        "--claude-background-color": "#2a2826",
+        "--claude-foreground-color": "#f0ede5",
+        "--claude-secondary-color": "#cfcabf",
+        "--claude-text-100": "#f0ede5",
+        "--claude-text-200": "#cfcabf",
+        "--claude-text-400": "#aea89e",
+        "--claude-text-500": "#aea89e",
+        "--claude-description-text": "#aea89e",
+        "--claude-border": "#ddd8d020",
+        "--claude-border-300": "#ddd8d030",
+        "--claude-border-300-more": "#ddd8d050"
+      },
+      "spinner": {
+        "viewBox": "0 0 100 100",
+        "animation": "spin",
+        "paths": [
+          {
+            "d": "M71.0 13.6A42 42 0 1 1 35.6 10.5L42.4 18.9A31 31 0 1 0 68.5 21.2Z"
+          }
+        ]
+      }
+    }
+  }
+}
