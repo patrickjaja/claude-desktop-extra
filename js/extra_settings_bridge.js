@@ -170,6 +170,12 @@
     autoFixAuthorSet: function (entries) {
       return ipcRenderer.invoke("cdb-autofix-author:set", Array.isArray(entries) ? entries.slice(0, 51) : null);
     },
+    codeInstructionsRead: function () {
+      return ipcRenderer.invoke("cdb-code-instructions:read");
+    },
+    codeInstructionsSet: function (text) {
+      return ipcRenderer.invoke("cdb-code-instructions:set", typeof text === "string" ? text.slice(0, 20001) : null);
+    },
 
     autoArchiveGraceRead: function (sessionId) { return sessionId === undefined ? ipcRenderer.invoke("cdb-archive-grace:read") : ipcRenderer.invoke("cdb-archive-grace:read", sessionId); },
     autoArchiveGraceSet: function (minutes) { return ipcRenderer.invoke("cdb-archive-grace:set", minutes); },

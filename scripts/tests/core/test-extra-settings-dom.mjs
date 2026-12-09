@@ -513,6 +513,27 @@ async function featuresPanel(featuresItem) {
     await sleep(120);
   }
 
+  const instr = panel.querySelector('#cdbx-code-instructions');
+  ok(!!instr, "renders the Code session instructions editor");
+  if (instr) {
+    const row = instr.closest(".cdbx-row"), save = row.querySelector("button");
+    ok(instr.value === "" && /off - sessions are Anthropic's/.test(row.textContent), "instructions default empty and say they are off");
+    ok(!!row.querySelector('label[for="cdbx-code-instructions"]'), "instructions editor has an accessible label");
+    ok(/Empty by default, which leaves sessions as Anthropic ships them/.test(row.textContent), "editor says empty equals upstream");
+    instr.value = "Answer in Portuguese.";
+    save.click(); save.click();
+    await sleep(60);
+    ok(window.__instrCalls.length === 1 && window.__instrCalls[0] === "Answer in Portuguese.",
+       "instructions save sends the text once");
+    ok(/21 characters added to new Code sessions/.test(row.textContent), "saved status reports the size");
+    ok(!restartUp(row), "instructions apply without restart");
+    instr.value = "bad"; save.click(); await sleep(60);
+    ok(/Could not save the instructions/.test(row.textContent) && instr.value === "bad" && !save.disabled,
+       "failed save keeps the draft for retry");
+    instr.value = ""; save.click(); await sleep(60);
+    ok(window.__instrCalls[2] === "" && /off - sessions are Anthropic's/.test(row.textContent), "clearing turns it off");
+  }
+
   const author = panel.querySelector('#cdbx-autofix-authors');
   ok(!!author, "renders trusted-author list editor");
   if (author) {
@@ -1103,7 +1124,7 @@ async function featuresPanel(featuresItem) {
         return !own || n.closest(".cdbx-group") === g;
       }).map(function (n) { return n.textContent; });
     };
-    ok(titlesIn(topGroups[0], true).join("|") === "Panel tabs|Files quick open|Diff view modes|Load large sessions in full|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
+    ok(titlesIn(topGroups[0], true).join("|") === "Panel tabs|Files quick open|Diff view modes|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
        "Code rows in order, the session dialog before the subgroup: " + titlesIn(topGroups[0], true).join("|"));
     ok(titlesIn(subGroup[0]).join("|") === "Trusted Auto-fix PR authors|Auto-fix notices: ready to merge, comments after merge|Auto-archive delay after a PR merges or closes",
        "Pull requests rows: " + titlesIn(subGroup[0]).join("|"));
@@ -4741,6 +4762,11 @@ window.cdbExtra = {
   sessionStartAlwaysAllowSet: function (enabled) { window.__ssCalls = (window.__ssCalls || []).concat([enabled]); window.__ssOn = enabled; return Promise.resolve({ ok: true, enabled: enabled }); },
   sessionStartAlwaysAllowForget: function () { window.__ssGrants = 0; window.__ssForgets = (window.__ssForgets || 0) + 1; return Promise.resolve({ ok: true, enabled: window.__ssOn === true, grants: 0 }); },
   autoFixAuthorRead: function () { return Promise.resolve({ ok: true, entries: [], lockedByJsonc: false }); },
+  codeInstructionsRead: function () { return Promise.resolve({ ok: true, text: "", max: 20000, warning: null, lockedByJsonc: false }); },
+  codeInstructionsSet: function (text) {
+    (window.__instrCalls || (window.__instrCalls = [])).push(text);
+    return Promise.resolve(text === "bad" ? { ok: false, error: "nope" } : { ok: true, text: text.trim() ? text : "", max: 20000 });
+  },
   autoFixAuthorSet: function (entries) {
     (window.__authorCalls || (window.__authorCalls = [])).push(entries);
     return Promise.resolve(entries.indexOf("invalid") !== -1 ? { ok: false, error: "Invalid host/login" } : { ok: true, entries: entries });

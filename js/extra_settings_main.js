@@ -389,6 +389,64 @@
     };
   }
 
+  // --- Code: instructions added to every Code session's system prompt --------
+  // patches/community/add_feature_code_session_instructions.nim calls
+  // globalThis.__cdbCodeSessionInstructions(options) right after upstream sets
+  // options.systemPrompt for a new Code session, and before upstream appends
+  // its organization instructions. Empty text (the default) leaves the options
+  // untouched, so the session is exactly upstream's. Read at every session
+  // start: a saved change reaches the next session.
+  var __cdbEx_CODE_INSTR_KEY = "codeSessionInstructions";
+  var __cdbEx_CODE_INSTR_MAX = 20000;
+  function __cdbEx_codeInstructionsPref() {
+    var p = __cdbEx_paths();
+    var jsonc = __cdbEx_readFileKey(p.jsonc, __cdbEx_CODE_INSTR_KEY);
+    var locked = jsonc !== undefined;
+    var raw = locked ? jsonc : __cdbEx_readFileKey(p.json, __cdbEx_CODE_INSTR_KEY);
+    if (raw === undefined) return { text: "", locked: locked };
+    if (typeof raw !== "string") {
+      return { text: "", locked: locked, warning: __cdbEx_CODE_INSTR_KEY + " must be a string; nothing is added" };
+    }
+    if (raw.length > __cdbEx_CODE_INSTR_MAX) {
+      return { text: "", locked: locked,
+        warning: __cdbEx_CODE_INSTR_KEY + " is longer than " + __cdbEx_CODE_INSTR_MAX + " characters; nothing is added" };
+    }
+    return { text: raw, locked: locked };
+  }
+  // Same shapes as upstream's own organization-instructions append: a preset
+  // gets the text after its `append`, a custom prompt gets it as one more part.
+  // snapshot is turned off the way upstream does for organization instructions,
+  // so the CLI never pins a prompt built from an older text.
+  function __cdbEx_appendSystemPrompt(opts, text) {
+    var sp = opts.systemPrompt;
+    if (sp === undefined) {
+      opts.systemPrompt = { type: "preset", preset: "claude_code", append: text, snapshot: false };
+    } else if (typeof sp === "string" || Array.isArray(sp)) {
+      opts.systemPrompt = { type: "custom", prompt: [].concat(sp, [text]), snapshot: false };
+    } else if (sp && sp.type === "custom") {
+      opts.systemPrompt = Object.assign({}, sp,
+        { prompt: [].concat(typeof sp.prompt === "string" ? [sp.prompt] : sp.prompt, [text]), snapshot: false });
+    } else if (sp && typeof sp === "object") {
+      opts.systemPrompt = Object.assign({}, sp,
+        { append: sp.append ? sp.append + "\n\n" + text : text, snapshot: false });
+    }
+  }
+  if (process.platform === "linux") {
+    globalThis.__cdbCodeSessionInstructions = function (opts) {
+      try {
+        if (!opts || typeof opts !== "object") return;
+        var pref = __cdbEx_codeInstructionsPref();
+        if (pref.warning) __cdbEx_log("Code session instructions: " + pref.warning);
+        var text = pref.text.trim();
+        if (!text) return;
+        __cdbEx_appendSystemPrompt(opts, text);
+        __cdbEx_log("Code session instructions: " + text.length + " characters added to the session's system prompt");
+      } catch (e) {
+        __cdbEx_log("Code session instructions: " + (e && e.message ? e.message : String(e)) + " - session left untouched");
+      }
+    };
+  }
+
   // --- tray glyph: "Always use the white tray icon" (issue #305) -------------
   // patches/linux/fix_tray_icon_theme.nim makes upstream's tray-icon selector
   // ask globalThis.__cdbTrayAlwaysWhite() first: true picks the white glyph on
@@ -4260,6 +4318,29 @@
       return { ok: true, entries: normalized, path: res.path };
     },
 
+    "cdb-code-instructions:read": function () {
+      var s = __cdbEx_codeInstructionsPref();
+      return { ok: true, text: s.text, max: __cdbEx_CODE_INSTR_MAX, warning: s.warning || null, lockedByJsonc: s.locked };
+    },
+
+    "cdb-code-instructions:set": function (text) {
+      if (typeof text !== "string") return { ok: false, error: "the instructions must be text" };
+      if (text.length > __cdbEx_CODE_INSTR_MAX) {
+        return { ok: false, error: "the instructions are longer than " + __cdbEx_CODE_INSTR_MAX + " characters" };
+      }
+      if (__cdbEx_codeInstructionsPref().locked) {
+        return { ok: false, lockedByJsonc: true,
+          error: __cdbEx_CODE_INSTR_KEY + " is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var trimmed = text.trim();
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (trimmed) cfg[__cdbEx_CODE_INSTR_KEY] = text;
+        else delete cfg[__cdbEx_CODE_INSTR_KEY];
+      });
+      if (!res.ok) return res;
+      return { ok: true, text: trimmed ? text : "", max: __cdbEx_CODE_INSTR_MAX, path: res.path };
+    },
+
     "cdb-flags:catalog": function () {
       var catalog = __cdbEx_catalog();
       if (!catalog) {
@@ -4786,6 +4867,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Computer Use app controls are Linux only" }; };
       } else if (ch.indexOf("cdb-autofix-author:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "the Auto-fix author option is Linux only" }; };
+      } else if (ch.indexOf("cdb-code-instructions:") === 0) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "Code session instructions are Linux only" }; };
       } else if (ch.indexOf("cdb-tray:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "the tray icon switch is Linux only" }; };
       } else if (ch.indexOf("cdb-archive-grace:") === 0) {

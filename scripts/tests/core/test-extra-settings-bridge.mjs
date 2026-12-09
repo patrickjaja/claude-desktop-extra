@@ -44,6 +44,14 @@ api.autoFixAuthorRead(); api.autoFixAuthorSet(["github.com/my-app[bot]"]); api.a
 ok(calls.map(c => c[0]).join(" ") === "cdb-autofix-author:read cdb-autofix-author:set cdb-autofix-author:set", "trusted-author editor uses fixed channels");
 ok(calls[1][1][0] === "github.com/my-app[bot]" && calls[2][1] === null, "bridge forwards a list, never translates the legacy boolean into trust");
 
+calls.length = 0;
+api.codeInstructionsRead(); api.codeInstructionsSet("Answer in Portuguese."); api.codeInstructionsSet(["x"]);
+api.codeInstructionsSet("y".repeat(30000));
+ok(calls.map(c => c[0]).join(" ") === "cdb-code-instructions:read cdb-code-instructions:set cdb-code-instructions:set cdb-code-instructions:set",
+   "Code session instructions editor uses fixed channels");
+ok(calls[1][1] === "Answer in Portuguese." && calls[2][1] === null && calls[3][1].length === 20001,
+   "bridge forwards text only, capped one past the limit so the main side refuses it");
+
 // --- custom models: every field the panel sends must reach the channel ---------
 {
   calls.length = 0;
