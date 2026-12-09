@@ -2741,6 +2741,76 @@
     return { head: head, host: host, spec: spec };
   }
 
+  // --- Code: text added to every new Code session's system prompt -----------
+  // An editor whose empty state is upstream's behavior, like the trusted
+  // authors above: nothing to switch on, clearing the text turns it off.
+  function renderCodeInstructionsRow(panel) {
+    var api = window.cdbExtra;
+    if (!api || typeof api.codeInstructionsRead !== "function" || typeof api.codeInstructionsSet !== "function") return;
+    var spec = {
+      title: "Code session instructions",
+      note: "Text added to the system prompt of every new Code session, after Anthropic's own and before " +
+        "your organization's instructions. Empty by default, which leaves sessions as Anthropic ships them. " +
+        "Applies live to the next new session; side chats do not get it.",
+      keywords: "system prompt append custom instructions claude code session persona rules"
+    };
+    var head = el("div", "cdbx-sec-h");
+    var host = el("div", "cdbx-list");
+    var row = el("div", "cdbx-row");
+    var main = el("div", "cdbx-row-main");
+    main.appendChild(el("div", "cdbx-id", spec.title));
+    main.appendChild(el("div", "cdbx-note", spec.note));
+    var label = el("label", "cdbx-note", "Instructions for Claude in Code sessions");
+    label.htmlFor = "cdbx-code-instructions";
+    var area = el("textarea", "cdbx-area cdbx-area-tall");
+    var editor = el("div", "cdbx-areawrap");
+    editor.appendChild(area);
+    area.id = label.htmlFor;
+    area.rows = 6;
+    area.maxLength = 20000;
+    area.spellcheck = false;
+    area.placeholder = "Answer in Portuguese. Run the tests before you say a change works.";
+    area.disabled = true;
+    var save = el("button", "cdbx-btn", "Save instructions");
+    save.type = "button";
+    save.disabled = true;
+    var state = el("div", "cdbx-state", "Loading...");
+    state.setAttribute("role", "status");
+    state.setAttribute("aria-live", "polite");
+    main.appendChild(label); main.appendChild(editor); main.appendChild(save); main.appendChild(state);
+    row.appendChild(main); host.appendChild(row); panel.appendChild(head); panel.appendChild(host);
+    var busy = false, locked = true;
+    function show(res) {
+      if (failed(res) || typeof res.text !== "string") {
+        state.textContent = "Unavailable: " + reason(res); return;
+      }
+      locked = !!res.lockedByJsonc;
+      area.value = res.text;
+      area.disabled = locked; save.disabled = locked;
+      var used = res.text.trim() ? res.text.length + " characters added to new Code sessions" : "off - sessions are Anthropic's";
+      state.textContent = (res.warning || used) +
+        (locked ? " - set in claude-desktop-extra.jsonc; edit that file to change this" : "");
+    }
+    api.codeInstructionsRead().then(show, function (e) { state.textContent = "Unavailable: " + String(e); });
+    save.addEventListener("click", function () {
+      if (busy || locked) return;
+      busy = true; save.disabled = true; area.disabled = true; state.textContent = "Saving...";
+      api.codeInstructionsSet(area.value).then(function (res) {
+        busy = false;
+        if (failed(res)) {
+          area.disabled = locked; save.disabled = locked;
+          state.textContent = "Could not save the instructions: " + reason(res); return;
+        }
+        show(res);
+        toast(res.text ? "Code session instructions saved" : "Code session instructions cleared");
+      }, function (e) {
+        busy = false; area.disabled = locked; save.disabled = locked;
+        state.textContent = "Could not save the instructions: " + String(e);
+      });
+    });
+    return { head: head, host: host, spec: spec };
+  }
+
   // --- sessions: how much of a big Code session the app loads ---------------
   // Ours, opt-in, and the other kind of row from Files quick open: NOT live. The
   // limits are handed to Anthropic's session manager when it is constructed at
@@ -4252,6 +4322,7 @@
       renderFilesQuickOpenRow,
       renderDiffViewsRow,
       renderTranscriptLimitsRow,
+      renderCodeInstructionsRow,
       renderSessionStartAlwaysAllowRow,
       renderJiraTrackerRow,
       { title: "Pull requests", sub: "Auto-fix and auto-archive for your GitHub PRs", items: [
@@ -7082,6 +7153,8 @@
       keywords: "expand collapse all button branched from committed work latest turn scope source control git" },
     { kind: "features", title: "Load large sessions in full", rowTitle: "Load large sessions in full",
       keywords: "transcript limits too large 50 mib 32 mib 256 mib 192 mib subagents browser screenshots memory" },
+    { kind: "features", title: "Code session instructions", rowTitle: "Code session instructions",
+      keywords: "system prompt append custom instructions claude code session persona rules" },
     { kind: "features", title: "Native dialog with 'Allow always' for starting other sessions",
       rowTitle: "Native dialog with 'Allow always' for starting other sessions",
       keywords: "session start native dialog asking project displayed local destination permission mode preset cloud" },
