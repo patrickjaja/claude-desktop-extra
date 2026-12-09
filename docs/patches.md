@@ -18,7 +18,7 @@ Each row below says what a patch does and why you would want it. The mechanism -
 
 ## Community features
 
-**28 patches**, each with a switch in Settings -> **Extra** -> **Community Features** (the two Auto-fix notice patches share one). They reshape first-party surfaces, so they are asked for rather than assumed: turning one off is a full retreat to upstream's own behavior. Off by default, except the theme picker.
+**29 patches**, each with a switch in Settings -> **Extra** -> **Community Features** (the two Auto-fix notice patches share one). They reshape first-party surfaces, so they are asked for rather than assumed: turning one off is a full retreat to upstream's own behavior. Off by default, except the theme picker.
 
 The Community Features panel also holds one **Experimental** switch that has no patch of its own: [Computer Use on a background display](computer-use.md#computer-use-on-a-background-display-experimental), drawn by the Extra settings page and read by the Computer Use executor.
 
