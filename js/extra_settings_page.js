@@ -2767,7 +2767,7 @@
     editor.appendChild(area);
     area.id = label.htmlFor;
     area.rows = 6;
-    area.maxLength = 20000;
+    area.maxLength = 500000;
     area.spellcheck = false;
     area.placeholder = "Answer in Portuguese. Run the tests before you say a change works.";
     area.disabled = true;
@@ -2785,9 +2785,11 @@
         state.textContent = "Unavailable: " + reason(res); return;
       }
       locked = !!res.lockedByJsonc;
+      if (typeof res.max === "number" && res.max > 0) area.maxLength = res.max;
       area.value = res.text;
       area.disabled = locked; save.disabled = locked;
       var used = res.text.trim() ? res.text.length + " characters added to new Code sessions" : "off - sessions are Anthropic's";
+      if (typeof res.max === "number") used += " (limit " + res.max + ")";
       state.textContent = (res.warning || used) +
         (locked ? " - set in claude-desktop-extra.jsonc; edit that file to change this" : "");
     }

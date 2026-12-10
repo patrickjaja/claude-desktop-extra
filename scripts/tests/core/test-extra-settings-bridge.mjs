@@ -46,11 +46,11 @@ ok(calls[1][1][0] === "github.com/my-app[bot]" && calls[2][1] === null, "bridge 
 
 calls.length = 0;
 api.codeInstructionsRead(); api.codeInstructionsSet("Answer in Portuguese."); api.codeInstructionsSet(["x"]);
-api.codeInstructionsSet("y".repeat(30000));
+api.codeInstructionsSet("y".repeat(600000));
 ok(calls.map(c => c[0]).join(" ") === "cdb-code-instructions:read cdb-code-instructions:set cdb-code-instructions:set cdb-code-instructions:set",
    "Code session instructions editor uses fixed channels");
-ok(calls[1][1] === "Answer in Portuguese." && calls[2][1] === null && calls[3][1].length === 20001,
-   "bridge forwards text only, capped one past the limit so the main side refuses it");
+ok(calls[1][1] === "Answer in Portuguese." && calls[2][1] === null && calls[3][1].length === 500001,
+   "bridge forwards text only, capped one past the hard ceiling so the main side refuses it");
 
 // --- custom models: every field the panel sends must reach the channel ---------
 {

@@ -78,7 +78,7 @@ try {
   const noOrg = { n() {} };
   assert.deepEqual(start(undefined, { append: "APP" }, true, noOrg).systemPrompt,
     { type: "preset", preset: "claude_code", append: "APP", snapshot: true }, "empty instructions keep upstream's snapshot");
-  assert.deepEqual(await read(), { ok: true, text: "", max: 20000, warning: null, lockedByJsonc: false });
+  assert.deepEqual(await read(), { ok: true, text: "", max: 50000, warning: null, lockedByJsonc: false });
 
   // On: appended after the app's own text and before organization instructions.
   writeFileSync(json, '{"activeTheme":"nord"}');
@@ -107,25 +107,47 @@ try {
   assert.equal((await loadSettings(join(dir, "other-profile")).handlers["cdb-code-instructions:read"](sender)).text, "");
 
   // Validation: nothing written on a bad value.
-  for (const bad of [null, true, 5, ["a"], { text: "a" }, "x".repeat(20001)]) {
+  for (const bad of [null, true, 5, ["a"], { text: "a" }, "x".repeat(50001)]) {
     assert.equal((await set(bad)).ok, false, "rejected: " + String(bad).slice(0, 20));
   }
   assert.equal(JSON.parse(readFileSync(json, "utf8")).codeSessionInstructions, "Answer in Portuguese.\n");
 
   // Clearing (whitespace counts as empty) removes the key: upstream again.
-  assert.deepEqual(await set("  \n "), { ok: true, text: "", max: 20000, path: json });
+  assert.deepEqual(await set("  \n "), { ok: true, text: "", max: 50000, path: json });
   assert.deepEqual(JSON.parse(readFileSync(json, "utf8")), { activeTheme: "nord" });
   assert.deepEqual(start(undefined, { append: "APP" }, true, noOrg).systemPrompt.snapshot, true);
 
   // A hand-edited .jsonc wins and locks the editor; a wrong type adds nothing.
   writeFileSync(jsonc, '{\n  // mine\n  "codeSessionInstructions": "From jsonc",\n}\n');
-  assert.deepEqual(await read(), { ok: true, text: "From jsonc", max: 20000, warning: null, lockedByJsonc: true });
+  assert.deepEqual(await read(), { ok: true, text: "From jsonc", max: 50000, warning: null, lockedByJsonc: true });
   assert.equal((await set("other")).lockedByJsonc, true);
   assert.equal(start(undefined, { append: "" }, true, noOrg).systemPrompt.append, "From jsonc");
   writeFileSync(jsonc, '{"codeSessionInstructions": 42}');
   assert.match((await read()).warning, /must be a string/);
   assert.deepEqual(start(undefined, { append: "APP" }, true, noOrg).systemPrompt.snapshot, true, "invalid value leaves upstream's options");
   rmSync(jsonc);
+
+  // The limit: codeSessionInstructionsMaxChars, .jsonc over .json, within [1000, 500000].
+  writeFileSync(json, '{"activeTheme":"nord","codeSessionInstructionsMaxChars":2000}');
+  assert.equal((await read()).max, 2000);
+  assert.match((await set("x".repeat(2001))).error, /longer than 2000 characters/);
+  assert.equal((await set("y".repeat(2000))).max, 2000, "exactly the limit is accepted");
+  writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: 2000, codeSessionInstructions: "z".repeat(3000) }));
+  assert.match((await read()).warning, /longer than 2000 characters; nothing is added/);
+  assert.equal(start(undefined, { append: "APP" }, true, noOrg).systemPrompt.snapshot, true, "over a lowered limit: upstream's options");
+  writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: 400000, codeSessionInstructions: "z".repeat(300000) }));
+  assert.deepEqual([(await read()).max, (await read()).text.length], [400000, 300000], "raised limit lets a longer text through");
+  writeFileSync(jsonc, '{"codeSessionInstructionsMaxChars": 3000}');
+  assert.equal((await read()).max, 3000, ".jsonc limit wins over .json");
+  assert.equal((await read()).lockedByJsonc, false, "a .jsonc limit does not lock the text editor");
+  rmSync(jsonc);
+  for (const bad of [999, 500001, 1500.5, "2000", null, true]) {
+    writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: bad }));
+    const r = await read();
+    assert.equal(r.max, 50000, "invalid limit falls back to the default: " + JSON.stringify(bad));
+    assert.match(r.warning, /must be a whole number from 1000 to 500000; using 50000/);
+  }
+  writeFileSync(json, '{"activeTheme":"nord"}');
 
   // Sender guard: an untrusted page gets nothing.
   const evil = { sender: { isDestroyed: () => false, getURL: () => "https://evil.example/" }, senderFrame: { parent: null } };

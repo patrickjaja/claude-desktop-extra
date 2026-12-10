@@ -7,6 +7,7 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 ### Code session instructions (thanks @VitzS7, #371)
 
 - Added [`add_feature_code_session_instructions.nim`](patches/community/add_feature_code_session_instructions.nim) (`79 -> 80` patches): a **Code session instructions** editor in Settings -> Extra -> Community Features -> Code. Its text is added to the system prompt of every new Code session, after Anthropic's prompt and the app's own additions and before organization instructions, through the same session option upstream uses for those. Empty by default (= upstream); the `.jsonc` key `codeSessionInstructions` locks it. Side chats do not get it. Idea from [tweakcc](https://github.com/Piebald-AI/tweakcc)'s system prompt customization. Guide: [docs/code-session-instructions.md](docs/code-session-instructions.md).
+- Raised the instructions limit from 20000 to 50000 characters, and made it configurable with the `codeSessionInstructionsMaxChars` key (1000-500000, `.jsonc` or `.json`).
 
 ## 2026-12-08
 

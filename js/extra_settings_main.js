@@ -397,21 +397,42 @@
   // untouched, so the session is exactly upstream's. Read at every session
   // start: a saved change reaches the next session.
   var __cdbEx_CODE_INSTR_KEY = "codeSessionInstructions";
-  var __cdbEx_CODE_INSTR_MAX = 20000;
+  // The limit is a guard against a huge paste or a broken hand edit inflating
+  // every session, not a budget: codeSessionInstructionsMaxChars (.jsonc wins
+  // over .json, hand-edited only) moves it within [MIN, CEILING].
+  var __cdbEx_CODE_INSTR_MAX_KEY = "codeSessionInstructionsMaxChars";
+  var __cdbEx_CODE_INSTR_DEFAULT_MAX = 50000;
+  var __cdbEx_CODE_INSTR_MIN = 1000;
+  var __cdbEx_CODE_INSTR_CEILING = 500000;
+  function __cdbEx_codeInstructionsMax() {
+    var p = __cdbEx_paths();
+    var jsonc = __cdbEx_readFileKey(p.jsonc, __cdbEx_CODE_INSTR_MAX_KEY);
+    var raw = jsonc !== undefined ? jsonc : __cdbEx_readFileKey(p.json, __cdbEx_CODE_INSTR_MAX_KEY);
+    if (raw === undefined) return { max: __cdbEx_CODE_INSTR_DEFAULT_MAX };
+    if (typeof raw !== "number" || !Number.isInteger(raw) ||
+        raw < __cdbEx_CODE_INSTR_MIN || raw > __cdbEx_CODE_INSTR_CEILING) {
+      return { max: __cdbEx_CODE_INSTR_DEFAULT_MAX,
+        warning: __cdbEx_CODE_INSTR_MAX_KEY + " must be a whole number from " + __cdbEx_CODE_INSTR_MIN + " to " +
+          __cdbEx_CODE_INSTR_CEILING + "; using " + __cdbEx_CODE_INSTR_DEFAULT_MAX };
+    }
+    return { max: raw };
+  }
   function __cdbEx_codeInstructionsPref() {
     var p = __cdbEx_paths();
+    var limit = __cdbEx_codeInstructionsMax();
     var jsonc = __cdbEx_readFileKey(p.jsonc, __cdbEx_CODE_INSTR_KEY);
     var locked = jsonc !== undefined;
     var raw = locked ? jsonc : __cdbEx_readFileKey(p.json, __cdbEx_CODE_INSTR_KEY);
-    if (raw === undefined) return { text: "", locked: locked };
+    var max = limit.max;
+    if (raw === undefined) return { text: "", locked: locked, max: max, warning: limit.warning };
     if (typeof raw !== "string") {
-      return { text: "", locked: locked, warning: __cdbEx_CODE_INSTR_KEY + " must be a string; nothing is added" };
+      return { text: "", locked: locked, max: max, warning: __cdbEx_CODE_INSTR_KEY + " must be a string; nothing is added" };
     }
-    if (raw.length > __cdbEx_CODE_INSTR_MAX) {
-      return { text: "", locked: locked,
-        warning: __cdbEx_CODE_INSTR_KEY + " is longer than " + __cdbEx_CODE_INSTR_MAX + " characters; nothing is added" };
+    if (raw.length > max) {
+      return { text: "", locked: locked, max: max,
+        warning: __cdbEx_CODE_INSTR_KEY + " is longer than " + max + " characters; nothing is added" };
     }
-    return { text: raw, locked: locked };
+    return { text: raw, locked: locked, max: max, warning: limit.warning };
   }
   // Same shapes as upstream's own organization-instructions append: a preset
   // gets the text after its `append`, a custom prompt gets it as one more part.
@@ -4320,15 +4341,16 @@
 
     "cdb-code-instructions:read": function () {
       var s = __cdbEx_codeInstructionsPref();
-      return { ok: true, text: s.text, max: __cdbEx_CODE_INSTR_MAX, warning: s.warning || null, lockedByJsonc: s.locked };
+      return { ok: true, text: s.text, max: s.max, warning: s.warning || null, lockedByJsonc: s.locked };
     },
 
     "cdb-code-instructions:set": function (text) {
       if (typeof text !== "string") return { ok: false, error: "the instructions must be text" };
-      if (text.length > __cdbEx_CODE_INSTR_MAX) {
-        return { ok: false, error: "the instructions are longer than " + __cdbEx_CODE_INSTR_MAX + " characters" };
+      var pref = __cdbEx_codeInstructionsPref();
+      if (text.length > pref.max) {
+        return { ok: false, error: "the instructions are longer than " + pref.max + " characters" };
       }
-      if (__cdbEx_codeInstructionsPref().locked) {
+      if (pref.locked) {
         return { ok: false, lockedByJsonc: true,
           error: __cdbEx_CODE_INSTR_KEY + " is set in claude-desktop-extra.jsonc - edit that file to change it" };
       }
@@ -4338,7 +4360,7 @@
         else delete cfg[__cdbEx_CODE_INSTR_KEY];
       });
       if (!res.ok) return res;
-      return { ok: true, text: trimmed ? text : "", max: __cdbEx_CODE_INSTR_MAX, path: res.path };
+      return { ok: true, text: trimmed ? text : "", max: pref.max, path: res.path };
     },
 
     "cdb-flags:catalog": function () {
