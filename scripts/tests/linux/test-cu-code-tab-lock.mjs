@@ -232,7 +232,8 @@ if (tool) {
   // v6.28899.2 copies the host session's fields by a key list instead of an
   // object literal: `var Ha="sessionCwd.model....checkCuLock.checkCuExclusiveLock.acquireCuLock....isAborted...".split(".");function Ua(e){return Object.fromEntries(Ha.map((t=>[t,e[t]])))}`.
   const PICK_RE = /=["`]([\w.]+)["`]\.split\(["`]\.["`]\);function [\w$]+\(([\w$]+)\)\{return Object\.fromEntries\([\w$]+\.map\(\(?\(?([\w$]+)\)?=>\[\3,\2\[\3\]\]\)?\)\)\}/;
-  const pick = PICK_RE.exec(tool.body);
+  const pickPart = PICK_RE.test(tool.body) ? tool : partOf(P, (b) => PICK_RE.test(b));
+  const pick = pickPart ? PICK_RE.exec(pickPart.body) : null;
   const picked = new Set(pick ? pick[1].split(".") : []);
   ok(countRe(tool.body, /checkCuLock:([\w$]+)\.checkCuLock,checkCuExclusiveLock:\1\.checkCuExclusiveLock,acquireCuLock:\1\.acquireCuLock,/) === 1 ||
     ["checkCuLock", "checkCuExclusiveLock", "acquireCuLock"].every((k) => picked.has(k)), "the internal MCP session hands the host session's lock functions through");

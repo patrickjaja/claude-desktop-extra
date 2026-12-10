@@ -1,16 +1,16 @@
 # Sessions in the sidebar
 
-Opt-in Community feature: Settings -> Extra -> Community Features -> Code -> **Sessions in the sidebar** (off by default, applies live). It adds a **Sessions** row right after **Search** in the Code tab sidebar. The row opens upstream's own session list, the page with the **Active** and **Archived** tabs. Without it, that page is only reachable through the filter icon next to the first date heading -> **View all**.
+Opt-in Community feature: Settings -> Extra -> Community Features -> Code -> **Sessions in the sidebar** (off by default, applies live). It adds a **Sessions** row right after **Search** in the Chat and Code tab sidebars (and is manageable in **Edit sidebar** / **More**). The row opens upstream's own full list with **Active** and **Archived** tabs (`/recents` on Chat, `/epitaxy/sessions` or `/code/sessions` on Code).
 
 Patch: [`add_feature_sidebar_sessions.nim`](../patches/community/add_feature_sidebar_sessions.nim). Anchors: [baseline/SIDEBAR_SESSIONS_ANCHORS.md](../baseline/SIDEBAR_SESSIONS_ANCHORS.md).
 
 ## Behavior
 
-- **Where:** Code tab only. On the Chat and Cowork tabs the row is not shown (and is removed when you switch tabs).
+- **Where:** Chat and Code tabs (hidden on artifact views `/code/artifact/...`).
 - **Position:** right after **Search**. If there is no Search row, the row goes before **More**, else after **New**.
-- **What it opens:** `/epitaxy/sessions` (`/code/sessions` on `/code/...` routes), the same page **View all** opens. The page opens on the **Active** tab; the tab is not part of the URL, so the row cannot open **Archived** directly.
+- **What it opens:** `/recents` on the Chat tab, and `/epitaxy/sessions` (`/code/sessions` on `/code/...` routes) on the Code tab. Both open upstream's full list with **Active** and **Archived** tabs.
 - **Active state:** the row is highlighted while that page is open.
-- **Look:** the row is a copy of one of upstream's sidebar rows (Artifacts when present), with a list icon. It follows the theme and density. It always shows while the switch is on and is not listed in **Edit sidebar** or the **More** menu.
+- **Look & Edit sidebar:** the row is a copy of one of upstream's sidebar rows (Artifacts when present), with a list icon. It follows the theme and density, and can be unchecked in **Edit sidebar** to hide it from the sidebar and move it into the **More** menu (stored per profile as `sidebarSessionsPinned`).
 - **Switch off:** the row is removed from open windows straight away; the sidebar is upstream's again.
 
 ## Config

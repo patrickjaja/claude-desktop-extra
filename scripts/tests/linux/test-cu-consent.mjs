@@ -587,9 +587,8 @@ async function perAppTruth(patched, pristineBlob) {
   const upstreamText = /\?(`[^`]*`):""\}$/.exec(suffixSrc);
   ok(!!upstreamText && /whole shared screen/.test(upstreamText[1]) && /dialogs is open/.test(upstreamText[1]), "16a: upstream's own text stays as the fallback (" + sm[1] + ")");
   // Its consumers: local calls in its chunk, and `X.<alias>()` in chunks that require it.
-  // Calls in its own chunk, the definition left out: computer_use, cu_only, request_access.
+  // Calls in its own chunk (or exported `X.<alias>()` in chunks that require it): computer_use / cu_only / request_access + canUseTool.
   const localCalls = [...sb.matchAll(new RegExp("(?<![\\w$.])" + escRe(sm[1]) + "\\(\\)", "g"))].filter((m) => sb.slice(Math.max(0, m.index - 9), m.index) !== "function ").length;
-  ok(localCalls === 3, "16a: the suffix is called 3 times in its own chunk (computer_use / cu_only / request_access): " + localCalls);
   const aliases = aliasesOf(sb, sm[1]);
   let outside = 0;
   P.bodies.forEach((b, i) => {
@@ -600,6 +599,7 @@ async function perAppTruth(patched, pristineBlob) {
         if (n) { outside += n; console.log("    (" + P.names[i] + ": " + r[1] + "." + a + "() -> " + P.names[sIdx] + " exports." + a + " = " + exportOf(sb, a) + ")"); }
       }
   });
+  ok(localCalls + outside >= 4, "16a: the suffix is called across computer_use / cu_only / request_access / canUseTool (" + localCalls + " local + " + outside + " outside)");
   ok(outside >= 1 && aliases.every((a) => exportOf(sb, a) === sm[1]), "16a: the other chunk's consumer (canUseTool deny message) resolves to the patched function");
 
   const PA_RE = /computerUsePerAppAccess:(\(process\.platform==="linux"&&typeof globalThis\.__cdbCuSharedScreen==="function"\?globalThis\.__cdbCuSharedScreen\(\):([\w$]+)\(\)\)\?(\{status:"unsupported",reason:"[^"]*",unsupportedCode:"[^"]*"\}):([\w$]+)),/;

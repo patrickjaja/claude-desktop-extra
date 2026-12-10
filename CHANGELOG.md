@@ -4,16 +4,30 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-10
 
-### Sessions in the sidebar
+### Sessions in the sidebar (thanks @dcelasun, #374)
 
-- Added [`add_feature_sidebar_sessions.nim`](patches/community/add_feature_sidebar_sessions.nim) (`80 -> 81` patches): a **Sessions** row right after **Search** in the Code tab sidebar opens the full session list with its **Active** and **Archived** tabs, which upstream only links from the sidebar filter menu -> **View all**. Settings -> Extra -> Community Features -> Code -> **Sessions in the sidebar** (off by default, applies live); the `.jsonc` key `sidebarSessions` locks it. Guide: [docs/sidebar-sessions.md](docs/sidebar-sessions.md).
+- Added [`add_feature_sidebar_sessions.nim`](patches/community/add_feature_sidebar_sessions.nim): a **Sessions** row right after **Search** in the Chat and Code tab sidebars (manageable in **Edit sidebar** — both Code modal and Chat inline edit — and **More**) opens the full list with **Active** and **Archived** tabs (`/recents` on Chat, `/epitaxy/sessions` or `/code/sessions` on Code). Settings -> Extra -> Community Features -> Code -> **Sessions in the sidebar** (off by default, applies live); the `.jsonc` key `sidebarSessions` locks it. Guide: [docs/sidebar-sessions.md](docs/sidebar-sessions.md).
+
+### Extra -> Community Features UI
+
+- Collapsed large configuration sections (**Jira issue tracker**, **Code session instructions**, **Trusted Auto-fix PR authors**) behind **Configure** / **Edit** toggles in **Settings -> Extra -> Community Features** (auto-expanding Jira when enabled unconfigured).
+
+### Configurable Code session instructions limit (thanks @VitzS7, #372)
+
+- Raised the default **Code session instructions** limit from `20000` to `50000` characters and made it configurable via `codeSessionInstructionsMaxChars` (`1000`-`500000` in `claude-desktop-extra.jsonc` or `.json`, `.jsonc` wins, invalid values keep `50000` with a row warning). The editor's `maxLength` and status line follow the active limit. Guide: [docs/code-session-instructions.md](docs/code-session-instructions.md).
+
+### Upstream v18.57950.2 compatibility update
+
+- Updated patches, test harnesses, and baselines for **Claude Desktop v18.57950.2** (Electron 45.6.1, Claude Code CLI 2.1.341, Agent SDK 0.3.341).
+- **Patch & harness re-fits:** updated [`add_feature_allow_non_anthropic_models.nim`](patches/community/add_feature_allow_non_anthropic_models.nim) (sub-patch E dotted `supportedFeatures()` callee), [`add_feature_auto_archive_grace.nim`](patches/community/add_feature_auto_archive_grace.nim) (sub-patch G minified `assessRemoval` call), [`add_feature_auto_archive_grace_ion.nim`](patches/community/add_feature_auto_archive_grace_ion.nim) (optional mouse-capture handlers on session-rail `<aside>`), [`add_feature_jira_tracker.nim`](patches/community/add_feature_jira_tracker.nim) (sub-patch B `.peek()` / `LocalSessionManager` await), [`add_feature_session_start_always_allow.nim`](patches/community/add_feature_session_start_always_allow.nim) (scope matcher export lookup to `apiSrc`), [`add_growthbook_overrides.nim`](patches/core/add_growthbook_overrides.nim) (wider setter tail span), [`fix_computer_use_linux.nim`](patches/linux/fix_computer_use_linux.nim) (`4f` registration wrapper, `15d` `clipboardIsBack` preamble), and [`fix_renderer_gone_suppressed_log.nim`](patches/linux/fix_renderer_gone_suppressed_log.nim) (nested `clean-exit` sibling-deaths guard), plus `scripts/census_lex.py` (CJS module wrapper + `...` spread before regex) and the affected `community`/`linux` test harnesses.
+- Refreshed the GrowthBook flag catalog (`1,694` store-consulted flags, numerically sorted in [`js/growthbook_overrides.js`](js/growthbook_overrides.js) and [`docs/claude-desktop-extra.jsonc`](docs/claude-desktop-extra.jsonc)), **Extra → Deployment** schema (`261` `flatKey`s in [`js/extra_settings_main.js`](js/extra_settings_main.js)), `baseline/*` audits, and strict predicate/refusal census baselines.
+- Retired [`fix_quick_entry_ready_wayland.nim`](patches/linux/fix_quick_entry_ready_wayland.nim) (`38` Linux / `12` core / `30` community = `80` total patches): upstream v18.57950.2 now natively waits on `did-finish-load` on Ozone Wayland instead of `ready-to-show` (verified in headless `sway`).
 
 ## 2026-12-09
 
 ### Code session instructions (thanks @VitzS7, #371)
 
 - Added [`add_feature_code_session_instructions.nim`](patches/community/add_feature_code_session_instructions.nim) (`79 -> 80` patches): a **Code session instructions** editor in Settings -> Extra -> Community Features -> Code. Its text is added to the system prompt of every new Code session, after Anthropic's prompt and the app's own additions and before organization instructions, through the same session option upstream uses for those. Empty by default (= upstream); the `.jsonc` key `codeSessionInstructions` locks it. Side chats do not get it. Idea from [tweakcc](https://github.com/Piebald-AI/tweakcc)'s system prompt customization. Guide: [docs/code-session-instructions.md](docs/code-session-instructions.md).
-- Raised the instructions limit from 20000 to 50000 characters, and made it configurable with the `codeSessionInstructionsMaxChars` key (1000-500000, `.jsonc` or `.json`).
 
 ## 2026-12-08
 

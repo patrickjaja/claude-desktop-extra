@@ -69,6 +69,12 @@
     sidebarSessionsSet: function (enabled) {
       return ipcRenderer.invoke("cdb-sidebar-sessions:set", enabled === true);
     },
+    sidebarSessionsPinnedRead: function () {
+      return ipcRenderer.invoke("cdb-sidebar-sessions:pinned-read");
+    },
+    sidebarSessionsPinnedSet: function (pinned) {
+      return ipcRenderer.invoke("cdb-sidebar-sessions:pinned-set", pinned === true);
+    },
     githubAlertIconsRead: function () {
       return ipcRenderer.invoke("cdb-alert-icons:read");
     },

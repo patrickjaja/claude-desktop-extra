@@ -230,7 +230,7 @@ proc applyRail(s: string, aliases: Aliases): string =
   # children array (the wrapper also guards with Array.isArray at run time).
   let aside = unique(
     body,
-    re2"""return [^;]*?([\w$]+)\("aside",\{ref:[\w$]+,"aria-label":[\w$]+,tabIndex:-1,onMouseDownCapture:[\w$]+,onClickCapture:[\w$]+,onDoubleClickCapture:[\w$]+,className:[\w$]+,children:(?:\[[\w$]+,[\w$]+\]|[\w$]+\([\w$]+,[\w$]+\))\}\)\)?(?::[\w$]+\[\d+\])?\}$""",
+    re2"""return [^;]*?([\w$]+)\("aside",\{ref:[\w$]+,"aria-label":[\w$]+,tabIndex:-1,(?:onMouseDownCapture:[\w$]+,onClickCapture:[\w$]+,onDoubleClickCapture:[\w$]+,)?className:[\w$]+,children:(?:\[[\w$]+,[\w$]+\]|[\w$]+\([\w$]+,[\w$]+\))\}\)\)?(?::[\w$]+\[\d+\])?\}$""",
     "session rail aside",
   )
   let returns = body.findAll(re2"""\breturn\b""").len

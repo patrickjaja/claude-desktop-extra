@@ -526,7 +526,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
     ),
     rx(
       "4f session check accessor",
-      """refresh:[\w$]+\.refreshRemoteChromeSessionMode\}\}process\.platform==="linux"&&\(globalThis\.__cdbRemoteSessionMode=[\w$]+\);""",
+      """(?:refresh:[\w$]+\.refreshRemoteChromeSessionMode\}\}process\.platform==="linux"&&\(globalThis\.__cdbRemoteSessionMode=[\w$]+\);|\(f=>\(process\.platform==="linux"&&\(globalThis\.__cdbRemoteSessionMode=f\),f\)\)\(\(?async\(\)=>\{[^{}]{0,400}return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\1\.refreshRemoteChromeSessionMode\}\}\)?\))""",
     ),
     rx(
       # The predicate's own definition (isBridgeComputerUsePlatform), so every
@@ -1257,28 +1257,32 @@ proc apply*(input: string): string =
   # of the module in that body. The `(?<=[;}])` lookbehind keeps it a statement-
   # level declaration (4.4212.0: `var AB;async function ner(){...`), so the
   # injected statement never lands in expression position.
+  # Anchor (v18.57950.2+): the registration call `Zpi((async()=>{...return{resolve:X.resolveRemoteChromeSessionMode,refresh:X.refreshRemoteChromeSessionMode}}))`
+  # (was a statement-level `async function HCa(){...}` up to v18.35363.2), with a
+  # require() of the module in that body. Wrapped inline via an IIFE parameter `f`
+  # (kept free of `__cdb` prefixes so `check_cross_part_identifiers` stays clean).
   block:
     let pat =
-      re"""(?<=[;}])(async function ([\w$]+)\(\)\{([^{}]{0,400})return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\4\.refreshRemoteChromeSessionMode\}\})"""
+      re"""([\w$]+)\((\(?async\(\)=>\{([^{}]{0,400})return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\4\.refreshRemoteChromeSessionMode\}\}\)?)\)"""
     let hits = countMatches(content, pat)
     if hits != 1:
       echo &"  [FAIL] 4f session check accessor: {hits} matches, expected 1"
     else:
       let m0 = content.find(pat).get()
-      let fnName = m0.captures[1]
+      let regName = m0.captures[0]
       if "require(" notin m0.captures[2]:
-        echo &"  [FAIL] 4f session check accessor {fnName}: body does not require() the session module - re-audit"
+        echo &"  [FAIL] 4f session check accessor {regName}: body does not require() the session module - re-audit"
       else:
         let n = replaceFirst(
           content,
           pat,
           proc(m: RegexMatch): string =
             m.captures[0] &
-              "process.platform===\"linux\"&&(globalThis.__cdbRemoteSessionMode=" &
-              m.captures[1] & ");",
+              "((f=>(process.platform===\"linux\"&&(globalThis.__cdbRemoteSessionMode=f),f))(" &
+              m.captures[1] & "))",
         )
         if n == 1:
-          echo &"  [OK] 4f session check accessor: {fnName} exposed as globalThis.__cdbRemoteSessionMode on Linux (1 match)"
+          echo &"  [OK] 4f session check accessor: {regName} exposed as globalThis.__cdbRemoteSessionMode on Linux (1 match)"
           inc changes, n
           inc patchesApplied
         else:
@@ -3238,7 +3242,7 @@ proc apply*(input: string): string =
     let tierPat =
       re"""function ([\w$]+)\((?:([\w$]+),)?([\w$]+),([\w$]+),([\w$]+)\)\{let ([\w$]+)=\3\.allowedApps\.find\(\(?([\w$]+)=>\7\.bundleId===\4\)\)?;if\(!\6\)(?:return |\{let (?:[\w$]+=[^;{}]{1,120},)?[\w$]+=(?:[\w$]+\|\|)?)\3\.policyDeniedBundleIds"""
     let qaPat =
-      re"""(async function [\w$]+\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{let\{logger:[\w$]+,serverName:[\w$]+\}=\2,([\w$]+)=[\w$]+\((?:\2,)?\5\);[\s\S]{0,1500}?,([\w$]+)=[\w$]+\(\4\);[\s\S]{0,1500}?if\(([\w$]+)\(\3\)\)\{)(let [\w$]+=\2\.executor\.appScoped;return )"""
+      re"""(async function [\w$]+\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,([\w$]+)=[\w$]+\((?:\2,)?\5\);[\s\S]{0,1500}?,([\w$]+)=[\w$]+\(\4\);[\s\S]{0,1500}?if\(([\w$]+)\(\3\)\)\{)(let [\w$]+=\2\.executor\.appScoped;return )"""
     let nSid = countMatches(content, sidPat)
     let nTier = countMatches(content, tierPat)
     let nQa = countMatches(content, qaPat)

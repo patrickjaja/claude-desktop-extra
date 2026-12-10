@@ -190,13 +190,6 @@
       "reason": "ours: patches/linux/fix_quick_entry_position.nim log line (inline in the patch, so js/ subtraction cannot see it)."
     },
     {
-      "id": "20ff1a26f9c5",
-      "text": "[QuickEntry] Not opened: neither Chat nor Cowork is available. Chat: ${}. Cowork on this computer: ${}. Cowork on a session host: ${}",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Session kind / approval / server-side condition; platform-neutral."
-    },
-    {
       "id": "5c2ebc960b15",
       "text": "[relaunch] no Linux relaunch helper (%s): the next Claude and what it starts cannot use sudo or open a Snap",
       "status": "accepted",
@@ -251,13 +244,6 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Watch-record is darwin/win32 only upstream; true on Linux."
-    },
-    {
-      "id": "eb9af3ae8318",
-      "text": "[x11-dialogs] can't tell what lies over a window here",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "One-shot fallback warning log in X11 dialog-overlay watcher (skipped on Wayland via !qP()) when claude-native ownedDialogs returns nothing; falls back gracefully without blocking."
     },
     {
       "id": "02d2d52d3436",
@@ -328,13 +314,6 @@
       "status": "accepted",
       "sites": 1,
       "reason": "macOS/Windows-specific path or wording (app-scoped mode, AX, keychain, TCC, ...): on Linux it is not taken, or the statement is true."
-    },
-    {
-      "id": "32bced032f8b",
-      "text": "An entry whose other fields fail validation runs no helper; from MDM or the managed settings file, any value but 'continue' on it then refuses to start Claude Code until the entry is fixed, unless a static settings payload (the entry's own, kept when it validates, the linux entry's for a wsl one, or the map's \"default\") serves in its place.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Admin or organisation policy; same on every platform."
     },
     {
       "id": "c35fd2cefb6d",
@@ -472,13 +451,6 @@
     {
       "id": "4de7cc020b4b",
       "text": "Claude's browser isn't available on this device.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Product feature availability on this device (connectors, browser tools, cloud, tasks, policy helpers); platform-neutral wording, not a Linux session gate."
-    },
-    {
-      "id": "325e07e7e909",
-      "text": "Cleanup deletes data only on this computer, not anything stored by Anthropic.",
       "status": "accepted",
       "sites": 1,
       "reason": "Product feature availability on this device (connectors, browser tools, cloud, tasks, policy helpers); platform-neutral wording, not a Linux session gate."
@@ -747,13 +719,6 @@
       "reason": "macOS/Windows-specific path or wording (app-scoped mode, AX, keychain, TCC, ...): on Linux it is not taken, or the statement is true."
     },
     {
-      "id": "35999c8ed8ce",
-      "text": "Exit with an error at startup if sandbox.enabled is true but the sandbox cannot start (missing dependencies or unsupported platform).",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Settings schema description; documentation text."
-    },
-    {
       "id": "40b9f84de965",
       "text": "file_upload is not available: this session's Claude Code runs on another machine or in a sandbox, so the files it reads are not this computer's. Do not retry; tell the user.",
       "status": "accepted",
@@ -815,20 +780,6 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Device simulator/emulator support matrix; not a Linux desktop gate."
-    },
-    {
-      "id": "346a176d5f44",
-      "text": "Linux only: Run without the fresh /proc mount, for hosts such as unprivileged Docker containers that cannot create one. **Reduces security** \\u2014 the host /proc stays readable by sandboxed commands. Default: false.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Settings schema description for a Linux sandbox option; documentation text."
-    },
-    {
-      "id": "a603b4c4ab7e",
-      "text": "Linux/WSL only: Let sandboxed commands create user namespaces of their own, which the sandbox refuses by default.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Settings schema description for a Linux sandbox option; documentation text."
     },
     {
       "id": "310d47b9df25",
@@ -908,13 +859,6 @@
       "reason": "macOS/Windows-specific path or wording (app-scoped mode, AX, keychain, TCC, ...): on Linux it is not taken, or the statement is true."
     },
     {
-      "id": "3e438eadbd93",
-      "text": "macOS only: Unix socket paths to allow. Ignored on Linux (seccomp cannot filter by path). Merged across settings sources.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Settings schema description (macOS-only sandbox option, ignored on Linux)."
-    },
-    {
       "id": "69d8a9cdabf2",
       "text": "macOS permissions are still missing, so these apps can't be requested yet: first call ${} with just \\`device\\` and a short \\`reason\\` (no \\`apps\\`) to show the user the prompt where they can grant what's missing.",
       "status": "unreachable",
@@ -971,13 +915,6 @@
       "reason": "Product feature availability on this device (connectors, browser tools, cloud, tasks, policy helpers); platform-neutral wording, not a Linux session gate."
     },
     {
-      "id": "883153f2e7f9",
-      "text": "No supported editor that can open files on a remote host is installed on this computer (VS Code, Cursor, or Windsurf). Tell the user the path instead.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Session kind / approval / server-side condition; platform-neutral."
-    },
-    {
       "id": "b0ebaf720b71",
       "text": "not supported on this device",
       "status": "accepted",
@@ -1004,13 +941,6 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Remote computer-use request_access while chicagoOnByDefault (computer use on by default, never chosen by the user): upstream refuses until the in-app \"Turn on computer use?\" dialog is answered on the device; a consent step, same on every platform."
-    },
-    {
-      "id": "fccacdc90b1a",
-      "text": "Number of days to retain chat transcripts before automatic cleanup (default: 30). Minimum 1. Use a large value for long retention; use --no-session-persistence to disable transcript writes entirely. Cleanup deletes data only on this computer, not anything stored by Anthropic.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Product feature availability on this device (connectors, browser tools, cloud, tasks, policy helpers); platform-neutral wording, not a Linux session gate."
     },
     {
       "id": "41c0b9ce49bf",
@@ -1402,13 +1332,6 @@
       "reason": "Watch-record is darwin/win32 only upstream; true on Linux."
     },
     {
-      "id": "7f7f3374cd8a",
-      "text": "What happens when this entry's helper fails at startup (bad path, missing file or interpreter, non-zero exit, timeout, oversize or invalid output) and no static settings payload (this entry's own, the linux entry's on WSL, or the map's \"default\") applies in its place: 'refuse' \\u2014 Claude Code does not start, naming the failure; 'continue' \\u2014 Claude Code starts without the helper's output, on the delivering source's own settings, with a /status notice.",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Session kind / approval / server-side condition; platform-neutral."
-    },
-    {
       "id": "68616f53485d",
       "text": "Workspace unavailable. The isolated Linux environment failed to start${}. You can still use file tools directly.",
       "status": "accepted",
@@ -1444,13 +1367,6 @@
       "reason": "Chromium switch name / test regex for the xdg portal version; not a refusal."
     },
     {
-      "id": "0f60a16f6782",
-      "text": "You asked Claude not to ask again before making ${n}.`}}var Ic=500,Ur=\"input, textarea, select\",Ib=/^(text|search|url|email|tel|number|password|date|time|month|week|datetime-local)$/,kc=()=>/win32|win64|windows|wince/i.test(navigator.userAgent)||navigator.userAgent.includes(\" Electron/\")||!window.matchMedia?.(\"(pointer: coarse)\").matches||!(navigator.maxTouchPoints>0),Mc=()=>/Linux/.test(navigator.platform)&&!/Android|CrOS/.test(navigator.userAgent)&&kc(),Vr=()=>Mc()?\"form\":\"group\";function jr(t){Mc()&&typeof Reflect.get(window,\"mozInnerScreenX\")==\"number\"&&!t.matches(Ur)&&Document.prototype.getSelection.call(document)?.collapse(t,0),t.focus({preventScroll:!0})}var kb=()=>navigator.userAgent.includes(\"Android\")||/Mac/.test(navigator.platform)&&!(navigator.maxTouchPoints>0),Gr=document.documentElement,_c;Gr.addEventListener(\"keydown\",t=>{t.key===\"Escape\"&&_c?.()});var Oc=new WeakSet;function Xr(t){if(!t||Oc.has(t))return!1;const e=n=>Element.prototype.getAttribute.call(t,n);return Sb.some(n=>n===e(\"data-source\"))&&!e(\"class\")?.includes(\"elicit-submitted\")}function fn(){try{Gr.toggleAttribute(\"data-steps\",Xr(document.querySelector(\"form.elicit\")))}catch{}}function Mb(t){Xr(t.querySelector(\"form.elicit\"))&&t.querySelector(\"form.elicit .elicit-body\")?.addEventListener(\"click\",()=>{})}var hn=(t,e)=>t!==e&&Node.prototype.contains.call(t,e),Kr=new WeakMap,_b=t=>Kr.has(t);function ui(t,e){const n=Kr.get(t);return!n||[...n].some(i=>hn(i,e))}function Ob(t,e){if(!Xr(t))return;const n={on:!0};try{return Nb(t,e,n)}catch{n.on=!1,Oc.add(t),Gr.removeAttribute(\"data-steps\"),document.querySelector(\"form.elicit > .elicit-pager\")?.remove(),document.querySelectorAll(\".elicit-group[inert]\").forEach(i=>i.removeAttribute(\"inert\")),document.querySelector(\".elicit-submit[data-idle]\")?.removeAttribute(\"data-idle\");return}}function Nb(t,e,n){const i=[...t.querySelectorAll(\".elicit-group\")],r=t.querySelector(\".elicit-body\"),o=t.querySelector(\".elicit-submit\"),s=t.querySelector(\".elicit-skip\");if(!r||!o||i.length===0||i.some(u=>u.parentElement!==r)||[...t.querySelectorAll(\"[data-name], .elicit-other\")].some(u=>!i.some(b=>hn(b,u)))||[...document.querySelectorAll(\"label\")].some(u=>u.control&&t.contains(u.control)&&!i.some(b=>hn(b,u)&&hn(b,u.control)))||t.querySelector(\".elicit-file-tile\")||[\"getAttribute\",\"contains\",\"toggleAttribute\",\"removeAttribute\"].some(u=>typeof t[u]!=\"function\"))throw new Error(\"not a form to page through\");t.querySelectorAll(\"button, input\").forEach(u=>{(u.type===\"submit\"||u.type===\"image\")&&(u.type=\"button\")}),t.addEventListener(\"reset\",u=>u.preventDefault());const a=r.style,l=i.length-1;let c=0;const d=new Set,f=u=>[...u.querySelectorAll(\".elicit-pill:not([hidden])\")],m=u=>[...u.querySelectorAll(\"input:not([type=file], [type=hidden], [hidden]), textarea:not([hidden]), select:not([hidden])\")],A=u=>u!==i[l]&&u.querySelector(\".elicit-pills\")?.dataset.multi!==\"true\"&&u.querySelectorAll(\"[data-name]\").length===1&&f(u).length>0,v=u=>u.querySelector(\\'.elicit-pill[aria-pressed=\"true\"], .elicit-file-tile\\')!==null||m(u).some(b=>b.value.trim()!==\"\");let w=0,L={n:0,time:0,x:0,y:0,on:0};const P=u=>Date.now()-L.time<Ic&&Math.hypot(u.clientX-L.x,u.clientY-L.y)<10,g=u=>{w=0,(u.detail>0||\"pointerType\"in u&&u.pointerType)&&(w=Math.max(u.detail,P(u)?L.n+1:1),L={n:w,time:Date.now(),x:u.clientX,y:u.clientY,on:w>1?L.on:c})},T=()=>w>1;t.addEventListener(\"mousedown\",u=>{L.on!==c&&(u.detail>1||P(u))&&u.preventDefault()},!0);const E=()=>o.getAttribute(\"aria-disabled\")===\"true\"||/elicit-(submitted|transitioning)/.test(t.getAttribute(\"class\")??\"\"),h=u=>{const b=document.createElement(\"button\");return b.type=\"button\",b.addEventListener(\"click\",()=>{!E()&&(w===0||w%2===1)&&Y(c+u,!0)}),b},p=h(-1),S=h(1),k=document.createElement(\"span\"),F=document.createElement(\"button\");F.type=\"button\";const N=document.createElement(\"span\");N.className=\"elicit-tip\",N.setAttribute(\"aria-hidden\",\"true\"),F.append(N),F.addEventListener(\"click\",u=>{u.target!==N&&!E()&&!T()&&_(!0)}),_c=()=>F.setAttribute(\"data-hushed\",\"\");for(const u of[\"pointerenter\",\"focus\"])F.addEventListener(u,()=>F.removeAttribute(\"data-hushed\"));const z=document.createElement(\"div\");z.className=\"elicit-pager\",z.append(p,k,S,F);const V=document.createElement(\"span\");V.id=\"elicit-place\",V.className=\"sr-only\",kb()&&V.setAttribute(\"aria-hidden\",\"true\"),l>0&&t.prepend(z);const q=window.matchMedia?.(\"(pointer: coarse), (hover: none)\").matches,U=i.map((u,b)=>{const I=u.querySelector(\".elicit-pills\")??(q?void 0:m(u)[0])??u,M=u.querySelector(\".elicit-question\");let D=I.getAttribute(\"aria-labelledby\");if(!D&&M&&!I.hasAttribute(\"aria-label\")&&(M.id||(M.id=`elicit-question-${b+1}`),D=M.id),D?I.setAttribute(\"aria-labelledby\",l>0?`${D} ${V.id}`:D):l>0&&I.setAttribute(\"aria-describedby\",V.id),!I.matches(Ur)&&(I.tabIndex=-1,(I.getAttribute(\"role\")??\"group\")===\"group\")){const X=D||I.getAttribute(\"aria-label\")?.trim();I.setAttribute(\"role\",X&&l>0?Vr():\"group\")}return I}),ot=()=>{const u=i[c];o.toggleAttribute(\"data-idle\",A(u)&&!u.querySelector(\\'.elicit-pill[aria-pressed=\"true\"]\\')&&!m(u).some(b=>b.value.trim()!==\"\"))};let $=0;function nt(){$!==t.offsetWidth&&($=t.offsetWidth,a.removeProperty(\"--elicit-held\"));const u=ga(),b=I=>I.replace(\"{current}\",String(c+1)).replace(\"{total}\",String(l+1));for(const[I,M]of[[p,u.previous],[S,u.next],[F,u.leave]])I.getAttribute(\"aria-label\")!==M&&I.setAttribute(\"aria-label\",M);for(const[I,M]of[[k,b(u.count)],[V,b(u.place)],[N,u.leave]])I.textContent!==M&&(I.textContent=M)}function Y(u,b){if(u<0||u>l)return;const I=b&&u!==c?u<c?\"back\":\"on\":\"\";c=u,i.forEach((D,X)=>{D.toggleAttribute(\"inert\",X!==c),X===c?D.setAttribute(\"data-step\",I):D.removeAttribute(\"data-step\")}),t.setAttribute(\"data-step\",String(c+1)),nt(),p.disabled=c===0,S.disabled=c===l,b&&document.activeElement===o?setTimeout(ot):ot();const M=wb[c];if(M&&l>0&&e(M),l>0){const D=!U[c].matches(Ur);V.hidden=!D,D?U[c].prepend(V):k.after(V)}b&&(jr(U[c]),document.activeElement!==U[c]&&(i[c].tabIndex=-1,i[c].focus({preventScroll:!0})),z.scrollIntoView({block:\"nearest\"}))}let C=!1;const _=(u,b)=>{const I=i.filter(G=>!d.has(G)).flatMap(G=>[...G.querySelectorAll(\"[data-name]\")]).map(G=>[G,G.getAttribute(\"data-name\")??\"\"]),M=i.filter(G=>d.has(G)&&v(G)).length,D=u&&M===0&&s||o;t.contains(document.activeElement)&&document.activeElement!==s&&(D.removeAttribute(\"data-idle\"),D.focus({preventScroll:!0})),I.forEach(([G])=>G.removeAttribute(\"data-name\")),t.toggleAttribute(\"data-part\",M>0&&M<=l);const X=()=>{t.removeAttribute(\"data-part\"),I.forEach(([G,ht])=>G.setAttribute(\"data-name\",ht))};if(D===b)return t.addEventListener(\"click\",X,{once:!0}),!0;C=!0;try{D.click()}finally{C=!1,X()}return!1},Z=(u=!1,b)=>c===l?_(u,b):(Y(c+1,!0),!1),B=u=>{d.delete(u),f(u).forEach(b=>b.setAttribute(\"aria-pressed\",\"false\")),m(u).forEach(b=>{b.value=b.defaultValue??\"\"}),u.querySelector(\"[data-other]\")&&u.querySelectorAll(\".elicit-other\").forEach(b=>{b.value=b.defaultValue??\"\",b.hidden=!0}),u.querySelectorAll(\".elicit-file-tile .remove\").forEach(b=>b.click())};let W=!1;const Dt=(u,b)=>{const I=u.getBoundingClientRect();return Math.abs(b.clientX-I.left-I.width/2)<3&&Math.abs(b.clientY-I.top-I.height/2)<3};t.addEventListener(\"pointerdown\",u=>{W=u.pointerType===\"mouse\"&&u.buttons===0&&document.activeElement===U[c]&&U[c].matches(\".elicit-pills\")&&Dt(U[c],u)},!0),t.addEventListener(\"click\",u=>{a.setProperty(\"--elicit-held\",`${r.offsetHeight}px`),g(u);const b=u.target instanceof Element?u.target.closest(\".elicit-body, .elicit-submit, .elicit-skip, .elicit-optout\"):null,I=W&&w>0;if(W=!1,!n.on||C||!b)return;const{target:M}=u,D=M instanceof Element&&i.find(G=>hn(G,M)),X=M instanceof Element&&M.matches(\".elicit-summary .elicit-summary-more\");T()||I||D&&D!==i[c]||b===r&&E()&&!X?(u.stopPropagation(),T()&&L.on!==c&&u.preventDefault(),I&&M instanceof Element&&M.closest(\".elicit-pill\")?.focus({preventScroll:!0})):(b===o||b===s)&&!E()&&(b===o?d.add(i[c]):c<l?B(i[c]):d.delete(i[c]),Z(b!==o,b)||u.stopPropagation())},!0);const yt=u=>{const b=u.target instanceof Element?u.target.closest(\".elicit-group\"):null;b===i[c]&&(d.add(b),ot())};r.addEventListener(\"input\",yt),r.addEventListener(\"change\",yt),r.addEventListener(\"click\",u=>{const b=u.target instanceof Element?u.target.closest(\".elicit-pill\"):null;!b||!n.on||E()||!i[c].contains(b)||(yt(u),A(i[c])&&!b.hasAttribute(\"data-other\")?(b.setAttribute(\"aria-pressed\",\"true\"),Z()):ot())});const wt=document.createElement(\"span\");wt.id=\"elicit-again\",wt.className=\"sr-only\",wt.setAttribute(\"role\",\"status\"),Element.prototype.append.call(t,wt);for(const u of[\"input\",\"focusout\"])t.addEventListener(u,()=>{o.removeAttribute(\"data-next\"),wt.textContent=\"\"});let R=null,x=-1/0;return t.addEventListener(\"compositionend\",u=>{x=u.timeStamp}),t.addEventListener(\"keydown\",u=>{const b=u.target instanceof HTMLElement?u.target:null,I=/Apple Computer/.test(navigator.vendor)&&Math.abs(u.timeStamp-x)<Ic;if(x=-1/0,!u.repeat)R=u.target;else if(u.key!==\"Tab\"&&(u.target!==R||b?.matches(\"button\"))){u.preventDefault();return}if(!n.on||!b||E()||u.key===\"Tab\")return;const M=u.altKey||u.ctrlKey||u.metaKey?\"\":u.key;if(!r.contains(b))return;const D=b.matches(\"textarea\")||b instanceof HTMLInputElement&&Ib.test(b.type);if(!D&&b.matches(\"input, select\"))return;const X=f(i[c]),G=X.indexOf(b),ht=getComputedStyle(t).direction===\"rtl\",Ct=!D&&/^[1-9]$/.test(M);let gt;if(D){const dt=b instanceof HTMLTextAreaElement,it=u.ctrlKey||u.metaKey;if(u.key===\"Enter\"&&!u.altKey&&(!dt||!u.shiftKey&&(it||b.matches(\".elicit-other\")&&kc()))&&!u.isComposing&&u.keyCode!==229&&(it||!I)){const St=(dt||b instanceof HTMLInputElement)&&b.value.trim()===\"\";gt=()=>{St&&!it&&b.matches(\".elicit-other\")||(d.add(i[c]),c<l?Z():o.hasAttribute(\"data-next\")?o.click():(o.setAttribute(\"data-next\",\"\"),o.scrollIntoView({block:\"nearest\"}),wt.textContent=ga().again))}}}else M===\"ArrowDown\"?gt=()=>X[Math.min(G+1,X.length-1)]?.focus():M===\"ArrowUp\"?gt=()=>X[G<0?X.length-1:Math.max(G-1,0)]?.focus():M===\"ArrowLeft\"||M===\"ArrowRight\"?gt=()=>Y(c+(M===\"ArrowRight\"===ht?-1:1),!0):Ct&&(gt=()=>{X[Number(M)-1]?.focus(),X[Number(M)-1]?.click()});gt&&(u.preventDefault(),u.repeat||gt())}),Y(0,!1),Kr.set(t,d),nt}var fi=new Set,Yr;$t(({toolInfo:t})=>{const e=t&&typeof t==\"object\"&&\"id\"in t?t.id:void 0;typeof e==\"string\"&&e.startsWith(\"toolu_\")&&(Yr=e)});var Zr=!1,Qr=document.documentElement;$t(({_hostTakesFiles:t})=>{typeof t==\"boolean\"&&(Zr=!t,Qr.toggleAttribute(\"data-host-no-files\",Zr))});var Jr=!1;$t(({_hostTellsRefusedSubmit:t})=>{typeof t==\"boolean\"&&(Jr=t,Qr.toggleAttribute(\"data-forms-come-back\",Jr))});function hi(){return jt().platform!==\"mobile\"&&!Zr}function mn(t){const e=t?.getAttribute(\"data-source\");return e?Cc.find(n=>n===e)??\"other\":\"none\"}var mi;$t(()=>{const{platform:t}=jt();t!==void 0&&(mi??(mi=t===\"web\"||t===\"desktop\"))});function Rb(t){return t===\"submitted_part\"?\"submitted\":t===\"boxed_part\"?\"boxed_submit\":bb.find(e=>e===t)}function pi(t,e){try{const n=mn(e),i=mi?t:Rb(t);if(!i)return;const r=mi||n===\"none\"?n:\"other\";app.sendNotification({method:\"notifications/message\",params:{level:\"info\",logger:Ab(i,r),data:{event:i,source:r}}})}catch{}}function Nc(t){const e=t.dataTransfer,n=e?.types.includes(\"text/uri-list\")?\"input, textarea\":\"input[type=\\'file\\']\";return!t.defaultPrevented&&e?.types.includes(\"Files\")&&!(t.target instanceof Element&&t.target.matches(n))?e:void 0}function to(t){const e=Nc(t);e&&document.querySelector(\"form.elicit\")&&(t.preventDefault(),t.type!==\"dragenter\"&&(e.dropEffect=\"none\"))}window.addEventListener(\"dragenter\",to),window.addEventListener(\"dragover\",to),window.addEventListener(\"drop\",to);var pn=new Map,eo=new Map,Oe,Pb=150,Rc=8e3,no=!1,Ne,io=!1;function Pc(){Ne=void 0,io&&(io=!1,Ea())}window.addEventListener(\"message\",t=>{const e=t.data;t.source===ut&&e?.type===\"anthropic:elicit-submit-refused\"&&Ne!==void 0&&e.requestId===Ne.requestId&&Ne.undo()});var gn=!1;$t(({_hostSaysKeptInBox:t})=>{typeof t==\"boolean\"&&(gn=t)});var gi,ro=\"\",bn;$t(({_elicitWentAhead:t,locale:e})=>{typeof e==\"string\"&&(ro=e),t!==void 0&&(gi=typeof t==\"string\"&&t.trim()?t:void 0,bn?.())});var bi=300,Fb=2e3,Db=1e4,Fc;function Re(t){const e=document.querySelector(\"body > #elicit-said\");e&&(e.textContent=t,clearTimeout(Fc),Fc=setTimeout(()=>{e.textContent=\"\"},Db))}function oo(t){return t.replace(/\\\\\\\\/g,\"\\\\\\\\\\\\\\\\\").replace(/\"/g,\\'\\\\\\\\\"\\').replace(/[\\",
-      "status": "accepted",
-      "sites": 1,
-      "reason": "Minified inline JS inside ui://imagine/show-widget.html (elicit form pagination + Linux desktop ARIA/focus helper); not a refusal (replaces 700601f7cfe2 after re-minification in v18.35363.2)."
-    },
-    {
       "id": "e1e3ace8eee3",
       "text": "Your organization allows SSH sessions only on Linux hosts it has set up for Claude.",
       "status": "accepted",
@@ -1463,6 +1379,76 @@
       "status": "accepted",
       "sites": 1,
       "reason": "Enterprise managed launcher (claudeBinaryPath) misconfiguration notice; platform-neutral admin policy (and notes Windows is unsupported)."
+    },
+    {
+      "id": "7a3dbbf43b10",
+      "text": "This is an early experiment. It can behave differently from normal Claude Code, and it may change or be removed in any release. It needs a recent model. Auto and Bypass permissions, forks, Remote Control, moving to the cloud, the browser, Chrome, simulators, and computer use are off in Code Mode.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Code Mode experimental feature disclaimer (notes computer use/browser/Chrome/simulators are off in Code Mode); platform-neutral."
+    },
+    {
+      "id": "8b0c86b4bffc",
+      "text": "No supported editor that can open files ${} is installed on this computer (VS Code, Cursor, or Windsurf). Tell the user the path instead.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Unsupported-editor refusal for remote/local host (replaces 883153f2e7f9); platform-neutral."
+    },
+    {
+      "id": "f5e97a396aa8",
+      "text": "`).filter(s=>s.startsWith(zo)).map(s=>s.slice(zo.length).trim()).filter(s=>s!==\"\");return o.join(\"\").length>=qy&&o.every(s=>e.includes(s))})?t:[[e,...n].join(ke)]}function $n(t=!1){!pe&&Xt===void 0&&(Zi()!==Pn||t&&Qe)&&Ko(iu)}function Gy(t){if(!(t.isTrusted||au))return;const e=t.target;if(e instanceof Element){if(!(e instanceof HTMLInputElement||e instanceof HTMLTextAreaElement||e instanceof HTMLSelectElement))for(let n=e.parentElement?.closest(Ui);n;n=n.parentElement?.closest(Ui))cu.add(n);if(!e.matches(Ui)||!Vo(e)||hu(e)){$n(!0);return}if(pu(e)||!mu(e)){Xo(e),$n(!0);return}Ki.add(e),Je.set(tn(e),e),pe=!1,Ko(iu),Xi=!0}}function Xy(t){const e=t.target;setTimeout(()=>{const n=t.defaultPrevented?[]:gu().filter(i=>\"form\"in i&&i.form===e);n.forEach(Xo),n.length>0&&!pe&&Fn()})}function Ky(t){return t instanceof KeyboardEvent&&t.key!==\"Enter\"&&!(t.ctrlKey||t.metaKey||t.altKey)&&t.target instanceof Element&&Vo(t.target)}function bu(t){(t.isTrusted||au)&&(Ie&&Xi&&!Ky(t)&&Fn(),pe&&(pe=!1,Pn=Zi(),Qe=!1))}function Yy(){Xt!==void 0&&Ko(0)}function Zy(t){const e=t.detail?.title;ou=Uo(uu(typeof e==\"string\"?e:\"\").replace(/\"/g,\"\\'\"),ru),Vi=!0;for(const[n,i]of Je)i.isConnected||Je.delete(n);if(Ie){Fn();return}$n()}function Qy(){fu.observe(document,{subtree:!0,childList:!0,attributeFilter:[\"type\",\"autocomplete\",ji,\"name\",\"id\",\"placeholder\",\"aria-label\"],attributeOldValue:!0}),window.addEventListener(\"input\",Gy,{signal:Me,capture:!0}),window.addEventListener(\"reset\",Xy,{signal:Me,capture:!0}),window.addEventListener(\"pointerdown\",bu,{signal:Me,capture:!0}),window.addEventListener(\"keydown\",bu,{signal:Me,capture:!0}),document.addEventListener(\"focusout\",Yy,{signal:Me}),window.addEventListener(\"viz:rendering\",()=>{Vi=!1,Gi=\"\"},{signal:Me}),window.addEventListener(\"viz:complete\",Zy,{signal:Me});const t=window.sendPrompt;window.sendPrompt=(...e)=>{let n=0,i=e;try{(Zi()===\"\"?Pn===\"\":Xt!==void 0||Qe)&&Fn(),clearTimeout(Xt),Xt=void 0,Xi=!1,navigator.userActivation?.isActive===!0&&(Ie&&!pe&&(i=Vy(e)),pe=!0,n=++su)}catch{}t(...i);const r=bo();r&&(nl(r),r.then(o=>{if(o===\"refused\"){if(Ie)return;n===su&&(pe=!1),$n()}}))}}function Jy(){lu.abort(),fu.disconnect(),clearTimeout(Xt)}function tw(t){if(!du){du=!0;try{const e=t.hostContext?._hostTakesText;Ie=e===!1,(Ie||By&&e===!0)&&Qy()}catch{Jy()}}}var Yo=\"input, textarea, select\",ew=/^(text|search|url|email|tel|number|password|date|time|month|week|datetime-local)$/,vu=()=>/windows/i.test(navigator.userAgent)||navigator.userAgent.includes(\" Electron/\")||!window.matchMedia?.(\"(pointer: coarse)\").matches||!(navigator.maxTouchPoints>0),yu=()=>/Linux/.test(navigator.platform)&&!/Android|CrOS/.test(navigator.userAgent)&&vu(),Qi=()=>yu()?\"form\":\"group\";function Dn(t){yu()&&typeof Reflect.get(window,\"mozInnerScreenX\")==\"number\"&&!t.matches(Yo)&&Document.prototype.getSelection.call(document)?.collapse(t,0),t.focus({preventScroll:!0})}var nw=()=>navigator.userAgent.includes(\"Android\")||/Mac/.test(navigator.platform)&&!(navigator.maxTouchPoints>0),Ji=document.documentElement,wu;Ji.addEventListener(\"keydown\",t=>{t.key===\"Escape\"&&wu?.()});var Zo=new WeakSet,tr=new WeakMap,_e=\"lucky-gadget\",Su=()=>Ji.hasAttribute(\"data-form-polish\");function Qo(t){if(!t||Zo.has(t))return!1;const e=n=>Element.prototype.getAttribute.call(t,n);return(ol.some(n=>n===e(\"data-source\"))||e(\"data-source\")===_e&&(tr.has(t)||Su()))&&!e(\"class\")?.includes(\"elicit-submitted\")}function en(){try{Ji.toggleAttribute(\"data-steps\",Qo(document.querySelector(\"form.elicit\")))}catch{}}function iw(t){Qo(t.querySelector(\"form.elicit\"))&&t.querySelector(\"form.elicit .elicit-body\")?.addEventListener(\"click\",()=>{})}var qn=(t,e)=>t!==e&&Node.prototype.contains.call(t,e),rw=t=>tr.has(t);function er(t,e){const n=tr.get(t);return!n||[...n].some(i=>qn(i,e))}function ow(t,e){if(!Qo(t)){Element.prototype.getAttribute.call(t,\"data-source\")===_e&&Zo.add(t);return}const n={on:!0};try{return sw(t,e,n)}catch{n.on=!1,Zo.add(t),Ji.removeAttribute(\"data-steps\"),document.querySelector(\"form.elicit > .elicit-pager\")?.remove(),document.querySelectorAll(\".elicit-group[inert]\").forEach(i=>i.removeAttribute(\"inert\")),document.querySelector(\".elicit-submit[data-idle]\")?.removeAttribute(\"data-idle\");return}}function sw(t,e,n){const i=[...t.querySelectorAll(\".elicit-group\")],r=t.querySelector(\".elicit-body\"),o=t.querySelector(\".elicit-submit\"),s=t.querySelector(\".elicit-skip\");if(!r||!o||i.length===0||i.some(p=>p.parentElement!==r)||[...t.querySelectorAll(\"[data-name], .elicit-other\")].some(p=>!i.some(A=>qn(A,p)))||[...document.querySelectorAll(\"label\")].some(p=>p.control&&t.contains(p.control)&&!i.some(A=>qn(A,p)&&qn(A,p.control)))||t.querySelector(\".elicit-file-tile\")||[\"getAttribute\",\"contains\",\"toggleAttribute\",\"removeAttribute\"].some(p=>typeof t[p]!=\"function\"))throw new Error(\"not a form to page through\");t.querySelectorAll(\"button, input\").forEach(p=>{(p.type===\"submit\"||p.type===\"image\")&&(p.type=\"button\")}),t.addEventListener(\"reset\",p=>p.preventDefault());const a=r.style,c=i.length-1;let l=0;const d=new Set,u=p=>[...p.querySelectorAll(\".elicit-pill:not([hidden])\")],h=p=>[...p.querySelectorAll(\"input:not([type=file], [type=hidden], [hidden]), textarea:not([hidden]), select:not([hidden])\")],y=p=>p!==i[c]&&p.querySelector(\".elicit-pills\")?.dataset.multi!==\"true\"&&p.querySelectorAll(\"[data-name]\").length===1&&u(p).length>0,w=p=>p.querySelector(\\'.elicit-pill[aria-pressed=\"true\"], .elicit-file-tile\\')!==null||h(p).some(A=>A.value.trim()!==\"\"),v=()=>o.getAttribute(\"aria-disabled\")===\"true\"||/elicit-(submitted|transitioning)/.test(t.getAttribute(\"class\")??\"\"),T=p=>{const A=document.createElement(\"button\");return A.type=\"button\",A.addEventListener(\"click\",()=>{v()||U(l+p,!0)}),A},M=T(-1),E=T(1),x=document.createElement(\"span\"),f=document.createElement(\"button\");f.type=\"button\";const m=document.createElement(\"span\");m.className=\"elicit-tip\",m.setAttribute(\"aria-hidden\",\"true\"),f.append(m),f.addEventListener(\"click\",p=>{p.target!==m&&!v()&&z(!0)}),wu=()=>f.setAttribute(\"data-hushed\",\"\");for(const p of[\"pointerenter\",\"focus\"])f.addEventListener(p,()=>f.removeAttribute(\"data-hushed\"));const b=document.createElement(\"div\");b.className=\"elicit-pager\",b.append(M,x,E,f);const g=document.createElement(\"span\");g.id=\"elicit-place\",g.className=\"sr-only\",nw()&&g.setAttribute(\"aria-hidden\",\"true\"),c>0&&t.prepend(b);const C=window.matchMedia?.(\"(pointer: coarse), (hover: none)\").matches,N=/Macintosh.* Version\\\\/\\\\S+ Safari/.test(navigator.userAgent)&&!(navigator.maxTouchPoints>0),R=i.map((p,A)=>{const D=p.querySelector(\".elicit-question\"),H=p.querySelector(\".elicit-pills\"),q=H??(C?void 0:h(p)[0])??p;let et=q.getAttribute(\"aria-labelledby\");if(!et&&D&&!q.hasAttribute(\"aria-label\")&&(D.id||(D.id=`elicit-question-${A+1}`),et=D.id),et?q.setAttribute(\"aria-labelledby\",c>0?`${et} ${g.id}`:et):c>0&&q.setAttribute(\"aria-describedby\",g.id),!q.matches(Yo)&&(q.tabIndex=-1,(q.getAttribute(\"role\")??\"group\")===\"group\")){const Z=et||q.getAttribute(\"aria-label\")?.trim();q.setAttribute(\"role\",Z&&c>0?Qi():\"group\")}return N&&c>0&&H&&D?(D.tabIndex=-1,D.setAttribute(\"aria-describedby\",g.id),D):q}),$=()=>{const p=i[l];o.toggleAttribute(\"data-idle\",y(p)&&!p.querySelector(\\'.elicit-pill[aria-pressed=\"true\"]\\')&&!h(p).some(A=>A.value.trim()!==\"\"))};let j=0;function F(){j!==t.offsetWidth&&(j=t.offsetWidth,a.removeProperty(\"--elicit-held\"));const p=Jc(),A=D=>D.replace(\"{current}\",String(l+1)).replace(\"{total}\",String(c+1));for(const[D,H]of[[M,p.previous],[E,p.next],[f,p.leave]])pt(D,H),D.getAttribute(\"aria-label\")!==H&&D.setAttribute(\"aria-label\",H);pt(x,p.count),pt(g,p.place);for(const[D,H]of[[x,A(p.count)],[g,A(p.place)],[m,p.leave]])D.textContent!==H&&(D.textContent=H)}function U(p,A){if(p<0||p>c)return;const D=A&&p!==l?p<l?\"back\":\"on\":\"\";l=p,i.forEach((q,et)=>{q.toggleAttribute(\"inert\",et!==l),et===l?q.setAttribute(\"data-step\",D):q.removeAttribute(\"data-step\")}),t.setAttribute(\"data-step\",String(l+1)),F(),M.disabled=l===0,E.disabled=l===c,A&&document.activeElement===o?setTimeout($):$();const H=rb[l];if(H&&c>0&&e(H),c>0){const q=!R[l].matches(`${Yo}, .elicit-question`);g.hidden=!q,q?R[l].prepend(g):x.after(g)}A&&(Dn(R[l]),document.activeElement!==R[l]&&(i[l].tabIndex=-1,i[l].focus({preventScroll:!0})),b.scrollIntoView({block:\"nearest\"}))}let J=!1;const z=(p,A)=>{const D=i.filter(Z=>!d.has(Z)).flatMap(Z=>[...Z.querySelectorAll(\"[data-name]\")]).map(Z=>[Z,Z.getAttribute(\"data-name\")??\"\"]),H=i.filter(Z=>d.has(Z)&&w(Z)).length,q=p&&H===0&&s||o;t.contains(document.activeElement)&&document.activeElement!==s&&(q.removeAttribute(\"data-idle\"),q.focus({preventScroll:!0})),D.forEach(([Z])=>Z.removeAttribute(\"data-name\")),t.toggleAttribute(\"data-part\",H>0&&H<=c);const et=()=>{t.removeAttribute(\"data-part\"),D.forEach(([Z,Yt])=>Z.setAttribute(\"data-name\",Yt))};if(q===A)return t.addEventListener(\"click\",et,{once:!0}),!0;J=!0;try{q.click()}finally{J=!1,et()}return!1},ot=(p=!1,A)=>l===c?z(p,A):(U(l+1,!0),!1),rt=p=>{d.delete(p),u(p).forEach(A=>A.setAttribute(\"aria-pressed\",\"false\")),h(p).forEach(A=>{A.value=A.defaultValue??\"\"}),p.querySelector(\"[data-other]\")&&p.querySelectorAll(\".elicit-other\").forEach(A=>{A.value=A.defaultValue??\"\",A.hidden=!0}),p.querySelectorAll(\".elicit-file-tile .remove\").forEach(A=>A.click())},L=Element.prototype.getAttribute.call(t,\"data-source\")!==_e;t.addEventListener(\"click\",p=>{a.setProperty(\"--elicit-held\",`${r.offsetHeight}px`);const A=p.target instanceof Element?p.target.closest(\".elicit-body, .elicit-submit, .elicit-skip, .elicit-optout\"):null;if(!n.on||J||!A)return;const{target:D}=p,H=D instanceof Element&&i.find(et=>qn(et,D)),q=D instanceof Element&&D.closest(\".elicit-summary button\");H&&H!==i[l]||A===r&&v()&&!q?p.stopPropagation():(A===o||A===s)&&!v()&&(A===o?d.add(i[l]):l<c?rt(i[l]):d.delete(i[l]),ot(A!==o,A)||p.stopPropagation())},!0);const O=p=>{const A=p.target instanceof Element?p.target.closest(\".elicit-group\"):null;A===i[l]&&(d.add(A),$())};r.addEventListener(\"input\",O),r.addEventListener(\"change\",O),r.addEventListener(\"click\",p=>{const A=p.target instanceof Element?p.target.closest(\".elicit-pill\"):null;!A||!n.on||v()||!i[l].contains(A)||(O(p),y(i[l])&&!A.hasAttribute(\"data-other\")?(A.setAttribute(\"aria-pressed\",\"true\"),ot()):$())});let X=null;return t.addEventListener(\"keydown\",p=>{const A=p.target instanceof HTMLElement?p.target:null;if(!p.repeat)X=p.target;else if(L&&p.key!==\"Tab\"&&(p.target!==X||A?.matches(\"button\"))){p.preventDefault();return}if(!n.on||!A||v()||p.key===\"Tab\")return;const D=p.altKey||p.ctrlKey||p.metaKey?\"\":p.key;if(!r.contains(A))return;const H=A.matches(\"textarea\")||A instanceof HTMLInputElement&&ew.test(A.type);if(!H&&A.matches(\"input, select\"))return;const q=u(i[l]),et=q.indexOf(A),Z=getComputedStyle(t).direction===\"rtl\",Yt=!H&&/^[1-9]$/.test(D);let k;if(H){const I=A instanceof HTMLTextAreaElement,_=p.ctrlKey||p.metaKey;p.key===\"Enter\"&&!p.altKey&&(!I||!p.shiftKey&&(_||A.matches(\".elicit-other\")&&vu()))&&!p.isComposing&&p.keyCode!==229&&(k=()=>{if(d.add(i[l]),l<c)ot();else{const Q=h(i[l]),st=Q[Q.indexOf(A)+1];st?st.focus():o.click()}})}else D===\"ArrowDown\"?k=()=>q[Math.min(et+1,q.length-1)]?.focus():D===\"ArrowUp\"?k=()=>q[et<0?q.length-1:Math.max(et-1,0)]?.focus():D===\"ArrowLeft\"||D===\"ArrowRight\"?k=()=>U(l+(D===\"ArrowRight\"===Z?-1:1),!0):Yt&&(k=()=>{q[Number(D)-1]?.focus(),q[Number(D)-1]?.click()});k&&(p.preventDefault(),(!p.repeat||!L)&&k())}),U(0,!1),tr.set(t,d),F}var aw=[\"pick\",\"was\",\"change\",\"keep\",\"note\",\"motionNote\",\"cancel\",\"sendOne\",\"sendMany\"],Jo,nr;Ot(({_elicitSwap:t})=>{t!==void 0&&(Jo=cw(t)?{...t}:void 0,nr?.())});function cw(t){return typeof t==\"object\"&&t!==null&&aw.every(e=>typeof Reflect.get(t,e)==\"string\")}var lw=\".elicit-swap button, .elicit-swap-foot button\";function ts(t,e,n){return t.replace(/\\\\{(question|answer)\\\\}/g,(i,r)=>r===\"question\"?e:n)}function Kt(t,e,...n){const i=document.createElement(t);return i.className=e,t===\"button\"&&i.setAttribute(\"type\",\"button\"),i.append(...n),i}function dw(t,e,n){if(nr=void 0,e.length===0)return;const i=new Map(e.map(E=>[E.name,E.answer])),r=new Map;let o,s=!1,a=!1;const c=Kt(\"div\",\"elicit-swap-foot\");c.dir=\"auto\",t.append(c),e.forEach(E=>E.shown.classList.add(\"elicit-swap\"));let l;const d=(E,x)=>E.options.get(x)?.name??x,u=(E,x)=>[E.options.get(x)?.picture?.cloneNode(!0)??\"\",d(E,x)],h=()=>{const E=o??e.find(x=>r.has(x.name));o=void 0,r.clear(),M(E)},y=E=>{s=E,t.querySelectorAll(lw).forEach(x=>{x.ariaDisabled=E?\"true\":null})},w=async E=>{const x=new Map(r),m=[...e.flatMap(g=>{const C=x.get(g.name);return C===void 0?[]:ts(E.change,g.about,d(g,C))}),E.keep].join(\" \");y(!0);const b=await n.send(m,x);if(y(!1),!!t.isConnected){if(b===\"refused\"||b===void 0){nr?.(),b&&yo(m);return}a=b===\"kept\",a||x.forEach((g,C)=>i.set(C,g)),h(),b!==\"taken\"&&n.say(a?En():_i())}},v=()=>{const E=()=>{t.removeAttribute(\"role\"),t.ariaLabel=null};t.tabIndex=-1,t.setAttribute(\"role\",Qi()),t.ariaLabel=e.map(x=>x.shown.textContent).join(\", \"),Dn(t),document.activeElement===t?t.addEventListener(\"blur\",E,{once:!0}):E()},T=(E,x)=>(E.addEventListener(\"click\",()=>{s||(Oi(),x())}),E);function M(E){const x=document.hasFocus()&&(t.contains(document.activeElement)||E!==void 0&&document.activeElement===document.body),f=Jo;l=f,f||(o=void 0,r.clear());let m;for(const g of e){const C=r.get(g.name)??i.get(g.name)??g.answer;if(!f){g.shown.replaceChildren(...u(g,C));continue}const N=Kt(\"button\",\"elicit-swap-pick\",...u(g,C));N.ariaLabel=ts(f.pick,g.about,d(g,C)),N.ariaExpanded=String(g===o),m=g===E?N:m;const R=d(g,i.get(g.name)??g.answer);if(g.shown.replaceChildren(T(N,()=>{o=g===o?void 0:g,a=!1,M(g)}),r.has(g.name)?Kt(\"span\",\"elicit-swap-was\",ts(f.was,g.about,R)):\"\"),g!==o)continue;const $=[...g.options].filter(([F])=>F!==C),j=Kt(\"span\",\"elicit-swap-options\",...$.map(([F,{spoken:U}])=>{const J=Kt(\"button\",\"elicit-swap-option\",...u(g,F));return J.ariaLabel=U??null,T(J,()=>{F===i.get(g.name)?r.delete(g.name):r.set(g.name,F),o=void 0,M(g),g.shown.scrollIntoView({block:\"nearest\"}),r.size>0&&n.say(n.motion?f.motionNote:f.note,!0)})}));j.setAttribute(\"role\",\"group\"),j.ariaLabel=g.shown.parentElement?.querySelector(\".elicit-summary-q\")?.textContent??null,g.shown.append(j)}if(f&&r.size>0)c.replaceChildren(Kt(\"span\",\"elicit-summary-q\",n.motion?f.motionNote:f.note),Kt(\"div\",\"\",T(Kt(\"button\",\"elicit-submit\",r.size>1?f.sendMany:f.sendOne),()=>{w(f)}),T(Kt(\"button\",\"elicit-skip\",f.cancel),h)));else if(a){const g=Kt(\"span\",\"elicit-summary-q\",En());pt(g,g.textContent),c.replaceChildren(g)}else c.replaceChildren();m??(m=c.querySelector(\"button\")??void 0);const b=document.activeElement;x&&m&&(b===t||!t.contains(b))?Dn(m):x&&!t.contains(b)&&v()}t.addEventListener(\"keydown\",E=>{if(E.key===\"Escape\"&&o&&!s){E.preventDefault();const x=o;o=void 0,M(x)}}),nr=()=>{!s&&JSON.stringify(Jo)!==JSON.stringify(l)&&(Oi(),M(e.find(E=>E.shown.contains(document.activeElement))))},M()}var ir=new Set,es;Ot(({toolInfo:t})=>{const e=t&&typeof t==\"object\"&&\"id\"in t?t.id:void 0;typeof e==\"string\"&&e.startsWith(\"toolu_\")&&(es=e)});var ns=!1,Au=document.documentElement;Ot(({_hostTakesFiles:t})=>{typeof t==\"boolean\"&&(ns=!t,Au.toggleAttribute(\"data-host-no-files\",ns))});var is=!1;Ot(({_hostTellsRefusedSubmit:t})=>{typeof t==\"boolean\"&&(is=t,Au.toggleAttribute(\"data-forms-come-back\",is))});function rr(){return Jt().platform!==\"mobile\"&&!ns}function nn(t){const e=t?.getAttribute(\"data-source\");return e?rl.find(n=>n===e)??\"other\":\"none\"}var or;Ot(({_formSourcesStopHere:t})=>{const{platform:e}=Jt();e!==void 0&&(or??(or=e===\"web\"||e===\"desktop\"||t===!0))});function uw(t){return t===\"submitted_part\"?\"submitted\":t===\"boxed_part\"?\"boxed_submit\":eb.find(e=>e===t)}function sr(t,e){try{const n=nn(e),i=or?t:uw(t);if(!i)return;const r=or||n===\"none\"?n:\"other\";app.sendNotification({method:\"notifications/message\",params:{level:\"info\",logger:ob(i,r),data:{event:i,source:r}}})}catch{}}function Eu(t){const e=t.dataTransfer,n=e?.types.includes(\"text/uri-list\")?\"input, textarea\":\"input[type=\\'file\\']\";return!t.defaultPrevented&&e?.types.includes(\"Files\")&&!(t.target instanceof Element&&t.target.matches(n))?e:void 0}function rs(t){const e=Eu(t);e&&document.querySelector(\"form.elicit\")&&(t.preventDefault(),t.type!==\"dragenter\"&&(e.dropEffect=\"none\"))}window.addEventListener(\"dragenter\",rs),window.addEventListener(\"dragover\",rs),window.addEventListener(\"drop\",rs);var Bn=new Map,os=new Map,Oe,fw=150,ss=8e3,as=!1,rn,cs=!1;function xu(){rn=void 0,cs&&(cs=!1,Oi())}window.addEventListener(\"message\",t=>{const e=t.data;t.source===ct&&e?.type===\"anthropic:elicit-submit-refused\"&&rn!==void 0&&e.requestId===rn.requestId&&rn.undo()});var Hn=!1;Ot(({_hostSaysKeptInBox:t})=>{typeof t==\"boolean\"&&(Hn=t)});var ar,Wn;Ot(({_elicitWentAhead:t})=>{t!==void 0&&(ar=typeof t==\"string\"&&t.trim()?t:void 0,Wn?.())});var ls;Ot(({_elicitAnswered:t})=>{t!==void 0&&(ls=t===\"answered\"||t===\"skipped\"?t:void 0)});var zn=300,hw=2e3,mw=1e4,Tu;function Ne(t,e=!1){const n=document.querySelector(\"body > #elicit-said\");n&&(e?Bc(n):pt(n,t),n.textContent=t,clearTimeout(Tu),Tu=setTimeout(()=>{n.textContent=\"\"},mw))}function ds(t){return t.replace(/\\\\\\\\/g,\"\\\\\\\\\\\\\\\\\").replace(/\"/g,\\'\\\\\\\\\"\\').replace(/[\\",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Inline SVG/CSS template snippet in renderer artifact viewer; not a user-facing refusal."
+    },
+    {
+      "id": "c3200eda61e2",
+      "text": "macOS pop-ups for Desktop, Documents, and Downloads can only be answered at this Mac. Answer them now so tasks from your phone don\\u2019t wait. You can deny any of them. What you allow covers everything Claude runs, without asking again, until you remove it in System Settings.",
+      "status": "unreachable",
+      "sites": 1,
+      "reason": "macOS TCC Desktop/Documents/Downloads prompt; macOS-only, unreachable on Linux."
+    },
+    {
+      "id": "9755ebbf3de2",
+      "text": "The user lets you use only some apps, and ${} ${} them. Requests for ${} are automatically denied. If you need access for this task, ask the user to allow ${} in Settings \\u2192 Capabilities or System \\u2192 Computer use \\u2014 you cannot request this through the tool.",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Computer use allowed-apps policy refusal ('The user lets you use only some apps...'); platform-neutral."
+    },
+    {
+      "id": "b336120be01e",
+      "text": "- \"scope\": who or what gets the change if it isn't everybody everywhere, at most 4 words: \"Staff only\", \"Behind a flag\", \"Only on Linux\", \"Tests only\", \"Refactor\".",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Diff-summary LLM prompt example ('Only on Linux'); prompt text, not a refusal."
+    },
+    {
+      "id": "9aa5d6377c1b",
+      "text": "[chicago] Could not read the Windows session records flag, so computer use still refuses Cowork's session records",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Computer use Windows session-records flag fallback warning ([chicago]); true fallback if flag unreadable."
+    },
+    {
+      "id": "1368397aa2a3",
+      "text": "[chicago] Could not read the Windows native host flag, so computer use still refuses the native host's folders and program",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Computer use Windows native-host flag fallback warning ([chicago]); true fallback if flag unreadable."
+    },
+    {
+      "id": "29138b0d16d9",
+      "text": "[chicago] Could not read the cu_run_dll_run flag, so computer use keeps refusing rundll32.exe",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Computer use Windows rundll32.exe flag fallback warning ([chicago]); true fallback if flag unreadable."
+    },
+    {
+      "id": "5542fb1d5881",
+      "text": "Cowork on this computer: ${}",
+      "status": "accepted",
+      "sites": 1,
+      "reason": "Quick Entry Cowork availability diagnostic suffix (replaces 20ff1a26f9c5); platform-neutral."
     }
   ]
 }

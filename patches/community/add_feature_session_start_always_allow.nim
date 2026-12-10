@@ -226,10 +226,14 @@ proc apply*(input: string): string =
   )
   if matchers.len != 1:
     raise newException(ValueError, "session-start native rule matcher must match once")
+  if matchers[0].boundaries.a < apiPart.a or matchers[0].boundaries.b >= apiPart.b:
+    raise newException(
+      ValueError, "session-start: native rule matcher is not in " & apiChunk
+    )
   let matcherName = input[matchers[0].group(0)]
   var matcherExport = ""
   var matcherExports = 0
-  for exportName, localName in iterExports(input):
+  for exportName, localName in iterExports(apiSrc):
     if localName == matcherName:
       matcherExport = exportName
       inc matcherExports

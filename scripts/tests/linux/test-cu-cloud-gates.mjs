@@ -126,7 +126,7 @@ function functionSource(src, name) {
   return null;
 }
 // v6.28899.2 builds the context with the adapter too: `o=wl(e,r)`.
-const DISPATCH_RE = /async function ([\w$]+)\(([\w$]+),[\w$]+,[\w$]+,[\w$]+\)\{let\{logger:[\w$]+,serverName:[\w$]+\}=\2,[\w$]+=[\w$]+\((?:\2,)?[\w$]+\);if\(\2\.isDisabled\(\)\)/;
+const DISPATCH_RE = /async function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+),[\w$]+\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,[\w$]+=[\w$]+\((?:\2,)?[\w$]+\);if\(\2\.isDisabled\(\)\)/;
 const SCREEN_REF_RE = /\{bundleId:([\w$]+)\.([\w$]+),displayName:"Screen"\}/;
 const DENIED_RE = /this\.isUserDenied=([\w$]+)\.([\w$]+)\(/;
 // Upstream's own Wayland executor: what ours mirrors.
@@ -286,7 +286,11 @@ if (bundle) {
 
 // ── upstream's dispatcher, loaded from the bundle ──────────────────────────
 function loadDispatcher(electronStub) {
-  const src = disp.body.replace(/\/\/# sourceMappingURL=.*$/m, "") + "\n;globalThis.__cdbT326={dispatch:" + disp.fn + "};";
+  const inner = disp.body
+    .replace(/^\(function \(exports, require, module, __filename, __dirname\) \{ /, "")
+    .replace(/\n\}\)\.apply\(this,arguments\);\s*$/, "")
+    .replace(/\/\/# sourceMappingURL=.*$/m, "");
+  const src = inner + "\n;globalThis.__cdbT326={dispatch:" + disp.fn + "};";
   const denied = (ids) => (id) => Array.isArray(ids) && ids.includes(id);
   const nsCache = new Map();
   const ns = (file) => {
@@ -306,6 +310,9 @@ function loadDispatcher(electronStub) {
     for (const fm of disp.body.matchAll(/([\w$]+)\.([\w$]+)\([^()]*\)\.flatMap\(/g)) {
       if (requiredChunk(disp.body, fm[1]) === file && !(fm[2] in known)) known[fm[2]] = () => [];
     }
+    const keySetRe = /case"hold_key":return ([\w$]+)\.([\w$]+)\(/;
+    const km = keySetRe.exec(disp.body);
+    if (km && requiredChunk(disp.body, km[1]) === file) known[km[2]] = () => new Set();
     const p = new Proxy(known, { get(t, k) { if (k in t) return t[k]; if (typeof k === "symbol") return undefined; return stubFn(); } });
     nsCache.set(file, p);
     return p;
@@ -317,7 +324,7 @@ function loadDispatcher(electronStub) {
     throw new Error("dispatcher require " + id);
   };
   const mod = { exports: {} };
-  new Function("require", "exports", "module", src)(req, mod.exports, mod);
+  new Function("exports", "require", "module", "__filename", "__dirname", src)(mod.exports, req, mod, "dispatcher.js", ".");
   const Grants = Object.values(mod.exports).find((v) => typeof v === "function" && /kind="explicit"/.test(String(v)));
   const rank = Object.values(mod.exports).find((v) => v && typeof v === "object" && v.read === 0 && v.click === 1 && v.full === 2);
   return { dispatch: globalThis.__cdbT326.dispatch, Grants, rank };

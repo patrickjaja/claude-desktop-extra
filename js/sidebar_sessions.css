@@ -2,7 +2,15 @@
    the active look on /epitaxy/sessions. The row is cloned from an inactive
    upstream row, so upstream's own selected styling is not on it. */
 [data-testid="sidebar"] [data-cdb-sessions-row].cdb-sessions-row-active,
+[data-testid="sidebar"] [data-cdb-sessions-row][data-row][data-cdb-sessions-active],
 [data-testid="sidebar"] [data-cdb-sessions-row]:not([data-row]) .cdb-sessions-row-active {
   background: var(--df-selected, var(--cds-fill-ghost-selected, var(--cds-fill-ghost-hover, rgba(127, 127, 127, .14))));
   color: var(--cds-text-primary, currentColor);
+}
+[data-testid="sidebar-edit-rows"]:has([data-cdb-sessions-inline-edit][data-in-more]) [data-edit-line] [data-edit-slot] {
+  display: none;
+}
+[data-testid="sidebar-edit-rows"]:has([data-cdb-sessions-inline-edit][data-in-more]) [data-edit-room="more"],
+[data-testid="sidebar-edit-rows"]:has([data-cdb-sessions-inline-edit]:not([data-in-more])) [data-edit-room="shown"] {
+  height: 0;
 }

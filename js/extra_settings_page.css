@@ -807,6 +807,23 @@
 .cdbx-jira-field .cdbx-area { width: 100%; box-sizing: border-box; font-family: monospace; }
 .cdbx-jira-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+.cdbx-fold-btn { display: inline-flex; align-items: center; gap: 5px; }
+.cdbx-fold-chev { width: 12px; height: 12px; flex-shrink: 0; transition: transform 140ms ease; }
+.cdbx-fold-btn[aria-expanded="true"] .cdbx-fold-chev { transform: rotate(180deg); }
+.cdbx-fold-body {
+  flex: 1 1 100%;
+  width: 100%;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.cdbx-fold-body[hidden] { display: none; }
+.cdbx-fold-body > .cdbx-jira-form { margin-top: 0; width: 100%; }
+
 
 .cdbx-input[disabled],
 .cdbx-select[disabled],

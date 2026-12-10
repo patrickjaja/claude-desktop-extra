@@ -128,7 +128,7 @@ proc apply*(input: string): string =
   let gateTail = re2"if\([\w$]+\)\{if\(!this\.takesShare\("
   let shortcutTail = re2"if\(([\w$]+)=([\w$]+)\.length>0&&"
   let lateTail =
-    re2"let [\w$]+=await [\w$]+\.(?:assessRemoval|inspectSessionWorktree)\("
+    re2"let [\w$]+=await [\w$]+\.(?:(?:assessRemoval|inspectSessionWorktree)\(|[\w$]+\([\w$]+\.[\w$]+,\[[\w$]+\],\{timeoutMs:[\w$]+,classifyDirt:!0\}\))"
   let observeTail = re2"\}let [\w$]+=this\.holdReason\("
 
   proc followedBy(s, injected: string, tail: Regex2): bool =
@@ -207,7 +207,7 @@ proc apply*(input: string): string =
   # G: an unconfirmed close is gated only after upstream confirmed it
   result = once(
     result,
-    re2"this\.noPrAnswer\.delete\([\w$]+\.sessionId\)\}\}let [\w$]+=await [\w$]+\.(?:assessRemoval|inspectSessionWorktree)\(",
+    re2"this\.noPrAnswer\.delete\([\w$]+\.sessionId\)\}\}let [\w$]+=await [\w$]+\.(?:(?:assessRemoval|inspectSessionWorktree)\(|[\w$]+\([\w$]+\.[\w$]+,\[[\w$]+\],\{timeoutMs:[\w$]+,classifyDirt:!0\}\))",
     proc(m: RegexMatch2, s: string): string =
       let text = s[m.boundaries]
       let cut = text.find("}}") + 2

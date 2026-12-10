@@ -27,7 +27,7 @@ const
 
 let sessionsKeyRe = re2"""getClaudeCodeSessionManager:\(\)=>([\w$]+)"""
 let sessionsDefRe =
-  re2"""async function ([\w$]+)\(\)\{if\(([\w$]+)\)return ([\w$]+);let\{claudeCodeSessionManager:([\w$]+)\}=await """
+  re2"""async function ([\w$]+)\(\)\{(?:let [\w$]+=[\w$]+\.peek\(\);)?if\(([\w$]+)\)return ([\w$]+);(?:let [\w$]+=[\w$]+\("LocalSessionManager"\);[\w$]+&&await [\w$]+;)?let\{claudeCodeSessionManager:([\w$]+)\}=await """
 let attachKeyRe = re2"""onNativeViewAttached:\(\)=>([\w$]+)"""
 let attachDefRe =
   re2"""function ([\w$]+)\(([\w$]+)\)\{return ([\w$]+)\.add\(([\w$]+)\),\(\)=>\{([\w$]+)\.delete\(([\w$]+)\)\}\}"""
@@ -56,11 +56,17 @@ proc module(): string =
   if result.count(MARKER) != 1:
     fail("the module must carry " & MARKER & " exactly once")
   if result.findAll(endStateRe).len != 0:
-    fail("the module contains a capture end-state shape; B or C would read it as present")
+    fail(
+      "the module contains a capture end-state shape; B or C would read it as present"
+    )
 
 proc partOf(s: string, at: int): Slice[int] =
   let before = s.rfind(SPLIT, last = at)
-  let first = if before < 0: 0 else: s.find("__*/\n", before) + 5
+  let first =
+    if before < 0:
+      0
+    else:
+      s.find("__*/\n", before) + 5
   let after = s.find(SPLIT, at)
   first .. (if after < 0: s.high else: after - 1)
 
@@ -73,7 +79,10 @@ proc locate(s: string, keyRe: Regex2, prefix, suffix, what: string): (string, in
   let text = s[part]
   let head = prefix & name & suffix
   if text.count(head) != 1:
-    fail(what & " " & name & " is defined " & $text.count(head) & " times in its chunk; re-audit")
+    fail(
+      what & " " & name & " is defined " & $text.count(head) &
+        " times in its chunk; re-audit"
+    )
   (name, part.a + text.find(head))
 
 proc groupsAt(
@@ -94,7 +103,9 @@ proc patchA(s: var string, code: string): bool =
     echo "  [OK] A module already present (idempotent)"
     return true
   if n != 0:
-    fail("A: a module marker is present but not this build's module; rebuild from a pristine extract")
+    fail(
+      "A: a module marker is present but not this build's module; rebuild from a pristine extract"
+    )
   if s.startsWith(STRICT):
     s = STRICT & code & s[STRICT.len .. ^1]
   else:
@@ -115,15 +126,16 @@ proc patchB(s: var string): bool =
     echo "  [OK] B session-manager accessor already captured (idempotent)"
     return true
   if n != 0:
-    fail("B: another session-manager capture is present; rebuild from a pristine extract")
+    fail(
+      "B: another session-manager capture is present; rebuild from a pristine extract"
+    )
   if at == 0 or s[at - 1] notin {'}', ';'}:
     fail("B: the accessor no longer starts a statement; re-audit")
   s = s[0 ..< at] & stmt & s[at .. ^1]
   echo "  [OK] B session-manager accessor captured"
 
 proc patchC(s: var string): bool =
-  let (name, at) =
-    locate(s, attachKeyRe, "function ", "(", "C: onNativeViewAttached")
+  let (name, at) = locate(s, attachKeyRe, "function ", "(", "C: onNativeViewAttached")
   let (g, size) = groupsAt(s, at, 200, 6, attachDefRe, "C: registry " & name)
   if g[0] != name or g[1] != g[3] or g[1] != g[5] or g[2] != g[4]:
     fail("C: registry " & name & " changed shape; re-audit")

@@ -88,6 +88,8 @@ class Chunk:
             while q >= 0 and s[q] in _WS:
                 q -= 1
             return not (q >= 0 and (s[q] in _IDCH or s[q] in (41, 93)))
+        if prev == 46 and k >= 2 and s[k - 1] == 46 and s[k - 2] == 46:
+            return True  # `...` spread before `/re/`
         if prev in _RX_PREV:
             return True
         if prev in _IDCH:
@@ -445,6 +447,9 @@ class Chunk:
             if o < 0:
                 return None
             op = self.tpos[o]
+            # Electron/Node CJS module wrapper `(function (exports, require, module, __filename, __dirname) { ... })`
+            if op < 32 and s[op + 1 : k] == b"exports, require, module, __filename, __dirname":
+                return None
             q = self._prev_sig(op)
             w = _WORD_BEFORE.search(s, max(0, q - 64), q + 1) if q >= 0 else None
             if w and w.group(0) in CONTROL_KEYWORDS:

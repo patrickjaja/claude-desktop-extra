@@ -121,8 +121,9 @@
 #
 # An earlier version reset the name in the window's `ready-to-show` handler.
 # On native Wayland `ready-to-show` never fires for the transparent Quick
-# Entry window (see fix_quick_entry_ready_wayland.nim), so the reset never ran
-# and every window created later inherited `claude-quick-entry`.
+# Entry window (upstream v18.57950.2 now waits on `did-finish-load` on Ozone
+# Wayland instead), so the reset never ran and every window created later
+# inherited `claude-quick-entry`.
 #
 # ============================================================================
 # How users act on this

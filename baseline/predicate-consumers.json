@@ -356,10 +356,10 @@
     },
     {
       "predicate": "isWaylandSession",
-      "anchor": "folder_request",
+      "anchor": "wroteOutsideApp",
       "consumers": 1,
       "verdict": "intentional",
-      "reason": "Folder-access consent dialog (new in v18.19841.1): skips the cursor-did-not-move keyboard-dismissal heuristic on Wayland because Electron's screen.getCursorScreenPoint() returns a static point there and would otherwise falsely treat mouse Cancel clicks as keyboard dismissals."
+      "reason": "External-window clipboard/focus watcher (new in v18.57950.2): skips frameToken tracking on Wayland sessions because Wayland does not expose external window focus."
     },
     {
       "predicate": "isWaylandSession",
@@ -384,13 +384,6 @@
     },
     {
       "predicate": "isOzoneWayland",
-      "anchor": "saidBlind:!0",
-      "consumers": 1,
-      "verdict": "upstream-ok",
-      "reason": "Artifact-prompt message-box wait helper (new in v18.19841.1): checks claude-native shownBoxes() only under Ozone Wayland when re-asking after a covered dialog (returns false immediately on X11/XWayland, and also returns false if shownBoxes reports blind); consent-dialog polling only, no Computer Use relevance."
-    },
-    {
-      "predicate": "isOzoneWayland",
       "anchor": "isX11ConnectionLost",
       "consumers": 1,
       "verdict": "intentional",
@@ -402,13 +395,6 @@
       "consumers": 1,
       "verdict": "intentional",
       "reason": "Window.show() wrapper (new in v18.19841.1): on X11/XWayland turns show() on an already-visible non-minimized window into focus() to avoid re-mapping flicker; skipped under Ozone Wayland where focus() alone cannot activate/raise without show()."
-    },
-    {
-      "predicate": "isOzoneWayland",
-      "anchor": "[page-popups] count failed",
-      "consumers": 1,
-      "verdict": "intentional",
-      "reason": "X11 modal-dialog watcher ([page-popups] / [x11-dialogs], new in v18.19841.1): disables X11 ownedDialogs() polling under Ozone Wayland because X11 window-tree inspection does not apply there."
     },
     {
       "predicate": "isOzoneWayland",
@@ -447,10 +433,24 @@
     },
     {
       "predicate": "isOzoneWayland",
-      "anchor": "moveTop",
+      "anchor": "BrowserWindow.getFocusedWindow()?.moveTop()",
       "consumers": 1,
       "verdict": "intentional",
       "reason": "Artifact Apps shim-handoff visibility restore (new in v18.19841.1): under Ozone Wayland delegates straight to the Wayland reveal helper instead of X11 showInactive()/minimize()/moveTop() sequencing."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "quickWindowPosition",
+      "consumers": 2,
+      "verdict": "intentional",
+      "reason": "Quick Entry window handling (new in v18.57950.2): skips persisting quickWindowPosition via getPosition() on hide and awaits webContents did-finish-load instead of BrowserWindow ready-to-show under Ozone Wayland."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "[QuickEntry] Processing quick entry payload",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Quick Entry submit handler (new in v18.57950.2): uses deferred hide Pnl() instead of immediate Nnl() under Ozone Wayland so main-window focus transfer settles first."
     },
     {
       "predicate": "isOzoneWayland",

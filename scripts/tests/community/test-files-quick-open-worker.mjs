@@ -253,6 +253,7 @@ const RANK_BOTH = BOTH.concat(["x.ts"]).sort();
     const { FileIndexHost } = mod;
     ok(typeof FileIndexHost === "function", "REAL worker: FileIndexHost class resolved");
     const host = new FileIndexHost();
+    if (!mod._test?.loadFileIndexClass && typeof host.loadForList === "function") await host.loadForList(20000);
     host.setEntries(PATHS.map((p) => ({ name: p.split("/").pop(), relativePath: p, fullPath: "/x/" + p, isDirectory: false })));
     const realTwo = host.search("user service", 10).map((r) => r.relativePath.split("/").pop());
     eq(realTwo.slice().sort(), BOTH, "REAL worker: 'user service' finds every path matching both pieces");

@@ -106,9 +106,9 @@ const SPLIT_RE = /\n\/\*__CDB_SPLIT__([^*\n]+?)__\*\/\n/;
 const ACQUIRE_RE = /return this\.exclusiveHolder=([\w$]+),(?:this\.[\w$]+\+\+,)*/;
 const LOCK_HELD_TRUE_RE = /__setLockHeld\?\.\(!0,([\w$]+)\)\.catch\?\.\(/g;
 const ACCESSOR_RE =
-  /async function ([\w$]+)\(\)\{([^{}]{0,400})return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\3\.refreshRemoteChromeSessionMode\}\}/g;
+  /(?:async function ([\w$]+)\(\)|([\w$]+)\(\(?async\(\)=>)\{([^{}]{0,400})return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\4\.refreshRemoteChromeSessionMode\}\}\)?/g;
 const ACCESSOR_PATCHED_RE =
-  /async function ([\w$]+)\(\)\{[^{}]{0,400}return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\2\.refreshRemoteChromeSessionMode\}\}(process\.platform==="linux"&&\(globalThis\.__cdbRemoteSessionMode=([\w$]+)\);)/g;
+  /(?:async function ([\w$]+)\(\)\{[^{}]{0,400}return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\2\.refreshRemoteChromeSessionMode\}\}(process\.platform==="linux"&&\(globalThis\.__cdbRemoteSessionMode=([\w$]+)\);)|([\w$]+)\((\(f=>\(process\.platform==="linux"&&\(globalThis\.__cdbRemoteSessionMode=f\),f\)\)\(\(?async\(\)=>\{[^{}]{0,400}return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\7\.refreshRemoteChromeSessionMode\}\}\)?\))\))/g;
 // 4.4212.0: u=o.status==="archived"||o.status==="failed"||o.worker_status==="idle"||
 //   o.worker_status==="running"&&o.connection_status==="disconnected"
 const ENDED_RE =
@@ -416,8 +416,8 @@ if (patchMissing || !existsSync(stub)) {
     check("pristine: no __setLockHeld yet", count(blob, "__setLockHeld"), 0);
     const accessors = [...blob.matchAll(ACCESSOR_RE)];
     check("pristine accessor (resolve/refresh pair) present once", accessors.length, 1);
-    const accName = accessors[0]?.[1];
-    check("pristine accessor body require()s the session module", /require\(/.test(accessors[0]?.[2] || ""), true);
+    const accName = accessors[0]?.[1] || accessors[0]?.[2];
+    check("pristine accessor body require()s the session module", /require\(/.test(accessors[0]?.[3] || ""), true);
     check("pristine: no __cdbRemoteSessionMode yet", count(blob, "__cdbRemoteSessionMode"), 0);
     const statusIdx = pristine.bodies.findIndex((b) => /refreshRemoteChromeSessionMode:\(\)=>[\w$]+/.test(b));
     check("chunk exporting refreshRemoteChromeSessionMode found", statusIdx >= 0, true);
@@ -436,7 +436,7 @@ if (patchMissing || !existsSync(stub)) {
     check("transient result {ok:!1,transient:!0} present", count(statusPart, "{ok:!1,transient:!0}") >= 1, true);
     check("notFound result {ok:!1,notFound:!0} present", count(statusPart, "{ok:!1,notFound:!0}") >= 1, true);
     console.log(
-      `  (accessor ${accName} in ${pristine.names[pristine.bodies.findIndex((b) => b.includes("refresh:" + (accessors[0]?.[3] || "\u0000") + ".refreshRemoteChromeSessionMode}}"))]}, status check in ${pristine.names[statusIdx]}, ended = ${endedVar})`
+      `  (accessor ${accName} in ${pristine.names[pristine.bodies.findIndex((b) => b.includes("refresh:" + (accessors[0]?.[4] || "\u0000") + ".refreshRemoteChromeSessionMode}}"))]}, status check in ${pristine.names[statusIdx]}, ended = ${endedVar})`
     );
 
     // Patch log.
@@ -465,8 +465,9 @@ if (patchMissing || !existsSync(stub)) {
     check("globalThis.__cdbRemoteSessionMode= present once", count(patched, "globalThis.__cdbRemoteSessionMode="), 1);
     const exposed = [...patched.matchAll(ACCESSOR_PATCHED_RE)];
     check("assignment sits right after the accessor", exposed.length, 1);
-    check("assigned name is the accessor itself", exposed[0]?.[4], accName);
-    check("accessor named in the assignment is the declared one", exposed[0]?.[1], accName);
+    const isRegShape = !!exposed[0]?.[5];
+    check("assigned name is the accessor itself", isRegShape ? exposed[0]?.[5] : exposed[0]?.[4], accName);
+    check("accessor named in the assignment is the declared one", isRegShape ? exposed[0]?.[5] : exposed[0]?.[1], accName);
     const accIdx = after.bodies.findIndex((b) => b.includes("globalThis.__cdbRemoteSessionMode="));
     if (accIdx >= 0 && accIdx !== pIdx) {
       const f = join(scratch, after.names[accIdx]);
@@ -483,6 +484,7 @@ if (patchMissing || !existsSync(stub)) {
       check("accessor chunk located (node --check'ed in [3])", accIdx >= 0, true);
     }
     // The injected statement: assigns on Linux only.
+    const inject4f = exposed[0]?.[6] || exposed[0]?.[3];
     if (exposed[0]) {
       for (const [platform, want] of [
         ["linux", "function"],
@@ -491,7 +493,11 @@ if (patchMissing || !existsSync(stub)) {
       ]) {
         const ctx = { process: { platform } };
         vm.createContext(ctx);
-        vm.runInContext(`async function ${accName}(){return 1}` + exposed[0][3], ctx);
+        if (isRegShape) {
+          vm.runInContext(`let res;function ${accName}(fn){res=fn}` + exposed[0][5] + "(" + inject4f + ")", ctx);
+        } else {
+          vm.runInContext(`async function ${accName}(){return 1}` + inject4f, ctx);
+        }
         check(`${platform}: __cdbRemoteSessionMode is ${want}`, typeof ctx.__cdbRemoteSessionMode, want);
       }
     }
@@ -499,7 +505,10 @@ if (patchMissing || !existsSync(stub)) {
     // Idempotency is a positive end state: the second run above saw 4f's marker;
     // a bundle that has everything but 4f's injection is refused, not re-patched.
     const missing4f = join(scratch, "missing_4f.js");
-    writeFileSync(missing4f, exposed[0] ? patched.replace(exposed[0][3], "") : patched);
+    const stripped4f = isRegShape
+      ? patched.replace(inject4f, inject4f.replace(/^\(f=>\(process\.platform==="linux"&&\(globalThis\.__cdbRemoteSessionMode=f\),f\)\)\(([\s\S]*)\)$/, "$1"))
+      : patched.replace(inject4f, "");
+    writeFileSync(missing4f, exposed[0] ? stripped4f : patched);
     const r3 = spawnSync(PATCH_BIN, [missing4f], { encoding: "utf8" });
     const out3 = String(r3.stdout || "") + String(r3.stderr || "");
     check("bundle without 4f's injection: patch exits non-zero", r3.status !== 0, true);

@@ -147,7 +147,7 @@ function requiredChunk(body, ns) {
   return all.length === 1 ? all[0][2] : null;
 }
 // v6.28899.2 builds the context with the adapter too: `o=wl(e,r)`.
-const DISPATCH_RE = /async function ([\w$]+)\(([\w$]+),[\w$]+,[\w$]+,[\w$]+\)\{let\{logger:[\w$]+,serverName:[\w$]+\}=\2,[\w$]+=[\w$]+\((?:\2,)?[\w$]+\);if\(\2\.isDisabled\(\)\)/;
+const DISPATCH_RE = /async function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+),[\w$]+\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,[\w$]+=[\w$]+\((?:\2,)?[\w$]+\);if\(\2\.isDisabled\(\)\)/;
 const SCREEN_REF_RE = /\{bundleId:([\w$]+)\.([\w$]+),displayName:"Screen"\}/;
 const DENIED_RE = /this\.isUserDenied=([\w$]+)\.([\w$]+)\(/;
 const SCREEN = "com.anthropic.cu.screen";
@@ -170,7 +170,11 @@ function dispatcherIn(parts) {
 }
 function loadDispatcher(disp) {
   const electronStub = { app: { getName: () => "Claude" }, BrowserWindow: { getFocusedWindow: () => null }, screen: {} };
-  const src = disp.body.replace(/\/\/# sourceMappingURL=.*$/m, "") + "\n;globalThis.__cdbT329={dispatch:" + disp.fn + "};";
+  const inner = disp.body
+    .replace(/^\(function \(exports, require, module, __filename, __dirname\) \{ /, "")
+    .replace(/\n\}\)\.apply\(this,arguments\);\s*$/, "")
+    .replace(/\/\/# sourceMappingURL=.*$/m, "");
+  const src = inner + "\n;globalThis.__cdbT329={dispatch:" + disp.fn + "};";
   const denied = (ids) => (id) => Array.isArray(ids) && ids.includes(id);
   const nsCache = new Map();
   const ns = (file) => {
@@ -180,13 +184,16 @@ function loadDispatcher(disp) {
     if (requiredChunk(disp.body, disp.deniedNs) === file) known[disp.deniedAlias] = denied;
     // Unknown members are callables that also answer the array methods a chunk
     // may run at load (v6.28899.2: `new Set(t.s.flatMap(...))`).
-    const stubFn = () => { const f = () => null; for (const [m, v] of [["flatMap", []], ["map", []], ["filter", []], ["some", false], ["includes", false], ["forEach", undefined]]) f[m] = () => v; return f; };
+    const stubFn = () => { function f() { return null; } for (const [m, v] of [["flatMap", []], ["map", []], ["filter", []], ["some", false], ["includes", false], ["forEach", undefined]]) f[m] = () => v; return f; };
     // v6.28899.2: the key tool asks the core chunk to split a chord into keys
     // and modifiers (`function Bt(t){let n=e.K9(t);return e.R9(t)||n.length===1&&
     // n[0]==="tab"&&e.G9(t).every(...)}`); both answer lists.
     const chordRe = /let ([\w$]+)=([\w$]+)\.([\w$]+)\([\w$]+\);return \2\.[\w$]+\([\w$]+\)\|\|\1\.length===1&&\1\[0\]==="tab"&&\2\.([\w$]+)\([\w$]+\)\.every/;
     const cm = chordRe.exec(disp.body);
     if (cm && requiredChunk(disp.body, cm[2]) === file) { known[cm[3]] = () => []; known[cm[4]] = () => []; }
+    const keySetRe = /case"hold_key":return ([\w$]+)\.([\w$]+)\(/;
+    const km = keySetRe.exec(disp.body);
+    if (km && requiredChunk(disp.body, km[1]) === file) known[km[2]] = () => new Set();
     const p = new Proxy(known, { get(t, k) { if (k in t) return t[k]; if (typeof k === "symbol") return undefined; return stubFn(); } });
     nsCache.set(file, p);
     return p;
@@ -198,7 +205,7 @@ function loadDispatcher(disp) {
     throw new Error("dispatcher require " + id);
   };
   const mod = { exports: {} };
-  new Function("require", "exports", "module", src)(req, mod.exports, mod);
+  new Function("exports", "require", "module", "__filename", "__dirname", src)(mod.exports, req, mod, "dispatcher.js", ".");
   const Grants = Object.values(mod.exports).find((v) => typeof v === "function" && /kind="explicit"/.test(String(v)));
   const rank = Object.values(mod.exports).find((v) => v && typeof v === "object" && v.read === 0 && v.click === 1 && v.full === 2);
   return { dispatch: globalThis.__cdbT329.dispatch, Grants, rank };

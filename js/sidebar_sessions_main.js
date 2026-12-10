@@ -95,10 +95,11 @@
   function settings() {
     try { (globalThis.__cdbCfgMigrate || function () {})(); } catch (e) {}
     var ud;
-    try { ud = _electron.app.getPath("userData"); } catch (e) { return { enabled: false }; }
+    try { ud = _electron.app.getPath("userData"); } catch (e) { return { enabled: false, pinned: true }; }
     var jcOn = readKey(_path.join(ud, "claude-desktop-extra.jsonc"), "sidebarSessions");
     var jsOn = readKey(_path.join(ud, "claude-desktop-extra.json"), "sidebarSessions");
-    return { enabled: (jcOn === undefined ? jsOn : jcOn) === true };
+    var pinned = readKey(_path.join(ud, "claude-desktop-extra.json"), "sidebarSessionsPinned") !== false;
+    return { enabled: (jcOn === undefined ? jsOn : jcOn) === true, pinned: pinned };
   }
 
   // Only decides where to run the page script, which then looks for a Code-tab

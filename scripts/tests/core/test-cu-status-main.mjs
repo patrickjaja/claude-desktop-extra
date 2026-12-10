@@ -1643,6 +1643,8 @@ section("Cowork (Linux): win32 refusals");
   const sessOuts = await Promise.all([
     w.call("cdb-sidebar-sessions:read"),
     w.call("cdb-sidebar-sessions:set", true),
+    w.call("cdb-sidebar-sessions:pinned-read"),
+    w.call("cdb-sidebar-sessions:pinned-set", false),
   ]);
   ok(sessOuts.every((c) => J(c) === J({ ok: false, error: "the Sessions sidebar row is Linux only" })),
      "Sessions sidebar row channels answer Linux only on win32", J(sessOuts));

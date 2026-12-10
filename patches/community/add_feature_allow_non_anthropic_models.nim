@@ -83,7 +83,7 @@ proc apply*(input: string): string =
   # E. setup-window signal for the ion-dist half
   var n = 0
   result = result.replace(
-    re2"""(defaultMessage:["`]Configure Third-Party Inference\\u2026["`],id:["`][^"`]{1,40}["`][}]\),webPreferences:[{]preload:[^{}]{0,100}?mainView\.js["`]\),(?:\.\.\.[\w$]+\(\),)?additionalArguments:\[`--desktop-features=\$[{]JSON\.stringify\()([\w$]+\(\))(\)[}]`\][}])""",
+    re2"""(defaultMessage:["`]Configure Third-Party Inference\\u2026["`],id:["`][^"`]{1,40}["`][}]\),webPreferences:[{]preload:[^{}]{0,100}?mainView\.js["`]\),(?:\.\.\.[\w$]+\(\),)?additionalArguments:\[`--desktop-features=\$[{]JSON\.stringify\()([\w$]+(?:\.[\w$]+)*\(\))(\)[}]`\][}])""",
     proc(m: RegexMatch2, s: string): string =
       inc n
       let feats = s[m.group(1)]

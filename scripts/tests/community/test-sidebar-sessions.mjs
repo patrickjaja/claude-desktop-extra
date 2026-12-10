@@ -101,16 +101,21 @@ console.log("\nA. Main module: off by default, routing, .jsonc precedence, teard
   const setup = t.open("app://localhost/setup-desktop-3p");
   const other = t.open("https://example.com/");
   await wait();
-  ok(on.js.length === 1 && /var __CDB_SIDEBAR_SESSIONS_OPTS=\{"enabled":true\};/.test(on.js[0]), "1P page: page script runs with enabled:true");
+  ok(on.js.length === 1 && /var __CDB_SIDEBAR_SESSIONS_OPTS=\{"enabled":true,"pinned":true\};/.test(on.js[0]), "1P page: page script runs with enabled:true and pinned:true");
   ok(on.css.length === 1, "1P page: stylesheet inserted");
   ok(on3p.js.length === 1, "3P app://localhost page is injected");
   ok(setup.js.length === 0 && other.js.length === 0, "3P setup page and foreign hosts are skipped");
 
+  writeFileSync(join(dir, "claude-desktop-extra.json"), '{"sidebarSessions": true, "sidebarSessionsPinned": false}\n');
+  t.sandbox.__cdbSidebarSessionsRefresh();
+  await wait();
+  ok(on.js.length === 2 && /"pinned":false/.test(on.js[1]), "sidebarSessionsPinned:false forwards pinned:false on refresh");
+
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), '// off here\n{"sidebarSessions": false,}\n');
   t.sandbox.__cdbSidebarSessionsRefresh();
   await wait();
-  ok(on.js.length === 2 && /"enabled":false/.test(on.js[1]), "refresh with the .jsonc off sends the teardown run");
-  ok(on.removed.length === 1, "refresh off drops the stylesheet");
+  ok(on.js.length === 3 && /"enabled":false/.test(on.js[2]), "refresh with the .jsonc off sends the teardown run");
+  ok(on.removed.length === 2, "refresh off drops the stylesheet");
   ok(other.js.length === 0, "a page that never had the script gets no teardown run");
   ok(t.diags.includes("[sidebar-sessions] refresh: sidebarSessions=false"), "refresh logs the switch state");
   rmSync(dir, { recursive: true });
@@ -124,10 +129,10 @@ console.log("\nB. Extra settings wiring");
   const pageSrc = readFileSync(join(ROOT, "js/extra_settings_page.js"), "utf8");
   const bridge = readFileSync(join(ROOT, "js/extra_settings_bridge.js"), "utf8");
   const main = readFileSync(join(ROOT, "js/extra_settings_main.js"), "utf8");
-  ok(/var FEATURE_GROUPS = [\s\S]*?renderJiraTrackerRow,\s*renderSidebarSessionsRow/.test(pageSrc), "row listed in the Code group");
-  ok(/"cdb-sidebar-sessions:read"[\s\S]*?"cdb-sidebar-sessions:set"/.test(main), "both handlers exist");
+  ok(/var FEATURE_GROUPS = [\s\S]*?title:\s*"Code"[\s\S]*?renderSidebarSessionsRow/.test(pageSrc), "row listed in the Code group");
+  ok(/"cdb-sidebar-sessions:read"[\s\S]*?"cdb-sidebar-sessions:set"[\s\S]*?"cdb-sidebar-sessions:pinned-read"[\s\S]*?"cdb-sidebar-sessions:pinned-set"/.test(main), "all four handlers exist");
   ok(/__cdbSidebarSessionsRefresh\(\)/.test(main), "the set handler refreshes open pages");
-  ok(/sidebarSessionsRead[\s\S]*?sidebarSessionsSet/.test(bridge), "the bridge exposes the pair");
+  ok(/sidebarSessionsRead[\s\S]*?sidebarSessionsSet[\s\S]*?sidebarSessionsPinnedRead[\s\S]*?sidebarSessionsPinnedSet/.test(bridge), "the bridge exposes all four methods");
 }
 
 let patchBinOk = false;
@@ -185,12 +190,27 @@ console.log("\nD. Headless Chromium DOM suite");
     <div class="group hit-row" id="w-more" data-nav-item="more"><button class="w-full shrink-0 border-none"><svg class="ico" viewBox="0 0 20 20"></svg>More</button></div>
   </div>
 </div>
+<div role="dialog" id="edit-dlg">
+  <h2>Edit sidebar</h2>
+  <div role="group" aria-label="Choose which items appear in your sidebar.">
+    <div id="er-projects"><span role="checkbox" aria-checked="true" data-checked=""></span><span class="lbl"><svg viewBox="0 0 20 20"></svg>Projects</span></div>
+    <div id="er-plugins"><span role="checkbox" aria-checked="true" data-checked=""></span><span class="lbl"><svg viewBox="0 0 20 20"></svg>Plugins</span></div>
+  </div>
+</div>
+<div role="menu" id="more-menu">
+  <div role="menuitem" id="mm-plugins"><svg viewBox="0 0 20 20"></svg>Plugins</div>
+  <div role="separator"></div>
+  <div role="menuitem" id="mm-edit"><svg viewBox="0 0 20 20"></svg>Edit sidebar</div>
+</div>
 <pre id="out"></pre>
 <script>
 var lines = [];
 window.onerror = function (m, src, line) { lines.push("FAIL uncaught: " + m + " @" + line); document.getElementById("out").textContent = lines.join("\\n"); };
 function ok(c, n) { lines.push((c ? "PASS " : "FAIL ") + n); }
-var navs = [];
+var navs = [], pinnedCalls = [];
+window.cdbExtra = {
+  sidebarSessionsPinnedSet: function (v) { pinnedCalls.push(v); return Promise.resolve({ ok: true, pinned: v }); }
+};
 var router = { navigate: function (o) { navs.push(o); return Promise.resolve(); }, buildLocation: function () {}, history: { push: function () {} } };
 var sideFiber = { memoizedProps: { frameMode: "code" }, child: null, return: { memoizedProps: { children: 1 }, return: { memoizedProps: { router: router }, return: null } } };
 document.getElementById("side")["__reactFiber$test"] = sideFiber;
@@ -246,18 +266,33 @@ function step5() {
   later(function () {
     ok(rowEl().length === 1, "D6: a removed row is re-inserted");
     sideFiber.memoizedProps.frameMode = "chat";
+    document.documentElement.setAttribute("data-cdb-test-path", "/new");
     document.getElementById("nav").appendChild(document.createElement("i"));
     later(step7);
   });
 }
 function step7() {
-  ok(rowEl().length === 0, "D7: no row on the Chat tab");
-  sideFiber.memoizedProps.frameMode = "code";
+  ok(rowEl().length === 1, "D7: row stays present on the Chat tab");
+  rowEl()[0].querySelector("button").click();
+  ok(navs.length === 3 && navs[2].to === "/recents", "D7: clicking on Chat tab navigates to /recents");
+  document.documentElement.setAttribute("data-cdb-test-path", "/recents");
   document.getElementById("nav").appendChild(document.createElement("i"));
   later(function () {
-    ok(rowEl().length === 1, "D7: back on the Code tab the row returns");
-    run(true);
-    later(step8);
+    var cb = rowEl()[0] && rowEl()[0].querySelector("button");
+    ok(cb && cb.getAttribute("aria-current") === "page" && cb.classList.contains("cdb-sessions-row-active"), "D7: active on /recents");
+    document.documentElement.setAttribute("data-cdb-test-path", "/code/artifact/abc");
+    document.getElementById("nav").appendChild(document.createElement("i"));
+    later(function () {
+      ok(rowEl().length === 0, "D7: hidden on /code/artifact views");
+      sideFiber.memoizedProps.frameMode = "code";
+      document.documentElement.setAttribute("data-cdb-test-path", "/code/sessions");
+      document.getElementById("nav").appendChild(document.createElement("i"));
+      later(function () {
+        ok(rowEl().length === 1, "D7: back on the Code tab the row returns");
+        run(true);
+        later(step8);
+      });
+    });
   });
 }
 function step8() {
@@ -268,8 +303,25 @@ function step8() {
     var r = rowEl()[0];
     ok(r && r.nextElementSibling && r.nextElementSibling.id === "w-more", "D8: without Search the row goes before More");
     ok(warns.some(function (w) { return w.indexOf("[cdb-sidebar-sessions] anchor:search") === 0; }), "D8: the missing Search anchor is logged");
+
+    // Edit sidebar & More menu: unchecking hides the sidebar row and adds a More menu item.
+    var editRow = document.querySelector("[data-cdb-sessions-edit-row]");
+    ok(!!editRow && editRow.querySelector('[role="checkbox"]').getAttribute("aria-checked") === "true", "D8b: Edit sidebar gets checked Sessions row");
+    ok(!document.querySelector("[data-cdb-sessions-more-item]"), "D8b: no More item while pinned");
+    editRow.click();
+    ok(pinnedCalls.length === 1 && pinnedCalls[0] === false, "D8b: unchecking persists pinned=false");
+    ok(rowEl().length === 0 && editRow.querySelector('[role="checkbox"]').getAttribute("aria-checked") === "false", "D8b: unchecking removes sidebar row and updates checkbox");
+    var moreItem = document.querySelector("[data-cdb-sessions-more-item]");
+    ok(!!moreItem && moreItem.textContent.trim() === "Sessions" && moreItem.nextElementSibling && moreItem.nextElementSibling.getAttribute("role") === "separator", "D8b: More menu gets Sessions item before separator");
+    moreItem.click();
+    ok(navs.length === 4 && navs[3].to === "/code/sessions", "D8b: clicking More item navigates to /code/sessions");
+    editRow.click();
+    ok(pinnedCalls.length === 2 && pinnedCalls[1] === true && rowEl().length === 1 && !document.querySelector("[data-cdb-sessions-more-item]"), "D8b: re-checking restores sidebar row and removes More item");
+    editRow.click();
+    ok(!!document.querySelector("[data-cdb-sessions-more-item]"), "D8b: uncheck again before teardown");
+
     run(false);
-    ok(rowEl().length === 0 && !window.__cdbSidebarSessions, "D9: enabled:false removes the row and the instance");
+    ok(rowEl().length === 0 && !document.querySelector("[data-cdb-sessions-edit-row]") && !document.querySelector("[data-cdb-sessions-more-item]") && !window.__cdbSidebarSessions, "D9: enabled:false removes the row, edit row, more item, and the instance");
     document.getElementById("nav").appendChild(document.createElement("i"));
     later(step10);
   });
@@ -286,8 +338,95 @@ function step10() {
     var threw = false;
     try { b.click(); } catch (e) { threw = true; }
     ok(!threw && warns.some(function (w) { return w.indexOf("[cdb-sidebar-sessions] anchor:router") === 0; }), "D10: no router: fallback runs without throwing and logs anchor:router");
-    console.warn = origWarn;
-    document.getElementById("out").textContent = lines.join("\\n");
+    step11();
+  });
+}
+function step11() {
+  var nav = document.getElementById("nav");
+  sideFiber.memoizedProps.frameMode = "chat";
+  document.documentElement.setAttribute("data-cdb-test-path", "/recents");
+  rowEl().forEach(function (n) { n.remove(); });
+  nav.innerHTML =
+    '<div id="w-search"><button data-action="search">Search</button></div>' +
+    '<div data-row class="hit-row">' +
+      '<span class="df-leading-slot"><span data-cds="Icon">&#xE017;</span></span>' +
+      '<a href="/artifacts"><span>Artifacts</span></a>' +
+      '<div data-row-controls><button type="button">+</button></div>' +
+    '</div>';
+  later(function () {
+    var r = rowEl()[0];
+    ok(!!r && r.querySelectorAll("svg").length === 1, "D11 shape1: exactly one svg in Chat-tab sibling-slot row");
+    ok(!!r && r.querySelector(".df-leading-slot svg") === r.querySelector("svg"), "D11 shape1: svg sits inside .df-leading-slot");
+    ok(!!r && r.querySelectorAll('[data-cds="Icon"]').length === 0 && !/\\p{Co}/u.test(r.textContent), "D11 shape1: no leftover [data-cds=Icon] or PUA glyph");
+    ok(!!r && r.textContent.trim() === "Sessions", "D11 shape1: textContent is Sessions");
+    ok(!!r && getComputedStyle(r).backgroundColor !== "rgba(0, 0, 0, 0)", "D11 shape1: data-row wrapper paints active background on /recents");
+
+    rowEl().forEach(function (n) { n.remove(); });
+    nav.innerHTML =
+      '<div id="w-search"><button data-action="search">Search</button></div>' +
+      '<a data-row href="/artifacts">' +
+        '<span class="df-leading-slot"><span data-cds="Icon">&#xE017;</span></span>' +
+        '<span>Artifacts</span>' +
+        '<svg class="extra"></svg>' +
+      '</a>';
+    later(function () {
+      var r2 = rowEl()[0];
+      ok(!!r2 && r2.querySelectorAll("svg").length === 1, "D11 shape2: exactly one svg when trailing svg existed");
+      ok(!!r2 && r2.querySelector(".df-leading-slot svg") === r2.querySelector("svg"), "D11 shape2: svg sits inside .df-leading-slot");
+      ok(!!r2 && r2.querySelectorAll('[data-cds="Icon"]').length === 0 && !/\\p{Co}/u.test(r2.textContent), "D11 shape2: no leftover [data-cds=Icon] or PUA glyph");
+      ok(!!r2 && r2.textContent.trim() === "Sessions", "D11 shape2: textContent is Sessions");
+      ok(!!r2 && getComputedStyle(r2).backgroundColor !== "rgba(0, 0, 0, 0)", "D11 shape2: data-row anchor paints active background on /recents");
+      step12();
+    });
+  });
+}
+function step12() {
+  var nav = document.getElementById("nav");
+  sideFiber.memoizedProps.frameMode = "chat";
+  document.documentElement.setAttribute("data-cdb-test-path", "/recents");
+  nav.innerHTML =
+    '<div id="w-search"><button data-action="search">Search</button></div>' +
+    '<div data-row="" data-testid="sidebar-edit-header"><h2>Edit sidebar</h2><button type="button">Done</button></div>' +
+    '<div data-testid="sidebar-edit-rows">' +
+      '<div data-edit-room="shown"></div>' +
+      '<div data-row="" data-edit-box="projects">' +
+        '<span class="df-leading-slot"><span data-cds="Icon">&#xE017;</span></span>' +
+        '<span class="min-w-0 flex-1"><span>Projects</span></span>' +
+        '<button type="button" data-edit-item="projects" aria-label="Hide Projects"><svg class="grip"></svg></button>' +
+      '</div>' +
+      '<div data-row="" data-edit-box="line" data-edit-line=""><div data-edit-slot=""><span>Drag here to hide</span></div></div>' +
+      '<div data-edit-room="more"></div>' +
+      '<div><button type="button">Reset</button></div>' +
+    '</div>';
+  later(function () {
+    ok(rowEl().length === 0, "D12: normal Sessions nav row is hidden while inline Edit sidebar is open");
+    var container = document.querySelector('[data-testid="sidebar-edit-rows"]');
+    var inlineRow = container && container.querySelector('[data-cdb-sessions-inline-edit]');
+    var line = container && container.querySelector('[data-edit-line]');
+    ok(!!inlineRow && !inlineRow.hasAttribute("data-in-more"), "D12: inline Edit row inserted as shown (no data-in-more)");
+    ok(!!inlineRow && !!line && (inlineRow.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, "D12: inline Edit row sits before [data-edit-line]");
+    ok(!!inlineRow && inlineRow.textContent.trim() === "Sessions", "D12: inline Edit row label is Sessions");
+    ok(!!inlineRow && !!inlineRow.querySelector(".df-leading-slot svg") && !!inlineRow.querySelector("button svg.grip") && inlineRow.querySelectorAll("svg").length === 2 && inlineRow.querySelectorAll('[data-cds="Icon"]').length === 0, "D12: inline Edit row replaces leading icon and preserves grip svg");
+
+    var beforePinned = pinnedCalls.length;
+    inlineRow.click();
+    ok(pinnedCalls.length === beforePinned + 1 && pinnedCalls[pinnedCalls.length - 1] === false, "D12: clicking inline Edit row persists pinned=false");
+    ok(inlineRow.hasAttribute("data-in-more") && (line.compareDocumentPosition(inlineRow) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, "D12: unpinned inline Edit row moves after [data-edit-line] with data-in-more");
+    ok(inlineRow.querySelector("button").getAttribute("aria-label") === "Show Sessions", "D12: grip aria-label updates to Show Sessions");
+
+    var resetBtn = Array.prototype.filter.call(container.querySelectorAll("button"), function (b) { return b.textContent.trim() === "Reset"; })[0];
+    resetBtn.click();
+    ok(pinnedCalls.length === beforePinned + 2 && pinnedCalls[pinnedCalls.length - 1] === true, "D12: clicking Reset restores pinned=true");
+    ok(!inlineRow.hasAttribute("data-in-more") && (inlineRow.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, "D12: Reset moves inline Edit row back before [data-edit-line]");
+
+    nav.innerHTML =
+      '<div id="w-search"><button data-action="search">Search</button></div>' +
+      '<div data-row class="hit-row"><span class="df-leading-slot"><span data-cds="Icon">&#xE017;</span></span><a href="/artifacts"><span>Artifacts</span></a></div>';
+    later(function () {
+      ok(rowEl().length === 1 && !document.querySelector('[data-cdb-sessions-inline-edit]'), "D12: closing inline Edit sidebar restores normal Sessions row");
+      console.warn = origWarn;
+      document.getElementById("out").textContent = lines.join("\\n");
+    });
   });
 }
 </script>

@@ -152,7 +152,8 @@ ok(JSON.stringify(calls) === '[["cdb-github-alerts:read"],["cdb-github-alerts:se
    "GitHub alert callouts use fixed channels and boolean arguments");
 calls.length = 0;
 api.sidebarSessionsRead(); api.sidebarSessionsSet("yes"); api.sidebarSessionsSet(true);
-ok(JSON.stringify(calls) === '[["cdb-sidebar-sessions:read"],["cdb-sidebar-sessions:set",false],["cdb-sidebar-sessions:set",true]]',
+api.sidebarSessionsPinnedRead(); api.sidebarSessionsPinnedSet("yes"); api.sidebarSessionsPinnedSet(true);
+ok(JSON.stringify(calls) === '[["cdb-sidebar-sessions:read"],["cdb-sidebar-sessions:set",false],["cdb-sidebar-sessions:set",true],["cdb-sidebar-sessions:pinned-read"],["cdb-sidebar-sessions:pinned-set",false],["cdb-sidebar-sessions:pinned-set",true]]',
    "Sessions sidebar row uses fixed channels and boolean arguments");
 calls.length = 0;
 api.githubAlertIconsRead(); api.githubAlertIconsSet("yes"); api.githubAlertIconsSet(true);

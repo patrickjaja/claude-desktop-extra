@@ -4,13 +4,13 @@ Feature: [docs/sidebar-sessions.md](../docs/sidebar-sessions.md). Patch: [`add_f
 
 The patch's only build-time anchor is the bundle's `"use strict";` prologue (falls back to the head). Everything below is remote claude.ai code, re-checked at run time and logged as `[cdb-sidebar-sessions] <key>`.
 
-**Last checked:** 2026-12-10 against v18.35363.2, from the local `ion-dist` copy of the claude.ai SPA (3P) and the 1P sidebar notes in [JIRA_TRACKER_ANCHORS.md](JIRA_TRACKER_ANCHORS.md). Names are minified and version-specific.
+**Last checked:** 2026-12-10 against v18.57950.2, from the local `ion-dist` copy of the claude.ai SPA (3P) and the 1P sidebar notes in [JIRA_TRACKER_ANCHORS.md](JIRA_TRACKER_ANCHORS.md). Names are minified and version-specific.
 
 ## Route
 
 | Anchor | v18.35363.2 evidence | Used as |
 |---|---|---|
-| Sessions list route | `path:"sessions",component:...("EpitaxySessionsRoute")` under the Code route tree; page map `"/epitaxy/sessions":{page:"sessions",panelShell:!0},"/code/sessions":{page:"sessions",panelShell:!0}`; set `new Set(["/code/sessions","/epitaxy/sessions","/claude-code-desktop/sessions"])` | `sessionsPath()`: `/code/sessions` on `/code/...`, else `/epitaxy/sessions`. `SESSIONS_ROUTE` for the active state. |
+| Sessions list route | `path:"sessions",component:...("EpitaxySessionsRoute")` under the Code route tree; `path:"recents",component:...("RecentsRoute")` under Chat; page map `"/epitaxy/sessions"`, `"/code/sessions"`, `"/recents"` | `sessionsPath()`: `/recents` off Code tab, `/code/sessions` on `/code/...`, else `/epitaxy/sessions`. `SESSIONS_ROUTE` and `CHAT_SESSIONS_ROUTE` for active state. |
 | Active / Archived tab | Component state; the route has no `validateSearch` | Not addressable: the row opens on Active. |
 | Upstream nav items | The sidebar item registry (`{id:"epitaxy-apps",href:"/code/artifacts",...},{id:"scheduled",...}`) has no sessions item, gated or not | Why the row is injected rather than switched on. |
 

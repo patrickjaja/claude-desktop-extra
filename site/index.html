@@ -756,9 +756,15 @@
   </div>
 
   <div class="stat-line">
-    <span class="stat"><strong data-count="total">81</strong> <a href="#patches">patches on the official build, and growing</a></span>
-    <span class="stat"><strong data-count="core">51</strong> core: where Anthropic lacks compatibility</span>
+<<<<<<< Updated upstream
+    <span class="stat"><strong data-count="total">80</strong> <a href="#patches">patches on the official build, and growing</a></span>
+    <span class="stat"><strong data-count="core">50</strong> core: where Anthropic lacks compatibility</span>
     <span class="stat"><strong data-count="community">30</strong> community: improvements and features</span>
+=======
+    <span class="stat"><strong data-count="total">80</strong> <a href="#patches">patches on the official build, and growing</a></span>
+    <span class="stat"><strong data-count="core">50</strong> core: where Anthropic lacks compatibility</span>
+    <span class="stat"><strong data-count="community">30</strong> community: improvements and features</span>
+>>>>>>> Stashed changes
   </div>
 </div>
 
@@ -1221,6 +1227,10 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
       <div class="cf-group-sub">Code tab: panels, files, diffs and sessions</div>
       <div class="cf-list">
         <div class="cf-row">
+          <div class="cf-title">Sessions in the sidebar <span class="cf-hint badge-default">applies live</span></div>
+          <div class="cf-note">Add a Sessions row under Search in the Chat and Code tab sidebars (manageable in Edit sidebar and More). Opens the full list with Active and Archived tabs. Applies live.</div>
+        </div>
+        <div class="cf-row">
           <div class="cf-title">Panel tabs <span class="cf-hint badge-default">applies live</span></div>
           <div class="cf-note">Shows the Code tab's side panels as tabs, so the panel you are using gets the full width. Off gives you the normal split layout back. Applies live.</div>
         </div>
@@ -1247,10 +1257,6 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
         <div class="cf-row">
           <div class="cf-title">Jira issue tracker <span class="cf-hint badge-default">applies live</span></div>
           <div class="cf-note">Adds a Jira row to the sidebar (or press Ctrl+Shift+J): your Jira Cloud tickets as a list, status changes, and Send to agent, which starts a Code session in a folder you pick with the ticket in its first message. Needs your Jira Cloud site, Atlassian email and an API token, stored encrypted by the system keyring for this profile. Applies live.</div>
-        </div>
-        <div class="cf-row">
-          <div class="cf-title">Sessions in the sidebar <span class="cf-hint badge-default">applies live</span></div>
-          <div class="cf-note">Add a Sessions row under Search in the Code tab sidebar. It opens the full session list with its Active and Archived tabs, the page behind the filter menu's View all. Applies live.</div>
         </div>
       </div>
 
@@ -1359,7 +1365,11 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
 <!-- PATCHES -->
 <section id="patches" class="fade-in">
   <div class="section-label">How it works</div>
-  <h2><span data-count="total">81</span> patches on the official build, and growing</h2>
+<<<<<<< Updated upstream
+  <h2><span data-count="total">80</span> patches on the official build, and growing</h2>
+=======
+  <h2><span data-count="total">80</span> patches on the official build, and growing</h2>
+>>>>>>> Stashed changes
   <p>We start from Anthropic's official Claude Desktop Linux <code>.deb</code>, apply small JavaScript patches to its <code>app.asar</code>, and repackage the result for each distro.</p>
 
   <div class="steps-grid">
@@ -1380,9 +1390,9 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
   <div class="cowork-box">
     <div class="cowork-mode">
       <div class="badge badge-default">Always on</div>
-      <div class="tier-count" data-count="core">51</div>
+      <div class="tier-count" data-count="core">50</div>
       <h3>Core patches</h3>
-      <p>Where Anthropic lacks compatibility: general Linux patches for the tray, portals, Wayland and X11, the sandbox, Cowork on non-Debian distros and more, plus the shared infrastructure the features build on (the Extra settings pages, the theme engine, profiles). In the repo they are split into <span data-count="linux">39</span> Linux fixes (<code>patches/linux/</code>) and <span data-count="coreplumbing">12</span> core plumbing patches (<code>patches/core/</code>).</p>
+      <p>Where Anthropic lacks compatibility: general Linux patches for the tray, portals, Wayland and X11, the sandbox, Cowork on non-Debian distros and more, plus the shared infrastructure the features build on (the Extra settings pages, the theme engine, profiles). In the repo they are split into <span data-count="linux">38</span> Linux fixes (<code>patches/linux/</code>) and <span data-count="coreplumbing">12</span> core plumbing patches (<code>patches/core/</code>).</p>
     </div>
     <div class="cowork-mode">
       <div class="badge badge-exp">Switchable</div>
@@ -1399,12 +1409,12 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
   <!-- Generated by scripts/gen-site-patch-catalog.py from docs/patches.md - do not edit by hand. -->
   <div class="pc-controls" id="pc-controls" hidden>
     <div class="cf-search">
-      <input type="search" id="pc-filter" placeholder="Filter 81 patches by name or description" aria-label="Filter patches" autocomplete="off">
+      <input type="search" id="pc-filter" placeholder="Filter 80 patches by name or description" aria-label="Filter patches" autocomplete="off">
       <button type="button" class="cf-clear" id="pc-clear" aria-label="Clear filter" hidden>&times;</button>
     </div>
     <div class="pc-tiers" role="group" aria-label="Patch tier">
-      <button type="button" class="pc-tier active" data-tier="all" aria-pressed="true">All (81)</button>
-      <button type="button" class="pc-tier" data-tier="core" aria-pressed="false">Core (51)</button>
+      <button type="button" class="pc-tier active" data-tier="all" aria-pressed="true">All (80)</button>
+      <button type="button" class="pc-tier" data-tier="core" aria-pressed="false">Core (50)</button>
       <button type="button" class="pc-tier" data-tier="community" aria-pressed="false">Community (30)</button>
     </div>
   </div>
@@ -1519,7 +1529,7 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
         </div>
         <div class="cf-row pc-row" id="patch-add_feature_sidebar_sessions" data-tier="community">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_sidebar_sessions.nim">add_feature_sidebar_sessions.nim</a> <span class="cf-hint badge-exp">Community</span></div>
-          <div class="cf-note"><strong>Sessions in the sidebar</strong>: a <strong>Sessions</strong> row right after <strong>Search</strong> in the Code tab sidebar opens upstream&#x27;s own session list (<code>/epitaxy/sessions</code>, with its <strong>Active</strong> and <strong>Archived</strong> tabs), which is otherwise reachable only through the sidebar filter menu -&gt; <strong>View all</strong>. A page script run in every 1P (<code>claude.ai</code> / <code>claude.com</code>) and 3P (<code>app://localhost</code>, skipping <code>/setup-desktop-3p</code>) page clones an upstream row, navigates through the app&#x27;s own router (found through the React fiber tree; <code>history.pushState</code> + <code>popstate</code> as a fallback) and marks the row active on that page; a MutationObserver keeps it in place across re-renders. Off by default, applies live; the <code>.jsonc</code> key <code>sidebarSessions</code> locks it. Guide: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/sidebar-sessions.md">sidebar-sessions.md</a></div>
+          <div class="cf-note"><strong>Sessions in the sidebar</strong>: a <strong>Sessions</strong> row right after <strong>Search</strong> in the Chat and Code tab sidebars (manageable in <strong>Edit sidebar</strong> and <strong>More</strong>, stored per profile as <code>sidebarSessionsPinned</code>) opens upstream&#x27;s full session/chat list (<code>/recents</code> on Chat, <code>/epitaxy/sessions</code> or <code>/code/sessions</code> on Code, with <strong>Active</strong> and <strong>Archived</strong> tabs). A page script run in every 1P (<code>claude.ai</code> / <code>claude.com</code>) and 3P (<code>app://localhost</code>, skipping <code>/setup-desktop-3p</code>) page clones an upstream row, navigates through the app&#x27;s own router (found through the React fiber tree; <code>history.pushState</code> + <code>popstate</code> as a fallback) and marks the row active on those pages; a MutationObserver keeps it in place across re-renders. Off by default, applies live; the <code>.jsonc</code> key <code>sidebarSessions</code> locks it. Guide: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/sidebar-sessions.md">sidebar-sessions.md</a></div>
         </div>
         <div class="cf-row pc-row" id="patch-add_feature_cu_escape_abort" data-tier="community">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_cu_escape_abort.nim">add_feature_cu_escape_abort.nim</a> <span class="cf-hint badge-exp">Community</span></div>
@@ -1590,7 +1600,7 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
       </div>
     </div>
     <div class="cf-group pc-group" id="pc-linux" data-tier="core">
-      <h3 class="pc-group-h">Linux compatibility <span class="pc-group-n">39</span></h3>
+      <h3 class="pc-group-h">Linux compatibility <span class="pc-group-n">38</span></h3>
       <div class="cf-group-sub">Always on: where Anthropic lacks compatibility on Linux. <code>patches/linux/</code></div>
       <div class="cf-list">
         <div class="cf-row pc-row" id="patch-enable_local_agent_mode" data-tier="core">
@@ -1692,10 +1702,6 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
         <div class="cf-row pc-row" id="patch-fix_quick_entry_position" data-tier="core">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/linux/fix_quick_entry_position.nim">fix_quick_entry_position.nim</a> <span class="cf-hint badge-default">Core: Linux fix</span></div>
           <div class="cf-note">Opens <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/quick-entry.md">Quick Entry</a> on the monitor your cursor is on rather than the primary display, and focuses the input ready to type</div>
-        </div>
-        <div class="cf-row pc-row" id="patch-fix_quick_entry_ready_wayland" data-tier="core">
-          <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/linux/fix_quick_entry_ready_wayland.nim">fix_quick_entry_ready_wayland.nim</a> <span class="cf-hint badge-default">Core: Linux fix</span></div>
-          <div class="cf-note">Stops Quick Entry hanging on native Wayland, where the ready event never fires for a frameless transparent window</div>
         </div>
         <div class="cf-row pc-row" id="patch-fix_quick_entry_wayland_blur_guard" data-tier="core">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/linux/fix_quick_entry_wayland_blur_guard.nim">fix_quick_entry_wayland_blur_guard.nim</a> <span class="cf-hint badge-default">Core: Linux fix</span></div>

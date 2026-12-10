@@ -36,6 +36,7 @@ Use sequential thinking and delegate independent analysis (diff, flag audit, ion
 - The shell's `grep` may be a ugrep shim that rejects long context patterns (`.{0,200}` fails with "exceeds complexity limits"; `.{0,60}` works). For wide context windows use python: `python3 -I -c 'import re,sys;d=open(sys.argv[1],"rb").read().decode("latin1");[print(m) for m in sorted(set(re.findall(r".{0,200}ANCHOR.{0,200}",d)))]' "$NEW"`.
 - Since v18.19841.1, managed-config `flatKey:` Zod schemas live in `.vite/build/managedConfigSchemas.js` (not `index.pre.js`) — check both files during schema/platform sweeps.
 - Upstream chunks can emit direct `exports.<K>=<local>` assignments (in addition to `Object.defineProperty(exports,"<K>",...)`) and rolldown-split worker directories (`*-worker/*.js`); `apply_patches.py`, `validate-patches.sh`, and `check-predicate-consumers.py` must handle both.
+- Since v18.57950.2, `index.chunk-*.js` files are wrapped in `(function (exports, require, module, __filename, __dirname) { ... }).apply(this,arguments);` (so `census_lex.py` must not count that wrapper as an enclosing function, and test harnesses `new Function`-evaling a chunk must pass `exports, require, module, __filename, __dirname` in that order or strip the wrapper); also `fileIndexWorker.js` drops `exports._test` (trigger `host.loadForList(20000)` to load `FileIndex`).
 
 ## Step 0 - clean slate
 ```bash

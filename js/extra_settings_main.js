@@ -1241,6 +1241,45 @@
     { key: "screenRecordingEnabled", kind: "bool", group: "sandbox", scope: "1p", dflt: true,
       label: "Allow screen recording for Claude",
       note: "When false, Record a skill cannot record this computer's screen (added in v18.19841.1, availableInVersion @next)." },
+    { key: "autoUpdaterIdleRestartHours", kind: "int", group: "telemetry", scope: "3p", min: 1, max: 72,
+      label: "Auto-update hold while Claude is in front (hours)",
+      note: "Hours (1-72) an active Claude window can hold back a downloaded update on an idle device before restarting (added in v18.57950.2, availableInVersion @next)." },
+    { key: "liveArtifactsEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
+      label: "Allow Live Artifacts",
+      note: "When false, interactive live artifacts show only as saved pictures (added in v18.57950.2, availableInVersion @next)." },
+    { key: "projectCoordinatorEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Project coordinator",
+      note: "Gives Cowork projects a main coordinator chat that starts worker threads (added in v18.57950.2, availableInVersion @next)." },
+    { key: "usageTags", kind: "json", group: "telemetry", scope: "3p",
+      label: "Usage tags",
+      note: "Project tags (up to 16) attached to session telemetry when an OTLP endpoint is set (added in v18.57950.2, availableInVersion @next)." },
+    { key: "artifactsViewerActivityEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
+      label: "Reserved setting 27 (artifacts viewer activity)",
+      lock: "upstream titles it \"Reserved setting 27\" (public-undocumented, availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "desktopAppEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
+      label: "Reserved setting 21 (desktop app)",
+      lock: "upstream titles it \"Reserved setting 21\" (public-undocumented, availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "webAppEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
+      label: "Reserved setting 22 (web app)",
+      lock: "upstream titles it \"Reserved setting 22\" (public-undocumented, availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "mobileAppEnabled", kind: "bool", group: "sandbox", scope: "3p",
+      label: "Reserved setting 23 (mobile app)",
+      lock: "upstream titles it \"Reserved setting 23\" (public-undocumented, availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "managedProjects", kind: "json", group: "sandbox", scope: "3p",
+      label: "Managed projects",
+      lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "mcpFileDownloadsEnabled", kind: "bool", group: "connectors", scope: "3p", dflt: false,
+      label: "Allow file downloads from managed MCP servers",
+      lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "voiceModeEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Allow voice mode",
+      lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "skillScanningAllowedFingerprints", kind: "lines", group: "sandbox", scope: "3p",
+      label: "Reserved setting 28 (skill scanning allowed fingerprints)",
+      lock: "upstream titles it \"Reserved setting 28\" (public-undocumented, availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "strictSiteCheckEnabled", kind: "bool", group: "sandbox", scope: "1p",
+      label: "Strict site check",
+      lock: "public-undocumented (availableInVersion @next, added in v18.57950.2), so this page never writes it" },
     { key: "ExtensionSettings", kind: "json", group: "sandbox", scope: "both",
       label: "Administrator setting (browser extension policy)",
       lock: "internal-only upstream (hidden in its own wizard, read from the device's own configuration, availableInVersion @next in v5.1231.0), so this page never writes it" },
@@ -4018,6 +4057,20 @@
       if (!res.ok) return res;
       if (typeof globalThis.__cdbSidebarSessionsRefresh === "function") globalThis.__cdbSidebarSessionsRefresh();
       return { ok: true, enabled: enabled, path: res.path };
+    },
+    "cdb-sidebar-sessions:pinned-read": function () {
+      var p = __cdbEx_paths();
+      return { ok: true, pinned: __cdbEx_readFileKey(p.json, "sidebarSessionsPinned") !== false };
+    },
+    "cdb-sidebar-sessions:pinned-set": function (pinned) {
+      if (typeof pinned !== "boolean") return { ok: false, error: "pinned must be a boolean" };
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (pinned) delete cfg.sidebarSessionsPinned;
+        else cfg.sidebarSessionsPinned = false;
+      });
+      if (!res.ok) return res;
+      if (typeof globalThis.__cdbSidebarSessionsRefresh === "function") globalThis.__cdbSidebarSessionsRefresh();
+      return { ok: true, pinned: pinned, path: res.path };
     },
     "cdb-alert-icons:read": function () {
       var p = __cdbEx_paths();

@@ -130,8 +130,10 @@ proc apply*(input: string): string =
   #   The leading guard (optional) gets our line too, so every early return of
   #   the handler carries one (and the idempotency invariant stays "all of them").
   #   Statements before the verdict `let` are matched as brace-free runs.
+  #   v18.57950.2: the killed/clean-exit guard became a block containing a
+  #   nested `if(n.reason==="clean-exit"&&...){...}` inside the outer `if`.
   let pattern =
-    re2"""(\.on\(["`]render-process-gone["`],\(?async\(([\w$]+),([\w$]+)\)=>\{)((?:if\([^{}]{1,100}\)\{[^{}]{0,100}[^{}]{0,100}[^{}]{0,100}return\})?)((?:[^;{}]{1,100}[^;{}]{0,100};)*?let (?:[^;]*,)?([\w$]+)=([\w$]+)\(([\w$]+)(?:,[\w$]+)?\);)(if\((?:[\w$]+=[\w$]+,)?([\w$]+)!==["`]needs recovery["`]\)\{[^{}]{0,100}return\})((?:[\w$]+(?:\.[\w$]+)*\([^()]*\)[,;]|let [^;]*;)*)(let [^;]*;)((?:if\([^{}]{1,100}[^{}]{0,100}[^{}]{0,100}\)(?:return;|\{[^{}]{0,100}return\}))+)(([\w$]+(?:\.[\w$]+)*)\.info\(["`]Main webview render process gone: %o)"""
+    re2"""(\.on\(["`]render-process-gone["`],\(?async\(([\w$]+),([\w$]+)\)=>\{)((?:if\([^{}]{1,100}\)\{[^{}]{0,100}[^{}]{0,100}[^{}]{0,100}return\})?)((?:[^;{}]{1,100}[^;{}]{0,100};)*?let (?:[^;]*,)?([\w$]+)=([\w$]+)\(([\w$]+)(?:,[\w$]+)?\);)(if\((?:[\w$]+=[\w$]+,)?([\w$]+)!==["`]needs recovery["`]\)\{[^{}]{0,100}return\})((?:[\w$]+(?:\.[\w$]+)*\([^()]*\)[,;]|let [^;]*;)*)(let [^;]*;)((?:if\([^{}]{1,100}[^{}]{0,100}[^{}]{0,100}\)(?:return;|\{[^{}]{0,100}return\}|\{[^{}]{0,100}[^{}]{0,100}if\([^{}]{0,100}[^{}]{0,100}\)\{[^{}]{0,100}return\}\}))+)(([\w$]+(?:\.[\w$]+)*)\.info\(["`]Main webview render process gone: %o)"""
   var count = 0
   var guardCount = 0
   result = input.replace(
@@ -153,17 +155,17 @@ proc apply*(input: string): string =
       let tail = s[m.group(13)] # the handled path's own `<logger>.info(...` call
       let logger = s[m.group(14)] # module-level logger
       let whole = s[m.boundaries]
-      let ifs = leadGuard.count("if(") + firstGuard.count("if(") + guards.count("if(")
       let rets =
         leadGuard.count("return") + firstGuard.count("return") + guards.count("return")
-      if predArg != details or guardVar != verdictVar or ifs != rets:
+      if predArg != details or guardVar != verdictVar or rets < 2 or
+          leadGuard.count("return") > 1 or firstGuard.count("return") != 1:
         # The filter is fed something other than the event details, the first
-        # guard tests something other than its verdict, or a guard has other
-        # than one return -- shape drifted; re-emit untouched so count stays 0
-        # and we fail loudly.
+        # guard tests something other than its verdict, or a guard has an
+        # unexpected return count -- shape drifted; re-emit untouched so count
+        # stays 0 and we fail loudly.
         return whole
       inc count
-      guardCount = ifs
+      guardCount = rets
       let log = logCall(logger, details)
       head & addLogs(leadGuard, log) & preamble & addLogs(firstGuard, log) & bareCalls &
         letStmt & addLogs(guards, log) & tail,

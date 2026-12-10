@@ -371,10 +371,17 @@ if (!binRunnable || !schemasBinRunnable) {
     }
 
     // E: the spliced --desktop-features template of the Setup window (with optional leading webPreferences spread).
-    const e = /Configure Third-Party Inference\\u2026[^`]{0,200}?(?:\.\.\.[\w$]+\(\),)?additionalArguments:\[(`--desktop-features=\$\{JSON\.stringify\(\/\*cdb-mb:setup-window\*\/\(\(globalThis[^?]*\?\{\.\.\.([\w$]+)\(\),cdbAllowNonAnthropicModels:\{status:"supported"\}\}:\2\(\)\)\)\}`)\]/.exec(patchedI);
+    const e = /Configure Third-Party Inference\\u2026[^`]{0,200}?(?:\.\.\.[\w$]+\(\),)?additionalArguments:\[(`--desktop-features=\$\{JSON\.stringify\(\/\*cdb-mb:setup-window\*\/\(\(globalThis[^?]*\?\{\.\.\.([\w$]+(?:\.[\w$]+)*)\(\),cdbAllowNonAnthropicModels:\{status:"supported"\}\}:\2\(\)\)\)\}`)\]/.exec(patchedI);
     ok(!!e, "E: the real patched Setup-window argument is extractable: " + (e ? e[1] : "no match"));
     if (e) {
-      const stubs = { JSON, [e[2]]: () => ({ launch: { status: "supported" } }) };
+      const stubs = { JSON };
+      const parts = e[2].split(".");
+      if (parts.length === 1) stubs[parts[0]] = () => ({ launch: { status: "supported" } });
+      else {
+        let cur = stubs;
+        for (let i = 0; i < parts.length - 1; i++) cur = cur[parts[i]] = {};
+        cur[parts[parts.length - 1]] = () => ({ launch: { status: "supported" } });
+      }
       const arg = (flag) => JSON.parse(evalWith(e[1], flag, stubs).slice("--desktop-features=".length));
       ok(arg(true).cdbAllowNonAnthropicModels?.status === "supported" && arg(true).launch?.status === "supported", "E real: ON adds the switch to upstream's features");
       ok(!("cdbAllowNonAnthropicModels" in arg(false)) && arg(false).launch?.status === "supported", "E real: OFF is upstream's features unchanged");
