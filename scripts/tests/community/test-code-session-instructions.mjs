@@ -113,7 +113,7 @@ try {
   assert.equal(JSON.parse(readFileSync(json, "utf8")).codeSessionInstructions, "Answer in Portuguese.\n");
 
   // Clearing (whitespace counts as empty) removes the key: upstream again.
-  assert.deepEqual(await set("  \n "), { ok: true, text: "", max: 50000, path: json });
+  assert.deepEqual(await set("  \n "), { ok: true, text: "", max: 50000, warning: null, path: json });
   assert.deepEqual(JSON.parse(readFileSync(json, "utf8")), { activeTheme: "nord" });
   assert.deepEqual(start(undefined, { append: "APP" }, true, noOrg).systemPrompt.snapshot, true);
 
@@ -147,6 +147,30 @@ try {
     assert.equal(r.max, 50000, "invalid limit falls back to the default: " + JSON.stringify(bad));
     assert.match(r.warning, /must be a whole number from 1000 to 500000; using 50000/);
   }
+  // Exact min/ceiling boundaries are accepted without warning.
+  for (const edge of [1000, 500000]) {
+    writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: edge }));
+    const r = await read();
+    assert.equal(r.max, edge, "boundary limit accepted: " + edge);
+    assert.equal(r.warning, null, "no warning at boundary: " + edge);
+  }
+  // Invalid .jsonc limit overrides valid .json limit (does not fall through to .json).
+  writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: 2000 }));
+  writeFileSync(jsonc, JSON.stringify({ codeSessionInstructionsMaxChars: 999 }));
+  assert.equal((await read()).max, 50000);
+  assert.match((await read()).warning, /must be a whole number from 1000 to 500000; using 50000/);
+  // Saving valid text while the limit is invalid preserves the limit warning; instructions still apply.
+  const savedWithBadLimit = await set("Valid instructions.");
+  assert.equal(savedWithBadLimit.ok, true);
+  assert.equal(savedWithBadLimit.max, 50000);
+  assert.match(savedWithBadLimit.warning, /must be a whole number from 1000 to 500000; using 50000/);
+  assert.equal(start(undefined, { append: "" }, true, noOrg).systemPrompt.append, "Valid instructions.");
+  assert.ok(logs.some(l => /must be a whole number from 1000 to 500000/.test(l)), "invalid limit warning logged");
+  rmSync(jsonc);
+  // Overwriting previously oversized text with valid text under a valid limit clears the text warning.
+  writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: 2000, codeSessionInstructions: "z".repeat(3000) }));
+  assert.match((await read()).warning, /longer than 2000 characters/);
+  assert.equal((await set("Now fits.")).warning, null, "valid save clears stale text warning");
   writeFileSync(json, '{"activeTheme":"nord"}');
 
   // Sender guard: an untrusted page gets nothing.

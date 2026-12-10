@@ -424,15 +424,15 @@
     var locked = jsonc !== undefined;
     var raw = locked ? jsonc : __cdbEx_readFileKey(p.json, __cdbEx_CODE_INSTR_KEY);
     var max = limit.max;
-    if (raw === undefined) return { text: "", locked: locked, max: max, warning: limit.warning };
+    if (raw === undefined) return { text: "", locked: locked, max: max, warning: limit.warning, limitWarning: limit.warning };
     if (typeof raw !== "string") {
-      return { text: "", locked: locked, max: max, warning: __cdbEx_CODE_INSTR_KEY + " must be a string; nothing is added" };
+      return { text: "", locked: locked, max: max, warning: __cdbEx_CODE_INSTR_KEY + " must be a string; nothing is added", limitWarning: limit.warning };
     }
     if (raw.length > max) {
       return { text: "", locked: locked, max: max,
-        warning: __cdbEx_CODE_INSTR_KEY + " is longer than " + max + " characters; nothing is added" };
+        warning: __cdbEx_CODE_INSTR_KEY + " is longer than " + max + " characters; nothing is added", limitWarning: limit.warning };
     }
-    return { text: raw, locked: locked, max: max, warning: limit.warning };
+    return { text: raw, locked: locked, max: max, warning: limit.warning, limitWarning: limit.warning };
   }
   // Same shapes as upstream's own organization-instructions append: a preset
   // gets the text after its `append`, a custom prompt gets it as one more part.
@@ -4360,7 +4360,7 @@
         else delete cfg[__cdbEx_CODE_INSTR_KEY];
       });
       if (!res.ok) return res;
-      return { ok: true, text: trimmed ? text : "", max: pref.max, path: res.path };
+      return { ok: true, text: trimmed ? text : "", max: pref.max, warning: pref.limitWarning || null, path: res.path };
     },
 
     "cdb-flags:catalog": function () {

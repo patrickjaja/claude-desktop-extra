@@ -518,6 +518,7 @@ async function featuresPanel(featuresItem) {
   if (instr) {
     const row = instr.closest(".cdbx-row"), save = row.querySelector("button");
     ok(instr.value === "" && /off - sessions are Anthropic's/.test(row.textContent), "instructions default empty and say they are off");
+    ok(instr.maxLength === 50000 && /\(limit 50000\)/.test(row.textContent), "instructions editor adopts the 50000 limit on load");
     ok(!!row.querySelector('label[for="cdbx-code-instructions"]'), "instructions editor has an accessible label");
     ok(/Empty by default, which leaves sessions as Anthropic ships them/.test(row.textContent), "editor says empty equals upstream");
     instr.value = "Answer in Portuguese.";
@@ -525,7 +526,7 @@ async function featuresPanel(featuresItem) {
     await sleep(60);
     ok(window.__instrCalls.length === 1 && window.__instrCalls[0] === "Answer in Portuguese.",
        "instructions save sends the text once");
-    ok(/21 characters added to new Code sessions/.test(row.textContent), "saved status reports the size");
+    ok(/21 characters added to new Code sessions/.test(row.textContent) && /\(limit 50000\)/.test(row.textContent), "saved status reports the size and limit");
     ok(!restartUp(row), "instructions apply without restart");
     instr.value = "bad"; save.click(); await sleep(60);
     ok(/Could not save the instructions/.test(row.textContent) && instr.value === "bad" && !save.disabled,
@@ -4765,7 +4766,7 @@ window.cdbExtra = {
   codeInstructionsRead: function () { return Promise.resolve({ ok: true, text: "", max: 50000, warning: null, lockedByJsonc: false }); },
   codeInstructionsSet: function (text) {
     (window.__instrCalls || (window.__instrCalls = [])).push(text);
-    return Promise.resolve(text === "bad" ? { ok: false, error: "nope" } : { ok: true, text: text.trim() ? text : "", max: 20000 });
+    return Promise.resolve(text === "bad" ? { ok: false, error: "nope" } : { ok: true, text: text.trim() ? text : "", max: 50000, warning: null });
   },
   autoFixAuthorSet: function (entries) {
     (window.__authorCalls || (window.__authorCalls = [])).push(entries);
