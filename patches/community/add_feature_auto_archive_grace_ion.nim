@@ -60,6 +60,14 @@ proc vendorImports(
         parts[0]
     result.byExport[exported] = local
     result.byLocal[local] = exported
+  # Rolldown/Vite may emit top-level `var localAlias=vendorLocal` aliases after
+  # the import block (e.g. `_v=Zt,It=gl,B9=UK`); map those back to the same
+  # vendor-frame export so both direct imports and var-aliased locals resolve.
+  for am in s.findAll(re2"""(?:^|[,;\s])([\w$]+)=([\w$]+)(?=[,;])"""):
+    let aliasLocal = s[am.group(0)]
+    let targetLocal = s[am.group(1)]
+    if targetLocal in result.byLocal and aliasLocal notin result.byLocal:
+      result.byLocal[aliasLocal] = result.byLocal[targetLocal]
 
 type Aliases = object
   vendor: string
@@ -68,7 +76,7 @@ type Aliases = object
 const subOldRe =
   re2"""\[[\w$]+,[\w$]+\]=([\w$]+)\(\),[^;]*;return [^;]*;let [^;]*?ccAutoArchiveOnPrClose===!0\)\};return [^;]*?getPreferences[^;]*?,([\w$]+)\([\w$]+,[\w$]+\),[\w$]+\}"""
 const subNewRe =
-  re2"""\{0:[\w$]+,1:[\w$]+\}=([\w$]+)\(\);return ([\w$]+)\(\(\)=>\{if\(![\w$]+\)return;let [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\([\w$]+,[\w$]+\),[\w$]+\([\w$]+\)\},[\w$]+\([\w$]+\)\),[\w$]+\}"""
+  re2"""\{0:[\w$]+,1:[\w$]+\}=([\w$]+)\(\);return ([\w$]+)\(\(\)=>\{if\(![\w$]+\)return;(?:let|var) [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\([\w$]+,[\w$]+\),[\w$]+\([\w$]+\)\},[\w$]+\([\w$]+\)\),[\w$]+\}"""
 const divRe =
   re2"""([\w$]+)\("div",\{role:"status","aria-live":"polite","data-find-omitted":"",className:(`[^`]*`|"[^"]*"),children:([^}]+)\}\)"""
 const onscreenRe =
@@ -76,7 +84,7 @@ const onscreenRe =
 const rowOldRe =
   re2"""function [\w$]+\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?([\w$]+)\(([\w$]+),\{children:\[[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\]\}\)\):[\w$]+\[\d+\]\}"""
 const rowNewRe =
-  re2"""function [\w$]+\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?[\w$]+\(([\w$]+),[\w$]+\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\)\)\}"""
+  re2"""function [\w$]+\([\w$]+,[\w$]+\)\{(?:let|var) [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?[\w$]+\(([\w$]+),[\w$]+\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\)\)\}"""
 
 proc resolveAliases(pref, notice, row: string): Aliases =
   let subOld = pref.findAll(subOldRe)
@@ -191,7 +199,7 @@ proc restoreRail(s: string): string =
 proc applyNotice(s: string, aliases: Aliases): string =
   let site = unique(
     s,
-    re2"""function ([\w$]+)\(([\w$]+)\)\{let [\w$]+=[\w$]+\(\d+\),\{hold:[\w$]+,sessionRef:[\w$]+\}=[\w$]+,""",
+    re2"""function ([\w$]+)\(([\w$]+)\)\{(?:let|var) [\w$]+=[\w$]+\(\d+\),\{hold:[\w$]+,sessionRef:[\w$]+\}=[\w$]+,""",
     "notice",
   )
   let jsx = unique(
@@ -219,7 +227,7 @@ proc applyNotice(s: string, aliases: Aliases): string =
 proc applyRail(s: string, aliases: Aliases): string =
   let site = unique(
     s,
-    re2"""function ([\w$]+)\(([\w$]+)\)\{let [\w$]+=[\w$]+\(\d+\),\{session:[\w$]+,pullRequests:[\w$]+,plan:[\w$]+,artifacts:[\w$]+,[^}]+outputsSession:[\w$]+,""",
+    re2"""function ([\w$]+)\(([\w$]+)\)\{(?:let|var) [\w$]+=[\w$]+\(\d+\),\{session:[\w$]+,pullRequests:[\w$]+,plan:[\w$]+,artifacts:[\w$]+,[^}]+outputsSession:[\w$]+,""",
     "session rail",
   )
   let bodyEnd = s.find("function ", site.boundaries.b)
@@ -241,7 +249,8 @@ proc applyRail(s: string, aliases: Aliases): string =
   let imports = vendorImports(s)
   let jsxMany = imports.byExport[aliases.exports[3]]
   let jsxOne = imports.byExport[aliases.exports[2]]
-  if body[aside.group(0)] != jsxMany:
+  if body[aside.group(0)] notin imports.byLocal or
+      imports.byLocal[body[aside.group(0)]] != aliases.exports[3]:
     raise newException(ValueError, "session rail: aside is not built with jsxs")
   let name = s[site.group(0)]
   let arg = s[site.group(1)]

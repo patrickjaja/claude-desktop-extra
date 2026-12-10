@@ -711,7 +711,15 @@ if (!haveBin || !existsSync(path.join(BUILD_DIR, "index.js"))) {
       const cfg = /var ([\w$]+)=\{baseMs:[\d.]+,perBitMs:[\d.]+,targetPx:[\d.]+,minMs:[\d.]+,(?:maxMs:[\d.]+,)?curve:/.exec(dpChunk);
       const [, facName, wrapName] = DP_PATCHED_RE.exec(dpChunk) || [];
       const facSrc = facName ? fnSource(dpChunk, facName) : null;
-      const slice = cfg && facSrc ? dpChunk.slice(cfg.index, dpChunk.indexOf(facSrc) + facSrc.length) : "";
+      const planM = /globalThis\.__cdbCuGlidePlan=\{plan:([\w$]+),/.exec(dpChunk);
+      const planEnd = planM && fnSource(dpChunk, planM[1]) ? dpChunk.indexOf(fnSource(dpChunk, planM[1])) + fnSource(dpChunk, planM[1]).length : -1;
+      const dpModM = /var [\w$]+=null,[\w$]+=!1,[\w$]+=\[\];function [\w$]+\([\w$]+\)\{if\(![\w$]+&&![\w$]+\)return!0;/.exec(dpChunk);
+      const facEnd = facSrc ? dpChunk.indexOf(facSrc) + facSrc.length : -1;
+      const slice = cfg && facSrc
+        ? (dpModM && planEnd > cfg.index && dpModM.index > planEnd
+            ? dpChunk.slice(cfg.index, planEnd) + "\n" + dpChunk.slice(dpModM.index, facEnd)
+            : dpChunk.slice(cfg.index, facEnd))
+        : "";
       check("drawn-pointer module located (config .. factory, with our assignment)", !!slice && DP_PATCHED_RE.test(slice), true);
       const name = (re) => (re.exec(slice) || [])[1];
       const clampN = name(/Math\.round\(([\w$]+)\([\w$]+\.baseMs\+/);

@@ -116,7 +116,7 @@ diff <(grep -aoE '[\w$]+\("[0-9]{6,}"\)' "$OLD"|sort -u) <(grep -aoE '[\w$]+\("[
 ```
 Check `enable_local_agent_mode.nim`'s override list still covers the cowork/code flags and its Zod schema includes them. Update the doc + version-history table.
 
-Also refresh the flag catalog in `js/growthbook_overrides.js` (TEMPLATE): it lists every store-consulted flag of the audited version, commented out. Extract IDs from EVERY quoted 6-10 digit literal, not only call-shaped ones (many IDs are hoisted into a variable first, e.g. `var Ou="1169442571";...t.u1(Ou,!0)`, or sit in arrays; a call-shaped grep found 516 of 619 at v3.1623.0): `grep -aoE '["`][0-9]{6,10}["`]' <new-bundle-concat> | tr -d '"`' | sort -u`, then drop non-flag constants (git modes like `100644`/`160000`, registry dwords, `0123456789`, size/limit literals) and dead gates, each after reading its site. Drop the IDs force-rewritten by patches (`grep -oI '"[0-9]{6,10}"' patches/*/*.nim`, minus IDs only mentioned in comments), keep the `growthbookOverrides` entries sorted **numerically by integer ID (`key=int`)** (never lexicographically, to avoid ~1,600-line diff churn), and update descriptions + the version stamp in the header. Then regenerate the browsable copy and rebuild the binary:
+Also refresh the flag catalog in `js/growthbook_overrides.js` (TEMPLATE): it lists every store-consulted flag of the audited version, commented out. Extract IDs from EVERY quoted 6-10 digit literal, not only call-shaped ones (many IDs are hoisted into a variable first, e.g. `var Ou="1169442571";...t.u1(Ou,!0)`, or sit in arrays; a call-shaped grep found 516 of 619 at v3.1623.0): `grep -aoE '["`][0-9]{6,10}["`]' <new-bundle-concat> | tr -d '"`' | sort -u`, then drop non-flag constants (git modes like `100644`/`160000`, registry dwords, `0123456789`, size/limit literals) and dead gates, each after reading its site. Drop the IDs force-rewritten by patches (`grep -oI '"[0-9]{6,10}"' patches/*/*.nim`, minus IDs only mentioned in comments), keep the `growthbookOverrides` entries sorted **numerically by integer ID (`key=int`)** (never lexicographically, to avoid ~1,600-line diff churn), and update descriptions, `CATALOG_EXPECTED` (must match the template entry count), and the version stamp in the header. Then regenerate the browsable copy and rebuild the binary:
 ```bash
 bash scripts/check-jsonc-template-sync.sh --write   # updates docs/claude-desktop-extra.jsonc
 touch patches/core/add_growthbook_overrides.nim && (cd patches && make)
@@ -133,7 +133,7 @@ grep -l 'org-plugins' "$ION/assets/v1/"*.js                                  # c
 grep -aoE 'mountPath:\{.{0,200}\}' "$ION/assets/v1/"*.js                     # a linux key here = maybe upstreamed
 grep -aoE '/Library/Application Support.{0,60}|%ProgramFiles%.{0,60}' "$ION/assets/v1/"*.js
 ```
-`fix_ion_dist_linux.nim` finds its target by content signature, not filename. Update `ION.md` / the patch if anything moved.
+`fix_ion_dist_linux.nim` finds its target by content signature, not filename. Update `ION.md` / the patch if anything moved. Note: Rolldown-built `ion-dist` chunks may emit `var` instead of `let` and a top-level `var localAlias=vendorLocal` block after `vendor-frame-*` imports.
 
 ## Step 6 - platform-gate re-audit
 Read `baseline/PLATFORM_GATE_BASELINE.md` first; only gates that don't map to an existing row matter.

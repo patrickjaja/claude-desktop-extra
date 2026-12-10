@@ -2438,7 +2438,7 @@ function _glowHostRefresh(){
 // is shown while the latest answer is not "compositor" is destroyed just after
 // the show (deferred one tick so upstream's show function completes). The
 // window is upstream's cu-glow.html page (no code anchor).
-var CU_GLOW_PAGE_RE=/^file:\/\/.*\/cu-glow\.html$/;
+var CU_GLOW_PAGE_RE=/^(?:file:\/\/.*\/(?:cu-glow\.html|cu-glow-[^/]+\/index\.html)|claude-ui-generated:\/\/page\/cu-glow\/[^/]+)$/;
 function _glowWins(){
   var out=[];
   try{var B=_electron.BrowserWindow;(B&&typeof B.getAllWindows==="function"?B.getAllWindows():[]).forEach(function(bw){try{if(bw&&!bw.isDestroyed()&&bw.webContents&&!bw.webContents.isDestroyed()&&CU_GLOW_PAGE_RE.test(String(bw.webContents.getURL()||"")))out.push(bw)}catch(e){}})}catch(e){}
@@ -3461,7 +3461,7 @@ function _mkLog(be,taken,o){
 // the bundle. XID = getNativeWindowHandle() (X11: the window's XID as an
 // unsigned long, little-endian; XIDs fit in 29 bits). Only for the host
 // display: a background display (_tgt) never shows Claude's windows.
-var CU_OWN_OVERLAY_PAGE_RE=/^file:\/\/.*\/(?:cu-glow|cu-teach-\d+)\.html$/;
+var CU_OWN_OVERLAY_PAGE_RE=/^(?:file:\/\/.*\/(?:(?:cu-glow|cu-teach-\d+)\.html|cu-glow-[^/]+\/index\.html)|claude-ui-generated:\/\/page\/cu-glow\/[^/]+)$/;
 function _ownOverlayXids(){
   var out=[];
   if(_tgt||_wayland)return out;

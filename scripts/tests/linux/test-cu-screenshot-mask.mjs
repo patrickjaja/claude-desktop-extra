@@ -524,23 +524,26 @@ console.log("\n[I] Claude's glow / teach overlay: --ignore-window");
   };
   const OVERLAYS = [
     bw(37748800, "file:///tmp/cu-glow.html"),
+    bw(37748801, "file:///tmp/cu-glow-Ab12Cd/index.html"),
+    bw(37748802, "claude-ui-generated://page/cu-glow/550e8400-e29b-41d4-a716-446655440000"),
     bw(37748900, "file:///tmp/cu-teach-1762800000000.html"),
     bw(37748740, "https://claude.ai/new"),                             // main window
+    bw(37748741, "claude-ui-generated://page/other/123"),              // non-glow generated page
     bw(37749000, "file:///tmp/cu-glow.html", { visible: false }),      // hidden: not passed
     bw(37749100, "file:///tmp/notes/cu-glow.html.bak")                 // other page
   ];
   const ign = (rig) => { const a = rig.calls.filter((c) => c.args[0] === "zoom").pop(); const out = []; if (a) for (let i = 0; i < a.args.length; i++) if (a.args[i] === "--ignore-window") out.push(a.args[i + 1]); return out; };
   const rig = makeRig({ doctor: X11_DOCTOR_IGN, overlays: OVERLAYS });
   const r = await rig.ex.resolvePrepareCapture({ allowedBundleIds: ["google-chrome"], preferredDisplayId: 1 });
-  ok(r.base64 === "MASKED" && JSON.stringify(ign(rig)) === JSON.stringify(["37748800", "37748900"]), "screenshot path: visible glow + teach overlay passed with --ignore-window, never the main window, a hidden glow or another page", JSON.stringify(zoomArgs(rig)));
-  ok(/--keep-window 79691779 --ignore-window 37748800 --ignore-window 37748900$/.test(zoomArgs(rig)[0] || ""), "flags follow --keep-window", zoomArgs(rig)[0]);
-  ok(rig.diag.some((m) => /looked through 2 Claude overlay\(s\)/.test(m)), "capture line counts the overlays looked through", JSON.stringify(rig.diag));
+  ok(r.base64 === "MASKED" && JSON.stringify(ign(rig)) === JSON.stringify(["37748800", "37748801", "37748802", "37748900"]), "screenshot path: visible glow + teach overlay passed with --ignore-window, never the main window, a hidden glow or another page", JSON.stringify(zoomArgs(rig)));
+  ok(/--keep-window 79691779 --ignore-window 37748800 --ignore-window 37748801 --ignore-window 37748802 --ignore-window 37748900$/.test(zoomArgs(rig)[0] || ""), "flags follow --keep-window", zoomArgs(rig)[0]);
+  ok(rig.diag.some((m) => /looked through 4 Claude overlay\(s\)/.test(m)), "capture line counts the overlays looked through", JSON.stringify(rig.diag));
   rig.reset();
   await rig.ex.zoom({ x: 10, y: 20, w: 300, h: 200 }, ["google-chrome"], 1, 1);
-  ok(JSON.stringify(ign(rig)) === JSON.stringify(["37748800", "37748900"]), "zoom path passes them too", JSON.stringify(zoomArgs(rig)));
+  ok(JSON.stringify(ign(rig)) === JSON.stringify(["37748800", "37748801", "37748802", "37748900"]), "zoom path passes them too", JSON.stringify(zoomArgs(rig)));
   rig.reset();
   await rig.ex.resolvePrepareCapture({ allowedBundleIds: [], preferredDisplayId: 1 });
-  ok(/--mask-all --ignore-window 37748800 --ignore-window 37748900$/.test(zoomArgs(rig)[0] || ""), "--mask-all with --ignore-window", zoomArgs(rig)[0]);
+  ok(/--mask-all --ignore-window 37748800 --ignore-window 37748801 --ignore-window 37748802 --ignore-window 37748900$/.test(zoomArgs(rig)[0] || ""), "--mask-all with --ignore-window", zoomArgs(rig)[0]);
   rig.reset();
   const legacy = await rig.ex.screenshot({ displayId: 1 });
   ok(legacy.base64 === "PLAIN" && !/--ignore-window/.test(zoomArgs(rig)[0] || ""), "legacy unmasked capture: no --ignore-window", zoomArgs(rig)[0]);
@@ -592,8 +595,13 @@ console.log("\n[I] Claude's glow / teach overlay: --ignore-window");
   if (!existsSync(dir)) console.log("  NOTE bundle check skipped: no extract at " + dir);
   else {
     const src = readdirSync(dir).filter((f) => /^index.*\.js$/.test(f)).map((f) => readFileSync(path.join(dir, f), "latin1")).join("\n");
-    ok(/["'`]cu-glow\.html["'`]/.test(src), "bundle still writes the glow page as cu-glow.html");
-    ok(/["'`]cu-glow\.html["'`][\s\S]{0,800}new [\w$.]+BrowserWindow\(\{[^}]*focusable:!1/.test(src), "the glow window is still focusable:false (override-redirect on X11)");
+    const hasLegacyGlow = /["'`]cu-glow\.html["'`]/.test(src);
+    const hasUiGenGlow = /new [\w$.]+BrowserWindow\(\{[^}]*focusable:!1[^}]*\}[\s\S]{0,600}["'`]cu-glow["'`]/.test(src) &&
+      /claude-ui-generated/.test(src);
+    ok(hasLegacyGlow || hasUiGenGlow, "bundle still loads the glow page (cu-glow.html or claude-ui-generated/mkdtemp cu-glow)");
+    ok(/new [\w$.]+BrowserWindow\(\{[^}]*focusable:!1[\s\S]{0,800}["'`]cu-glow(?:\.html)?["'`]/.test(src) ||
+      /["'`]cu-glow\.html["'`][\s\S]{0,800}new [\w$.]+BrowserWindow\(\{[^}]*focusable:!1/.test(src),
+      "the glow window is still focusable:false (override-redirect on X11)");
     // Every unfocusable (override-redirect on X11) window upstream creates, as
     // of v18.19841.1 (Teach Mode removed, SableOtterHud / Artifact Apps added):
     // glow, SableOtter HUD, cu-overlay label, watch-record pill, 2 BaseWindows,

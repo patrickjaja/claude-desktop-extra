@@ -81,7 +81,7 @@ const call = (tool, input) => run(tool, input, null, {}, {}, null, () => { throw
 const text = (r) => (r && r.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
 
 const HN = ["__dispNfc", "__dispLabel", "__dispNames", "__dispName", "__dispFind", "__dispNote"];
-const H = new Function(HSRC.match(/var __DISP_OK=.*\n/)[0] + HN.map((n) => cutFn(HSRC, n)).join("\n") + "\nreturn{" + HN.join(",") + "};")();
+const H = new Function(HSRC.match(/var __DISP_OK=.*\n(?:var __DISP_IGN=.*\n)?/)[0] + HN.map((n) => cutFn(HSRC, n)).join("\n") + "\nreturn{" + HN.join(",") + "};")();
 
 const VM = [mon(0, "Unknown Display", 0, 1920, 1080, true), mon(1, "Unknown Display", 1920, 1280, 800)];
 const UNIQUE = [mon(0, "DP-1", 0, 1920, 1080, true), mon(1, "HDMI-A-1", 1920, 1280, 800)];
@@ -109,13 +109,14 @@ console.log("\n[1] names");
     // The label sanitizer and its helpers: function V(e){let t=Qe(e);...}, Qe, Ze, Ye, Xe.
     const v = cutFn(src, m[2]), q = /let t=([\w$]+)\(e\)/.exec(v)[1], qf = cutFn(src, q), z = /t=([\w$]+)\(t\);for/.exec(qf)[1];
     const ye = /&&([\w$]+)\.test\(t\)/.exec(v)[1], xe = /for\(let\[e,n\]of ([\w$]+)\)/.exec(qf)[1];
-    const decl = (name) => { const mm = new RegExp("[,; ]" + name.replace(/\$/g, "\\$") + "=(/\\^\\[[^\\n]*?\\]\\+\\$/u|\\[\\[[^\\n]*?\\]\\])[,;]").exec(src); if (!mm) throw new Error("no " + name); return "var " + name + "=" + mm[1] + ";"; };
-    up = new Function(decl(ye) + decl(xe) + cutFn(src, z) + qf + v + cutFn(src, m[1]) + "\nreturn " + m[1] + ";")();
+    const ign = /&&!([\w$]+)\.test\(t\)/.exec(v)?.[1];
+    const decl = (name) => { const mm = new RegExp("[,; ]" + name.replace(/\$/g, "\\$") + "=(/\\^\\[[^\\n]*?\\]\\+\\$/u|\\[\\[[^\\n]*?\\]\\]|/\\\\p\\{Default_Ignorable_Code_Point\\}/u)[,;]").exec(src); if (!mm) throw new Error("no " + name); return "var " + name + "=" + mm[1] + ";"; };
+    up = new Function(decl(ye) + (ign ? decl(ign) : "") + decl(xe) + cutFn(src, z) + qf + v + cutFn(src, m[1]) + "\nreturn " + m[1] + ";")();
     break;
   }
   if (!up) console.log("  SKIP upstream's naming function: no extract, or its shape moved");
   else {
-    const sets = [VM, [VM[1], VM[0]], UNIQUE, [mon(2, "LG", 0, 1, 1), mon(0, "LG", 0, 1, 1), mon(1, "LG", 0, 1, 1)], [mon(0, "  Dell “U2720Q”  ", 0, 1, 1), mon(1, "", 0, 1, 1), mon(2, "x".repeat(41), 0, 1, 1), mon(3, "bad\u0007name", 0, 1, 1), mon(4, undefined, 0, 1, 1)], [mon(0, "display 1", 0, 1, 1), mon(1, "", 0, 1, 1)], [mon(0, "Café → 1", 0, 1, 1), mon(1, "a…", 0, 1, 1)]];
+    const sets = [VM, [VM[1], VM[0]], UNIQUE, [mon(2, "LG", 0, 1, 1), mon(0, "LG", 0, 1, 1), mon(1, "LG", 0, 1, 1)], [mon(0, "  Dell “U2720Q”  ", 0, 1, 1), mon(1, "", 0, 1, 1), mon(2, "x".repeat(41), 0, 1, 1), mon(3, "bad\u0007name", 0, 1, 1), mon(4, undefined, 0, 1, 1)], [mon(0, "display 1", 0, 1, 1), mon(1, "", 0, 1, 1)], [mon(0, "Café → 1", 0, 1, 1), mon(1, "a…", 0, 1, 1)], [mon(0, "DP\u200b-1", 0, 1, 1)]];
     for (const s of sets) {
       const a = J([...H.__dispNames(s)].sort()), b = J([...up(s)].sort());
       ok(a === b, "= upstream's names for " + J(s.map((d) => d.label)), a + (a === b ? "" : " vs " + b));

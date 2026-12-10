@@ -73,12 +73,13 @@ const EXPECTED_PATCHES = 3 # head injection + options-literal spread + pop-out w
 # arg, 4 url var compared to about:blank, 5 registration tested, 6 registration
 # whose owner is checked, 7 opener in the owner check, 8 constructor-options
 # var, 9 registration whose props are built, 10 opener passed to
-# buildConstructorOptions, 11 defaults var, 12 the options literal, 13 its
-# first spread (defaults), 14 its second spread (constructor options).
+# buildConstructorOptions, 11 defaults var, 12 optional getDefaultWindowOptions
+# registration arg, 13 the options literal, 14 its first spread (defaults), 15
+# its second spread (constructor options).
 let popoutPattern = re2(
   """let\{frameName:([\w$]+),url:([\w$]+)\}=[\w$]+,([\w$]+)=this\.pendingWindows\.get\(([\w$]+)\);""" &
     """if\(([\w$]+)==="about:blank"&&([\w$]+)\)\{if\(([\w$]+)\.ownerWebContentsId!==([\w$]+)\.id\)return[^;]*;""" &
-    """let ([\w$]+)=this\.buildConstructorOptions\(([\w$]+)\.props,([\w$]+)\),([\w$]+)=this\.getDefaultWindowOptions\(\);""" &
+    """let ([\w$]+)=this\.buildConstructorOptions\(([\w$]+)\.props,([\w$]+)\),([\w$]+)=this\.getDefaultWindowOptions\((?:([\w$]+)\.props)?\);""" &
     """return\{action:"allow",overrideBrowserWindowOptions:(\{\.\.\.([\w$]+),\.\.\.([\w$]+),webPreferences:\{[^{}]*\},show:!1\})\}"""
 )
 
@@ -96,10 +97,16 @@ proc wrapPopoutOptions*(input: string): string =
     )
   let m = hits[0]
   proc g(i: int): string =
-    input[m.group(i)]
+    let s = m.group(i)
+    if s.a >= 0 and s.b >= s.a:
+      input[s]
+    else:
+      ""
 
+  let defArg = g(12)
   if g(0) != g(3) or g(1) != g(4) or g(2) != g(5) or g(2) != g(6) or g(2) != g(9) or
-      g(7) != g(10) or g(8) != g(14) or g(11) != g(13):
+      (defArg != "" and defArg != g(2)) or g(7) != g(10) or g(8) != g(15) or
+      g(11) != g(14):
     raise newException(
       ValueError,
       "window manager open handler: identifiers do not line up (frame name, url, registration, opener or spreads) - re-audit",
@@ -112,7 +119,7 @@ proc wrapPopoutOptions*(input: string): string =
       ValueError,
       "window manager open handler: a spread variable shadows the frame name or the opener - re-audit",
     )
-  let lit = m.group(12)
+  let lit = m.group(13)
   result =
     input[0 ..< lit.a] & POPOUT_FN & "(" & g(10) & "," & g(0) & "," & input[lit] & ")" &
     input[lit.b + 1 .. ^1]

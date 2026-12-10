@@ -280,7 +280,7 @@
     },
     {
       "predicate": "desktopEnvironment",
-      "anchor": "linux_keyring_unavailable",
+      "anchor": "nany3lFnlA",
       "consumers": 1,
       "verdict": "intentional",
       "reason": "Keyring name in the no-keyring notice text only."
@@ -476,7 +476,7 @@
     },
     {
       "predicate": "isOzoneWayland",
-      "anchorRegex": "^\\{if\\([\\w$]+\\([\\w$]+\\.window\\)\\)\\{[\\w$]+\\([\\w$]+\\.window\\)&&![\\w$]+\\(\\)&&[\\w$]+\\([\\w$]+,!1\\);return\\}let [\\w$]+=[\\w$]+\\.isAway\\(\\);",
+      "anchorRegex": "^\\{if\\([\\w$]+\\([\\w$]+\\.window\\)\\)\\{[\\w$]+\\([\\w$]+\\.window\\)&&![\\w$]+(?:\\.[\\w$]+)?\\(\\)&&[\\w$]+\\([\\w$]+,!1\\);return\\}let [\\w$]+=[\\w$]+\\.isAway\\(\\);",
       "via": "derived",
       "consumers": 1,
       "verdict": "intentional",
@@ -644,6 +644,13 @@
       "scope": "function",
       "count": 1,
       "reason": "Artifact Apps CLI-flag forwarder (new in v18.19841.1): filters process.argv for --password-store=<val> and --ozone-platform=x11 to carry into generated .desktop Exec= lines; not a session test or gate."
+    },
+    {
+      "token": "XDG_CURRENT_DESKTOP",
+      "anchor": "GNOME_DESKTOP_SESSION_ID",
+      "scope": "function",
+      "count": 2,
+      "reason": "Desktop session detector (new in v19.9903.0): checks XDG_CURRENT_DESKTOP / DESKTOP_SESSION / GNOME_DESKTOP_SESSION_ID / KDE_FULL_SESSION in index.pre.js (--password-store=gnome-libsecret auto-selection) and the main bundle ([safeStorage] insecure-storage notice); not a Wayland or Computer Use gate."
     }
   ]
 }

@@ -126,7 +126,7 @@ function functionSource(src, name) {
   return null;
 }
 // v6.28899.2 builds the context with the adapter too: `o=wl(e,r)`.
-const DISPATCH_RE = /async function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+),[\w$]+\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,[\w$]+=[\w$]+\((?:\2,)?[\w$]+\);if\(\2\.isDisabled\(\)\)/;
+const DISPATCH_RE = /async function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+),[\w$]+\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,[\w$]+=[\w$]+\((?:\2,)?[\w$]+\)(?:;|,([\w$]+)=[\w$]+\(\2,\3\);if\(\5\)return \5;)if\(\2\.isDisabled\(\)\)/;
 const SCREEN_REF_RE = /\{bundleId:([\w$]+)\.([\w$]+),displayName:"Screen"\}/;
 const DENIED_RE = /this\.isUserDenied=([\w$]+)\.([\w$]+)\(/;
 // Upstream's own Wayland executor: what ours mirrors.

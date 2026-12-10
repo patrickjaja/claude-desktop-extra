@@ -403,7 +403,7 @@ await test("ion wrappers: the keep control is appended inside the rail's aside, 
 // directory or ion-dist.asar), else tmp/extract's resources/ion-dist.asar.
 const isRailChunk = buf => buf.includes('id:"environment",title:') && buf.includes('id:"pullRequests",title:') && buf.includes("outputsSession:");
 const isRowChunk = buf => buf.includes("repoKey:") && buf.includes("sessionRepo:") && buf.includes("isPrimary:");
-const isPrefChunk = buf => /\{0:[\w$]+,1:[\w$]+\}=[\w$]+\(\);return [\w$]+\(\(\)=>\{if\(![\w$]+\)return;let [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\(/.test(buf.toString("utf8"));
+const isPrefChunk = buf => /\{0:[\w$]+,1:[\w$]+\}=[\w$]+\(\);return [\w$]+\(\(\)=>\{if\(![\w$]+\)return;(?:let|var) [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\(/.test(buf.toString("utf8"));
 function readAsarChunks(file) {
   const fd = fs.openSync(file, "r"), found = {};
   try {

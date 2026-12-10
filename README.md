@@ -290,7 +290,7 @@ We patch the official `app.asar` at repackage time: [`patches/community/`](docs/
 
 ## Command-line flags
 
-`claude-desktop --help` lists them (`--profile=NAME`, `--toggle`, `--diagnose`, `--1p` / `--3p`, ...). Reference: [docs/command-line.md](docs/command-line.md). Environment variables (e.g. `CLAUDE_DISABLE_GPU=1` or `CLAUDE_GPU_BACKEND=angle-gl` for a white screen or GPU crash): [docs/environment-variables.md](docs/environment-variables.md).
+`claude-desktop --help` lists them (`--profile=NAME`, `--toggle`, `--diagnose`, `--1p` / `--3p`, ...). Reference: [docs/command-line.md](docs/command-line.md). Environment variables (e.g. `CLAUDE_DISABLE_GPU=1` or `CLAUDE_GPU_BACKEND=angle-gl` for a white screen or GPU crash): [docs/environment-variables.md](docs/environment-variables.md). Chromium/Electron switches that should apply to every launch go in [`~/.config/claude-desktop-flags.conf`](docs/environment-variables.md#persistent-electron-flags).
 
 ## Troubleshooting
 

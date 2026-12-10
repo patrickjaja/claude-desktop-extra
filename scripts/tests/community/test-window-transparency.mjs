@@ -1004,6 +1004,10 @@ function openPopout(r, opener, name, opts) {
     ok(twice.code !== 0 && /matched 2\/1/.test(twice.out), "fixture with two matching handlers: the patch fails");
     const skew = run('"use strict";' + MAIN + MGR.replace("buildConstructorOptions(a.props,e)", "buildConstructorOptions(a.props,x)"));
     ok(skew.code !== 0 && /do not line up/.test(skew.out), "fixture whose opener does not line up: the patch fails");
+    const withProps = run('"use strict";' + MAIN + MGR.replace("this.getDefaultWindowOptions()", "this.getDefaultWindowOptions(a.props)"));
+    ok(withProps.code === 0 && /1\/1|applied/.test(withProps.out), "fixture with getDefaultWindowOptions(a.props) (v19.9903.0 shape): the patch succeeds");
+    const skewProps = run('"use strict";' + MAIN + MGR.replace("this.getDefaultWindowOptions()", "this.getDefaultWindowOptions(x.props)"));
+    ok(skewProps.code !== 0 && /do not line up/.test(skewProps.out), "fixture whose getDefaultWindowOptions arg does not line up: the patch fails");
     const shadowDefaults = run('"use strict";' + MAIN + MGR.replace("n=this.getDefaultWindowOptions()", "r=this.getDefaultWindowOptions()").replace("{...n,...t,", "{...r,...t,"));
     ok(shadowDefaults.code !== 0 && /shadows the frame name or the opener/.test(shadowDefaults.out),
        "fixture whose defaults variable shadows the frame name: the patch fails");

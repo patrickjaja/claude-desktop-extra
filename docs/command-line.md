@@ -21,3 +21,15 @@ Flags this project adds on top of the official build (run `claude-desktop --help
 | `--integrate` / `--unintegrate` | Register / remove the `claude://` handler and menu entry (AppImage only; happens automatically on launch) |
 
 Environment variables that tune the launch: [environment-variables.md](environment-variables.md).
+
+## Flags for every launch
+
+Flags typed on the command line only apply to that launch. To make Chromium/Electron switches apply everywhere (app menu, autostart, `claude://` links), put them in `~/.config/claude-desktop-flags.conf`, one or more per line:
+
+```
+# ~/.config/claude-desktop-flags.conf
+--password-store=basic
+--enable-features=VaapiVideoDecoder
+```
+
+Precedence, merging and limits: [Persistent Electron flags](environment-variables.md#persistent-electron-flags).

@@ -10,9 +10,9 @@ A skill is more than a saved prompt:
 
 - **Context injection on demand.** A skill's body is *not* in context until it's used - only its one-line `description` is. When invoked (by you or by Claude), the full body loads as a message and stays for the rest of the session. So a long reference (like `/linux`) costs almost nothing until something makes it relevant.
 - **Two trigger modes** (set per skill via `disable-model-invocation`):
-  - **Auto-inject** - Claude loads it on its own when your request matches the `description`/`paths`. Used for *reference* skills (`/linux`, `/architecture`).
+  - **Auto-inject** - Claude loads it on its own when your request matches the `description`/`when_to_use`. Used for *reference* skills (`/linux`, `/architecture`).
   - **Manual only** (`disable-model-invocation: true`) - only runs when you type `/name`. Used for *action* skills with side effects, so Claude never e.g. deploys or wipes extracts on its own.
-- **Path scoping** (`paths:`) - `/linux` also auto-loads whenever Claude touches `patches/`, `scripts/`, or `js/`, even if you didn't mention Linux.
+- **Path scoping** (`paths:`) - not used here. A skill with `paths:` stays hidden, `/name` included, until Claude touches a matching file, so the reference skills leave it out and are available from the first prompt.
 - **Dynamic context** - a `` !`cmd` `` line in a skill runs *before* Claude sees the body and inlines the output. `/deploy` uses this to show the current branch, tracked version, and recent CI runs up front.
 - **Orchestration / args** - a skill body can instruct Claude to spawn a sub-agent team (`/audit`) or consume arguments (`/deploy force`, `/debug <what broke>`).
 - **Sparse, deliberate cross-links** - skills point at each other only at a real handoff (a command the body actually runs, or a decision fork it just computed), never for "completeness." Pointers *into* the two auto-injecting references (`/linux`, `/architecture`) are mostly omitted on purpose: the harness already pulls them when relevant, so an extra "see `/linux`" is just recurring token cost. See **How the skills connect** below.

@@ -26,16 +26,17 @@ proc apply*(input: string): string =
   # that is the branch we extend. The held branch already carries a string
   # versionNumber and is left alone.
   # Check if already patched (positive assertion of OUR injected end-state).
+  # Pattern: case`idle`:return (e.heldForAdmin===void 0?)?e.heldOnLowData===void 0?{status:<ns>.Idle}:{status:<ns>.Idle,versionNumber:e.heldOnLowData,heldOnLowData:!0
   let already =
-    re2"""case["`]idle["`]:return [\w$]+\.heldOnLowData===void 0\?\{status:[\w$]+(?:\.[\w$]+)+,version:"",versionNumber:""\}:\{status:[\w$]+(?:\.[\w$]+)+,versionNumber:[\w$]+\.heldOnLowData,heldOnLowData:!0"""
+    re2"""case["`]idle["`]:return (?:[\w$]+\.heldForAdmin===void 0\?)?[\w$]+\.heldOnLowData===void 0\?\{status:[\w$]+(?:\.[\w$]+)+,version:"",versionNumber:""\}:\{status:[\w$]+(?:\.[\w$]+)+,versionNumber:[\w$]+\.heldOnLowData,heldOnLowData:!0"""
   if input.contains(already):
     echo "  [OK] Updater idle state: already patched (skipped)"
     return input
 
-  # Pattern: case`idle`:return e.heldOnLowData===void 0?{status:<ns>.Idle}:{status:<ns>.Idle,versionNumber:e.heldOnLowData,heldOnLowData:!0
+  # Pattern: case`idle`:return (e.heldForAdmin===void 0?)?e.heldOnLowData===void 0?{status:<ns>.Idle}:{status:<ns>.Idle,versionNumber:e.heldOnLowData,heldOnLowData:!0
   # Add version:"",versionNumber:"" before the closing brace of the plain branch.
   let pattern =
-    re2"""(case["`]idle["`]:return [\w$]+\.heldOnLowData===void 0\?\{status:[\w$]+(?:\.[\w$]+)+)(\}:\{status:[\w$]+(?:\.[\w$]+)+,versionNumber:[\w$]+\.heldOnLowData,heldOnLowData:!0)"""
+    re2"""(case["`]idle["`]:return (?:[\w$]+\.heldForAdmin===void 0\?)?[\w$]+\.heldOnLowData===void 0\?\{status:[\w$]+(?:\.[\w$]+)+)(\}:\{status:[\w$]+(?:\.[\w$]+)+,versionNumber:[\w$]+\.heldOnLowData,heldOnLowData:!0)"""
   var count = 0
   result = input.replace(
     pattern,

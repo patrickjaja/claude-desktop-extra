@@ -42,7 +42,7 @@ var __lkS=__SESSION__,__lkSubs=globalThis.__cdbCuBatchSubs||(globalThis.__cdbCuB
 if(__lkS&&typeof __lkS.checkCuLock==="function"&&!(__INPUT__&&typeof __INPUT__==="object"&&__lkSubs.has(__INPUT__))){
   var __LK_HELD="Another Claude session is currently using the computer. Wait for the user to acknowledge it is finished (stop button in the Claude window), or find a non-computer-use approach if one is readily apparent.";
   var __LK_LOST="Another Claude session is currently using the computer. Wait for that session to finish, or find a non-computer-use approach.";
-  var __lkAppTools=["app_release","request_full_control","release_full_control","app_list_windows","app_screenshot","app_zoom","app_ax_find","app_click","app_scroll","app_drag","app_type","app_key","app_menu","app_batch","app_bring_to_current_space","app_focus"];
+  var __lkAppTools=["app_release","request_full_control","release_full_control","app_list_windows","app_screenshot","app_zoom","app_ax_find","app_click","app_scroll","app_drag","app_type","app_key","app_menu","app_batch","app_bring_to_current_space","app_focus","app_read_element"];
   var __lkFree=["request_access","request_teach_access","list_granted_applications","list_apps","wait","switch_display"];
   var __lkActs=__INPUT__&&__INPUT__.actions;
   var __lkReadOnlyBatch=__TOOL_NAME__==="computer_batch"&&Array.isArray(__lkActs)&&__lkActs.length>0&&__lkActs.every(function(a){return a&&typeof a==="object"&&(a.action==="wait"||a.action==="switch_display")});
@@ -186,11 +186,12 @@ function __coldPts(){
 // stay apart. Unique, well-formed labels are their own names, so every text
 // below reads as before. -> Map displayId -> name.
 var __DISP_OK=/^[\p{L}\p{N}_ .&'"()+\-–—→⌘⌥⌃⇧]+$/u;
+var __DISP_IGN=/\p{Default_Ignorable_Code_Point}/u;
 function __dispNfc(t){return t.length>256?t:t.normalize("NFC")}
 function __dispLabel(l){
   var t=typeof l==="string"?l.trim():"";if(!t)return void 0;
   t=__dispNfc(t).replace(/‘|’/g,"'").replace(/“|”/g,'"').replace(/…/g,"...");
-  return t.length<=40&&__DISP_OK.test(t)?t:void 0;
+  return t.length<=40&&__DISP_OK.test(t)&&!__DISP_IGN.test(t)?t:void 0;
 }
 function __dispNames(dl){
   var s=(Array.isArray(dl)?dl:[]).slice().sort(function(a,b){return a.displayId-b.displayId}),seen=new Map,r=new Map;

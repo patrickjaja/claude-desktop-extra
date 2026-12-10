@@ -565,7 +565,7 @@ if (patchMissing || !existsSync(stub)) {
     // knows windows upstream's executor hid, so KWin capture exclusions stayed.
     console.log("\n[7] 4h routes upstream's turn-end unhide to the Linux executor");
     const UNHIDE_RE =
-      /async function ([\w$]+)\(([\w$]+)\)\{if\(\2\.length!==0\)\{if\(process\.platform===(["`])win32\3\)\{(?=[^;]{0,300}unhideComputerUseAppsWin32)(?:[^{}]|\{[^{}]{0,120}\}){1,600}?\}if\(process\.platform===\3linux\3\)\{let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \4\(\2\);return\}/g;
+      /async function ([\w$]+)\(([\w$]+)\)\{if\(\2\.length!==0\)\{if\(process\.platform===(["`])win32\3\)\{(?:(?!\}if\(process\.platform===)[\s\S])*?unhideComputerUseAppsWin32(?:(?!\}if\(process\.platform===)[\s\S])*?return\}if\(process\.platform===\3linux\3\)\{let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \4\(\2\);return\}/g;
     const ROUTE = 'if(typeof globalThis.__linuxExecutor?.__unhideApps==="function"){await globalThis.__linuxExecutor.__unhideApps(';
     const unhidePristine = [...blob.matchAll(UNHIDE_RE)];
     check("pristine unhide function present once", unhidePristine.length, 1);
@@ -649,6 +649,9 @@ if (patchMissing || !existsSync(stub)) {
         // v6.28899.2 wraps the win32 arm's promise in a helper (`await qQt(Promise.resolve()...)`).
         const winWrap = /await ([\w$]+)\(Promise\.resolve\(\)/.exec(fnSrc)?.[1];
         if (winWrap) ctx[winWrap] = async (p) => await p;
+        // v19.9903.0 checks `if(vT()){...}` before loading the win32 helper.
+        const winGuard = /if\(process\.platform===["`]win32["`]\)\{if\(([\w$]+)\(\)\)/.exec(fnSrc)?.[1];
+        if (winGuard) ctx[winGuard] = () => false;
         if (executor) ctx.__linuxExecutor = executor(calls);
         vm.createContext(ctx);
         let error = null;

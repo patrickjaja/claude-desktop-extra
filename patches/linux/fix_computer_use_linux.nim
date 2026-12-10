@@ -1394,7 +1394,7 @@ proc apply*(input: string): string =
   # export names are the stable part).
   block:
     let pat =
-      re"""(async function ([\w$]+)\(([\w$]+)\)\{if\(\3\.length!==0\)\{if\(process\.platform===(["`])win32\4\)\{(?=[^;]{0,300}unhideComputerUseAppsWin32)(?:[^{}]|\{[^{}]{0,120}\}){1,600}?\}if\(process\.platform===\4linux\4\)\{)(let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \6\(\3\);return\})"""
+      re"""(async function ([\w$]+)\(([\w$]+)\)\{if\(\3\.length!==0\)\{if\(process\.platform===(["`])win32\4\)\{(?:(?!\}if\(process\.platform===)[\s\S])*?unhideComputerUseAppsWin32(?:(?!\}if\(process\.platform===)[\s\S])*?return\}if\(process\.platform===\4linux\4\)\{)(let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \6\(\3\);return\})"""
     let hits = countMatches(content, pat)
     if hits != 1:
       echo &"  [FAIL] 4h unhide routing: {hits} matches of upstream's unhide function, expected 1"
@@ -3242,7 +3242,7 @@ proc apply*(input: string): string =
     let tierPat =
       re"""function ([\w$]+)\((?:([\w$]+),)?([\w$]+),([\w$]+),([\w$]+)\)\{let ([\w$]+)=\3\.allowedApps\.find\(\(?([\w$]+)=>\7\.bundleId===\4\)\)?;if\(!\6\)(?:return |\{let (?:[\w$]+=[^;{}]{1,120},)?[\w$]+=(?:[\w$]+\|\|)?)\3\.policyDeniedBundleIds"""
     let qaPat =
-      re"""(async function [\w$]+\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,([\w$]+)=[\w$]+\((?:\2,)?\5\);[\s\S]{0,1500}?,([\w$]+)=[\w$]+\(\4\);[\s\S]{0,1500}?if\(([\w$]+)\(\3\)\)\{)(let [\w$]+=\2\.executor\.appScoped;return )"""
+      re"""(async function [\w$]+\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,([\w$]+)=[\w$]+\((?:\2,)?\5\)[;,][\s\S]{0,1500}?,([\w$]+)=[\w$]+\(\4\);[\s\S]{0,1500}?if\(([\w$]+)\(\3\)\)\{)(let [\w$]+=\2\.executor\.appScoped;return )"""
     let nSid = countMatches(content, sidPat)
     let nTier = countMatches(content, tierPat)
     let nQa = countMatches(content, qaPat)
@@ -3775,7 +3775,10 @@ proc apply*(input: string): string =
             """\[(["'`])showMessageBox\1,\1showOpenDialog\1,\1showSaveDialog\1\]\)\{[^}]{0,240}?(?:""" &
               svEsc & """\+\+,[\w$]+\.finally\(\(?\(\)=>\{""" & svEsc & """--\}\)?\)|""" &
               svEsc & """\.set\(([\w$]+),[\w$]+\[0\]\),[\w$]+\.finally\(\(?\(\)=>\{""" &
-              svEsc & """\.delete\(\2\))"""
+              svEsc & """\.delete\(\2\)|""" &
+              """([\w$]+)\([\w$]+\[0\],[\w$]+\.apply\([\w$]+\.dialog,[\w$]+\)\)\}\}function \3\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\+\+[\w$]+;return """ &
+              svEsc & """\.set\(\6,\4\),\5\.finally\(\(\(\)=>\{""" & svEsc &
+              """\.delete\(\6\))"""
           ),
         )
         if wrapHits != 1:
