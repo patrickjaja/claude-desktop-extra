@@ -44,10 +44,12 @@
 
   // codeSessionInstructions: text added to the system prompt of every new Code
   // session, after Anthropic's own and before your organization's instructions.
-  // Empty or unset leaves sessions as Anthropic ships them. At most 50000 characters.
+  // Empty or unset leaves sessions as Anthropic ships them. At most 50000 characters
+  // by default; codeSessionInstructionsMaxChars (1000-500000) moves that limit.
   // Read at every session start; side chats do not get it. A value here locks the
   // Settings editor.
   // "codeSessionInstructions": "Answer in Portuguese. Run the tests before you say a change works.",
+  // "codeSessionInstructionsMaxChars": 100000,
 
   // transcriptLimits: for long Code sessions, especially ones with many browser
   // screenshots. The app only loads the last 50 MiB of a session's transcript, plus

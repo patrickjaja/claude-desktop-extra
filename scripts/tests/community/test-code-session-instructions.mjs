@@ -127,6 +127,28 @@ try {
   assert.deepEqual(start(undefined, { append: "APP" }, true, noOrg).systemPrompt.snapshot, true, "invalid value leaves upstream's options");
   rmSync(jsonc);
 
+  // The limit: codeSessionInstructionsMaxChars, .jsonc over .json, within [1000, 500000].
+  writeFileSync(json, '{"activeTheme":"nord","codeSessionInstructionsMaxChars":2000}');
+  assert.equal((await read()).max, 2000);
+  assert.match((await set("x".repeat(2001))).error, /longer than 2000 characters/);
+  assert.equal((await set("y".repeat(2000))).max, 2000, "exactly the limit is accepted");
+  writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: 2000, codeSessionInstructions: "z".repeat(3000) }));
+  assert.match((await read()).warning, /longer than 2000 characters; nothing is added/);
+  assert.equal(start(undefined, { append: "APP" }, true, noOrg).systemPrompt.snapshot, true, "over a lowered limit: upstream's options");
+  writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: 400000, codeSessionInstructions: "z".repeat(300000) }));
+  assert.deepEqual([(await read()).max, (await read()).text.length], [400000, 300000], "raised limit lets a longer text through");
+  writeFileSync(jsonc, '{"codeSessionInstructionsMaxChars": 3000}');
+  assert.equal((await read()).max, 3000, ".jsonc limit wins over .json");
+  assert.equal((await read()).lockedByJsonc, false, "a .jsonc limit does not lock the text editor");
+  rmSync(jsonc);
+  for (const bad of [999, 500001, 1500.5, "2000", null, true]) {
+    writeFileSync(json, JSON.stringify({ codeSessionInstructionsMaxChars: bad }));
+    const r = await read();
+    assert.equal(r.max, 50000, "invalid limit falls back to the default: " + JSON.stringify(bad));
+    assert.match(r.warning, /must be a whole number from 1000 to 500000; using 50000/);
+  }
+  writeFileSync(json, '{"activeTheme":"nord"}');
+
   // Sender guard: an untrusted page gets nothing.
   const evil = { sender: { isDestroyed: () => false, getURL: () => "https://evil.example/" }, senderFrame: { parent: null } };
   const guarded = await handlers["cdb-code-instructions:set"](evil, "x");
