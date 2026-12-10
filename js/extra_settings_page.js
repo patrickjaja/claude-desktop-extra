@@ -4084,6 +4084,24 @@
     });
   }
 
+  function renderSidebarSessionsRow(panel) {
+    return renderToggleRow(panel, {
+      title: "Sessions in the sidebar",
+      note: "Add a Sessions row under Search in the Code tab sidebar. It opens the full session list " +
+        "with its Active and Archived tabs, the page behind the filter menu's View all. Applies live.",
+      keywords: "sessions archived archive list view all history sidebar nav",
+      ariaLabel: "Sessions in the sidebar",
+      read: "sidebarSessionsRead", write: "sidebarSessionsSet",
+      hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
+      isOn: function (r) { return r.enabled === true; },
+      writeArg: function (on) { return on; },
+      describe: function (on) { return on ? "on - Sessions row in the sidebar" : "off - upstream sidebar"; },
+      lockFile: "claude-desktop-extra.jsonc",
+      errorPrefix: "Could not change the Sessions row: ",
+      toast: function (on) { return on ? "Sessions row added to the sidebar" : "Sessions row removed"; }
+    });
+  }
+
   function renderGithubAlertsRow(panel) {
     return renderToggleRow(panel, {
       section: "Chat appearance",
@@ -4325,6 +4343,7 @@
       renderCodeInstructionsRow,
       renderSessionStartAlwaysAllowRow,
       renderJiraTrackerRow,
+      renderSidebarSessionsRow,
       { title: "Pull requests", sub: "Auto-fix and auto-archive for your GitHub PRs", items: [
         renderAutoFixAuthorRow,
         renderAutoFixMergeReadyRow,

@@ -2,6 +2,12 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-10
+
+### Sessions in the sidebar
+
+- Added [`add_feature_sidebar_sessions.nim`](patches/community/add_feature_sidebar_sessions.nim) (`80 -> 81` patches): a **Sessions** row right after **Search** in the Code tab sidebar opens the full session list with its **Active** and **Archived** tabs, which upstream only links from the sidebar filter menu -> **View all**. Settings -> Extra -> Community Features -> Code -> **Sessions in the sidebar** (off by default, applies live); the `.jsonc` key `sidebarSessions` locks it. Guide: [docs/sidebar-sessions.md](docs/sidebar-sessions.md).
+
 ## 2026-12-09
 
 ### Code session instructions (thanks @VitzS7, #371)

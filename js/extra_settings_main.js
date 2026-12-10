@@ -3975,6 +3975,29 @@
       if (typeof globalThis.__cdbGithubAlertsRefresh === "function") globalThis.__cdbGithubAlertsRefresh();
       return { ok: true, enabled: enabled, path: res.path };
     },
+    // Sessions sidebar row (patches/community/add_feature_sidebar_sessions.nim).
+    // Read on every page load; the set handler saves and asks the main half to
+    // re-run the page script in open windows (which removes the row when off).
+    "cdb-sidebar-sessions:read": function () {
+      var p = __cdbEx_paths();
+      var jsonc = __cdbEx_readFileKey(p.jsonc, "sidebarSessions");
+      var json = __cdbEx_readFileKey(p.json, "sidebarSessions");
+      return { ok: true, enabled: (jsonc === undefined ? json : jsonc) === true,
+        lockedByJsonc: jsonc !== undefined ? true : null };
+    },
+    "cdb-sidebar-sessions:set": function (enabled) {
+      if (typeof enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+      if (__cdbEx_readFileKey(__cdbEx_paths().jsonc, "sidebarSessions") !== undefined) {
+        return { ok: false, lockedByJsonc: true, error: "sidebarSessions is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (enabled) cfg.sidebarSessions = true;
+        else delete cfg.sidebarSessions;
+      });
+      if (!res.ok) return res;
+      if (typeof globalThis.__cdbSidebarSessionsRefresh === "function") globalThis.__cdbSidebarSessionsRefresh();
+      return { ok: true, enabled: enabled, path: res.path };
+    },
     "cdb-alert-icons:read": function () {
       var p = __cdbEx_paths();
       var jsonc = __cdbEx_readFileKey(p.jsonc, "githubAlertIcons");
@@ -4881,6 +4904,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "message input appearance is Linux only" }; };
       } else if (ch.indexOf("cdb-github-alerts:") === 0 || ch.indexOf("cdb-alert-icons:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "GitHub alert callouts are Linux only" }; };
+      } else if (ch.indexOf("cdb-sidebar-sessions:") === 0) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "the Sessions sidebar row is Linux only" }; };
       }
     });
   }

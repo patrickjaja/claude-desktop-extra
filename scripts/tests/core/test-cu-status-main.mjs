@@ -1640,6 +1640,12 @@ section("Cowork (Linux): win32 refusals");
   ]);
   ok(alertOuts.every((c) => J(c) === J({ ok: false, error: "GitHub alert callouts are Linux only" })),
      "GitHub alert channels answer Linux only on win32", J(alertOuts));
+  const sessOuts = await Promise.all([
+    w.call("cdb-sidebar-sessions:read"),
+    w.call("cdb-sidebar-sessions:set", true),
+  ]);
+  ok(sessOuts.every((c) => J(c) === J({ ok: false, error: "the Sessions sidebar row is Linux only" })),
+     "Sessions sidebar row channels answer Linux only on win32", J(sessOuts));
 }
 
 server.close();
