@@ -63,6 +63,12 @@
     githubAlertsSet: function (enabled) {
       return ipcRenderer.invoke("cdb-github-alerts:set", enabled === true);
     },
+    sidebarSessionsRead: function () {
+      return ipcRenderer.invoke("cdb-sidebar-sessions:read");
+    },
+    sidebarSessionsSet: function (enabled) {
+      return ipcRenderer.invoke("cdb-sidebar-sessions:set", enabled === true);
+    },
     githubAlertIconsRead: function () {
       return ipcRenderer.invoke("cdb-alert-icons:read");
     },

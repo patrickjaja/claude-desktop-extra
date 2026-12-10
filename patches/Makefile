@@ -193,6 +193,11 @@ community/add_feature_github_alerts: \
   ../js/github_alerts_page.js \
   ../js/github_alerts.css
 
+community/add_feature_sidebar_sessions: \
+  ../js/sidebar_sessions_main.js \
+  ../js/sidebar_sessions_page.js \
+  ../js/sidebar_sessions.css
+
 community/add_feature_custom_shortcuts: \
   ../js/custom_shortcuts_main.js \
   ../js/custom_shortcuts_page.js
