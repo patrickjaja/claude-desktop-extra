@@ -1,0 +1,1 @@
+{"action":"closed","pull_request":{"merged":true,"base":{"ref":"master","repo":{"full_name":"patrickjaja/claude-desktop-extra"}},"head":{"ref":"auto-update/v19.9903.0","repo":{"full_name":"patrickjaja/claude-desktop-extra"}},"labels":[{"name":"auto-update"}]}}

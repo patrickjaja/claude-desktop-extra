@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"s1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Something odd happened."}]}}
+{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns"}

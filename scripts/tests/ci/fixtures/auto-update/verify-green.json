@@ -1,0 +1,8 @@
+{"version":"19.9903.0","overall":"green","gates":[
+{"gate":"build","status":"green","seconds":412,"log":"logs/build.log"},
+{"gate":"tests-community","status":"green","seconds":55,"log":"logs/tests-community.log"},
+{"gate":"tests-core","status":"green","seconds":31,"log":"logs/tests-core.log"},
+{"gate":"tests-linux","status":"green","seconds":48,"log":"logs/tests-linux.log"},
+{"gate":"sibling-noop","status":"green","seconds":3,"log":"logs/sibling-noop.log"},
+{"gate":"jsonc-sync","status":"green","seconds":2,"log":"logs/jsonc-sync.log"},
+{"gate":"site-catalog-sync","status":"green","seconds":4,"log":"logs/site-catalog-sync.log"}]}
