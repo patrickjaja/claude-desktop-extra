@@ -1125,7 +1125,7 @@ async function featuresPanel(featuresItem) {
         return !own || n.closest(".cdbx-group") === g;
       }).map(function (n) { return n.textContent; });
     };
-    ok(titlesIn(topGroups[0], true).join("|") === "Panel tabs|Files quick open|Diff view modes|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
+    ok(titlesIn(topGroups[0], true).join("|") === "Panel tabs|Files quick open|Diff view modes|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker|Sessions in the sidebar",
        "Code rows in order, the session dialog before the subgroup: " + titlesIn(topGroups[0], true).join("|"));
     ok(titlesIn(subGroup[0]).join("|") === "Trusted Auto-fix PR authors|Auto-fix notices: ready to merge, comments after merge|Auto-archive delay after a PR merges or closes",
        "Pull requests rows: " + titlesIn(subGroup[0]).join("|"));
@@ -1323,6 +1323,30 @@ async function featuresPanel(featuresItem) {
        "win32 ('Linux only'): both GitHub alert switches hide");
     window.__ghAlertsState = undefined;
     window.__ghIconsState = undefined;
+  }
+  // Sessions in the sidebar: toggles live in Community Features, and hides on
+  // the downstream Windows build when main answers "Linux only".
+  {
+    const ssSel = '.cdbx-switch[aria-label="Sessions in the sidebar"]';
+    const sp = document.querySelector(".cdbx-panel");
+    const ss = sp && sp.querySelector(ssSel);
+    ok(!!ss, "renders the Sessions in the sidebar switch");
+    if (ss) {
+      ok(ss.getAttribute("aria-checked") === "false", "Sessions in the sidebar starts off by default");
+      ss.click();
+      await sleep(40);
+      ok((window.__sidebarSessionsCalls || []).join(",") === "true" && ss.getAttribute("aria-checked") === "true",
+         "Sessions in the sidebar toggles live");
+      ss.click();
+      await sleep(40);
+      ok(ss.getAttribute("aria-checked") === "false", "and Sessions in the sidebar restores cleanly");
+    }
+    window.__sidebarSessionsState = { ok: false, error: "the Sessions sidebar row is Linux only" };
+    featuresItem.click();
+    await sleep(150);
+    const wp3 = document.querySelector(".cdbx-panel");
+    ok(!wp3.querySelector(ssSel), "win32 ('Linux only'): Sessions in the sidebar switch hides");
+    window.__sidebarSessionsState = undefined;
   }
   // Jira issue tracker: the i beside the token label holds the scope list (hover or focus shows it,
   // a click pins it, Escape or a click outside closes it); Test connection reports one line per feature.
@@ -4697,6 +4721,8 @@ window.cdbExtra = {
   githubAlertsSet: function (on) { window.__ghAlertsCalls = (window.__ghAlertsCalls || []).concat([on]); window.__ghAlertsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
   githubAlertIconsRead: function () { return Promise.resolve(window.__ghIconsState || { ok: true, enabled: !!window.__ghIconsOn, lockedByJsonc: null }); },
   githubAlertIconsSet: function (on) { window.__ghIconsCalls = (window.__ghIconsCalls || []).concat([on]); window.__ghIconsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
+  sidebarSessionsRead: function () { return Promise.resolve(window.__sidebarSessionsState || { ok: true, enabled: !!window.__sidebarSessionsOn, lockedByJsonc: null }); },
+  sidebarSessionsSet: function (on) { window.__sidebarSessionsCalls = (window.__sidebarSessionsCalls || []).concat([on]); window.__sidebarSessionsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
   themesList: stub({ ok: true, entries: window.__themes, active: "mario",
     configPath: "/home/u/.config/Claude/claude-desktop-extra.jsonc",
     savePath: "/home/u/.config/Claude/claude-desktop-extra.json" }),

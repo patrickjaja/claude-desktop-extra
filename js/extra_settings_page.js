@@ -7181,6 +7181,8 @@
       keywords: "session start native dialog asking project displayed local destination permission mode preset cloud" },
     { kind: "features", title: "Jira issue tracker", rowTitle: "Jira issue tracker",
       keywords: "jira atlassian ticket issue jql transition status board agent api token keyring sidebar ctrl+shift+j" },
+    { kind: "features", title: "Sessions in the sidebar", rowTitle: "Sessions in the sidebar",
+      keywords: "sessions archived archive list view all history sidebar nav" },
     { kind: "features", title: "Trusted Auto-fix PR authors", rowTitle: "Trusted Auto-fix PR authors",
       keywords: "pull request github pr auto-fix author binding discovery branch authentication" },
     { kind: "features", title: "Auto-fix notices: ready to merge, comments after merge",
