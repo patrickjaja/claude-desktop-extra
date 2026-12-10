@@ -2767,7 +2767,7 @@
     editor.appendChild(area);
     area.id = label.htmlFor;
     area.rows = 6;
-    area.maxLength = 20000;
+    area.maxLength = 50000;
     area.spellcheck = false;
     area.placeholder = "Answer in Portuguese. Run the tests before you say a change works.";
     area.disabled = true;

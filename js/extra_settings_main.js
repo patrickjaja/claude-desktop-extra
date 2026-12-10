@@ -397,7 +397,7 @@
   // untouched, so the session is exactly upstream's. Read at every session
   // start: a saved change reaches the next session.
   var __cdbEx_CODE_INSTR_KEY = "codeSessionInstructions";
-  var __cdbEx_CODE_INSTR_MAX = 20000;
+  var __cdbEx_CODE_INSTR_MAX = 50000;
   function __cdbEx_codeInstructionsPref() {
     var p = __cdbEx_paths();
     var jsonc = __cdbEx_readFileKey(p.jsonc, __cdbEx_CODE_INSTR_KEY);

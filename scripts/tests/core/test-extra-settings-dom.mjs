@@ -4762,7 +4762,7 @@ window.cdbExtra = {
   sessionStartAlwaysAllowSet: function (enabled) { window.__ssCalls = (window.__ssCalls || []).concat([enabled]); window.__ssOn = enabled; return Promise.resolve({ ok: true, enabled: enabled }); },
   sessionStartAlwaysAllowForget: function () { window.__ssGrants = 0; window.__ssForgets = (window.__ssForgets || 0) + 1; return Promise.resolve({ ok: true, enabled: window.__ssOn === true, grants: 0 }); },
   autoFixAuthorRead: function () { return Promise.resolve({ ok: true, entries: [], lockedByJsonc: false }); },
-  codeInstructionsRead: function () { return Promise.resolve({ ok: true, text: "", max: 20000, warning: null, lockedByJsonc: false }); },
+  codeInstructionsRead: function () { return Promise.resolve({ ok: true, text: "", max: 50000, warning: null, lockedByJsonc: false }); },
   codeInstructionsSet: function (text) {
     (window.__instrCalls || (window.__instrCalls = [])).push(text);
     return Promise.resolve(text === "bad" ? { ok: false, error: "nope" } : { ok: true, text: text.trim() ? text : "", max: 20000 });

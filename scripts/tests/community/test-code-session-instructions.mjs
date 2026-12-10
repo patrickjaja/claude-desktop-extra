@@ -78,7 +78,7 @@ try {
   const noOrg = { n() {} };
   assert.deepEqual(start(undefined, { append: "APP" }, true, noOrg).systemPrompt,
     { type: "preset", preset: "claude_code", append: "APP", snapshot: true }, "empty instructions keep upstream's snapshot");
-  assert.deepEqual(await read(), { ok: true, text: "", max: 20000, warning: null, lockedByJsonc: false });
+  assert.deepEqual(await read(), { ok: true, text: "", max: 50000, warning: null, lockedByJsonc: false });
 
   // On: appended after the app's own text and before organization instructions.
   writeFileSync(json, '{"activeTheme":"nord"}');
@@ -107,19 +107,19 @@ try {
   assert.equal((await loadSettings(join(dir, "other-profile")).handlers["cdb-code-instructions:read"](sender)).text, "");
 
   // Validation: nothing written on a bad value.
-  for (const bad of [null, true, 5, ["a"], { text: "a" }, "x".repeat(20001)]) {
+  for (const bad of [null, true, 5, ["a"], { text: "a" }, "x".repeat(50001)]) {
     assert.equal((await set(bad)).ok, false, "rejected: " + String(bad).slice(0, 20));
   }
   assert.equal(JSON.parse(readFileSync(json, "utf8")).codeSessionInstructions, "Answer in Portuguese.\n");
 
   // Clearing (whitespace counts as empty) removes the key: upstream again.
-  assert.deepEqual(await set("  \n "), { ok: true, text: "", max: 20000, path: json });
+  assert.deepEqual(await set("  \n "), { ok: true, text: "", max: 50000, path: json });
   assert.deepEqual(JSON.parse(readFileSync(json, "utf8")), { activeTheme: "nord" });
   assert.deepEqual(start(undefined, { append: "APP" }, true, noOrg).systemPrompt.snapshot, true);
 
   // A hand-edited .jsonc wins and locks the editor; a wrong type adds nothing.
   writeFileSync(jsonc, '{\n  // mine\n  "codeSessionInstructions": "From jsonc",\n}\n');
-  assert.deepEqual(await read(), { ok: true, text: "From jsonc", max: 20000, warning: null, lockedByJsonc: true });
+  assert.deepEqual(await read(), { ok: true, text: "From jsonc", max: 50000, warning: null, lockedByJsonc: true });
   assert.equal((await set("other")).lockedByJsonc, true);
   assert.equal(start(undefined, { append: "" }, true, noOrg).systemPrompt.append, "From jsonc");
   writeFileSync(jsonc, '{"codeSessionInstructions": 42}');

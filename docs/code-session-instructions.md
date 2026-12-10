@@ -23,7 +23,7 @@ Nothing of Anthropic's prompt is replaced or edited. The text travels through th
 
 - The text is read when a session starts. A saved change reaches the next new session, not the ones already open.
 - Side chats build their own prompt and do not get it.
-- At most 20000 characters.
+- At most 50000 characters.
 - `CLAUDE.md` files are still read as usual. Use them for per-project rules; use this setting for rules that should follow you into every project of this profile.
 - Each [profile](profiles.md) has its own text.
 - `claude-patches.log` gets one `[ExtraSettings] Code session instructions: N characters added to the session's system prompt` line per session. The text itself is never logged.
@@ -36,7 +36,7 @@ The editor saves to `codeSessionInstructions` in `claude-desktop-extra.json` in 
 "codeSessionInstructions": "Answer in Portuguese. Run the tests before you say a change works."
 ```
 
-A value that is not text, or is longer than 20000 characters, adds nothing and shows a warning on the row.
+A value that is not text, or is longer than 50000 characters, adds nothing and shows a warning on the row.
 
 ## Credits
 

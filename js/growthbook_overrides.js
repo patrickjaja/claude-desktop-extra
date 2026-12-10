@@ -121,7 +121,7 @@
     "",
     "  // codeSessionInstructions: text added to the system prompt of every new Code",
     "  // session, after Anthropic's own and before your organization's instructions.",
-    "  // Empty or unset leaves sessions as Anthropic ships them. At most 20000 characters.",
+    "  // Empty or unset leaves sessions as Anthropic ships them. At most 50000 characters.",
     "  // Read at every session start; side chats do not get it. A value here locks the",
     "  // Settings editor.",
     "  // \"codeSessionInstructions\": \"Answer in Portuguese. Run the tests before you say a change works.\",",

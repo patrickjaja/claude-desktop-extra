@@ -174,7 +174,7 @@
       return ipcRenderer.invoke("cdb-code-instructions:read");
     },
     codeInstructionsSet: function (text) {
-      return ipcRenderer.invoke("cdb-code-instructions:set", typeof text === "string" ? text.slice(0, 20001) : null);
+      return ipcRenderer.invoke("cdb-code-instructions:set", typeof text === "string" ? text.slice(0, 50001) : null);
     },
 
     autoArchiveGraceRead: function (sessionId) { return sessionId === undefined ? ipcRenderer.invoke("cdb-archive-grace:read") : ipcRenderer.invoke("cdb-archive-grace:read", sessionId); },
