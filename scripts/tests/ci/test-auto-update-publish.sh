@@ -251,7 +251,7 @@ expect_has "publish new PR: pr create" "$OUT" "DRY-RUN: gh pr create"
 expect_has "publish new PR: draft" "$OUT" "--draft"
 expect_has "publish new PR: title" "$OUT" "Update to v19.9903.0 (automated /update)"
 expect_has "publish new PR: base master" "$OUT" "--base master"
-expect_has "publish new PR: label applied" "$OUT" "--label auto-update"
+expect_has "publish new PR: label applied" "$OUT" "--add-label auto-update"
 expect_has "publish new PR: label ensured" "$OUT" "DRY-RUN: gh label create auto-update"
 expect_has "publish new PR: issue comment" "$OUT" "DRY-RUN: gh issue comment 375"
 expect_has "publish new PR: comment links PR" "$OUT" "/pull/501"
@@ -288,9 +288,9 @@ expect_lacks "publish zero commits rehearsal: no issue comment" "$OUT" "gh issue
 
 d4=$(mkres p2 success 3 true green report-full.md)
 OUT=$(DRY_OPEN_PRS_JSON='[{"number":60,"headRefName":"auto-update/v19.1.0"}]' DRY_NEW_PR_NUMBER=502 pub "$d4")
-expect_has "publish rehearsal: base pushed at base_sha" "$OUT" "DRY-RUN: git push origin abc123def:refs/heads/auto-update-rehearsal-base/v19.9903.0"
+expect_has "publish rehearsal: base pushed at base_sha" "$OUT" "DRY-RUN: git push --force origin abc123def:refs/heads/auto-update-rehearsal-base/v19.9903.0"
 expect_has "publish rehearsal: head pushed" "$OUT" "refs/heads/auto-update-rehearsal/v19.9903.0"
-expect_has "publish rehearsal: label" "$OUT" "auto-update-rehearsal"
+expect_has "publish rehearsal: label" "$OUT" "--add-label auto-update-rehearsal"
 expect_has "publish rehearsal: base branch of PR" "$OUT" "--base auto-update-rehearsal-base/v19.9903.0"
 expect_has "publish rehearsal: title prefix" "$OUT" "[rehearsal] Update to v19.9903.0 (automated /update)"
 expect_lacks "publish rehearsal: no issue comment" "$OUT" "gh issue comment"
@@ -420,6 +420,61 @@ expect_has "rejected push: issue comment posted" "$OUT" "DRY-RUN: gh issue comme
 expect_has "rejected push: comment says rejected" "$OUT" "rejected"
 expect_has "rejected push: comment has run link" "$OUT" "actions/runs/42"
 expect_lacks "rejected push: no PR created" "$OUT" "gh pr create"
+
+##### PR create failure, step summary, rehearsal base force #####
+NOTPERM="pull request create failed: GraphQL: GitHub Actions is not permitted to create or approve pull requests (createPullRequest)"
+d=$(mkres cf success 3 false green report-full.md)
+OUT=$(DRY_PR_CREATE_FAIL="$NOTPERM" DRY_OPEN_PRS_JSON='[{"number":60,"headRefName":"auto-update/v19.1.0"}]' pub "$d"); rc=$?
+expect_eq "PR create failure: exit 4" "$rc" "4"
+check "PR create failure: pr-body.md exists" test -s "$d/pr-body.md"
+expect_has "PR create failure: ::error:: with stderr" "$OUT" "::error::pull request create failed: pull request create failed: GraphQL"
+expect_has "PR create failure: names the setting" "$OUT" "Allow GitHub Actions to create and approve pull requests"
+expect_has "PR create failure: branch was pushed" "$OUT" "DRY-RUN: git push origin auto-update/v19.9903.0"
+expect_has "PR create failure: issue comment" "$OUT" "DRY-RUN: gh issue comment 375"
+expect_has "PR create failure: comment names branch" "$OUT" "branch auto-update/v19.9903.0"
+expect_has "PR create failure: compare link" "$OUT" "https://github.com/o/r/compare/master...auto-update/v19.9903.0?expand=1"
+expect_has "PR create failure: comment verification" "$OUT" "Verification: GREEN"
+expect_has "PR create failure: comment sign-off count" "$OUT" "3 entries"
+expect_has "PR create failure: comment run link" "$OUT" "actions/runs/42"
+expect_eq "PR create failure: exactly one issue comment" "$(grep -c 'gh issue comment' <<<"$OUT")" "1"
+expect_lacks "PR create failure: no label call" "$OUT" "gh label"
+expect_lacks "PR create failure: no PR edit" "$OUT" "gh pr edit"
+expect_lacks "PR create failure: no superseded comment" "$OUT" "gh pr comment"
+
+d=$(mkres cfr success 3 true green report-full.md)
+OUT=$(DRY_PR_CREATE_FAIL="$NOTPERM" DRY_OPEN_PRS_JSON='[]' pub "$d"); rc=$?
+expect_eq "PR create failure, rehearsal: exit 4" "$rc" "4"
+expect_lacks "PR create failure, rehearsal: no issue comment" "$OUT" "gh issue comment"
+check "PR create failure, rehearsal: pr-body.md exists" test -s "$d/pr-body.md"
+
+d=$(mkres cfg success 3 false green report-full.md)
+OUT=$(DRY_PR_CREATE_FAIL="HTTP 502: bad gateway" DRY_OPEN_PRS_JSON='[]' pub "$d"); rc=$?
+expect_eq "PR create generic failure: exit 4" "$rc" "4"
+expect_has "PR create generic failure: ::error:: stderr" "$OUT" "::error::pull request create failed: HTTP 502: bad gateway"
+expect_lacks "PR create generic failure: no setting name" "$OUT" "Allow GitHub Actions"
+expect_has "PR create generic failure: compare link in comment" "$OUT" "compare/master...auto-update/v19.9903.0?expand=1"
+
+d=$(mkres sum success 3 false green report-full.md)
+SUM="$TMP/summary.md"; : >"$SUM"
+OUT=$(GITHUB_STEP_SUMMARY="$SUM" DRY_NEW_PR_NUMBER=510 DRY_OPEN_PRS_JSON='[]' pub "$d")
+expect_has "step summary on success: heading with PR link" "$(cat "$SUM")" "Automated /update v19.9903.0: https://github.com/o/r/pull/510"
+expect_has "step summary on success: body appended" "$(cat "$SUM")" "| tests-core | green |"
+: >"$SUM"
+OUT=$(GITHUB_STEP_SUMMARY="$SUM" DRY_PR_CREATE_FAIL="boom" DRY_OPEN_PRS_JSON='[]' pub "$d") || true
+expect_has "step summary on PR failure: heading" "$(cat "$SUM")" "Automated /update v19.9903.0: no pull request"
+expect_has "step summary on PR failure: body appended" "$(cat "$SUM")" "## After merge"
+
+mkworld reh2 yes true
+OUT=$(runpub); rc=$?
+expect_eq "rehearsal first push: exit 0" "$rc" "0"
+# a second rehearsal from another base: the remote base branch is no ancestor of the new one
+EMPTY=$(git -C "$BARE" hash-object -t tree -w /dev/null)
+ALT=$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e git -C "$BARE" commit-tree "$EMPTY" -m unrelated)
+git -C "$BARE" update-ref refs/heads/auto-update-rehearsal-base/v19.9903.0 "$ALT"
+git -C "$BARE" update-ref refs/heads/auto-update-rehearsal/v19.9903.0 "$ALT"
+OUT=$(runpub); rc=$?
+expect_eq "second rehearsal over existing remote branches: exit 0" "$rc" "0"
+check "second rehearsal: base branch replaced and equal to master workflows" git -C "$BARE" diff --quiet master refs/heads/auto-update-rehearsal-base/v19.9903.0 -- .github/workflows
 
 ##### release-on-merge #####
 rom() { bash "$S" release-on-merge "$1"; }

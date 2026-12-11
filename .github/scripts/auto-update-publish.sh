@@ -22,6 +22,9 @@
 #   DRY_REMOTE_BRANCHES   newline separated branch names that exist on the remote
 #   DRY_OPEN_PRS_JSON     JSON array like gh's: [{"number":7,"headRefName":"auto-update/v1.2.3"}]
 #   DRY_NEW_PR_NUMBER     number the simulated "gh pr create" returns (default 999)
+#   DRY_PR_CREATE_FAIL    when set, the simulated "gh pr create" fails with this text as stderr
+# GITHUB_STEP_SUMMARY: when set, publish appends a heading and the rendered PR body to that file.
+# publish exits 4 when the branch was pushed but the pull request could not be created.
 #
 # No em-dash characters anywhere (also none in generated text).
 set -euo pipefail
@@ -121,6 +124,16 @@ sync_workflows() {
 
 Auto-Update-Run: ${RUN_URL:-}")"
   echo "$commit"
+}
+
+summary() { # summary <PR link or "no pull request">: result on the run page
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
+  {
+    echo "### Automated /update v$VERSION: $1"
+    echo
+    cat "$RESULT_DIR/pr-body.md" 2>/dev/null || true
+    echo
+  } >>"$GITHUB_STEP_SUMMARY"
 }
 
 check_version() {
@@ -364,9 +377,11 @@ cmd_publish() {
   [ "$end" != "auth" ] || auth_note=" The Claude token was rejected; the secret CLAUDE_TOKEN_CI needs rotating."
   local comment_issue=false
   if [ -n "$issue" ] && ! is_true "$rehearsal"; then comment_issue=true; fi
+  ISSUE="$issue" RUN_URL="$run_url" cmd_render_body >"$RESULT_DIR/pr-body.md"
 
   if [ "$commits" = "0" ]; then
     echo "publish: no commits, no branch and no PR"
+    summary "no pull request"
     if [ "$comment_issue" = true ]; then
       mutate_gh issue comment "$issue" -R "$REPO" --body "The auto-update run for v$VERSION made no changes, so no PR was opened. Verification: $verdict. Run ended: $state. Run: $run_url.$verify_note$auth_note"
     fi
@@ -388,8 +403,6 @@ cmd_publish() {
   guard_branch "$head"
   title="${prefix}Update to v$VERSION (automated /update)"
 
-  ISSUE="$issue" RUN_URL="$run_url" cmd_render_body >"$RESULT_DIR/pr-body.md"
-
   mutate git fetch "${BUNDLE:?BUNDLE}" "+auto-update-export:refs/heads/$head"
   # The Actions token may only push branches whose .github/workflows/ tree equals the default
   # branch's, so every pushed ref gets one sync commit when it differs.
@@ -402,7 +415,7 @@ cmd_publish() {
   fi
   push_all() {
     if is_true "$rehearsal"; then
-      push_ref "$base_push" "$base" || return 1
+      push_ref "$base_push" "$base" force || return 1
       push_ref "$head_sha" "$head" force || return 1
     else
       push_ref "$head_sha" "$head" || return 1
@@ -412,26 +425,49 @@ cmd_publish() {
     if [ "$comment_issue" = true ]; then
       mutate_gh issue comment "$issue" -R "$REPO" --body "The auto-update run for v$VERSION could not push branch $head: the remote rejected the push (see the run log for its message). Verification: $verdict. Run ended: $state. Run: $run_url.$verify_note$auth_note"
     fi
+    summary "no pull request"
     die "push rejected by the remote; see its message above"
   fi
 
-  mutate_gh label create "$label" -R "$REPO" --force --description "Automated /update pull request"
-
-  local prs existing pr_number pr_url
+  local prs existing pr_number="" pr_url errf err ok=1
   prs="$(open_prs_json)"
   existing="$(jq -r --arg h "$head" '[.[] | select(.headRefName == $h)][0].number // empty' <<<"$prs")"
   if [ -n "$existing" ]; then
     pr_number="$existing"
-    mutate_gh pr edit "$pr_number" -R "$REPO" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --add-label "$label"
   else
+    errf="$(mktemp)"
     if gh_stub; then
-      pr_number="${DRY_NEW_PR_NUMBER:-999}"
-      mutate_gh pr create -R "$REPO" --draft --base "$base" --head "$head" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --label "$label"
-    else
-      pr_url="$(gh pr create -R "$REPO" --draft --base "$base" --head "$head" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --label "$label")"
+      mutate_gh pr create -R "$REPO" --draft --base "$base" --head "$head" --title "$title" --body-file "$RESULT_DIR/pr-body.md"
+      if [ -n "${DRY_PR_CREATE_FAIL:-}" ]; then
+        printf '%s\n' "$DRY_PR_CREATE_FAIL" >"$errf"; ok=0
+      else
+        pr_number="${DRY_NEW_PR_NUMBER:-999}"
+      fi
+    elif pr_url="$(gh pr create -R "$REPO" --draft --base "$base" --head "$head" --title "$title" --body-file "$RESULT_DIR/pr-body.md" 2>"$errf")"; then
       pr_number="${pr_url##*/}"
+    else
+      ok=0
     fi
+    if [ "$ok" = 0 ]; then
+      err="$(tr '\n' ' ' <"$errf")"
+      rm -f "$errf"
+      local hint=""
+      if grep -qi 'not permitted to create' <<<"$err"; then
+        hint=" Enable the repository setting Settings -> Actions -> General -> Workflow permissions -> \"Allow GitHub Actions to create and approve pull requests\"."
+      fi
+      echo "::error::pull request create failed: $err$hint"
+      if [ "$comment_issue" = true ]; then
+        local n
+        n="$(signoff_count "$RESULT_DIR/report.md")"
+        mutate_gh issue comment "$issue" -R "$REPO" --body "The auto-update run for v$VERSION pushed branch $head, but a pull request could not be created: $err$hint Open it by hand: https://github.com/$REPO/compare/master...$head?expand=1 . Verification: $verdict. Run ended: $state. Needs maintainer sign-off: $n entries. Run: $run_url.$verify_note$auth_note"
+      fi
+      summary "no pull request"
+      exit 4
+    fi
+    rm -f "$errf"
   fi
+  mutate_gh label create "$label" -R "$REPO" --force --description "Automated /update pull request"
+  mutate_gh pr edit "$pr_number" -R "$REPO" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --add-label "$label"
   pr_url="https://github.com/$REPO/pull/$pr_number"
 
   if [ "$comment_issue" = true ]; then
@@ -448,6 +484,7 @@ cmd_publish() {
       mutate_gh pr comment "$old" -R "$REPO" --body "Superseded by #$pr_number (auto-update run for v$VERSION). This PR was left open for the maintainer to close."
     done < <(jq -r '.[] | select(.headRefName | startswith("auto-update/v")) | .number' <<<"$prs")
   fi
+  summary "$pr_url"
   echo "publish: PR #$pr_number ($head)"
 }
 
