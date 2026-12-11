@@ -8,7 +8,10 @@
 #   scan-transcript <file>          env SCAN_SECRET; exit 3 (file deleted) when the secret occurs
 #   render-body                     env VERSION ISSUE RESULT_DIR REPO [RUN_URL]; PR body on stdout
 #   publish                         env REPO VERSION ISSUE RESULT_DIR BUNDLE RUN_URL
-#   release-on-merge <event.json>   "dispatch <version>" or "skip: <reason>"
+#   release-on-merge <event.json>   "dispatch <version>" or "skip: <reason>": dispatch only for a merged
+#                                   PR into master from head auto-update/v<X.Y.Z> in this same repository.
+#                                   No label check: a PR opened by hand from the compare link (when Actions
+#                                   may not create PRs) has no label; the same-repo branch name is the identity.
 #   push-ref <src> <branch>         internal: guarded push (used by publish, and by the test)
 #
 # Optional env: AUTO_UPDATE_DIR (default tmp/auto-update), PUSH_REMOTE (default origin),
@@ -503,12 +506,9 @@ cmd_release_on_merge() {
   if [ -z "$head_repo" ] || [ "$head_repo" != "$base_repo" ]; then
     echo "skip: head branch is not in this repository (fork or deleted fork)"; return
   fi
-  ver="$(jq -r '.pull_request.head.ref // "" | capture("^auto-update/v(?<v>[0-9]+(\\.[0-9]+)+)$").v // ""' "$ev")"
+  ver="$(jq -r '.pull_request.head.ref // "" | capture("^auto-update/v(?<v>[0-9]+\\.[0-9]+\\.[0-9]+)$").v // ""' "$ev")"
   if [ -z "$ver" ]; then
-    echo "skip: head branch is not auto-update/v<version>"; return
-  fi
-  if [ "$(jq -r '[.pull_request.labels[]?.name] | index("auto-update") != null' "$ev")" != "true" ]; then
-    echo "skip: pull request does not carry the auto-update label"; return
+    echo "skip: head branch is not auto-update/v<X.Y.Z>"; return
   fi
   echo "dispatch $ver"
 }

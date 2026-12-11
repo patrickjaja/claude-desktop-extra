@@ -484,12 +484,16 @@ sk() { local o; o=$(ev "$2"); if [[ "$o" == skip:* ]]; then pass "release-on-mer
 sk "unmerged" '.pull_request.merged=false'
 sk "fork head" '.pull_request.head.repo.full_name="evil/claude-desktop-extra"'
 sk "deleted fork (null head repo)" '.pull_request.head.repo=null'
-sk "missing label" '.pull_request.labels=[{"name":"other"}]'
-sk "no labels" '.pull_request.labels=[]'
+# No label requirement: a PR the maintainer opened by hand from the compare link has no label.
+expect_eq "release-on-merge: other label -> dispatch" "$(ev '.pull_request.labels=[{"name":"other"}]')" "dispatch 19.9903.0"
+expect_eq "release-on-merge: no labels -> dispatch" "$(ev '.pull_request.labels=[]')" "dispatch 19.9903.0"
+expect_eq "release-on-merge: labels key absent -> dispatch" "$(ev 'del(.pull_request.labels)')" "dispatch 19.9903.0"
 sk "base not master" '.pull_request.base.ref="develop"'
 sk "rehearsal head" '.pull_request.head.ref="auto-update-rehearsal/v19.9903.0"'
 sk "foreign head" '.pull_request.head.ref="feature/auto-update/v19.9903.0"'
 sk "head with bad version" '.pull_request.head.ref="auto-update/vabc"'
+sk "head with two-part version" '.pull_request.head.ref="auto-update/v19.9903"'
+sk "head with version suffix" '.pull_request.head.ref="auto-update/v19.9903.0-fix"'
 
 ##### missing / corrupt verify.json #####
 for kind in missing corrupt; do
