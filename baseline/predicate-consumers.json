@@ -280,10 +280,10 @@
     },
     {
       "predicate": "desktopEnvironment",
-      "anchor": "linux_keyring_unavailable",
+      "anchor": "KDE Wallet (KWallet)",
       "consumers": 1,
       "verdict": "intentional",
-      "reason": "Keyring name in the no-keyring notice text only."
+      "reason": "Keyring name in the no-keyring notice text only (since v19.9903.0 the text is built in its own function, so the linux_keyring_unavailable log key no longer shares a function with it)."
     },
     {
       "predicate": "desktopEnvironment",
@@ -476,7 +476,7 @@
     },
     {
       "predicate": "isOzoneWayland",
-      "anchorRegex": "^\\{if\\([\\w$]+\\([\\w$]+\\.window\\)\\)\\{[\\w$]+\\([\\w$]+\\.window\\)&&![\\w$]+\\(\\)&&[\\w$]+\\([\\w$]+,!1\\);return\\}let [\\w$]+=[\\w$]+\\.isAway\\(\\);",
+      "anchorRegex": "^\\{if\\([\\w$]+\\([\\w$]+\\.window\\)\\)\\{[\\w$]+\\([\\w$]+\\.window\\)&&![\\w$]+(?:\\.[\\w$]+)?\\(\\)&&[\\w$]+\\([\\w$]+,!1\\);return\\}let [\\w$]+=[\\w$]+\\.isAway\\(\\);",
       "via": "derived",
       "consumers": 1,
       "verdict": "intentional",
@@ -644,6 +644,13 @@
       "scope": "function",
       "count": 1,
       "reason": "Artifact Apps CLI-flag forwarder (new in v18.19841.1): filters process.argv for --password-store=<val> and --ozone-platform=x11 to carry into generated .desktop Exec= lines; not a session test or gate."
+    },
+    {
+      "token": "XDG_CURRENT_DESKTOP",
+      "anchor": "GNOME_DESKTOP_SESSION_ID",
+      "scope": "function",
+      "count": 2,
+      "reason": "Keyring desktop test (new in v19.9903.0, one copy in index.pre.js and one in the main chunk): true on the desktops Chromium maps to a keyring backend (GNOME, KDE, XFCE, ...). index.pre.js: on any other desktop with an unlocked GNOME Keyring upstream appends --password-store=gnome-libsecret itself, unless the switch is already there - our launcher passes it whenever a Secret Service is on the bus, so upstream's pick only runs under CLAUDE_PASSWORD_STORE=auto. Main chunk: picks the wording of the no-keyring notice. Not a session or Computer Use gate."
     }
   ]
 }
