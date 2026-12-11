@@ -14,6 +14,9 @@
 # Optional env: AUTO_UPDATE_DIR (default tmp/auto-update), PUSH_REMOTE (default origin),
 #   REMOTE (should-dispatch; default https://github.com/$REPO.git when REPO is set, else origin).
 #
+# GH_STUB=1: only the gh calls are stubbed (printed as DRY-RUN, reads from the DRY_* variables);
+# git runs for real. Used by the offline test to push to a local bare repository.
+#
 # DRY_RUN=1: every mutating call (git push, git fetch of the bundle, gh label/pr/issue writes)
 # is printed as "DRY-RUN: <command>" instead of run. Read calls take their answers from:
 #   DRY_REMOTE_BRANCHES   newline separated branch names that exist on the remote
@@ -22,6 +25,7 @@
 #
 # No em-dash characters anywhere (also none in generated text).
 set -euo pipefail
+shopt -s inherit_errexit
 
 BRANCH_PREFIXES=("auto-update/v" "auto-update-rehearsal/v" "auto-update-rehearsal-base/v")
 REPORT_LIMIT=55000
@@ -31,6 +35,7 @@ PUSH_REMOTE="${PUSH_REMOTE:-origin}"
 
 die() { echo "auto-update-publish: $*" >&2; exit 1; }
 is_dry() { [ "${DRY_RUN:-0}" = "1" ]; }
+gh_stub() { is_dry || [ "${GH_STUB:-0}" = "1" ]; }
 is_true() { case "${1:-}" in true | 1 | yes) return 0 ;; *) return 1 ;; esac; }
 
 # ---- wrappers around every network or mutating call ----
@@ -40,6 +45,14 @@ mutate() { # mutate <command...>
     echo "DRY-RUN: $*"
   else
     "$@"
+  fi
+}
+
+mutate_gh() { # mutate_gh <gh args...>: printed instead of run under DRY_RUN or GH_STUB
+  if gh_stub; then
+    echo "DRY-RUN: gh $*"
+  else
+    gh "$@"
   fi
 }
 
@@ -58,7 +71,7 @@ remote_has_branch() { # remote_has_branch <remote> <branch>
 }
 
 open_prs_json() { # JSON array of {number, headRefName}
-  if is_dry; then
+  if gh_stub; then
     printf '%s\n' "${DRY_OPEN_PRS_JSON:-[]}"
   else
     gh pr list -R "$REPO" --state open --limit 200 --json number,headRefName
@@ -83,6 +96,31 @@ push_ref() { # push_ref <src> <branch> [--force]
   else
     mutate git push "$PUSH_REMOTE" "$src:refs/heads/$branch"
   fi
+}
+
+# sync_workflows <ref> <master_sha>: print a commit id whose .github/workflows/ equals master's.
+# The ref itself when it already does; else one commit on top of it. Index plumbing with a
+# temporary GIT_INDEX_FILE: the work tree, the real index and HEAD are never touched.
+sync_workflows() {
+  local ref="$1" master="$2" idx tree commit
+  if git diff --quiet "$master" "$ref" -- .github/workflows; then
+    git rev-parse "$ref^{commit}"
+    return
+  fi
+  idx="$(mktemp -u)"
+  GIT_INDEX_FILE="$idx" git read-tree "$ref"
+  GIT_INDEX_FILE="$idx" git rm -r -q -f --cached --ignore-unmatch .github/workflows
+  if git cat-file -e "$master:.github/workflows" 2>/dev/null; then
+    GIT_INDEX_FILE="$idx" git read-tree --prefix=.github/workflows/ "$master:.github/workflows"
+  fi
+  tree="$(GIT_INDEX_FILE="$idx" git write-tree)"
+  rm -f "$idx"
+  commit="$(GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
+    GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
+    git commit-tree "$tree" -p "$ref" -m "chore(auto-update): sync workflow files with master
+
+Auto-Update-Run: ${RUN_URL:-}")"
+  echo "$commit"
 }
 
 check_version() {
@@ -188,7 +226,7 @@ cmd_prepare_bundle() {
     local idx tree msg
     idx="$(mktemp -u)"
     GIT_INDEX_FILE="$idx" git read-tree HEAD
-    GIT_INDEX_FILE="$idx" git rm -r -q --cached --ignore-unmatch .github/workflows
+    GIT_INDEX_FILE="$idx" git rm -r -q -f --cached --ignore-unmatch .github/workflows
     if git cat-file -e "$BASE_SHA:.github/workflows" 2>/dev/null; then
       GIT_INDEX_FILE="$idx" git read-tree --prefix=.github/workflows/ "$BASE_SHA:.github/workflows"
     fi
@@ -330,7 +368,7 @@ cmd_publish() {
   if [ "$commits" = "0" ]; then
     echo "publish: no commits, no branch and no PR"
     if [ "$comment_issue" = true ]; then
-      mutate gh issue comment "$issue" -R "$REPO" --body "The auto-update run for v$VERSION made no changes, so no PR was opened. Verification: $verdict. Run ended: $state. Run: $run_url.$verify_note$auth_note"
+      mutate_gh issue comment "$issue" -R "$REPO" --body "The auto-update run for v$VERSION made no changes, so no PR was opened. Verification: $verdict. Run ended: $state. Run: $run_url.$verify_note$auth_note"
     fi
     return 0
   fi
@@ -353,25 +391,42 @@ cmd_publish() {
   ISSUE="$issue" RUN_URL="$run_url" cmd_render_body >"$RESULT_DIR/pr-body.md"
 
   mutate git fetch "${BUNDLE:?BUNDLE}" "+auto-update-export:refs/heads/$head"
-  if is_true "$rehearsal"; then
-    push_ref "$base_sha" "$base"
-    push_ref "$head" "$head" force
-  else
-    push_ref "$head" "$head"
+  # The Actions token may only push branches whose .github/workflows/ tree equals the default
+  # branch's, so every pushed ref gets one sync commit when it differs.
+  local head_sha="$head" base_push="${base_sha:-}" default_branch="${DEFAULT_BRANCH:-master}" master_sha
+  mutate git fetch "$PUSH_REMOTE" "$default_branch"
+  if ! is_dry; then
+    master_sha="$(git rev-parse FETCH_HEAD^{commit})"
+    head_sha="$(RUN_URL="$run_url" sync_workflows "$head" "$master_sha")"
+    if is_true "$rehearsal"; then base_push="$(RUN_URL="$run_url" sync_workflows "$base_sha" "$master_sha")"; fi
+  fi
+  push_all() {
+    if is_true "$rehearsal"; then
+      push_ref "$base_push" "$base" || return 1
+      push_ref "$head_sha" "$head" force || return 1
+    else
+      push_ref "$head_sha" "$head" || return 1
+    fi
+  }
+  if ! push_all; then
+    if [ "$comment_issue" = true ]; then
+      mutate_gh issue comment "$issue" -R "$REPO" --body "The auto-update run for v$VERSION could not push branch $head: the remote rejected the push (see the run log for its message). Verification: $verdict. Run ended: $state. Run: $run_url.$verify_note$auth_note"
+    fi
+    die "push rejected by the remote; see its message above"
   fi
 
-  mutate gh label create "$label" -R "$REPO" --force --description "Automated /update pull request"
+  mutate_gh label create "$label" -R "$REPO" --force --description "Automated /update pull request"
 
   local prs existing pr_number pr_url
   prs="$(open_prs_json)"
   existing="$(jq -r --arg h "$head" '[.[] | select(.headRefName == $h)][0].number // empty' <<<"$prs")"
   if [ -n "$existing" ]; then
     pr_number="$existing"
-    mutate gh pr edit "$pr_number" -R "$REPO" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --add-label "$label"
+    mutate_gh pr edit "$pr_number" -R "$REPO" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --add-label "$label"
   else
-    if is_dry; then
+    if gh_stub; then
       pr_number="${DRY_NEW_PR_NUMBER:-999}"
-      mutate gh pr create -R "$REPO" --draft --base "$base" --head "$head" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --label "$label"
+      mutate_gh pr create -R "$REPO" --draft --base "$base" --head "$head" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --label "$label"
     else
       pr_url="$(gh pr create -R "$REPO" --draft --base "$base" --head "$head" --title "$title" --body-file "$RESULT_DIR/pr-body.md" --label "$label")"
       pr_number="${pr_url##*/}"
@@ -382,7 +437,7 @@ cmd_publish() {
   if [ "$comment_issue" = true ]; then
     local n
     n="$(signoff_count "$RESULT_DIR/report.md")"
-    mutate gh issue comment "$issue" -R "$REPO" --body "Auto-update run for v$VERSION: draft PR $pr_url. Verification: $verdict. Run ended: $state. Needs maintainer sign-off: $n entries. Run: $run_url.$verify_note$auth_note"
+    mutate_gh issue comment "$issue" -R "$REPO" --body "Auto-update run for v$VERSION: draft PR $pr_url. Verification: $verdict. Run ended: $state. Needs maintainer sign-off: $n entries. Run: $run_url.$verify_note$auth_note"
   fi
 
   if ! is_true "$rehearsal"; then
@@ -390,7 +445,7 @@ cmd_publish() {
     while IFS= read -r old; do
       [ -n "$old" ] || continue
       [ "$old" = "$pr_number" ] && continue
-      mutate gh pr comment "$old" -R "$REPO" --body "Superseded by #$pr_number (auto-update run for v$VERSION). This PR was left open for the maintainer to close."
+      mutate_gh pr comment "$old" -R "$REPO" --body "Superseded by #$pr_number (auto-update run for v$VERSION). This PR was left open for the maintainer to close."
     done < <(jq -r '.[] | select(.headRefName | startswith("auto-update/v")) | .number' <<<"$prs")
   fi
   echo "publish: PR #$pr_number ($head)"

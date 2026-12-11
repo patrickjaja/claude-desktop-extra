@@ -335,6 +335,92 @@ expect_eq "allowed branch rehearsal-base: accepted" "$rc" "0"
 out=$(DRY_RUN=1 REPO=o/r VERSION='1.0/../../master' ISSUE=1 RESULT_DIR="$d" BUNDLE=x RUN_URL=u bash "$S" publish 2>&1); rc=$?
 if [ "$rc" -ne 0 ]; then pass "publish: malformed version refused"; else fail "publish: malformed version refused"; fi
 
+##### publish with real git pushes (bare local remote, gh stubbed) #####
+# mkworld <name> <advance-master yes|no> <rehearsal true|false>: sets BARE W P RES BASE
+mkworld() {
+  local b="$TMP/w-$1" a
+  BARE="$b/remote.git"; W="$b/prod"; P="$b/pub"; RES="$b/res"
+  mkdir -p "$b" "$RES" "$W"
+  git init -q --bare -b master "$BARE"
+  git init -q -b master "$W"
+  git -C "$W" remote add origin "$BARE"
+  mkdir -p "$W/patches" "$W/.github/workflows"
+  echo a >"$W/patches/a.txt"; echo "name: w1" >"$W/.github/workflows/w1.yml"; echo "name: w2" >"$W/.github/workflows/w2.yml"
+  gitc -C "$W" add -A; gitc -C "$W" commit -qm base
+  git -C "$W" push -q origin master 2>/dev/null
+  BASE=$(git -C "$W" rev-parse HEAD)
+  echo b >"$W/patches/b.txt"; gitc -C "$W" add -A; gitc -C "$W" commit -qm c1
+  pb "$W" success "$3" >/dev/null 2>&1
+  if [ "$2" = yes ]; then
+    a="$b/adv"; git clone -q "$BARE" "$a" 2>/dev/null
+    echo "name: w1 changed" >"$a/.github/workflows/w1.yml"; echo "name: w4" >"$a/.github/workflows/w4.yml"
+    git -C "$a" rm -q .github/workflows/w2.yml; echo m >"$a/patches/m.txt"
+    gitc -C "$a" add -A; gitc -C "$a" commit -qm "master moves on"; git -C "$a" push -q origin master 2>/dev/null
+  fi
+  git clone -q "$BARE" "$P" 2>/dev/null
+  cp "$W/tmp/auto-update/status.json" "$RES/status.json"; cp "$FX/verify-green.json" "$RES/verify.json"
+}
+runpub() {
+  ( cd "$P" && GH_STUB=1 REPO=o/r VERSION=19.9903.0 ISSUE=375 RESULT_DIR="$RES" BUNDLE="$W/out.bundle" \
+      RUN_URL=https://github.com/o/r/actions/runs/42 DRY_OPEN_PRS_JSON='[]' bash "$S" publish 2>&1 )
+}
+HEADB=auto-update/v19.9903.0
+nonwf() { git -C "$BARE" diff --name-only "$1" "$2" -- . ':!.github/workflows'; }
+
+mkworld same no false
+TIP=$(jq -r .head_sha "$RES/status.json"); MASTER0=$(git -C "$BARE" rev-parse master)
+OUT=$(runpub); rc=$?
+expect_eq "real push, workflows equal to master: exit 0" "$rc" "0"
+expect_eq "real push, workflows equal to master: pushed tip == bundle tip" "$(git -C "$BARE" rev-parse "refs/heads/$HEADB" 2>/dev/null)" "$TIP"
+expect_eq "real push, workflows equal to master: master untouched" "$(git -C "$BARE" rev-parse master)" "$MASTER0"
+
+mkworld adv yes false
+TIP=$(jq -r .head_sha "$RES/status.json"); MASTER0=$(git -C "$BARE" rev-parse master)
+P_HEAD=$(git -C "$P" rev-parse HEAD)
+OUT=$(runpub); rc=$?
+expect_eq "real push, master workflows moved: exit 0" "$rc" "0"
+PH=$(git -C "$BARE" rev-parse "refs/heads/$HEADB" 2>/dev/null)
+expect_eq "real push, master workflows moved: exactly one sync commit" "$(git -C "$BARE" rev-list --count "$TIP..$PH")" "1"
+expect_eq "real push, master workflows moved: sync commit sits on the bundle tip" "$(git -C "$BARE" rev-parse "$PH^")" "$TIP"
+check "real push, master workflows moved: workflows identical to master" git -C "$BARE" diff --quiet master "$PH" -- .github/workflows
+expect_eq "real push, master workflows moved: other files unchanged vs bundle tip" "$(nonwf "$TIP" "$PH")" ""
+expect_has "real push, master workflows moved: commit subject" "$(git -C "$BARE" log -1 --format=%s "$PH")" "chore(auto-update): sync workflow files with master"
+expect_has "real push, master workflows moved: commit trailer" "$(git -C "$BARE" log -1 --format=%B "$PH")" "Auto-Update-Run: https://github.com/o/r/actions/runs/42"
+expect_eq "real push, master workflows moved: committer" "$(git -C "$BARE" log -1 --format=%cn "$PH")" "github-actions[bot]"
+expect_eq "real push, master workflows moved: author" "$(git -C "$BARE" log -1 --format=%an "$PH")" "github-actions[bot]"
+expect_eq "real push, master workflows moved: master untouched" "$(git -C "$BARE" rev-parse master)" "$MASTER0"
+expect_eq "publish leaves work tree clean" "$(git -C "$P" status --porcelain)" ""
+expect_eq "publish leaves HEAD unchanged" "$(git -C "$P" rev-parse HEAD)" "$P_HEAD"
+expect_eq "publish leaves no extra worktree registered" "$(git -C "$P" worktree list | wc -l)" "1"
+expect_has "real push, master workflows moved: gh stubbed" "$OUT" "DRY-RUN: gh pr create"
+
+mkworld reh yes true
+TIP=$(jq -r .head_sha "$RES/status.json"); MASTER0=$(git -C "$BARE" rev-parse master)
+OUT=$(runpub); rc=$?
+expect_eq "real rehearsal push: exit 0" "$rc" "0"
+PB=$(git -C "$BARE" rev-parse "refs/heads/auto-update-rehearsal-base/v19.9903.0" 2>/dev/null)
+PH=$(git -C "$BARE" rev-parse "refs/heads/auto-update-rehearsal/v19.9903.0" 2>/dev/null)
+check "real rehearsal push: base workflows identical to master" git -C "$BARE" diff --quiet master "$PB" -- .github/workflows
+check "real rehearsal push: head workflows identical to master" git -C "$BARE" diff --quiet master "$PH" -- .github/workflows
+n=$(git -C "$BARE" rev-list --count "$BASE..$PB")
+if [ "$n" -le 1 ]; then pass "real rehearsal push: base is base_sha plus at most one commit"; else fail "real rehearsal push: base is base_sha plus at most one commit" "$n"; fi
+expect_eq "real rehearsal push: non-workflow base is base_sha's" "$(nonwf "$BASE" "$PB")" ""
+expect_eq "real rehearsal push: head-vs-base diff outside workflows == bundle-vs-base_sha" "$(nonwf "$PB" "$PH")" "$(nonwf "$BASE" "$TIP")"
+expect_eq "real rehearsal push: master untouched" "$(git -C "$BARE" rev-parse master)" "$MASTER0"
+expect_eq "real rehearsal push: work tree clean" "$(git -C "$P" status --porcelain)" ""
+expect_eq "real rehearsal push: no extra worktree" "$(git -C "$P" worktree list | wc -l)" "1"
+expect_lacks "real rehearsal push: no issue comment" "$OUT" "gh issue comment"
+
+mkworld rej yes false
+printf '#!/bin/sh\necho "remote: HOOK-REJECTED-MARKER" >&2\nexit 1\n' >"$BARE/hooks/pre-receive"; chmod +x "$BARE/hooks/pre-receive"
+OUT=$(runpub); rc=$?
+if [ "$rc" -ne 0 ]; then pass "rejected push: exit non-zero"; else fail "rejected push: exit non-zero"; fi
+expect_has "rejected push: remote message shown" "$OUT" "HOOK-REJECTED-MARKER"
+expect_has "rejected push: issue comment posted" "$OUT" "DRY-RUN: gh issue comment 375"
+expect_has "rejected push: comment says rejected" "$OUT" "rejected"
+expect_has "rejected push: comment has run link" "$OUT" "actions/runs/42"
+expect_lacks "rejected push: no PR created" "$OUT" "gh pr create"
+
 ##### release-on-merge #####
 rom() { bash "$S" release-on-merge "$1"; }
 expect_eq "release-on-merge: merged -> dispatch" "$(rom "$FX/event-merged.json")" "dispatch 19.9903.0"
