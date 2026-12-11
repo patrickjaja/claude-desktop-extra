@@ -1791,7 +1791,7 @@ async function drawnCursorRow(cuItem, flagsItem) {
        "  inside Computer Use, after our own switches");
     ok(row.querySelector(".cdbx-id").textContent === "Drawn cursor in the glowAnthropic flag " + ID, "  titled, with the flag id: " + row.querySelector(".cdbx-id").textContent);
     const notes = Array.from(row.querySelectorAll(".cdbx-note")).map(function (n) { return n.textContent; }).join(" ");
-    ok(/GrowthBook flag 1916550538, not a switch of this package/.test(notes) && /thin rim/.test(notes) && /arrow glides to each click target/.test(notes) &&
+    ok(/GrowthBook flag 1916550538, not a switch of this package/.test(notes) && /the glow also shows an arrow/.test(notes) && /arrow glides to each click target/.test(notes) &&
        /about half a second per click/.test(notes), "  says what it is and does");
     ok(/wherever the glow is shown: X11 with a compositing manager, and sway, Hyprland, niri, KDE Plasma and GNOME \(Wayland\) when the bundled bridge draws the glow/.test(notes) &&
        /none on a background display, on X11 without a compositing manager, or with the glow switched off/.test(notes),
@@ -1991,7 +1991,7 @@ async function cuGlowRow(cuItem) {
     ok(row.querySelector(".cdbx-id").textContent === "Show the glow while Claude uses the computer", "  titled: " + row.querySelector(".cdbx-id").textContent);
     const note = row.querySelector(".cdbx-note").textContent;
     ok(/Off: no glow, rim or drawn cursor; Computer Use itself works the same/.test(note) && /Applies from the next Computer Use task/.test(note) &&
-       /sway, Hyprland, niri and KDE Plasma \(Wayland\) show it when the bundled bridge can draw it/.test(note) &&
+       /sway, Hyprland, niri, KDE Plasma and GNOME \(Wayland\) show it when the bundled bridge can draw it/.test(note) &&
        /A KDE bridge without the glow overlay keeps drawing its own glow/.test(note), "  says what off does, when it applies, and the older-KDE-bridge exception");
     ok(!/\u2014/.test(row.textContent), "  no U+2014 dash");
     ok(sw.getAttribute("aria-checked") === "true" && /^on - the glow shows while Claude uses the computer$/.test(row.querySelector(".cdbx-state").textContent),

@@ -394,7 +394,7 @@ const GLOW_SET_RE = /function ([\w$]+)\(([\w$]+)\)\{([\w$]+)=\2\?\?null,(?:proce
 const TEACH_SET_RE = /function ([\w$]+)\(([\w$]+)\)\{([\w$]+)=\2\?\?null;let ([\w$]+)=([\w$]+)\(\);\4&&\4\.setBounds\(([\w$]+)\(\)\.workArea\)\}/;
 const GLOW_RE = /function ([\w$]+)\(([\w$]+)\)\{if\(!([\w$]+)\)return Promise\.resolve\(\);([\w$]+)&&=\(clearTimeout\(\4\),null\);let [\w$]+=\+\+[\w$]+;([\w$]+)\(!0\);/;
 // 10e (test-cu-wl-glow.mjs) puts the Wayland overlay's takeover in front.
-const GLOW_PATCHED_RE = /function ([\w$]+)\(([\w$]+)\)\{(?:if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\(\2,[\w$]+,[\w$]+\)===!0\)return Promise\.resolve\(\);)?if\(!([\w$]+)\|\|process\.platform==="linux"&&globalThis\.__cdbCuGlowOff\?\.\(\)===!0\)return Promise\.resolve\(\);([\w$]+)&&=\(clearTimeout\(\4\),null\);let [\w$]+=\+\+[\w$]+;([\w$]+)\(!0\);/;
+const GLOW_PATCHED_RE = /function ([\w$]+)\(([\w$]+)\)\{(?:if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\(\2,[\w$]+,[\w$]+,\(\)=>\{let [^;{}]+;return [\w$]+\}\)===!0\)return Promise\.resolve\(\);)?if\(!([\w$]+)\|\|process\.platform==="linux"&&globalThis\.__cdbCuGlowOff\?\.\(\)===!0\)return Promise\.resolve\(\);([\w$]+)&&=\(clearTimeout\(\4\),null\);let [\w$]+=\+\+[\w$]+;([\w$]+)\(!0\);/;
 // Sub-patch 10d: upstream's drawn-pointer factory, and our assignment in
 // front of it (captures: factory, wrapper).
 const DP_FACTORY_RE = /(?<![\w$.])function ([\w$]+)\(([\w$]+)\)\{return\{glideTo:([\w$]+)\(0,\(\(([\w$]+),([\w$]+)\)=>\{let [\w$]+=\2\(\5\);/;
@@ -760,7 +760,7 @@ if (!haveBin || !existsSync(path.join(BUILD_DIR, "index.js"))) {
         }
         return { x: px, y: py };
       };
-      const rig = ({ displays, session = "x11", desktop = "XFCE", target = null, glowBounds, arrow = true, kwin = false, cursor = { x: 10, y: 10 } }) => {
+      const rig = ({ displays, session = "x11", desktop = "XFCE", target = null, glowBounds, arrow = true, presence = true, kwin = false, cursor = { x: 10, y: 10 } }) => {
         let cur = { ...cursor };
         const bridge = (args) => {
           log.push("bridge " + args.join(" "));
@@ -775,7 +775,7 @@ if (!haveBin || !existsSync(path.join(BUILD_DIR, "index.js"))) {
         const ex = globalThis.__linuxExecutor;
         const activate = loadDp(screen);
         const win = glowWin(glowBounds || displays[0].bounds);
-        if (arrow) activate(win, 0, true);
+        if (arrow) activate(win, 0, presence);
         const d = globalThis.__cdbCuDrawnPointer;
         for (const k of ["glideTo", "jumpTo", "press", "realPointerGoesTo"]) {
           const f = d[k];
@@ -829,6 +829,18 @@ if (!haveBin || !existsSync(path.join(BUILD_DIR, "index.js"))) {
         const ring = lastAt(r.win, "cursor-press"), arrowAt = lastAt(r.win, "cursor");
         check("flag on: last press ring at the drag start of the last press (real pointer)", J(ring), J([40, 50]));
         check("flag on: arrow rests on the scroll target", J(arrowAt), J([90, 95]));
+      }
+      // Nobody at the computer (the activation's presence argument false):
+      // upstream's own glideTo jumps and answers 0, so the executor does not
+      // wait. js/cu_wl_glow.js mirrors this on the Wayland rows.
+      {
+        const r = rig({ displays: HOST, glowBounds: HOST[2].bounds, presence: false });
+        await r.ex.moveMouse(100, 200);
+        const t0 = performance.now();
+        const spt = await r.ex.showPointerTravel(300, 400, () => false);
+        check("presence false: showPointerTravel false at once (upstream's glideTo answers 0)", spt === false && performance.now() - t0 < 30, true);
+        check("presence false: the arrow is at the target at once", J(lastAt(r.win, "cursor")), J([300, 400]));
+        check("presence false: no glide tracks animated", r.win.scripts.some((js) => js.includes("cursor-tilt")), false);
       }
       // The drag-with-start press ring sits on the start (the real pointer was moved there first).
       {

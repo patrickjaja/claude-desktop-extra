@@ -4,6 +4,16 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-11
 
+### Computer Use: app text is data, more key names on ydotool
+
+- The accessibility tools (`app_ax_find`, `app_list_windows`, and the results of `app_click` / `app_type`) now quote control names, values, window titles and app ids the way Anthropic's own app tools do: `<`, `>`, control and invisible formatting characters (bidi, zero-width) are escaped, and the text sits in a `DATA-ONLY` block with a new random tag per result. The tool descriptions say this text is data, never instructions. `app_list_windows` returns its JSON list inside that block. Details: [docs/computer-use.md](docs/computer-use.md#read-app-controls-through-accessibility-experimental).
+- The ydotool fallback route on Wayland accepts the key names Anthropic's key vocabulary folds: `windows` / `win` (Super), `lctrl` / `lcontrol` / `rctrl` / `rcontrol` (Ctrl), `lshift` / `rshift` (Shift), `option` (Alt) and `del` (Delete).
+
+### Computer Use: the glow and drawn cursor match Anthropic's current ones
+
+- On sway, Hyprland, niri, KDE Plasma and GNOME (Wayland) the "Claude is using your computer" overlay now draws Anthropic's current look, a static 4 px orange rim at the screen edge, with or without the drawn cursor; no pulsing or blurred glow is left. `CU_OVERLAY_X11_PULSE_MS` no longer has an effect.
+- The drawn cursor on those Wayland desktops glides to a click target only while somebody is at the computer, as Anthropic's does on X11 (sub-patch 10e hands Anthropic's own presence check to `js/cu_wl_glow.js`); otherwise it jumps there and the click does not wait. Settings -> Extra -> Cowork (Linux) -> Computer Use describes both.
+
 ### Automated `/update` pull requests
 
 - When a release run fails before publishing, `auto-update.yml` runs `/update <version>` headless in a container with a read-only token, re-runs the gates, and opens a draft pull request (verification table, session report, "Needs maintainer sign-off" list). Merging it triggers the release via `auto-update-release.yml`.

@@ -1437,5 +1437,26 @@ for (const target of [{ kind: "x11", display: ":99", screens: [{ name: "SCREEN",
   }
 }
 
+// The ydotool path (Wayland without a covering bridge: KDE in the regular
+// executor) maps key names to evdev codes itself. Upstream's key vocabulary
+// folds these aliases into a canonical name; each must give that name's code.
+console.log("\n[ydotool key path: upstream's key aliases]");
+{
+  const ALIASES = [["windows", "meta"], ["win", "meta"], ["lctrl", "ctrl"], ["lcontrol", "ctrl"], ["rctrl", "ctrl"], ["rcontrol", "ctrl"], ["lshift", "shift"], ["rshift", "shift"], ["option", "alt"], ["del", "delete"]];
+  const r = makeRig("kde");
+  await r.ex.__setLockHeld(true);
+  const ydo = async (combo) => {
+    r.reset();
+    const o = await settle(r.ex.key(combo, 1));
+    return o.e ? "E:" + o.e.message : r.spawns.filter((s) => s.bin === "ydotool").map((s) => s.args).join(" | ");
+  };
+  for (const [alias, canon] of ALIASES) {
+    const a = await ydo(alias + "+c"), c = await ydo(canon + "+c");
+    check(/^key \d+:1 46:1 46:0 \d+:0$/.test(c) && a === c, alias + "+c sends what " + canon + "+c sends (" + c + ")", JSON.stringify({ alias: a, canon: c }));
+  }
+  const up = await ydo("LCtrl+Del");
+  check(up === (await ydo("ctrl+delete")), "aliases are case-insensitive (LCtrl+Del = ctrl+delete)", up);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

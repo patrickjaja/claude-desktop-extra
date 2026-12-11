@@ -7,10 +7,12 @@
 // ---------------
 // Upstream never creates its glow window on a Wayland session
 // (CLICK_THROUGH_WINDOWS = !isWayland()). 10e-10g hand upstream's glow show /
-// hide / display setter to js/cu_wl_glow.js first, which draws the glow (and,
-// with flag 1916550538, the rim and the drawn arrow) through `<bridge>
+// hide / display setter to js/cu_wl_glow.js first, which draws the glow (the
+// rim; with flag 1916550538 also the drawn arrow) through `<bridge>
 // overlay`, a long-lived child speaking the cu-overlay protocol v1. 10h
-// exposes upstream's glide planner so the arrow moves like upstream's.
+// exposes upstream's glide planner so the arrow moves like upstream's, and
+// 10e hands over upstream's presence bit: the arrow glides only when
+// somebody is at the computer, else it jumps (wait 0).
 //
 // This harness pins:
 //   [1] the patch: 10e-10h apply with the full counter, are idempotent, each
@@ -24,6 +26,9 @@
 //       fatal error):
 //       glow by default on a wlroots row with the capability; flag off ->
 //       look "glow", no arrow, live() false, showPointerTravel false at once;
+//       presence (upstream's own expression, read once per show): false ->
+//       jumps and glideTo 0, true -> glides, unknown -> glides, reduced
+//       motion still jumps;
 //       flag on -> look "rim" and the exact command sequence for move, click,
 //       mouseDown/mouseUp, drag, scroll on a second output with an offset and
 //       a fractional scale; glideTo's remaining time decreasing and matching
@@ -282,13 +287,22 @@ try {
   const patched = readFileSync(staged, "utf8");
   const r2 = run(staged);
   check("second run: idempotent, no change", r2.status === 0 && readFileSync(staged, "utf8") === patched, true);
-  const SHOW_RE = /function ([\w$]+)\(([\w$]+)\)\{if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\(\2,([\w$]+),([\w$]+)\)===!0\)return Promise\.resolve\(\);if\(!([\w$]+)\|\|/;
+  const SHOW_RE = /function ([\w$]+)\(([\w$]+)\)\{if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\(\2,([\w$]+),([\w$]+),\(\)=>\{let ([^;{}]+);return ([\w$]+)\}\)===!0\)return Promise\.resolve\(\);if\(!([\w$]+)\|\|/;
   const HIDE_RE = /function ([\w$]+)\(\)\{process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.hide\?\.\(\);if\(\+\+([\w$]+),([\w$]+)\(\),!([\w$]+)\|\|/;
   const DISP_RE = /function ([\w$]+)\(([\w$]+)\)\{([\w$]+)=\2\?\?null,process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.display\?\.\(([\w$]+)\),/;
   const PLAN_RE = /process\.platform==="linux"&&\(globalThis\.__cdbCuGlidePlan=\{plan:([\w$]+),frameMs:\(\)=>([\w$]+)\.frameMs\}\);function \1\(/;
   for (const [n, re] of [["10e", SHOW_RE], ["10f", HIDE_RE], ["10g", DISP_RE], ["10h", PLAN_RE]]) check(`${n} injected once`, countRe(patched, re), 1);
   check("module embedded once", patched.split("globalThis.__cdbCuWlGlow={").length - 1, 1);
-  const [, showFn, , getter, flagFn, ct] = SHOW_RE.exec(patched) || [];
+  const [, showFn, , getter, flagFn, thunkDecls, presVar, ct] = SHOW_RE.exec(patched) || [];
+  // 10e hands the module upstream's presence expression: the show's own decls,
+  // verbatim, ending in the presence decl it passes to its drawn pointer.
+  const pristineShowDecls = (new RegExp("function " + esc(showFn || "\u0000") + "\\([\\w$]+\\)\\{if\\(![\\w$]+\\)return Promise\\.resolve\\(\\);[^;]*;let [\\w$]+=\\+\\+[\\w$]+;[\\w$]+\\(!0\\);let ([^;]+);").exec(blob) || [])[1];
+  check("10e: the thunk's decls are upstream's show decls, verbatim", !!thunkDecls && thunkDecls === pristineShowDecls, true);
+  const presM = new RegExp("(?:^|,)" + esc(presVar || "\u0000") + "=(\\(?[\\w$]+(?:\\|\\|!![\\w$]+\\))?)&&([\\w$]+)\\(\\)$").exec(thunkDecls || "");
+  const presN = presM && presM[2];
+  check("10e: the thunk returns the presence decl (the last one, `X&&P()`)", !!presN, true);
+  check("10e: upstream's show hands that very variable to its drawn pointer", !!presVar && new RegExp("\\?[\\w$]+\\([\\w$]+,[\\w$]+," + esc(presVar) + "(?:,[\\w$]+)?\\):").test(fnSource(blob, showFn) || ""), true);
+  check("10e: [OK] names the presence function", new RegExp("\\[OK\\] 10e glow show [^\\n]*presence " + esc(presN || "\u0000") + " via ").test(r1.out), true);
   const [, hideFn, , , winVar] = HIDE_RE.exec(patched) || [];
   const [, dispFn] = DISP_RE.exec(patched) || [];
   const [, planFn, cfgVar] = PLAN_RE.exec(patched) || [];
@@ -306,7 +320,7 @@ try {
   }
   // Rule 6: a bundle without any one of them is half-patched.
   const strip = {
-    "10e glow show to the Wayland overlay": (s) => s.replace(/if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\([\w$]+,[\w$]+,[\w$]+\)===!0\)return Promise\.resolve\(\);/, ""),
+    "10e glow show to the Wayland overlay": (s) => s.replace(/if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\([\w$]+,[\w$]+,[\w$]+,\(\)=>\{let [^;{}]+;return [\w$]+\}\)===!0\)return Promise\.resolve\(\);/, ""),
     "10f glow hide to the Wayland overlay": (s) => s.replace('process.platform==="linux"&&globalThis.__cdbCuWlGlow?.hide?.();', ""),
     "10g glow display to the Wayland overlay": (s) => s.replace(/process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.display\?\.\([\w$]+\),/, ""),
     "10h glide planner for the Linux executor": (s) => s.replace(/process\.platform==="linux"&&\(globalThis\.__cdbCuGlidePlan=\{[^}]*\}\);/, ""),
@@ -326,6 +340,18 @@ try {
     const r = run(f);
     check("moved show anchor: [FAIL] 10e, no [PASS]", mut !== blob && r.status !== 0 && /\[FAIL\] 10e/.test(r.out) && !/\[PASS\]/.test(r.out), true);
   }
+  // No presence decl, or a presence function of another shape: 10e fails loud
+  // (it never falls back to "always glide").
+  for (const [label, mutate] of [
+    ["show without its presence decl", (b) => b.replace(/(claudeHasThePointer\?\?!0\?[\w$]+\(\):void 0),[\w$]+=\([\w$]+\|\|!![\w$]+\)&&[\w$]+\(\);/, "$1;")],
+    ["presence function of another shape", (b) => presN ? b.replace(new RegExp("(function " + esc(presN) + "\\(\\)\\{let ([\\w$]+)=[\\w$]+\\(\\);return \\2===)\"here\""), '$1"there"') : b],
+  ]) {
+    const mut = mutate(blob);
+    const f = path.join(scratch, "moved.js");
+    writeFileSync(f, mut);
+    const r = run(f);
+    check(`${label}: [FAIL] 10e, no [PASS]`, mut !== blob && r.status !== 0 && /\[FAIL\] 10e/.test(r.out) && !/\[PASS\]/.test(r.out), true);
+  }
 
   // ── The real upstream functions + planner in vm ────────────────────────
   const chunk = after.bodies[ci] || "";
@@ -341,7 +367,7 @@ try {
   const busyN = (/let [\w$]+=\+\+[\w$]+;([\w$]+)\(!0\);/.exec(showSrcP) || [])[1];
   const genN = (/let [\w$]+=\+\+([\w$]+);/.exec(showSrcP) || [])[1];
   check("vm: lock handler, switch, getter, resolver, busy setter located", [lockFn, switchFn[1], resolverFn, scrN, busyN, genN].every(Boolean), true);
-  function world(src, screen, { wayland, flag }) {
+  function world(src, screen, { wayland, flag, presence }) {
     const names = [lockFn, switchFn[1], dispFn, getter, resolverFn, showFn, hideFn];
     const srcs = names.map((n) => fnSource(src, n));
     if (srcs.some((x) => !x)) return null;
@@ -352,9 +378,13 @@ try {
       [scrN]: { screen }, [switchFn[4]]: holder, [winVar]: null, [ct]: !wayland, [flagFn]: () => flag, [genN]: 0,
       [busyN]: (v) => trace.push("busy " + v),
     };
+    // Upstream's presence function ("somebody is at this computer"), when the
+    // test sets it: a value or a function of nothing; counted per call.
+    const out = { presCalls: 0 };
+    if (presence !== undefined && presN) preset[presN] = () => { out.presCalls++; return typeof presence === "function" ? presence() : presence; };
     const scope = scopeFor(new Set(names), preset);
     const api = new Function("__scope", "with(__scope){" + srcs.join("\n") + "\nreturn{" + names.map((n) => J(n) + ":" + n).join(",") + "}}")(scope);
-    return { api, listeners, holder, trace, scope };
+    return Object.assign(out, { api, listeners, holder, trace, scope });
   }
   // The planner from the patched chunk (config .. planner, with our assignment).
   {
@@ -381,7 +411,7 @@ try {
   async function rig(opts = {}) {
     resetLog();
     const { screen, ex, glow } = load(opts);
-    const w = world(chunk, screen, { wayland: (opts.session || "wayland") === "wayland", flag: opts.flag === true });
+    const w = world(chunk, screen, { wayland: (opts.session || "wayland") === "wayland", flag: opts.flag === true, presence: opts.presence });
     const mainWin = { isDestroyed: () => false, getBounds: () => ({ x: 10, y: 10, width: 100, height: 100 }) };
     w.api[lockFn]((sid) => (typeof opts.getSel === "function" ? opts.getSel(sid) : opts.selected === undefined ? 1 : opts.selected), mainWin);
     await sleep(5); // the doctor warmed at load answers
@@ -395,7 +425,7 @@ try {
   // ── [2] Wayland rows ───────────────────────────────────────────────────
   console.log("\n[2] the glow on a wlroots row (real upstream functions, real executor, fake overlay)");
   {
-    // Default: flag off -> the classic glow on the selected display.
+    // Default: flag off -> the glow look (rim alone) on the selected display.
     const r = await rig();
     r.acquire();
     check("lock: the overlay child spawned once", await waitFor(() => starts().length === 1), true);
@@ -490,6 +520,64 @@ try {
     check("flag on: release -> child gone", await waitFor(() => readLog().some((x) => x.eof)), true);
     check("flag on: after release live() false and glideTo 0", p.live() === false && p.glideTo({ x: 1, y: 1 }) === 0, true);
     void pid;
+  }
+  {
+    // Presence: upstream glides its drawn pointer only when somebody is at the
+    // computer (the show's presence decl, handed over by 10e). False -> the
+    // arrow jumps and the wait is 0, as upstream's own glideTo.
+    let here = false;
+    const r = await rig({ flag: true, presence: () => here });
+    r.acquire();
+    await shown(r.glow);
+    check("presence: upstream's presence function read once by the show", r.w.presCalls, 1);
+    resetLog();
+    await r.ex.moveMouse(2100, 100);
+    const t0 = performance.now();
+    const spt = await r.ex.showPointerTravel(2500, 300, () => false);
+    const ms = performance.now() - t0;
+    check(`presence false: showPointerTravel false at once (${Math.round(ms)} ms)`, spt === false && ms < 30, true);
+    const p = r.glow.pointer();
+    check("presence false: glideTo answers 0 (no wait)", p.glideTo({ x: 2700, y: 400 }), 0);
+    await r.ex.scroll(2200, 200, 0, 3);
+    await waitFor(() => cmds().length >= 4);
+    await sleep(30);
+    check("presence false: every travel is a jump, no glide frames", J(cmds()), J([
+      { cmd: "jump", x: 2100, y: 100 }, { cmd: "jump", x: 2500, y: 300 }, { cmd: "jump", x: 2700, y: 400 }, { cmd: "jump", x: 2200, y: 200 },
+    ]));
+    // A new upstream show reads the bit again.
+    here = true;
+    const shows = () => cmds().filter((x) => x.cmd === "show");
+    await r.w.api[showFn]({ showBadge: false, claudeHasThePointer: true });
+    await waitFor(() => shows().length === 1);
+    check("presence: a new show reads it again", r.w.presCalls, 2);
+    const a = p.glideTo({ x: 3000, y: 700 });
+    await waitFor(() => cmds().some((x) => x.cmd === "glide"));
+    check(`presence true after the new show: glides again (${a} ms)`, a > 0 && cmds().filter((x) => x.cmd === "glide").length === 1, true);
+    await sleep(1400);
+    // Reduced motion still wins.
+    globalThis.__testRM = true;
+    const n0 = cmds().length;
+    check("presence true + reduced motion: glideTo 0", p.glideTo({ x: 2100, y: 150 }), 0);
+    await waitFor(() => cmds().length > n0);
+    check("presence true + reduced motion: a jump", J(cmds().at(-1)), J({ cmd: "jump", x: 2100, y: 150 }));
+    globalThis.__testRM = false;
+    // Unknown (a show without the thunk, or one that throws): glide as before.
+    for (const [label, args] of [["no presence passed", []], ["presence throws", [() => { throw new Error("x"); }]], ["presence not a boolean", [() => undefined]]]) {
+      here = false;
+      check(`unknown (${label}): the module takes the show`, r.glow.show({ showBadge: false, claudeHasThePointer: true }, r.w.api[getter], () => true, ...args), true);
+      await waitFor(() => r.glow.state().shown);
+      const g0 = cmds().filter((x) => x.cmd === "glide").length;
+      const to = { x: 2600, y: 500 };
+      const v = p.glideTo(to);
+      await waitFor(() => cmds().filter((x) => x.cmd === "glide").length > g0);
+      check(`unknown (${label}): glides (${v} ms)`, v > 0 && cmds().filter((x) => x.cmd === "glide").length === g0 + 1, true);
+      await sleep(1400);
+    }
+    // And false again through a direct show: jump.
+    r.glow.show({ showBadge: false, claudeHasThePointer: true }, r.w.api[getter], () => true, () => false);
+    check("presence false through a direct show: glideTo 0", p.glideTo({ x: 2900, y: 600 }), 0);
+    r.release();
+    await waitFor(() => readLog().some((x) => x.eof));
   }
   {
     // Child death mid-glide: input never delayed, one respawn, then off.
@@ -780,7 +868,7 @@ try {
     z = await zp;
     check(`lock release mid-capture: cancelled promptly (${Math.round(z.ms)} ms)`, !!z.err && /cancelled/.test(z.err.message) && z.ms < 500, true);
     check("lock release mid-capture: the overlay got the hide, then hide and EOF (it exits; nothing left hidden)", await waitFor(() => readLog().some((x) => x.eof)) && capCmds().length >= 1, true);
-    // Not sent: no "cursor" scope, the classic glow look, the switch off.
+    // Not sent: no "cursor" scope, the glow look (rim alone), the switch off.
     process.env.FAKE_OVL_SCOPES = '["all"]';
     r = await ready2({ zoom: ZOK });
     await zoomAt(r); await sleep(50);
@@ -790,7 +878,7 @@ try {
     r = await rig({ flag: false, screens: () => OUTPUTS.map(scr), zoom: ZOK });
     r.acquire(); await shown(r.glow); await r.ex.moveMouse(2100, 100);
     await zoomAt(r); await sleep(50);
-    check("classic glow look (no arrow): no capture command", capCmds().length, 0);
+    check("glow look (rim alone, no arrow): no capture command", capCmds().length, 0);
     r.release(); await waitFor(() => readLog().some((x) => x.eof));
     r = await rig({ flag: true, glow: false, screens: () => OUTPUTS.map(scr), zoom: ZOK });
     r.acquire(); await sleep(60);
@@ -955,7 +1043,7 @@ try {
     check("ready.badge false: the capture hide stays scope cursor", J(capCmds().map((x) => x.cmd.scope || null)), J(["cursor", null]));
     r.release(); await waitFor(() => readLog().some((x) => x.eof));
     process.env.FAKE_OVL_BADGE = "true";
-    // Capture while the badge is up: scope all, also with the classic glow look.
+    // Capture while the badge is up: scope all, also with the glow look (rim alone).
     r = await rig({ flag: false, screens: () => OUTPUTS.map(scr), zoom: ZOK }); r.acquire(); await shown(r.glow);
     await r.ex.moveMouse(2100, 100); await sleep(30);
     await zoomAt(r); await waitFor(() => capCmds().length >= 2);
@@ -997,7 +1085,7 @@ try {
     const down = async (r) => { r.release(); await waitFor(() => readLog().some((x) => x.eof)); };
     process.env.FAKE_OVL_BACKEND = "x11"; process.env.FAKE_OVL_ACK_MS = "55"; process.env.FAKE_OVL_BADGE = "true";
     process.env.CDB_CU_DEBUG = "1";
-    // 1. The row: the overlay child is gnome-portal-bridge's, the classic glow on the selected display.
+    // 1. The row: the overlay child is gnome-portal-bridge's, the glow look (rim alone) on the selected display.
     let r = await up({ flag: false });
     check("GNOME: __wlGlowRow is gnome-portal-bridge with the overlay", J(r.ex.__wlGlowRow()), J({ name: "gnome-portal-bridge", bin: FAKE, overlay: true }));
     check("GNOME: __glowNow says the overlay draws the glow", J(r.ex.__glowNow()), J({ where: "overlay", bridge: "gnome-portal-bridge" }));
@@ -1013,13 +1101,13 @@ try {
     check("GNOME: trace says ack (not the bound) after 50+ ms", diagLines.some((m) => { const k = /wl-glow: trace: t=[\d.]+ capture hide id=\d+ ack after ([\d.]+) ms$/.exec(m); return !!k && +k[1] >= 50 && +k[1] < 150; }), true);
     check("GNOME: the restore after the capture", !!zoomLog[0] && capCmds()[1].t >= zoomLog[0].t, true);
     await down(r);
-    // 3. No badge (an overlay that does not draw it): still scope all, classic glow look included.
+    // 3. No badge (an overlay that does not draw it): still scope all, glow look (rim alone) included.
     process.env.FAKE_OVL_BADGE = "false";
     r = await up({ flag: false });
     resetLog();
     z = await zoomAt(r);
     await waitFor(() => capCmds().length >= 2);
-    check("GNOME, classic glow look, no badge: hide scope all (the glow is never in the image)", phases(), J([["hide", "all"], ["restore", null]]));
+    check("GNOME, glow look (rim alone), no badge: hide scope all (the glow is never in the image)", phases(), J([["hide", "all"], ["restore", null]]));
     await down(r);
     // 4. Rim + arrow: scope all, not cursor; the arrow and the real pointer share one space.
     r = await up({ flag: true });

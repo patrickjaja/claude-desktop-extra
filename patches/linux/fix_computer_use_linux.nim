@@ -602,7 +602,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
     ),
     rx(
       "10e glow show to the Wayland overlay",
-      """\{if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\([\w$]+,[\w$]+,[\w$]+\)===!0\)return Promise\.resolve\(\);if\(!""",
+      """\{if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\([\w$]+,[\w$]+,[\w$]+,\(\)=>\{let [^;{}]{1,400}&&[\w$]+\(\);return [\w$]+\}\)===!0\)return Promise\.resolve\(\);if\(!""",
     ),
     rx(
       "10f glow hide to the Wayland overlay",
@@ -1878,8 +1878,8 @@ proc apply*(input: string): string =
 
   # ── Patch 10d: upstream's drawn pointer for the Linux executor ─────────
   # v5.1231.0 can draw its own pointer in the glow window (GrowthBook flag
-  # 1916550538): with the flag on the glow show swaps the pulsing glow for a
-  # thin rim and places an arrow at screen.getCursorScreenPoint()
+  # 1916550538): with the flag on the glow show adds an arrow, placed at
+  # screen.getCursorScreenPoint(), to its rim
   #   r=(e?.claudeHasThePointer??!0)&&toi(); ... r?NQa(e,NUo):PQa()
   # Upstream's executors move that arrow through the object its factory
   # returns (5.1231.2 names):
@@ -1977,8 +1977,9 @@ proc apply*(input: string): string =
   # and then upstream's body is skipped (it would draw nothing); false runs
   # upstream's own body unchanged (X11, macOS/Windows, Wayland rows without
   # the overlay, watch-record outside a lock). It gets upstream's options, its
-  # display getter (HUo) and its drawn-cursor flag decision (toi, flag
-  # 1916550538), so look and display are upstream's own decisions. 10f / 10g
+  # display getter (HUo), its drawn-cursor flag decision (toi, flag
+  # 1916550538) and a thunk of its presence decision (below), so look, display
+  # and whether the arrow glides are upstream's own decisions. 10f / 10g
   # call the module first in the hide and display setter; upstream's bodies
   # still run (no window exists on Wayland, so they do nothing there). 10h
   # exposes upstream's glide planner (rQa: the arc, tilt and lift frames its
@@ -1990,12 +1991,21 @@ proc apply*(input: string): string =
   # handler; the display setter twice) and the one cross-chunk show caller
   # passes claudeHasThePointer:!1; the planner is the one the drawn-pointer
   # factory (10d) calls with its interpolated position.
-  # v6.28899.2 appends `,i=r&&kGs()` to the show's decls (kGs: "somebody is
-  # at this computer"; upstream glides its drawn pointer only then). Matched
-  # optionally; js/cu_wl_glow.js does not get that presence bit.
+  # Presence: the show's last decl is whether somebody is at this computer
+  # (19.9903.0 `a=(r||!!i)&&Sur()`, 6.28899.2 `i=r&&kGs()`; Sur is true when
+  # the user is here, presence is unreadable, or they were last seen within
+  # 5 min). Upstream passes it to its drawn pointer's activation
+  # (`zlr(e,sur,a,i)`), whose glideTo glides only when it is true and
+  # otherwise jumps (wait 0). 10e hands the module the very same decls,
+  # verbatim, as a thunk `()=>{let n=...,a=(r||!!i)&&Sur();return a}`, so the
+  # bit is upstream's own expression, evaluated once per show on our path
+  # (upstream's body, which would evaluate it, is skipped there). Anchors: the
+  # presence decl is required, its function answers `e==="here"&&...`, and the
+  # body passes it as the activation's third argument, which that function
+  # stores for its factory's glideTo.
   block:
     let showPat =
-      re"""(function ([\w$]+)\(([\w$]+)\)\{)(if\(!([\w$]+)\|\|process\.platform==="linux"&&globalThis\.__cdbCuGlowOff\?\.\(\)===!0\)return Promise\.resolve\(\);([\w$]+)&&=\(clearTimeout\(\6\),null\);let ([\w$]+)=\+\+([\w$]+);([\w$]+)\(!0\);let [\w$]+=\3\?\.showBadge\?\?!0,[\w$]+=\(\3\?\.claudeHasThePointer\?\?!0\)&&([\w$]+)\(\)(?:,[\w$]+=\3\?\.claudeHasThePointer\?\?!0\?[\w$]+\(\):void 0,[\w$]+=\([\w$]+\|\|!![\w$]+\)&&[\w$]+\(\)|,[\w$]+=[\w$]+&&[\w$]+\(\))?;)"""
+      re"""(function ([\w$]+)\(([\w$]+)\)\{)(if\(!([\w$]+)\|\|process\.platform==="linux"&&globalThis\.__cdbCuGlowOff\?\.\(\)===!0\)return Promise\.resolve\(\);([\w$]+)&&=\(clearTimeout\(\6\),null\);let ([\w$]+)=\+\+([\w$]+);([\w$]+)\(!0\);let ([\w$]+=\3\?\.showBadge\?\?!0,([\w$]+)=\(\3\?\.claudeHasThePointer\?\?!0\)&&([\w$]+)\(\)(?:,[\w$]+=\3\?\.claudeHasThePointer\?\?!0\?[\w$]+\(\):void 0)?,([\w$]+)=\(?\g{11}(?:\|\|!![\w$]+\))?&&([\w$]+)\(\));)"""
     var shows: seq[RegexMatch] = @[]
     for m in content.findIter(showPat):
       shows.add m
@@ -2019,9 +2029,51 @@ proc apply*(input: string): string =
       let param = sm.captures[2]
       let gen = sm.captures[7]
       let busy = sm.captures[8]
-      let flagFn = sm.captures[9]
+      let decls = sm.captures[9]
+      let flagFn = sm.captures[11]
+      let presVar = sm.captures[12]
+      let presFn = sm.captures[13]
       let resolver = resolvers[0]
       let body = content[sm.matchBounds.a ..< min(content.len, sm.matchBounds.a + 2500)]
+      # The presence function, and the activation that hands its result to
+      # the drawn pointer's glideTo.
+      let presOk =
+        countMatches(
+          content,
+          re(
+            "function " & escapeRe(presFn) &
+              """\(\)\{let ([\w$]+)=[\w$]+\(\);return \1==="here"&&"""
+          ),
+        ) == 1
+      let actRe = re(
+        "\\?([\\w$]+)\\([\\w$]+,[\\w$]+," & escapeRe(presVar) &
+          "(?:,[\\w$]+)?\\):[\\w$]+\\(\\)"
+      )
+      var actFn = ""
+      var actHits = 0
+      for m in body.findIter(actRe):
+        inc actHits
+        actFn = m.captures[0]
+      var actState = ""
+      var actDefs = 0
+      if actHits == 1:
+        for m in content.findIter(
+          re(
+            "function " & escapeRe(actFn) &
+              """\(([\w$]+),[\w$]+,([\w$]+)(?:,[\w$]+)?\)\{[\w$]+=\1,([\w$]+)=\2[,}]"""
+          )
+        ):
+          inc actDefs
+          actState = m.captures[2]
+      let actOk =
+        actHits == 1 and actDefs == 1 and
+        countMatches(
+          content,
+          re(
+            "glideTo:[\\w$]+\\(0,\\(\\([\\w$]+,[\\w$]+\\)=>\\{[\\s\\S]{0,400}?let [\\w$]+=" &
+              escapeRe(actState) & "&&"
+          ),
+        ) == 1
       # The getter the show sizes its window with, the window it shows.
       let boundsRe =
         re"""\(([\w$]+)\.isDestroyed\(\)\|\|\(\1\.setBounds\(([\w$]+)\(\)\.bounds\),(?:\1\.isVisible\(\)\|\||!\1\.isVisible\(\)&&[\w$]+===0&&)\1\.showInactive\(\)"""
@@ -2085,6 +2137,10 @@ proc apply*(input: string): string =
         echo &"  [FAIL] 10e glow show {showFn}: its display getter is not `function G(){{return {resolver}(X)}}` ({boundsHits} setBounds sites, getter '{getter}') - re-audit"
       elif not flagOk:
         echo &"  [FAIL] 10e glow show {showFn}: {flagFn}() is not the flag 1916550538 decision ({flagHits} definitions) - re-audit"
+      elif not presOk:
+        echo &"  [FAIL] 10e glow show {showFn}: {presFn}() is not the presence decision (`function P(){{let e=X();return e===\"here\"&&...`) - re-audit"
+      elif not actOk:
+        echo &"  [FAIL] 10e glow show {showFn}: presence {presVar} does not reach the drawn pointer's glideTo ({actHits} activation calls `A(e,c,{presVar})`, {actDefs} definitions of '{actFn}' storing it, state '{actState}') - re-audit"
       elif callers(content, showFn) != 1 or lockCall != 1:
         echo &"  [FAIL] 10e glow show {showFn}: {callers(content, showFn)} direct callers ({lockCall} lock-handler calls), expected the lock handler only - re-audit"
       elif exportHits != 1 or watchCall != 1:
@@ -2096,11 +2152,11 @@ proc apply*(input: string): string =
           proc(m: RegexMatch): string =
             m.captures[0] &
               "if(process.platform===\"linux\"&&globalThis.__cdbCuWlGlow?.show?.(" &
-              param & "," & getter & "," & flagFn & ")===!0)return Promise.resolve();" &
-              m.captures[3],
+              param & "," & getter & "," & flagFn & ",()=>{let " & decls & ";return " &
+              presVar & "})===!0)return Promise.resolve();" & m.captures[3],
         )
         if n == 1:
-          echo &"  [OK] 10e glow show {showFn}: Wayland overlay rows go to js/cu_wl_glow.js (getter {getter}, flag {flagFn}; 1 match)"
+          echo &"  [OK] 10e glow show {showFn}: Wayland overlay rows go to js/cu_wl_glow.js (getter {getter}, flag {flagFn}, presence {presFn} via {actFn}; 1 match)"
           inc changes
           inc patchesApplied
         else:

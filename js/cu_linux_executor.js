@@ -2437,7 +2437,10 @@ function _glowHostRefresh(){
 // creates a fresh window with the visual of that moment. A glow window that
 // is shown while the latest answer is not "compositor" is destroyed just after
 // the show (deferred one tick so upstream's show function completes). The
-// window is upstream's cu-glow.html page (no code anchor).
+// window is found by the page it loaded (no code anchor): v19 writes it to
+// <tmpdir>/cu-glow-<random>/index.html, or loads
+// claude-ui-generated://page/cu-glow/<id> once its ui schemes are latched;
+// <tmpdir>/cu-glow.html is the name builds before v19 used.
 var CU_GLOW_PAGE_RE=/^(?:file:\/\/.*\/(?:cu-glow\.html|cu-glow-[^/]+\/index\.html)|claude-ui-generated:\/\/page\/cu-glow\/[^/]+)$/;
 function _glowWins(){
   var out=[];
@@ -2479,11 +2482,12 @@ function _glowOffNote(why){
   else globalThis.__cdbDiag("[claude-cu] \"Claude is using your computer\" glow on: a compositing manager runs");
 }
 // ── Upstream's drawn pointer in the glow (sub-patch 10d) ──
-// With its GrowthBook flag 1916550538 on, upstream's glow shows a thin rim
-// and its own arrow, which upstream's executors move through the object
+// With its GrowthBook flag 1916550538 on, upstream's glow (a static 4 px rim)
+// also shows its own arrow, which upstream's executors move through the object
 // sub-patch 10d exposes as globalThis.__cdbCuDrawnPointer (upstream's factory
 // with an identity mapper: points are Electron DIP, as ours are):
-//   glideTo(p)            animate the arrow to p; ms until it arrives (0 = none)
+//   glideTo(p)            animate the arrow to p; ms until it arrives (0 = none:
+//                         it jumped, e.g. nobody at the computer, reduced motion)
 //   jumpTo(p)             place it at p (while a button is held)
 //   press()               press ring; first snaps the arrow to the real pointer
 //                         when that is more than 2 px away
@@ -2538,9 +2542,9 @@ function _wlGlowBridge(){
 // just clicked and the glow's "Claude is using your computer" badge sat over
 // kept app windows. Around each bridge capture (_captureRegion: the masked
 // capture, the Wayland and the x11-bridge zoom) the arrow, the press ring and
-// the badge are hidden and restored in a finally; the rim / classic glow
-// stays up, so the indicator does not blink at every screenshot (except on
-// GNOME, where nothing can keep it out of the image otherwise). The masked
+// the badge are hidden and restored in a finally; the rim stays up, so the
+// indicator does not blink at every screenshot (except on GNOME, where
+// nothing can keep it out of the image otherwise). The masked
 // capture is wrapped as a whole (_captureMasked, its one retry after a stale
 // window list included): both attempts run hidden under one hide, instead of
 // the arrow flashing back between them.
@@ -2553,7 +2557,7 @@ function _wlGlowBridge(){
 //    every capture: the module hides all of it (scope "all": glow and rim
 //    too) and waits for its ack at least 150 ms itself (it comes 50-64 ms
 //    after the hide, by design).
-//  - X11: upstream's glow window (cu-glow.html) gets a class on <html> that a
+//  - X11: upstream's glow window (CU_GLOW_PAGE_RE) gets a class on <html> that a
 //    style of ours (inserted once per page load) turns into visibility:hidden
 //    for #cursor, #cursor-press and #badge (the arrow, the ring and bloom, the
 //    pill: upstream's own element ids). The page answers after two animation
@@ -2795,6 +2799,10 @@ function _mapKeyWayland(k){
     "alt":56,"leftalt":56,"rightalt":100,"shift":42,"leftshift":42,"rightshift":54,
     "super":125,"meta":125,"cmd":125,"command":125,"leftmeta":125,"rightmeta":126,
     "enter":28,"return":28,"backspace":14,"delete":111,"escape":1,"esc":1,"tab":15,
+    // Upstream's key vocabulary folds these aliases into ctrl / shift / meta /
+    // alt / delete: the same code as that name.
+    "lctrl":29,"lcontrol":29,"rctrl":29,"rcontrol":29,"lshift":42,"rshift":42,
+    "windows":125,"win":125,"option":56,"del":111,
     "space":57,"up":103,"down":108,"left":105,"right":106,
     "home":102,"end":107,"pageup":104,"pagedown":109,"insert":110,
     "capslock":58,"numlock":69,"scrolllock":70,"pause":119,"sysrq":99,
@@ -3443,13 +3451,14 @@ function _mkLog(be,taken,o){
   globalThis.__cdbDiag(s+")");
 }
 // ── Claude's own see-through overlays (issue #327) ──
-// Upstream's "Claude is using your computer" glow (<tmpdir>/cu-glow.html: the
-// whole display, transparent, click-through, always on top, shown on every
-// non-Wayland session while Computer Use holds the lock) and its teach overlay
-// (<tmpdir>/cu-teach-<ms>.html, the work area) are BrowserWindows with
-// focusable:false, which Electron creates override-redirect on X11. Upstream
-// hides its windows from capture with setContentProtection, a no-op on X11,
-// so x11-bridge's mask saw one window above every app and masked the whole
+// Upstream's "Claude is using your computer" glow (the whole display,
+// transparent, click-through, always on top, shown on every non-Wayland
+// session while Computer Use holds the lock; v19 writes the page to
+// <tmpdir>/cu-glow-<random>/index.html or loads
+// claude-ui-generated://page/cu-glow/<id>, see CU_GLOW_PAGE_RE) is a
+// BrowserWindow with focusable:false, which Electron creates override-redirect
+// on X11. Upstream hides it from capture with setContentProtection, a no-op on
+// X11, so x11-bridge's mask saw one window above every app and masked the whole
 // image (kept [], kept_hidden [the app]). The ids go to x11-bridge with
 // --ignore-window (doctor capabilities.screenshot_mask_ignore); the bridge
 // treats such a window as absent and honours an id only for a viewable
@@ -3457,9 +3466,12 @@ function _mkLog(be,taken,o){
 // a wrong id here can never uncover another app's window. Found by the page
 // each window loaded (no upstream code anchor): a renamed page finds nothing
 // and capture stays as before (masked under the overlay);
-// scripts/tests/linux/test-cu-screenshot-mask.mjs [I] checks both names in
-// the bundle. XID = getNativeWindowHandle() (X11: the window's XID as an
-// unsigned long, little-endian; XIDs fit in 29 bits). Only for the host
+// scripts/tests/linux/test-cu-screenshot-mask.mjs [I] checks the bundle still
+// loads the glow page. The pattern also accepts <tmpdir>/cu-glow.html (builds
+// before v19) and <tmpdir>/cu-teach-<ms>.html, the teach overlay page of
+// earlier builds; v19 has no teach overlay page. XID =
+// getNativeWindowHandle() (X11: the window's XID as an unsigned long,
+// little-endian; XIDs fit in 29 bits). Only for the host
 // display: a background display (_tgt) never shows Claude's windows.
 var CU_OWN_OVERLAY_PAGE_RE=/^(?:file:\/\/.*\/(?:(?:cu-glow|cu-teach-\d+)\.html|cu-glow-[^/]+\/index\.html)|claude-ui-generated:\/\/page\/cu-glow\/[^/]+)$/;
 function _ownOverlayXids(){

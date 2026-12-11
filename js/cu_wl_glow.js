@@ -1,9 +1,9 @@
 (function(){
 // ── Computer Use glow on Wayland: the bridge's layer-shell overlay ──────────
 // Embedded by patches/linux/fix_computer_use_linux.nim (Patch 1, after the
-// executors), Linux only. Upstream draws "Claude is using your computer" (the
-// pulsing glow; with GrowthBook flag 1916550538 a thin rim plus a drawn arrow)
-// in an Electron overlay window, and never creates that window on a Wayland
+// executors), Linux only. Upstream draws "Claude is using your computer" (a
+// static 4 px rim at the screen edge; with GrowthBook flag 1916550538 also a
+// drawn arrow) in an Electron overlay window, and never creates that window on a Wayland
 // session (its CLICK_THROUGH_WINDOWS constant is !isWayland()). Sub-patches
 // 10e-10g hand upstream's glow show / hide / display change to this module
 // first; 10h exposes upstream's glide planner (the arc, tilt and lift frames
@@ -16,9 +16,9 @@
 //                                           doctor announces capabilities.overlay
 //                                           (cu-overlay's x11 backend: XWayland
 //                                           override-redirect windows, since
-//                                           Mutter has no layer-shell; static
-//                                           glow; needs XWayland, started on
-//                                           demand, and DISPLAY in our env)
+//                                           Mutter has no layer-shell; needs
+//                                           XWayland, started on demand, and
+//                                           DISPLAY in our env)
 //   XWayland on either of them              the compositor's row (same bridge)
 //   KDE Plasma 6.6+ (kwin mode)             kwin-portal-bridge overlay, when its
 //                                           doctor announces capabilities.overlay
@@ -83,8 +83,10 @@
 // `show` naming an unknown output is fatal (exit 2, counted as a failure
 // here), `move` to one is not (the overlay stays). Exit 0 = stdin EOF / parent death, 2 = cannot run here (no display,
 // no layer-shell and no XWayland with a compositing manager, unknown
-// output), 1 = lost connection. The x11 glow is static unless the overlay's
-// own CU_OVERLAY_X11_PULSE_MS is set; nothing here sets it.
+// output), 1 = lost connection.
+// Look: every backend draws upstream's static 4 px rim (rgb(198,97,63)) at the
+// output's edge while shown, for both looks; "rim" adds the arrow and press
+// ring, "glow" (flag off) is the rim alone. Nothing pulses or blurs.
 // Badge ("Claude is using your computer" pill: flashes in the centre, slides
 // to the top-right corner over 6 s, ends invisible; never under reduced
 // motion). An overlay that draws it reports `ready.badge: true`; against one
@@ -104,7 +106,7 @@
 //   layer-shell (wlroots-bridge): `capture` with scope "cursor", only when
 //     `ready.captureScopes` lists it and the rim shows a placed arrow. A
 //     scope-less hide is never sent (it would blank the rim at every
-//     screenshot); the rim or the classic glow stays up and is in the image
+//     screenshot); the rim stays up and is in the image
 //     at the screen edges (an unfiltered capture, or sway's output-cut mask
 //     where it overlaps a kept window; Hyprland's per-window capture has none
 //     of it). While the badge is still up (6 s after the show that started
@@ -114,8 +116,8 @@
 //   x11 (gnome-portal-bridge, ready.backend "x11"): an XWayland window is in
 //     every ScreenCast frame and nothing can exclude it, and GNOME screenshots
 //     are never masked, so every capture hides everything (scope "all", any
-//     look, badge or not): the image has no glow, rim, arrow, ring or badge.
-//     The cost is a short blink of the glow per screenshot. Its ack comes
+//     look, badge or not): the image has no rim, arrow, ring or badge.
+//     The cost is a short blink of the rim per screenshot. Its ack comes
 //     50-64 ms after the hide by design (the opacity change, an X round trip,
 //     50 ms for Mutter to repaint), so the wait is at least X11_ACK_MS
 //     instead of the executor's layer-shell bound (an ack there takes
@@ -166,6 +168,9 @@ function probe(){
 }
 // Settings -> Extra -> Cowork (Linux) -> Computer Use: the glow switch, and a
 // background display (the glow would frame the user's monitor, not Claude's).
+// The show's presence bit: true / false as upstream computed it, null when
+// unknown (no thunk, or it threw or answered something else).
+function presence(f){if(typeof f!=="function")return null;try{var v=f();return v===!0||v===!1?v:null}catch(e){return null}}
 function glowOff(){try{var f=globalThis.__cdbCuGlowOff;return typeof f==="function"&&f()===!0}catch(e){return !0}}
 function display(){try{var d=typeof st.dfn==="function"?st.dfn():null;return d&&d.bounds?d:null}catch(e){return null}}
 function outputFor(b){
@@ -381,7 +386,9 @@ var pointer={
     var to=pt(p);if(!to)return 0;
     if(st.arrow&&dist(st.arrow,to)<.5)return remaining();
     var G=globalThis.__cdbCuGlidePlan,plan=null,from=current();
-    if(from&&!reducedMotion()&&inside(st.geo,to)&&inside(st.geo,from)&&G&&typeof G.plan==="function"){try{plan=G.plan(from,to)}catch(e){plan=null}}
+    // Upstream glides only when somebody is at the computer (the show's
+    // presence bit, false = jump at once, wait 0) and reduced motion is off.
+    if(from&&st.want.glide!==!1&&!reducedMotion()&&inside(st.geo,to)&&inside(st.geo,from)&&G&&typeof G.plan==="function"){try{plan=G.plan(from,to)}catch(e){plan=null}}
     if(!plan||!Array.isArray(plan.frames)||plan.frames.length<2||!(plan.durationMs>0)){jump(to);return 0}
     var fm=frameMs(),arrive=num(plan.arriveMs)?Math.max(0,plan.arriveMs):0;
     st.glide={frames:plan.frames,at:now(),fm:fm};st.arriveAt=st.glide.at+arrive;st.arrow=to;
@@ -403,15 +410,19 @@ globalThis.__cdbCuWlGlow={
   // skipped (on Wayland it would draw nothing anyway). false = upstream's own
   // path runs unchanged. opts: upstream's {showBadge, claudeHasThePointer};
   // dfn: upstream's glow display getter; flagFn: its drawn-cursor flag
-  // decision (1916550538), read exactly as upstream's show reads it.
-  show:function(opts,dfn,flagFn){
+  // decision (1916550538), read exactly as upstream's show reads it; presFn:
+  // upstream's own presence expression for this show (somebody is at the
+  // computer), the value upstream hands its drawn pointer. Read once per
+  // show; true/false decide whether the arrow glides, anything else (not
+  // passed, threw, not a boolean) keeps the glide.
+  show:function(opts,dfn,flagFn,presFn){
     var r=row();
     if(!r||r.overlay===!1||!st.held)return !1;
     st.dfn=typeof dfn==="function"?dfn:null;
     if(glowOff()){st.want=null;stop();return !0}
     var has=opts==null||opts.claudeHasThePointer==null?!0:opts.claudeHasThePointer,rim=!1;
     try{rim=!!has&&typeof flagFn==="function"&&flagFn()===!0}catch(e){rim=!1}
-    st.want={look:rim?"rim":"glow",badge:opts==null||opts.showBadge==null?!0:!!opts.showBadge,rm:reducedMotion()};
+    st.want={look:rim?"rim":"glow",badge:opts==null||opts.showBadge==null?!0:!!opts.showBadge,rm:reducedMotion(),glide:presence(presFn)};
     st.badgePending=st.want.badge;
     if(st.off)return !0;
     if(r.overlay===!0){if(!st.child)spawnChild(r);else sendShow();return !0}
@@ -450,8 +461,8 @@ globalThis.__cdbCuWlGlow={
   // the press ring, wait for the overlay's ack (the compositor processed it)
   // at most boundMs, then resolve a token for captureRestore - also when no
   // ack comes (the capture is never held up beyond the bound). null at once
-  // when there is nothing to hide: no overlay shown, the classic glow look
-  // (no arrow), no arrow placed yet, an overlay without the "cursor" scope.
+  // when there is nothing to hide: no overlay shown, look "glow" (the rim
+  // alone, no arrow), no arrow placed yet, an overlay without the "cursor" scope.
   // While the badge is up the hide is scope "all" (everything, the badge
   // included) whatever the look, since "cursor" would leave the pill in the
   // picture; after its 6 s it is the cursor hide again. An x11 overlay
