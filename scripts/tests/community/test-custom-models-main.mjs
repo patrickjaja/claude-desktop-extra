@@ -6,24 +6,79 @@
  * so this suite runs the real module with electron shimmed and a temporary
  * profile dir, and drives the CDP Fetch flow with a fake webContents.
  */
-import { readFileSync, mkdtempSync, writeFileSync, rmSync, existsSync, statSync, mkdirSync, chmodSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, existsSync, statSync, mkdirSync, chmodSync, lstatSync, symlinkSync, readdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import vm from "node:vm";
 import Module from "node:module";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+// A short, fixed temp root: under a long $TMPDIR the sockets these tests
+// create would pass the 100-byte limit and the suite would test the limit,
+// not the feature.
+const TMP = "/tmp";
+const tmpdir = () => TMP;
+// Every temp directory a load() makes for its fake home is removed at exit.
+const homes = [];
+process.on("exit", () => { for (const h of homes) { try { rmSync(h, { recursive: true, force: true }); } catch (e) {} } });
 let pass = 0, fail = 0;
 const ok = (c, n) => { if (c) { pass++; console.log("  ok   " + n); }
   else { fail++; console.log("  FAIL " + n); } };
+// A failed check must not stop the run: an async throw becomes one FAIL.
+async function throws(fn, re) {
+  try { await fn(); return false; } catch (e) { return !re || re.test(String(e && e.message)); }
+}
 
-const PRELOAD_STUB = "/*preload*/";
+// The base URL the fake gateway hands out: deliberately not http://localhost,
+// so nothing in main may assume it (main copies whatever env() returns).
+const GW_URL = "http://cm-gateway.invalid";
+// A stand-in for js/custom_models_gateway.js with the module's shape:
+// listens on start() unless told to fail, refuses a socket path over 100
+// bytes (as the real one does), follows `transport`, and records what main
+// hands it.
+//   mode "ok" (default) | "fail" | "slow" (start settles after 60 ms) |
+//        "noProxyThrows" | "placeholder" (the build's module file) | "none"
+function fakeGateway(sandbox, mode) {
+  return Object.freeze({ create: (o) => {
+    const rec = { opts: o, started: 0, stopped: 0, listening: false, error: "" };
+    sandbox.__gws.push(rec);
+    const tcp = o.transport ? o.transport === "tcp" : o.platform === "win32";
+    const sock = !tcp && o.socketDir ? o.socketDir + "/gw-0123456789ab.sock" : null;
+    rec.sock = sock;
+    rec.tcp = tcp;
+    return {
+      start: () => {
+        rec.started++;
+        if (mode === "fail") { rec.error = "listen EACCES"; return Promise.reject(new Error(rec.error)); }
+        if (!tcp && Buffer.byteLength(sock) > 100) { rec.error = "socket path over 100 bytes"; return Promise.reject(new Error(rec.error)); }
+        if (mode === "slow") return new Promise((res) => setTimeout(() => { rec.listening = true; res(); }, 60));
+        if (mode === "hang") return new Promise(() => {});
+        rec.listening = true;
+        return Promise.resolve();
+      },
+      stop: () => { rec.stopped++; rec.listening = false; return Promise.resolve(); },
+      state: () => ({ listening: rec.listening, error: rec.error || null }),
+      env: () => !rec.listening ? {} : tcp
+        ? { ANTHROPIC_BASE_URL: "http://127.0.0.1:4555/s3cr3t", _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL: "1" }
+        : { ANTHROPIC_UNIX_SOCKET: sock, ANTHROPIC_BASE_URL: GW_URL, _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL: "1" },
+      noProxy: () => { if (mode === "noProxyThrows") throw new Error("noProxy exploded"); return tcp && rec.listening ? "127.0.0.1" : ""; }
+    };
+  } });
+}
+const GATEWAY_VARS = ["ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_BASE_URL", "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL"];
+const SLOT_VARS = ["CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"];
+const realOs = Module.createRequire(import.meta.url)("os");
 
 // Runs the module; returns the IPC handlers, the global it exports, the
-// web-contents-created listener and the diag lines it logged.
+// web-contents-created listener and the diag lines it logged. The module's
+// home directory is a private temp one (the CLI's settings.json it reads),
+// never the user's.
 function load(profileDir, env, opts) {
   opts = opts || {};
+  const home = opts.home || mkdtempSync(join(TMP, "cdb-cm-home-"));
+  if (!opts.home) homes.push(home);
+  const osMod = Object.assign({}, realOs, { homedir: () => home, tmpdir: () => opts.tmp || TMP });
   const handlers = {};
   const appListeners = {};
   const diag = [];
@@ -34,27 +89,59 @@ function load(profileDir, env, opts) {
     },
     ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } }
   };
-  const src = readFileSync(join(ROOT, "js/custom_models_main.js"), "utf8")
-    .replace('"__CDB_CM_PRELOAD_SRC__"', JSON.stringify(PRELOAD_STUB));
+  const src = readFileSync(join(ROOT, "js/custom_models_main.js"), "utf8");
   const sandbox = { require: (m) => (m === "electron" ? electron
-      : (opts.modules && opts.modules[m]) || Module.createRequire(import.meta.url)(m)),
-    process: { platform: opts.platform || "linux", env: env || {} }, console, setTimeout, clearTimeout, Buffer, URL, AbortController,
+      : (opts.modules && opts.modules[m]) || (m === "os" ? osMod : Module.createRequire(import.meta.url)(m))),
+    process: { platform: opts.platform || "linux", env: env || {}, pid: process.pid, getuid: () => process.getuid() }, console, setTimeout, clearTimeout, Buffer, URL, AbortController,
     fetch: (url, init) => { sandbox.__fetchCalls.push({ url, init }); return sandbox.__fetchImpl(url, init); } };
   sandbox.__fetchCalls = [];
   sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ id: "msg" }), { status: 200 }));
   sandbox.globalThis = sandbox;
-  sandbox.__cdbDiag = (l) => diag.push(l);
+  // lateDiag: the sink appears only at "ready" (as in the app); until then
+  // the module must queue its lines. ready() defines it and fires "ready".
+  let readyResolve = null;
+  if (opts.lateDiag) electron.app.whenReady = () => new Promise((r) => { readyResolve = r; });
+  else sandbox.__cdbDiag = (l) => diag.push(l);
+  sandbox.__gws = [];
   const ctx = vm.createContext(sandbox);
   vm.runInContext(readFileSync(join(ROOT, "js/sender_guard.js"), "utf8"), ctx);
+  if (opts.gateway === "placeholder") vm.runInContext(readFileSync(join(ROOT, "js/custom_models_gateway.js"), "utf8"), ctx);
+  else if (opts.gateway !== "none") sandbox.__cdbCmGateway = fakeGateway(sandbox, opts.gateway);
   vm.runInContext(src, ctx);
-  return { h: handlers, api: sandbox.__cdbCustomModels, on: appListeners, diag, sandbox };
+  const ready = () => { sandbox.__cdbDiag = (l) => diag.push(l); if (readyResolve) readyResolve(); };
+  return { h: handlers, api: sandbox.__cdbCustomModels, on: appListeners, diag, sandbox, home, ready };
 }
+// What a local Code session's CLI is spawned with: the env upstream builds
+// (base + sub-patch B's awaited cliEnv()), copied by the SDK's query() and
+// handed to spawnEnv() (sub-patch E) with the query's options. `extra` lands
+// in the env between B and E (what upstream adds after buildSessionEnv's
+// start, e.g. its settings gateway).
+async function spawned(api, base, extra, opts) {
+  base = Object.assign({ PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, base);
+  const sessionEnv = Object.assign({}, base, await api.cliEnv(base), extra);
+  return api.spawnEnv(Object.assign({}, sessionEnv), opts || { model: "claude-opus-5" });
+}
+// The gateway variables the latest fake gateway hands out.
+const gwEnvOf = (sandbox) => sandbox.__gws[sandbox.__gws.length - 1].env || null;
+const routedTo = (env, sandbox) => {
+  const g = sandbox.__gws[sandbox.__gws.length - 1];
+  return !!g && (g.tcp ? env.ANTHROPIC_BASE_URL === "http://127.0.0.1:4555/s3cr3t"
+    : env.ANTHROPIC_UNIX_SOCKET === g.sock && env.ANTHROPIC_BASE_URL === GW_URL) && env._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL === "1";
+};
+// The slots ride only with the gateway's variables.
+const slotsOnlyWithGateway = (env) => !SLOT_VARS.some((k) => k in env) || ("ANTHROPIC_BASE_URL" in env && env._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL === "1");
+// The SDK query's transport of a local Code session (sub-patch C passes it).
+async function local(api) { return { options: { env: await spawned(api) } }; }
+// The routes the gateway reads per request (what main handed it).
+function gwRoutes(sandbox) {
+  const g = sandbox.__gws;
+  if (!g.length) throw new Error("no gateway was created");
+  return JSON.parse(JSON.stringify(g[g.length - 1].opts.getRoutes()));
+}
+const hasOurs = (env) => Object.keys(env).some((k) => /^CDB_CUSTOM_MODELS|^BUN_OPTIONS$/.test(k));
 
 function sender(url) { return { sender: { getURL: () => url, isDestroyed: () => false } }; }
 const okSenderEv = sender("https://claude.ai/code");
-// The SDK query's transport as sub-patch C passes it: a local Code session
-// spawned with cliEnv() carries CDB_CUSTOM_MODELS_JSON in options.env.
-const LOCAL = { options: { env: { CDB_CUSTOM_MODELS_JSON: "{}" } } };
 // Community features are off by default: a test that wants the feature on
 // says so the way the switch does, in the .json (merged with what is there).
 function switchOn(dir) {
@@ -133,7 +220,7 @@ function bootstrap() {
   const set = await h["cdb-cm:pref-set"](okSenderEv, true);
   ok(set.ok === false && /no custom model/.test(set.error), "cannot switch on with nothing to list");
   ok(!existsSync(join(dir, "claude-desktop-extra.json")), "a refused switch-on writes nothing");
-  ok(JSON.stringify(api.cliEnv()) === "{}", "cliEnv() is {} when nothing is configured");
+  ok(JSON.stringify(await api.cliEnv()) === "{}", "cliEnv() is {} when nothing is configured");
   ok(api.enrichBootstrap(bootstrap(), null) === null, "enrichBootstrap is a no-op without config");
   rmSync(dir, { recursive: true, force: true });
 }
@@ -147,7 +234,7 @@ function bootstrap() {
   const r = await h["cdb-cm:pref-read"](okSenderEv);
   ok(r.ok === true && r.enabled === false && r.configured === true && r.source === "default",
      "providers with no enabled flag: off by default, like every community feature");
-  ok(JSON.stringify(api.cliEnv()) === "{}" && api.enrichBootstrap(bootstrap(), api.readConfig().enabled ? api.readConfig() : null) === null,
+  ok(JSON.stringify(await api.cliEnv()) === "{}" && api.enrichBootstrap(bootstrap(), api.readConfig().enabled ? api.readConfig() : null) === null,
      "configured but never switched on: no CLI env, no bootstrap patch");
   const on = await h["cdb-cm:pref-set"](okSenderEv, true);
   ok(on.ok === true && on.enabled === true && on.source === "json", "pref-set(true) turns it on via the .json");
@@ -168,7 +255,7 @@ function bootstrap() {
   const onDisk = JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8"));
   ok(onDisk.customModels && onDisk.customModels.enabled === false && onDisk.someOtherExtra === "keep",
      "the .json carries customModels.enabled=false and keeps the other keys");
-  ok(JSON.stringify(api.cliEnv()) === "{}", "cliEnv() is {} while switched off");
+  ok(JSON.stringify(await api.cliEnv()) === "{}", "cliEnv() is {} while switched off");
   ok(api.enrichBootstrap(bootstrap(), null) === null, "no bootstrap patch while switched off");
   const back = await h["cdb-cm:pref-set"](okSenderEv, true);
   ok(back.ok === true && back.enabled === true, "pref-set(true) turns it back on");
@@ -314,77 +401,918 @@ function bootstrap() {
   rmSync(dir, { recursive: true, force: true });
 }
 
-// --- CLI environment ----------------------------------------------------------
+// --- CLI environment: the marker (B), the gateway's variables (E) -------------
+// Upstream reads the session env it builds (buildSessionEnv, sub-patch B's
+// site) for "talks to its own endpoint" and holds Code Mode back on it. So B
+// adds only a marker; the gateway's three variables enter the SDK's own copy
+// made in query() (sub-patch E, spawnEnv()), and only a marked copy.
+const SLOTS_CFG = (dir) => {
+  const p = join(dir, "claude-desktop-extra.jsonc");
+  writeFileSync(p, PROVIDERS.replace('"providers"', '"smallFastModel": "deepseek-flash",\n    "subagentModel": "deepseek-flash",\n    "providers"'));
+};
 {
-  const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
   switchOn(dir);
-  const { api } = load(dir, { BUN_OPTIONS: "--smol" });
-  const env = api.cliEnv();
-  const preloadPath = join(dir, "custom-models", "preload.js");
-  ok(env.BUN_OPTIONS === "--smol --preload=" + preloadPath,
-     "BUN_OPTIONS appends our preload to the app's own value: " + env.BUN_OPTIONS);
-  ok(existsSync(preloadPath) && readFileSync(preloadPath, "utf8") === PRELOAD_STUB,
-     "the preload is written under <userData>/custom-models/");
-  ok(env.CDB_CUSTOM_MODELS_LOG === join(dir, "logs", "custom-models.log"), "the CLI log lands in <userData>/logs/");
-  const payload = JSON.parse(env.CDB_CUSTOM_MODELS_JSON);
-  ok(payload.providers.length === 1 && !("apiKey" in payload.providers[0]) && !env.CDB_CUSTOM_MODELS_JSON.includes("sk-test-1234567890") &&
-     payload.providers[0].baseUrl === "https://api.deepseek.com/anthropic" && payload.webSearch === "claude-deepseek-flash",
-     "the env payload carries the endpoint and the app-wide web-search route (resolved from the legacy per-provider key), never the key");
-  ok(payload.providers[0].models.length === 2 && payload.providers[0].models[1].thinking === false,
-     "the payload carries the per-model routing flags");
-  ok(!("name" in payload.providers[0].models[0]), "picker-only fields stay out of the CLI payload");
-  writeFileSync(preloadPath, "stale");
-  api.cliEnv();
-  ok(readFileSync(preloadPath, "utf8") === PRELOAD_STUB, "a stale preload is rewritten");
-  const { api: api2 } = load(dir, {});
-  ok(api2.cliEnv().BUN_OPTIONS === "--preload=" + preloadPath, "no prior BUN_OPTIONS: ours alone");
-  ok(!("CDB_CUSTOM_MODELS_DEBUG" in env) && !("CDB_CUSTOM_MODELS_DEBUG" in api2.cliEnv()), "no debug switch in the CLI env by default");
-  const { api: api3 } = load(dir, { CDB_CUSTOM_MODELS_DEBUG: "1" });
-  ok(api3.cliEnv().CDB_CUSTOM_MODELS_DEBUG === "1", "CDB_CUSTOM_MODELS_DEBUG=1 on the app is passed to the CLI (the preload traces its passthroughs)");
-  // Live routing: the routes file the open sessions re-read.
-  const routesPath = join(dir, "custom-models", "routes.json");
-  ok(env.CDB_CUSTOM_MODELS_ROUTES === routesPath, "the CLI is told where the routes file is");
-  ok(existsSync(routesPath) && (statSync(routesPath).mode & 0o777) === 0o600, "routes.json exists, 0600");
-  const onDisk = JSON.parse(readFileSync(routesPath, "utf8"));
-  ok(onDisk.providers[0].apiKey === "sk-test-1234567890" &&
-     JSON.stringify(Object.assign({}, onDisk, { providers: onDisk.providers.map((p) => { const q = Object.assign({}, p); delete q.apiKey; return q; }) })) === JSON.stringify(payload),
-     "and holds the env payload plus the keys - the one place the CLI gets them");
+  const { api, sandbox, diag } = load(dir, { BUN_OPTIONS: "--smol" });
+  const base = { PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://api.anthropic.com", CLAUDE_CODE_OAUTH_TOKEN: "t" };
+  // Called synchronously at load, before the deferred start: B waits for the
+  // start it triggers, so the first session after the app starts is routed.
+  const pending = api.cliEnv(base);
+  ok(typeof pending.then === "function", "cliEnv() (sub-patch B, awaited) returns a promise while the feature is on");
+  const marked = await pending;
+  ok(JSON.stringify(marked) === '{"CDB_CUSTOM_MODELS_SESSION":"1"}',
+     "cliEnv() adds only the session marker: " + JSON.stringify(marked));
+  ok(!GATEWAY_VARS.some((k) => k in marked) && !("BUN_OPTIONS" in marked) && !Object.keys(marked).some((k) => /^CDB_CUSTOM_MODELS_(JSON|ROUTES|LOG|DEBUG)$/.test(k)),
+     "so the env upstream evaluates (routeHeldBack...) never carries the gateway's variables, BUN_OPTIONS or the old CDB_CUSTOM_MODELS_* family");
+  ok(sandbox.__gws.length === 1 && sandbox.__gws[0].listening === true, "by the time B resumes, the gateway (started by that first session) listens");
+  const copy = Object.assign({}, base, marked);
+  const out = api.spawnEnv(copy, { model: "claude-deepseek-flash" });
+  ok(out === copy, "spawnEnv() (sub-patch E) returns the very copy it was handed");
+  ok(routedTo(out, sandbox), "the spawn copy gets exactly what the gateway's env() returns (not an assumed address): " + GATEWAY_VARS.map((k) => k + "=" + out[k]).join(" "));
+  ok(!("CDB_CUSTOM_MODELS_SESSION" in out) && !hasOurs(out), "the marker goes, and no BUN_OPTIONS / CDB_CUSTOM_MODELS_* reaches the CLI");
+  ok(out.PATH === "/usr/bin" && out.CLAUDE_CODE_OAUTH_TOKEN === "t", "the rest of the session env is kept");
+  ok(!JSON.stringify(out).includes("sk-test-1234567890"), "no provider key in the CLI's environment");
+  ok(diag.some((l) => /\[custom-models\] spawn: routed through the local forwarder/.test(l)), "the routed spawn is one log line");
+  // Every other query (Cowork, Dispatch, a helper) on an Anthropic model is left exactly as it is.
+  const cowork = { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "t", ANTHROPIC_BASE_URL: "https://api.anthropic.com" };
+  const coworkCopy = Object.assign({}, cowork);
+  ok(api.spawnEnv(coworkCopy, { model: "claude-opus-5" }) === coworkCopy && JSON.stringify(coworkCopy) === JSON.stringify(cowork),
+     "an env without the marker on a Claude model is not touched, even while on");
+  ok(api.spawnEnv(undefined) === undefined && api.spawnEnv(null) === null, "a missing env is handed back as is");
+  // The gateway options as main sets them.
+  const o = sandbox.__gws[0].opts;
+  ok(o.upstream === undefined && o.platform === "linux" && o.debug === false && o.selftest === undefined && o.transport === undefined &&
+     typeof o.log === "function" && typeof o.env === "function" && o.socketDir.startsWith("/"),
+     "create() keeps the gateway's own upstream and transport, gets the platform, an absolute socket dir, debug off, no selftest");
+  o.log("routed claude-deepseek-flash -> deepseek");
+  const usage = readFileSync(join(dir, "logs", "custom-models.log"), "utf8");
+  ok(/^\d{4}-\d\d-\d\dT[\d:.]+Z \[\d+\] routed claude-deepseek-flash -> deepseek\n$/.test(usage),
+     "the gateway's lines land in logs/custom-models.log, timestamped as that file always was: " + JSON.stringify(usage));
+  ok(o.getRoutes().providers[0].apiKey === "sk-test-1234567890" && o.getRoutes().providers[0].baseUrl === "https://api.deepseek.com/anthropic" &&
+     o.getRoutes().webSearch === "claude-deepseek-flash" && o.getRoutes().providers[0].models[1].thinking === false &&
+     !("name" in o.getRoutes().providers[0].models[0]),
+     "getRoutes() hands the gateway the resolved routes WITH the key, from memory (no picker-only fields)");
+  // The forward hop uses the proxy / CA settings upstream wrote into the session env.
+  const withProxy = await spawned(api, { HTTPS_PROXY: "http://proxy.corp:3128", NO_PROXY: "corp", NODE_EXTRA_CA_CERTS: "/etc/ca.pem" });
+  ok(routedTo(withProxy, sandbox) && o.env().HTTPS_PROXY === "http://proxy.corp:3128" && o.env().NO_PROXY === "corp" &&
+     o.env().NODE_EXTRA_CA_CERTS === "/etc/ca.pem", "the gateway's env() option returns the proxy / CA variables of the last routed session");
+  await spawned(api, { CLAUDE_CODE_CERT_STORE: "system", NODE_USE_SYSTEM_CA: "1" });
+  ok(o.env().CLAUDE_CODE_CERT_STORE === "system" && o.env().NODE_USE_SYSTEM_CA === "1",
+     "CLAUDE_CODE_CERT_STORE and NODE_USE_SYSTEM_CA of the session reach the gateway (its certificate sources)");
+  ok(!existsSync(join(dir, "custom-models", "preload.js")) && !existsSync(join(dir, "custom-models", "routes.json")),
+     "nothing is written for the CLI any more: no preload.js, no routes.json");
+  // A log helper that throws never makes query() throw (finding 9).
+  sandbox.__cdbDiag = () => { throw new Error("log exploded"); };
+  let viaThrowingLog = null;
+  const crashed = await throws(async () => { viaThrowingLog = await spawned(api); });
+  ok(!crashed && viaThrowingLog && routedTo(viaThrowingLog, sandbox), "a throwing log helper: the spawn still succeeds, routed");
+  sandbox.__cdbDiag = (l) => diag.push(l);
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // The additions are built first and assigned in one step: a gateway call
+  // that throws half-way leaves the copy untouched and unrouted (finding 9).
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  SLOTS_CFG(dir);
+  switchOn(dir);
+  const { api, sandbox } = load(dir, {}, { gateway: "noProxyThrows" });
+  const out = await spawned(api);
+  ok(!GATEWAY_VARS.slice(0, 1).concat(GATEWAY_VARS.slice(2)).some((k) => k in out) && out.ANTHROPIC_BASE_URL === "https://api.anthropic.com" &&
+     !SLOT_VARS.some((k) => k in out) && api.agents(undefined, { options: { env: out } }) === undefined,
+     "a throw while building the additions: nothing of ours is assigned, the session is not routed");
+  ok(await throws(() => spawned(api, {}, {}, { model: "claude-deepseek-flash" }), /cannot run in this session/),
+     "and a session on a custom model is refused instead");
+  void sandbox;
   rmSync(dir, { recursive: true, force: true });
 }
 
-// --- live routing: every change rewrites routes.json ------------------------------
+// --- switched off (or never configured): silent, byte-identical ----------------------
 {
-  const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
-  switchOn(dir);
-  const { h, api } = load(dir);
-  const routesPath = join(dir, "custom-models", "routes.json");
-  const routes = () => JSON.parse(readFileSync(routesPath, "utf8"));
-  let r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-secret-1234567890", preset: "deepseek" });
-  ok(r.ok === true && existsSync(routesPath) && routes().providers.length === 0, "a provider without a model: routes.json written, empty (nothing routable yet)");
-  r = await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-flash" });
-  ok(r.ok === true && routes().providers.length === 1 && routes().providers[0].apiKey === "sk-secret-1234567890" &&
-     routes().providers[0].models[0].id === "deepseek-flash", "adding a model rewrites it with the provider, its key and the model");
-  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-secret-0987654321" });
-  ok(r.ok === true && routes().providers[0].apiKey === "sk-secret-0987654321", "a replaced key reaches routes.json at once");
-  r = await h["cdb-cm:websearch-set"](okSenderEv, "deepseek-flash");
-  ok(r.ok === true && routes().webSearch === "claude-deepseek-flash", "so does the web-search target");
-  r = await h["cdb-cm:pref-set"](okSenderEv, false);
-  ok(r.ok === true && routes().providers.length === 0 && !("webSearch" in routes()), "switched off: the file is emptied, open sessions stop routing");
-  r = await h["cdb-cm:pref-set"](okSenderEv, true);
-  ok(r.ok === true && routes().providers.length === 1, "switched on: back");
-  r = await h["cdb-cm:model-delete"](okSenderEv, "ds", "deepseek-flash");
-  ok(r.ok === true && routes().providers.length === 0, "the last model removed: empty again");
-  const before = statSync(routesPath).mtimeMs;
-  api.syncRoutes();
-  ok(statSync(routesPath).mtimeMs === before, "an unchanged configuration does not rewrite the file (no needless mtime bump)");
-  // A hand edit (the .jsonc, or secrets.json written by another tool) is
-  // watched: routes.json follows within the debounce.
-  await new Promise((r) => setTimeout(r, 30)); // the deferred install sets the watches
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
-  await new Promise((r) => setTimeout(r, 700));
-  ok(routes().providers.length === 1 && routes().providers[0].id === "deepseek" && routes().providers[0].apiKey === "sk-test-1234567890",
-     "a hand-written .jsonc provider reaches routes.json without the panel: " + JSON.stringify(routes().providers.map((p) => p.id)));
+  const { api, sandbox, diag } = load(dir);
+  await settle();
+  const base = { PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://api.anthropic.com", CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-9" };
+  ok(JSON.stringify(await api.cliEnv(base)) === "{}", "off: cliEnv() is {}");
+  const out = await spawned(api, base);
+  ok(JSON.stringify(out) === JSON.stringify(Object.assign({ PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, base)),
+     "off: the spawned env is exactly the one upstream built");
+  ok(sandbox.__gws.length === 0, "off: no gateway is ever created");
+  ok(JSON.stringify(api.routingState()) === '{"ok":false,"reason":""}', "off: routing state ok:false with no reason to show");
+  ok(!diag.some((l) => /spawn:/.test(l)), "off: the SDK hook writes no log line (finding 7)");
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  const { api, diag } = load(dir);
+  const e = { PATH: "/usr/bin" };
+  ok(api.spawnEnv(e, { model: "claude-opus-5" }) === e && JSON.stringify(e) === '{"PATH":"/usr/bin"}' && !diag.some((l) => /spawn:/.test(l)),
+     "never configured: the SDK hook returns the very same object, silently");
+  ok(api.spawnEnv(e, { model: "claude-anything-9" }) === e && !diag.length, "never configured: any claude-* id passes, nothing logged");
+  api.remoteSpawn({ env: { PATH: "x" } });
+  ok(!diag.some((l) => /remote session/.test(l)), "never configured: an SSH session's spawn writes no log line (finding 6)");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- fail closed: a session on a custom model that is NOT routed is refused ----------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  SLOTS_CFG(dir);
+  switchOn(dir);
+  const { api, sandbox, diag, on } = load(dir, {}, { gateway: "slow" });
+  // A spawn made synchronously at load, before the gateway listens (a
+  // scheduled task, a resumed session): no B wait in between.
+  const early = Object.assign({ PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://api.anthropic.com", CDB_CUSTOM_MODELS_SESSION: "1" });
+  let msg = "";
+  try { api.spawnEnv(Object.assign({}, early), { model: "claude-deepseek-flash[1m]" }); } catch (e) { msg = e.message; }
+  ok(/^The custom model claude-deepseek-flash\[1m\] cannot run in this session: the local forwarder is starting\. Start a new session, or switch this one to another model\.$/.test(msg),
+     "a spawn before the gateway listens, on a custom model: refused, in plain words: " + msg);
+  ok(await throws(() => api.spawnEnv(Object.assign({}, early), { model: "claude-opus-5", fallbackModel: "claude-deepseek-pro" }), /claude-deepseek-pro/),
+     "a custom FALLBACK model is refused the same way");
+  ok(await throws(() => api.spawnEnv(Object.assign({}, early, { ANTHROPIC_SMALL_FAST_MODEL: "claude-deepseek-flash" }), { model: "claude-opus-5" }), /claude-deepseek-flash/),
+     "so is a custom id in a model variable of the env");
+  const claudeOnly = api.spawnEnv(Object.assign({}, early), { model: "claude-opus-5" });
+  ok(!("ANTHROPIC_UNIX_SOCKET" in claudeOnly) && !SLOT_VARS.some((k) => k in claudeOnly),
+     "a spawn before the gateway listens on a Claude model: allowed, unrouted, and without our model slots (they never come without the gateway)");
+  ok(diag.some((l) => /spawn: not routed - the local forwarder is starting; refused, the session asked for claude-deepseek-flash\[1m\]/.test(l)), "each refusal is logged");
+  // Unmarked queries while on: SSH / Cowork / Dispatch on a custom model are refused too.
+  await api.whenRouting();
+  ok(await throws(() => api.spawnEnv({ PATH: "x" }, { model: "claude-deepseek-flash" }), /only in local Code sessions on this computer/),
+     "an unmarked query (SSH, Cowork...) on a custom model is refused: custom models run only in local Code sessions");
+  // The same session spawned now, routed: the slots come with the gateway.
+  const routed = await spawned(api, {}, {}, { model: "claude-deepseek-flash" });
+  ok(routedTo(routed, sandbox) && routed.ANTHROPIC_SMALL_FAST_MODEL === "claude-deepseek-flash" && slotsOnlyWithGateway(routed),
+     "once listening the session is routed, with its model slots");
+  // modelGuard (sub-patch F): Query.setModel on a transport.
+  ok(!(await throws(() => api.modelGuard("claude-deepseek-flash", { options: { env: routed } }))), "setModel to a custom model on a routed CLI: allowed");
+  ok(!(await throws(() => api.modelGuard("claude-opus-5", { options: { env: claudeOnly } }))), "setModel to a Claude model on an unrouted CLI: allowed");
+  let gmsg = "";
+  try { api.modelGuard("claude-deepseek-flash", { options: { env: claudeOnly } }); } catch (e) { gmsg = e.message; }
+  ok(/^The custom model claude-deepseek-flash cannot run in this session: this session's Claude Code was not started through the local forwarder/.test(gmsg),
+     "setModel to a custom model on an unrouted CLI (a spare prewarmed before the gateway listened, then claimed): refused: " + gmsg);
+  ok(await throws(() => api.modelGuard("claude-deepseek-flash", { options: { env: Object.assign({}, routed) } }), /not started through the local forwarder/),
+     "a look-alike env is not taken for a routed one (identity)");
+  ok(await throws(() => api.modelGuard("CLAUDE-DeepSeek-Flash [1m]", { options: { env: claudeOnly } }), /cannot run/),
+     "the guard matches ids the way the gateway does: case, spaces and [...] groups do not hide a custom id");
+  // Quit: nothing restarts; a session spawned now is not routed and is refused on a custom model.
+  on["will-quit"]();
+  const n = sandbox.__gws.length;
+  const atQuit = await spawned(api, {}, {}, { model: "claude-opus-5" });
+  ok(sandbox.__gws.length === n && !("ANTHROPIC_UNIX_SOCKET" in atQuit) && /quitting/.test(api.routingState().reason),
+     "after quit no gateway is restarted by a new session (finding 10)");
+  ok(await throws(() => spawned(api, {}, {}, { model: "claude-deepseek-flash" }), /the app is quitting/), "and a session on a custom model is refused");
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // A retired alias (removed from the config) on an unrouted query is refused.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  switchOn(dir);
+  const { h, api } = load(dir, {}, { gateway: "fail" });
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-secret-1234567890" });
+  await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-flash" });
+  await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-gone" });
+  await h["cdb-cm:model-delete"](okSenderEv, "ds", "deepseek-gone");
+  ok(await throws(() => spawned(api, {}, {}, { model: "claude-deepseek-gone" }), /claude-deepseek-gone cannot run/),
+     "a retired alias as the model of an unrouted session: refused");
+  ok(await throws(() => api.modelGuard("claude-deepseek-gone", { options: { env: {} } }), /cannot run/), "and as a model switch");
+  // Switched off: a resumed session still on a custom model is refused, not sent to Anthropic.
+  await h["cdb-cm:pref-set"](okSenderEv, false);
+  const OFF_MSG = "The custom model claude-deepseek-flash cannot run in this session: custom models are switched off. " +
+    "Turn them on in Settings -> Extra -> Models, or switch this session to another model.";
+  let offMsg = "";
+  try { api.spawnEnv({ CDB_CUSTOM_MODELS_SESSION: "1" }, { model: "claude-deepseek-flash" }); } catch (e) { offMsg = e.message; }
+  ok(offMsg === OFF_MSG, "a marked session spawned after the switch went off, on a custom model: refused: " + offMsg);
+  // Ruling: switched off, a resumed session (unmarked: B adds nothing while
+  // off) on a custom model is refused too, with the same words as a switch.
+  offMsg = "";
+  try { api.spawnEnv({ PATH: "x" }, { model: "claude-deepseek-flash" }); } catch (e) { offMsg = e.message; }
+  ok(offMsg === OFF_MSG, "switched off: an unmarked session (a resumed one) on a custom model is refused: " + offMsg);
+  let guardMsg = "";
+  try { api.modelGuard("claude-deepseek-flash", { options: { env: {} } }); } catch (e) { guardMsg = e.message; }
+  ok(guardMsg === OFF_MSG, "and a model switch to it says the same: " + guardMsg);
+  ok(await throws(() => api.spawnEnv({ PATH: "x" }, { model: "claude-deepseek-gone" }), /switched off/), "a retired alias too");
+  const plainOff = { PATH: "x" };
+  ok(api.spawnEnv(plainOff, { model: "claude-opus-5" }) === plainOff, "a Claude model while off: the same object, untouched");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- another gateway in a session's env: add nothing, refuse custom models ------------
+{
+  const cases = [
+    ["CLAUDE_CODE_USE_BEDROCK", { CLAUDE_CODE_USE_BEDROCK: "1" }, null, /CLAUDE_CODE_USE_BEDROCK is set \(a cloud provider\)/],
+    ["CLAUDE_CODE_USE_GATEWAY", { CLAUDE_CODE_USE_GATEWAY: "true" }, null, /CLAUDE_CODE_USE_GATEWAY is set \(a gateway\)/],
+    ["a 3P / managed ANTHROPIC_BASE_URL", { ANTHROPIC_BASE_URL: "https://llm.corp.example/anthropic" }, null, /ANTHROPIC_BASE_URL points to https:\/\/llm\.corp\.example/],
+    ["upstream's settings gateway (added after B)", null, { ANTHROPIC_BASE_URL: "https://gw.corp.example", ANTHROPIC_CUSTOM_HEADERS: "x-api-key: k", _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL: "1" },
+      /settings gateway|ANTHROPIC_BASE_URL points to/],
+    ["an ANTHROPIC_UNIX_SOCKET that is not ours", { ANTHROPIC_UNIX_SOCKET: "/run/other/llm.sock" }, null, /ANTHROPIC_UNIX_SOCKET is set by another setting/],
+    ["host-managed provider (3P mode)", null, { CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1" }, /third-party mode/]
+  ];
+  for (const [name, atBase, afterB, reason] of cases) {
+    const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+    SLOTS_CFG(dir);
+    switchOn(dir);
+    const { api, diag, sandbox } = load(dir);
+    const clean = await spawned(api);
+    ok(routedTo(clean, sandbox) && api.routingState().ok === true, name + ": setup - a clean session is routed");
+    const base = Object.assign({ PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, atBase || {});
+    if (atBase) ok(JSON.stringify(await api.cliEnv(base)) === "{}", name + ": cliEnv() itself adds no marker to that env (B's own check)");
+    const expect = Object.assign({}, base, afterB || {});
+    const out = await spawned(api, base, afterB);
+    ok(JSON.stringify(out) === JSON.stringify(expect), name + ": the spawned env is upstream's, nothing of ours, no model slots: " + JSON.stringify(out));
+    ok(api.agents(undefined, { options: { env: out } }) === undefined, name + ": no sub-agent type for that session");
+    ok(diag.some((l) => reason.test(l) && /not routed/.test(l)), name + ": one log line names it");
+    ok(await throws(() => spawned(api, base, afterB, { model: "claude-deepseek-flash" }), reason), name + ": a session there on a custom model is refused, naming the reason");
+    // Per check, not sticky: the next clean session (another env scope) is routed, the picker keeps listing.
+    ok(api.routingState().ok === true, name + ": the state is per check - routing stays ok for other sessions");
+    const again = await spawned(api);
+    ok(routedTo(again, sandbox), name + ": a later clean session is routed");
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // Not every CLAUDE_CODE_USE_* is a provider switch.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const { api, sandbox } = load(dir);
+  const plugins = await spawned(api, { CLAUDE_CODE_USE_COWORK_PLUGINS: "1", ANTHROPIC_BASE_URL: "https://api.anthropic.com/" });
+  ok(routedTo(plugins, sandbox), "CLAUDE_CODE_USE_COWORK_PLUGINS and Anthropic's own host (trailing slash) are not another gateway");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- another gateway known BEFORE the first session (finding 3) ----------------------
+{
+  // The CLI's user settings carry a gateway at app start.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const home = mkdtempSync(join(TMP, "cdb-cm-home-"));
+  homes.push(home);
+  mkdirSync(join(home, ".claude"));
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://localhost:4000" } }));
+  const { api, sandbox, diag, on } = load(dir, {}, { home });
+  await settle(); await api.whenRouting();
+  const st = api.routingState();
+  ok(st.ok === false && /ANTHROPIC_BASE_URL points to http:\/\/localhost:4000 in .*\/\.claude\/settings\.json - remove it from the "env" section of that file/.test(st.reason),
+     "a gateway in ~/.claude/settings.json at start: not ok before any session, with what to remove and where: " + st.reason);
+  ok(sandbox.__gws.length === 0 && diag.some((l) => /local forwarder is not started - another gateway is configured/.test(l)),
+     "the gateway is not even started, and the log says why");
+  // The picker: the bootstrap is passed through unenriched.
+  const f = fakeWc("https://claude.ai/code");
+  on["web-contents-created"]({}, f.wc);
+  f.listeners["did-start-navigation"]({ url: "https://claude.ai/code", isMainFrame: true });
+  f.wc.__body = { body: Buffer.from(JSON.stringify(bootstrap()), "utf8").toString("base64"), base64Encoded: true };
+  f.sent.length = 0;
+  f.dbgListeners.message({}, "Fetch.requestPaused", { requestId: "b0", request: { url: "https://claude.ai/api/bootstrap/org-1" }, responseStatusCode: 200, responseHeaders: [] });
+  await settle();
+  ok(!f.sent.some((x) => x.method === "Fetch.fulfillRequest") && f.sent.some((x) => x.method === "Fetch.continueRequest" && x.params.requestId === "b0"),
+     "and the picker lists nothing custom from the first bootstrap on");
+  ok(JSON.stringify(await api.cliEnv({ PATH: "x" })) === "{}", "and B marks no session");
+  // The setting goes: listed again at the next check, the gateway starts.
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { FOO: "bar" }, theme: "dark" }));
+  await api.whenRouting();
+  ok(api.routingState().ok === true && sandbox.__gws.length === 1, "the setting removed: routing is ok again at the next check, without any session");
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // The app's own environment and 3P mode.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const r = load(dir, { CLAUDE_CODE_USE_VERTEX: "1" });
+  await settle();
+  ok(/CLAUDE_CODE_USE_VERTEX is set .* in the app's environment - unset it before starting the app/.test(r.api.routingState().reason) && r.sandbox.__gws.length === 0,
+     "a provider switch in the app's environment: not ok, with the recovery hint");
+  const p3 = join(mkdtempSync(join(TMP, "cdb-cm-3p-")), "Claude-3p");
+  mkdirSync(p3);
+  writeFileSync(join(p3, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(p3);
+  const r3 = load(p3);
+  await settle();
+  ok(/third-party mode/.test(r3.api.routingState().reason) && r3.sandbox.__gws.length === 0, "3P mode (userData Claude-3p): not ok, not started");
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(dirname(p3), { recursive: true, force: true });
+}
+{
+  // The CLI's settings.json of the session's own CLAUDE_CONFIG_DIR.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const { api, sandbox } = load(dir);
+  const cfgDir = join(dir, "cli-config");
+  mkdirSync(cfgDir);
+  writeFileSync(join(cfgDir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://localhost:4000" } }));
+  const out = await spawned(api, { CLAUDE_CONFIG_DIR: cfgDir });
+  ok(out.ANTHROPIC_BASE_URL === "https://api.anthropic.com" && !("ANTHROPIC_UNIX_SOCKET" in out),
+     "a gateway in the session's CLAUDE_CONFIG_DIR/settings.json: that session is not routed");
+  ok(await throws(() => spawned(api, { CLAUDE_CONFIG_DIR: cfgDir }, null, { model: "claude-deepseek-flash" }), /settings\.json/),
+     "and refused on a custom model, naming the file");
+  ok(routedTo(await spawned(api), sandbox), "other sessions stay routed");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- the gateway cannot start: fail closed, nothing listed -----------------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  SLOTS_CFG(dir);
+  switchOn(dir);
+  const { api, h, diag, sandbox, on } = load(dir, {}, { gateway: "fail" });
+  await settle();
+  await api.whenRouting();
+  const out = await spawned(api);
+  ok(out.ANTHROPIC_BASE_URL === "https://api.anthropic.com" && !GATEWAY_VARS.slice(0, 1).concat(GATEWAY_VARS.slice(2)).some((k) => k in out) &&
+     !SLOT_VARS.some((k) => k in out) && !hasOurs(out), "the session spawns without the gateway (nothing of ours in its env, no model slots)");
+  ok(await throws(() => spawned(api, {}, {}, { model: "claude-deepseek-flash" }), /could not start/), "a session on a custom model is refused");
+  const st = api.routingState();
+  ok(st.ok === false && !st.starting && /could not start/.test(st.reason) && /EACCES/.test(st.reason), "routing state: " + st.reason);
+  ok(sandbox.__gws.length === 2 && sandbox.__gws.every((g) => g.stopped === 1), "every socket directory candidate was tried, each failed one stopped");
+  ok(diag.filter((l) => /routing: the local forwarder could not start/.test(l)).length === 1, "one log line for the failed start");
+  ok(api.agents(undefined, { options: { env: out } }) === undefined && api.appendSystemPrompt("x", { options: { env: out } }) === "x",
+     "no sub-agent type, no line");
+  const sum = await h["cdb-cm:pref-read"](okSenderEv);
+  ok(sum.routing.ok === false && /could not start/.test(sum.routing.reason), "the summary carries the reason");
+  const f = fakeWc("https://claude.ai/code");
+  on["web-contents-created"]({}, f.wc);
+  f.listeners["did-start-navigation"]({ url: "https://claude.ai/code", isMainFrame: true });
+  f.wc.__body = { body: Buffer.from(JSON.stringify(bootstrap()), "utf8").toString("base64"), base64Encoded: true };
+  f.sent.length = 0;
+  f.dbgListeners.message({}, "Fetch.requestPaused", { requestId: "b1", request: { url: "https://claude.ai/api/bootstrap/org-1" },
+    responseStatusCode: 200, responseHeaders: [] });
+  f.dbgListeners.message({}, "Fetch.requestPaused", { requestId: "s1", request: { url: "https://claude.ai/api/organizations/o/model_selector_state/ccd",
+    method: "PATCH", postData: JSON.stringify({ model: "claude-deepseek-flash" }) }, responseStatusCode: 400, responseHeaders: [] });
+  await settle();
+  ok(!f.sent.some((x) => x.method === "Fetch.fulfillRequest" || x.method === "Fetch.getResponseBody") &&
+     ["b1", "s1"].every((id) => f.sent.some((x) => x.method === "Fetch.continueRequest" && x.params.requestId === id)),
+     "nothing custom is listed or remembered: the bootstrap and the selection write pass through untouched");
+  ok(diag.filter((l) => /bootstrap: custom models not listed - the local forwarder could not start/.test(l)).length === 1,
+     "and the log says why, once");
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // The module the build embeds (js/custom_models_gateway.js): while it is the
+  // placeholder it does not listen (fail closed); the real one is driven end
+  // to end - a real socket, 0600, in the 0700 directory main chose.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const placeholder = /^\/\/ PLACEHOLDER/.test(readFileSync(join(ROOT, "js/custom_models_gateway.js"), "utf8"));
+  const { api, on } = load(dir, {}, { gateway: "placeholder" });
+  const out = await spawned(api);
+  if (placeholder) {
+    ok(!("ANTHROPIC_UNIX_SOCKET" in out) && api.routingState().ok === false, "the placeholder gateway does not listen: not routed, not listed");
+  } else {
+    const sock = out.ANTHROPIC_UNIX_SOCKET;
+    ok(typeof sock === "string" && sock.startsWith(join(dir, "custom-models", "run") + "/") && statSync(sock).isSocket() &&
+       (statSync(sock).mode & 0o777) === 0o600 && (statSync(join(dir, "custom-models", "run")).mode & 0o777) === 0o700 &&
+       typeof out.ANTHROPIC_BASE_URL === "string" && out.ANTHROPIC_BASE_URL !== "https://api.anthropic.com" &&
+       out._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL === "1" && api.routingState().ok === true,
+       "the real gateway module: listening on a 0600 socket in the 0700 run directory, the session pointed at it: " + sock + " " + out.ANTHROPIC_BASE_URL);
+    on["will-quit"]();
+    await new Promise((res) => setTimeout(res, 50));
+    ok(!existsSync(sock), "and the socket is gone after quit");
+    const tcp = load(dir, { CDB_CUSTOM_MODELS_TRANSPORT: "tcp" }, { gateway: "placeholder" });
+    const t = await spawned(tcp.api);
+    ok(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{64}$/.test(t.ANTHROPIC_BASE_URL) && !("ANTHROPIC_UNIX_SOCKET" in t) &&
+       /(^|,)127\.0\.0\.1$/.test(t.NO_PROXY) && /(^|,)127\.0\.0\.1$/.test(t.no_proxy),
+       "the real module, CDB_CUSTOM_MODELS_TRANSPORT=tcp: a 127.0.0.1 address with its secret, noProxy() in NO_PROXY and no_proxy: " + t.ANTHROPIC_BASE_URL);
+    tcp.on["will-quit"]();
+  }
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // No gateway module in the build at all.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const { api } = load(dir, {}, { gateway: "none" });
+  const out = await spawned(api);
+  ok(!("ANTHROPIC_UNIX_SOCKET" in out) && /missing from this build/.test(api.routingState().reason), "no gateway module: not routed, and said so");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- transport choice: CDB_CUSTOM_MODELS_TRANSPORT -------------------------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  let r = load(dir, { CDB_CUSTOM_MODELS_TRANSPORT: "tcp" });
+  const t = await spawned(r.api, { NO_PROXY: "corp", no_proxy: "" });
+  ok(r.sandbox.__gws[0].opts.transport === "tcp" && r.sandbox.__gws[0].opts.socketDir === null &&
+     t.ANTHROPIC_BASE_URL === "http://127.0.0.1:4555/s3cr3t" && t.NO_PROXY === "corp,127.0.0.1" && t.no_proxy === "127.0.0.1",
+     "tcp on Linux: no socket directory; noProxy() is added to NO_PROXY and no_proxy of the routed env");
+  r = load(dir, { CDB_CUSTOM_MODELS_TRANSPORT: "unix" });
+  await spawned(r.api);
+  ok(r.sandbox.__gws[0].opts.transport === "unix" && r.sandbox.__gws[0].opts.socketDir === join(dir, "custom-models", "run"), "unix: passed, with a socket directory");
+  r = load(dir, { CDB_CUSTOM_MODELS_TRANSPORT: "TCP; rm -rf" });
+  const u = await spawned(r.api);
+  ok(r.sandbox.__gws[0].opts.transport === undefined && routedTo(u, r.sandbox) &&
+     r.diag.filter((l) => /CDB_CUSTOM_MODELS_TRANSPORT=.* is not tcp or unix - ignored/.test(l)).length === 1,
+     "any other value is ignored (the default stays) with one log line");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- where the socket goes -----------------------------------------------------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const xdg = mkdtempSync(join(TMP, "cdb-xdg-"));
+  chmodSync(xdg, 0o700);
+  let r = load(dir, { XDG_RUNTIME_DIR: xdg });
+  await settle(); await r.api.whenRouting();
+  ok(r.sandbox.__gws[0].opts.socketDir === join(xdg, "claude-desktop-extra") && (statSync(join(xdg, "claude-desktop-extra")).mode & 0o777) === 0o700,
+     "XDG_RUNTIME_DIR set: $XDG_RUNTIME_DIR/claude-desktop-extra, 0700");
+  r = load(dir, { XDG_RUNTIME_DIR: xdg, CLAUDE_PROFILE: "work" });
+  await settle(); await r.api.whenRouting();
+  ok(r.sandbox.__gws[0].opts.socketDir === join(xdg, "claude-desktop-extra-work"), "a named profile gets its suffix: " + r.sandbox.__gws[0].opts.socketDir);
+  r = load(dir, {});
+  await settle(); await r.api.whenRouting();
+  ok(r.sandbox.__gws[0].opts.socketDir === join(dir, "custom-models", "run"), "no XDG_RUNTIME_DIR: a directory under the profile's userData");
+  const open = mkdtempSync(join(TMP, "cdb-xdg-open-"));
+  chmodSync(open, 0o755);
+  r = load(dir, { XDG_RUNTIME_DIR: open });
+  await settle(); await r.api.whenRouting();
+  ok(r.sandbox.__gws[0].opts.socketDir === join(dir, "custom-models", "run"), "an XDG_RUNTIME_DIR that is not private (0755) is skipped");
+  const longXdg = join(xdg, "x".repeat(70));
+  mkdirSync(longXdg, { mode: 0o700 });
+  r = load(dir, { XDG_RUNTIME_DIR: longXdg });
+  await settle(); await r.api.whenRouting();
+  ok(r.sandbox.__gws.length === 2 && /over 100 bytes/.test(r.sandbox.__gws[0].error) && r.sandbox.__gws[1].opts.socketDir === join(dir, "custom-models", "run") &&
+     r.api.routingState().ok === true, "a socket path over 100 bytes in the runtime dir: the userData directory is used");
+  ok(!existsSync(join(longXdg, "claude-desktop-extra")), "and the refused directory is not left behind");
+  const deep = join(dir, "d".repeat(60), "e".repeat(40));
+  mkdirSync(deep, { recursive: true });
+  writeFileSync(join(deep, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(deep);
+  const shortTmp = mkdtempSync("/tmp/cdbt-");
+  r = load(deep, {}, { tmp: shortTmp });
+  await settle(); await r.api.whenRouting();
+  const used = r.sandbox.__gws[r.sandbox.__gws.length - 1].opts.socketDir;
+  ok(r.sandbox.__gws.length === 2 && used.startsWith(join(shortTmp, "cdx-cm-")) && (statSync(used).mode & 0o777) === 0o700 &&
+     r.api.routingState().ok === true, "userData too long too: a mkdtemp directory (0700): " + used);
+  r.on["will-quit"]();
+  ok(!existsSync(used) && r.sandbox.__gws[1].stopped === 1, "at quit the gateway is stopped and its mkdtemp directory removed");
+  // A start still in flight at quit: stopped when it lands, its directory removed.
+  r = load(deep, {}, { tmp: shortTmp, gateway: "slow" });
+  const inflight = r.api.whenRouting();
+  r.on["will-quit"]();
+  await inflight; await new Promise((res) => setTimeout(res, 100));
+  const g = r.sandbox.__gws[r.sandbox.__gws.length - 1];
+  ok(g.stopped >= 1 && !g.listening && !existsSync(g.opts.socketDir || "/nonexistent") && readdirSync(shortTmp).length === 0,
+     "a start in flight at quit leaves no socket and no mkdtemp directory behind (finding 10)");
+  for (const d of [xdg, open, shortTmp]) rmSync(d, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- lifecycle: started when on, kept for open sessions, stopped at quit ---------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  switchOn(dir);
+  const { h, api, sandbox, on } = load(dir);
+  await settle();
+  ok(sandbox.__gws.length === 0, "nothing configured yet: no gateway");
+  let r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-secret-1234567890", preset: "deepseek" });
+  ok(r.ok === true && sandbox.__gws.length === 0, "a provider without a model is not usable: still no gateway");
+  r = await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-flash" });
+  await api.whenRouting();
+  ok(sandbox.__gws.length === 1 && sandbox.__gws[0].listening, "the first usable model with the switch on starts it");
+  ok(gwRoutes(sandbox).providers[0].apiKey === "sk-secret-1234567890" && gwRoutes(sandbox).providers[0].models[0].id === "deepseek-flash",
+     "the routes carry the provider, its key and the model");
+  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-secret-0987654321" });
+  ok(gwRoutes(sandbox).providers[0].apiKey === "sk-secret-0987654321", "a replaced key reaches the gateway at once (live routing)");
+  r = await h["cdb-cm:websearch-set"](okSenderEv, "deepseek-flash");
+  ok(gwRoutes(sandbox).webSearch === "claude-deepseek-flash", "so does the web-search target");
+  r = await h["cdb-cm:pref-set"](okSenderEv, false);
+  ok(r.ok === true && gwRoutes(sandbox).providers.length === 0 && !("webSearch" in gwRoutes(sandbox)),
+     "switched off: the routes are emptied, open sessions stop routing");
+  ok(sandbox.__gws[0].stopped === 0 && sandbox.__gws.length === 1, "but the gateway keeps listening for the sessions spawned with it (their Claude requests)");
+  const offEnv = await spawned(api);
+  ok(!("ANTHROPIC_UNIX_SOCKET" in offEnv) && offEnv.ANTHROPIC_BASE_URL === "https://api.anthropic.com", "and new sessions do not get it");
+  r = await h["cdb-cm:pref-set"](okSenderEv, true);
+  ok(gwRoutes(sandbox).providers.length === 1 && sandbox.__gws.length === 1, "switched on again: same gateway, routes back");
+  sandbox.__gws[0].listening = false; sandbox.__gws[0].error = "EPIPE";
+  ok(/stopped \(EPIPE\)/.test(api.routingState().reason), "a gateway that stopped by itself: the state says so");
+  const dead = await spawned(api);
+  ok(!("ANTHROPIC_UNIX_SOCKET" in dead), "and sessions spawn without it");
+  await h["cdb-cm:announce-set"](okSenderEv, false);
+  await api.whenRouting();
+  ok(sandbox.__gws.length === 2 && sandbox.__gws[1].listening && api.routingState().ok === true, "the next configuration change starts a new one");
+  await new Promise((res) => setTimeout(res, 30));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  await new Promise((res) => setTimeout(res, 700));
+  ok(gwRoutes(sandbox).providers.some((p) => p.id === "deepseek" && p.apiKey === "sk-test-1234567890"),
+     "a hand-written .jsonc provider reaches the gateway without the panel");
+  on["will-quit"]();
+  ok(sandbox.__gws[1].stopped === 1, "stopped at quit");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- retired aliases: a removed model stays refused, across a restart --------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  switchOn(dir);
+  const { h, sandbox } = load(dir);
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-secret-1234567890" });
+  await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-flash" });
+  await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-pro" });
+  ok(!("retired" in gwRoutes(sandbox)), "nothing removed yet: no retired list");
+  await h["cdb-cm:model-delete"](okSenderEv, "ds", "deepseek-pro");
+  ok(JSON.stringify(gwRoutes(sandbox).retired) === '["claude-deepseek-pro"]', "a removed model's alias goes to the gateway as retired");
+  const file = readFileSync(join(dir, "custom-models", "aliases.json"), "utf8");
+  ok(/claude-deepseek-pro/.test(file) && !/sk-/.test(file) && (statSync(join(dir, "custom-models", "aliases.json")).mode & 0o777) === 0o600,
+     "every listed alias is kept in custom-models/aliases.json (0600, no key)");
+  const r2 = load(dir);
+  await settle(); await r2.api.whenRouting();
+  ok(JSON.stringify(gwRoutes(r2.sandbox).retired) === '["claude-deepseek-pro"]' && gwRoutes(r2.sandbox).providers[0].models.length === 1,
+     "after a restart the removed alias is still retired");
+  await r2.h["cdb-cm:pref-set"](okSenderEv, false);
+  ok(JSON.stringify(gwRoutes(r2.sandbox).retired) === '["claude-deepseek-flash","claude-deepseek-pro"]' && gwRoutes(r2.sandbox).providers.length === 0,
+     "switched off: every known alias is retired (open sessions on one are refused, not sent to Anthropic)");
+  switchOn(dir);
+  // A corrupt history: kept as .bad, names salvaged, the list never shrinks, fail closed for the run (finding 8).
+  writeFileSync(join(dir, "custom-models", "aliases.json"), '{"aliases":["claude-deepseek-pro", "claude-old-one" BROKEN');
+  const r3 = load(dir);
+  await settle(); await r3.api.whenRouting();
+  const bad = join(dir, "custom-models", "aliases.json.bad");
+  const now = JSON.parse(readFileSync(join(dir, "custom-models", "aliases.json"), "utf8")).aliases;
+  ok(existsSync(bad) && /BROKEN/.test(readFileSync(bad, "utf8")) && now.includes("claude-old-one") && now.includes("claude-deepseek-pro") && now.includes("claude-deepseek-flash"),
+     "a corrupt aliases.json is kept as aliases.json.bad and its names are salvaged into the new list: " + now.join(","));
+  ok(r3.diag.filter((l) => /aliases\.json is unreadable - kept as aliases\.json\.bad/.test(l)).length === 1, "one log line");
+  ok(gwRoutes(r3.sandbox).aliasHistoryLost === true && gwRoutes(r3.sandbox).retired.includes("claude-old-one"),
+     "the gateway is told the history was lost (and gets the salvaged names as retired)");
+  ok(await throws(() => r3.api.spawnEnv({ PATH: "x" }, { model: "claude-never-seen-9" }), /cannot run/) &&
+     !(await throws(() => r3.api.spawnEnv({ PATH: "x" }, { model: "claude-opus-5" }))),
+     "with the history lost, an unknown claude-* id that is not Anthropic's is refused on an unrouted query; Claude ids pass");
+  // An unwritable history: one log line, fail closed for the run.
+  rmSync(join(dir, "custom-models", "aliases.json"));
+  mkdirSync(join(dir, "custom-models", "aliases.json"));
+  const r4 = load(dir);
+  await r4.h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-new" });
+  ok(r4.diag.filter((l) => /cannot (read|write) .*aliases\.json/.test(l)).length === 1 && gwRoutes(r4.sandbox).aliasHistoryLost === true,
+     "an aliases.json that cannot be read or written: one log line, the gateway is told");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- leftovers of earlier versions: deleted at start --------------------------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  mkdirSync(join(dir, "custom-models", "run"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "custom-models", "routes.json"), '{"providers":[{"apiKey":"sk-old-1234567890"}]}\n', { mode: 0o600 });
+  writeFileSync(join(dir, "custom-models", "routes.json.cdb-tmp"), '{"providers":[{"apiKey":"sk-half-1234567890"}]}\n', { mode: 0o600 });
+  writeFileSync(join(dir, "custom-models", "preload.js"), "/*old preload*/");
+  writeFileSync(join(dir, "custom-models", "secrets.json"), '{"ds":"sk-keep-1234567890"}\n', { mode: 0o600 });
+  // Stale sockets: a real socket of ours goes; a plain file, a symlink and a
+  // socket with another name stay.
+  const run = join(dir, "custom-models", "run");
+  const mkSock = (p) => spawnSync("python3", ["-I", "-c", "import socket,sys;s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1])", p]);
+  mkSock(join(run, "gw-deadbeef0123.sock"));
+  mkSock(join(run, "other.sock"));
+  writeFileSync(join(run, "gw-aaaaaaaaaaaa.sock"), "not a socket");
+  const elsewhere = mkdtempSync(join(TMP, "cdb-cm-else-"));
+  mkSock(join(elsewhere, "target.sock"));
+  symlinkSync(join(elsewhere, "target.sock"), join(run, "gw-bbbbbbbbbbbb.sock"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const { diag, api } = load(dir);
+  await settle(); await api.whenRouting();
+  ok(!existsSync(join(dir, "custom-models", "routes.json")) && !existsSync(join(dir, "custom-models", "routes.json.cdb-tmp")) &&
+     !existsSync(join(dir, "custom-models", "preload.js")) && existsSync(join(dir, "custom-models", "secrets.json")),
+     "routes.json, routes.json.cdb-tmp (keys from a crashed write) and preload.js are deleted at start; secrets.json is kept");
+  ok(diag.some((l) => /removed .*routes\.json \(left by an earlier version; it held provider keys/.test(l)) &&
+     diag.some((l) => /removed .*routes\.json\.cdb-tmp/.test(l)) && diag.some((l) => /removed .*preload\.js/.test(l)), "each is logged");
+  ok(!existsSync(join(run, "gw-deadbeef0123.sock")) && lstatSync(join(run, "other.sock")).isSocket() &&
+     readFileSync(join(run, "gw-aaaaaaaaaaaa.sock"), "utf8") === "not a socket" && lstatSync(join(run, "gw-bbbbbbbbbbbb.sock")).isSymbolicLink() &&
+     lstatSync(join(elsewhere, "target.sock")).isSocket(),
+     "a stale gw-*.sock of ours is removed; another name, a plain file and a symlink (and its target) are left alone");
+  rmSync(elsewhere, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- context sizes: 200k / 128k declared to the CLI, 1M through [1m]; no 64k ----------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  const write = (models) => writeFileSync(join(dir, "claude-desktop-extra.json"), JSON.stringify({ customModels: { enabled: true, providers: [
+    { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-test-1234567890", models } ] } }));
+  write([{ id: "m200", context: "200k" }, { id: "m128", context: "128k" }, { id: "m64", context: "64k" }, { id: "m1m", context: "1m" }, { id: "mboth", context: "both" }]);
+  const { api, sandbox, h, diag } = load(dir);
+  const cfg = api.readConfig();
+  const ctx = Object.fromEntries(cfg.providers[0].models.map((m) => [m.id, m.context]));
+  ok(ctx.m200 === "200k" && ctx.m128 === "128k" && ctx.m1m === "1m" && ctx.mboth === "both",
+     "every context mode is read as written: " + JSON.stringify(ctx));
+  await settle();
+  ok(ctx.m64 === "1m" && diag.some((l) => /model m64 has context "64k", not one of 200k, 128k, 1m, both - the provider's or default size is used/.test(l)),
+     "\"64k\" (removed: a Code session's own request is about 45k tokens) falls back to the provider's size, with one log line: " + ctx.m64);
+  const ids = cfg.providers[0].models.map((m) => api.listedIds(m).join("+")).join(",");
+  ok(ids === "claude-m200,claude-m128,claude-m64[1m],claude-m1m[1m],claude-mboth+claude-mboth[1m]",
+     "200k / 128k are listed under the bare id, 1m (and the fallen-back 64k) under [1m], both under both: " + ids);
+  const ccd = api.enrichBootstrap(bootstrap(), cfg).model_selector_config.find((s) => s.id === "ccd").models;
+  const m128 = ccd.find((e) => e.id === "claude-m128");
+  ok(!!m128 && !("supports_1m_context" in m128) && !ccd.some((e) => e.id === "claude-m128[1m]"), "the picker lists a 128k model once, bare, without the 1M flag");
+  const env = await spawned(api);
+  ok(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS === "128000", "mixed sizes: the session gets the smallest bare size (128k + 200k + both -> 128000): " + env.CLAUDE_CODE_MAX_CONTEXT_TOKENS);
+  ok(slotsOnlyWithGateway(env) && routedTo(env, sandbox), "set together with the gateway's variables");
+  const w = Object.fromEntries(gwRoutes(sandbox).providers[0].models.map((m) => [m.id, m.window]));
+  ok(w.m200 === 200000 && w.m128 === 128000 && w.m64 === 1000000 && w.m1m === 1000000 && w.mboth === 200000,
+     "routes give each model its window (1M for [1m]-only, 200k for both - the gateway takes 1M for its [1m] requests): " + JSON.stringify(w));
+  const det = await h["cdb-cm:config-read"](okSenderEv);
+  ok(det.sharedContext === 128000, "config-read exposes the shared size for the page: " + det.sharedContext);
+  // The user's own value is kept, with one line.
+  const own = await spawned(api, { CLAUDE_CODE_MAX_CONTEXT_TOKENS: "90000" });
+  ok(own.CLAUDE_CODE_MAX_CONTEXT_TOKENS === "90000" && routedTo(own, sandbox) &&
+     diag.some((l) => /CLAUDE_CODE_MAX_CONTEXT_TOKENS=90000 is set for this session - kept \(custom models declare 128000\)/.test(l)),
+     "a session's own CLAUDE_CODE_MAX_CONTEXT_TOKENS is left alone, and the log says so");
+  // Other mixes.
+  for (const [models, want, name] of [
+    [[{ id: "a", context: "1m" }, { id: "b", context: "1m" }], undefined, "only 1M models: the variable is absent"],
+    [[{ id: "a", context: "both" }], "200000", "a \"both\" model alone: 200000"],
+    [[{ id: "a", context: "200k" }, { id: "b", context: "1m" }], "200000", "200k is declared, so \"200k\" means 200k again (not the CLI's 1M default)"],
+    [[{ id: "a", context: "128k" }, { id: "b", context: "both" }], "128000", "128k + both: 128000"]]) {
+    write(models);
+    const e = await spawned(api);
+    ok(e.CLAUDE_CODE_MAX_CONTEXT_TOKENS === want, name + ": " + e.CLAUDE_CODE_MAX_CONTEXT_TOKENS);
+  }
+  // Never without the gateway.
+  write([{ id: "a", context: "128k" }]);
+  const r2 = load(dir, {}, { gateway: "fail" });
+  const off = await spawned(r2.api);
+  ok(!("CLAUDE_CODE_MAX_CONTEXT_TOKENS" in off) && !("ANTHROPIC_UNIX_SOCKET" in off), "an unrouted session never gets CLAUDE_CODE_MAX_CONTEXT_TOKENS");
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // Fetch models: a stated length maps to the largest size at or below it.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  const { h, sandbox } = load(dir);
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "or", baseUrl: "https://openrouter.ai/api", apiKey: "sk-or-1234567890", preset: "openrouter" });
+  const rows = [["a", 2000000], ["b", 1000000], ["c", 999999], ["d", 200000], ["e", 199999], ["f", 128000], ["g", 127999], ["h", 32000]];
+  sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ data: rows.map(([id, n]) => ({ id, context_length: n })).concat([{ id: "none" }]) }), { status: 200 }));
+  const r = await h["cdb-cm:models-list"](okSenderEv, "or");
+  const got = Object.fromEntries((r.models || []).map((m) => [m.id, m.context]));
+  ok(got.a === "1m" && got.b === "1m" && got.c === "200k" && got.d === "200k" && got.e === "128k" && got.f === "128k" &&
+     got.g === "128k" && got.h === "128k" && got.none === undefined,
+     "a stated context length maps to the largest mode at or below it; no stated length keeps the default: " + JSON.stringify(got));
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- keyless providers (noKey) and the Ollama preset --------------------------------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  switchOn(dir);
+  const { h, sandbox, api } = load(dir);
+  const jsonProvider = (id) => JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels.providers.find((p) => p.id === id);
+  let r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ollama", baseUrl: "http://localhost:11434", noKey: true, preset: "ollama", apiKey: "" });
+  let p = r.providers && r.providers.find((x) => x.id === "ollama");
+  ok(r.ok !== false && p && p.noKey === true && p.keyOk === true && p.keySource === "none" && p.noKeyRemote === false,
+     "provider-set with noKey: true stores a keyless provider - keyOk without a key, not remote: " + JSON.stringify(p && { noKey: p.noKey, keyOk: p.keyOk }));
+  ok(jsonProvider("ollama").noKey === true && !("apiKeyStored" in jsonProvider("ollama")), "written as noKey: true, no key");
+  // A model whose id has a colon (Ollama's tags) survives end to end.
+  r = await h["cdb-cm:model-set"](okSenderEv, "ollama", { id: "qwen3.5:4b" });
+  const m = api.readConfig().providers.find((x) => x.id === "ollama").models[0];
+  ok(r.ok !== false && m.alias === "claude-qwen3.5:4b" && JSON.stringify(api.listedIds(m)) === '["claude-qwen3.5:4b"]',
+     "an Ollama id like qwen3.5:4b is listed as claude-qwen3.5:4b (128k from the preset): " + api.listedIds(m).join(","));
+  const sum = await h["cdb-cm:pref-read"](okSenderEv);
+  const so = (sum.providers || []).find((x) => x.id === "ollama") || {};
+  ok(so.keyOk === true && so.noKey === true, "the Community Features summary sees it as fine (not counted as missing a key)");
+  await api.whenRouting();
+  const rp = gwRoutes(sandbox).providers.find((x) => x.id === "ollama");
+  ok(rp.noKey === true && rp.apiKey === "" && rp.models[0].id === "qwen3.5:4b" && rp.models[0].alias === "claude-qwen3.5:4b" && rp.models[0].window === 128000,
+     "the gateway's routes carry noKey, the bare id and its 128k window");
+  ok(await throws(() => api.modelGuard("claude-qwen3.5:4b", { options: { env: {} } }), /claude-qwen3\.5:4b cannot run/),
+     "and the guard knows it as a custom id (colon and all)");
+  // The three Settings actions send NO key headers for it.
+  sandbox.__fetchCalls.length = 0;
+  sandbox.__fetchImpl = (url) => Promise.resolve(new Response(/models/.test(url) ? JSON.stringify({ object: "list", data: [{ id: "qwen3.5:4b", object: "model" }] }) : JSON.stringify({ id: "msg" }), { status: 200 }));
+  const t = await h["cdb-cm:provider-test"](okSenderEv, "ollama");
+  const l = await h["cdb-cm:models-list"](okSenderEv, "ollama");
+  const e = await h["cdb-cm:effort-probe"](okSenderEv, "ollama", "qwen3.5:4b");
+  const hk = (c) => Object.keys(c.init.headers || {}).map((k) => k.toLowerCase());
+  ok(t.ok === true && l.ok === true && l.models[0].id === "qwen3.5:4b" && e.ok === true, "test, fetch models and detect run for a keyless provider");
+  ok(sandbox.__fetchCalls.length >= 7 && sandbox.__fetchCalls.every((c) => !hk(c).includes("x-api-key") && !hk(c).includes("authorization")),
+     "none of their " + sandbox.__fetchCalls.length + " requests carries an x-api-key or authorization header (not even an empty one)");
+  ok(sandbox.__fetchCalls[1].url === "http://localhost:11434/v1/models", "fetch models asks the preset's /v1/models");
+  // A key typed for it is stored and sent.
+  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ollama", baseUrl: "http://localhost:11434", noKey: true, apiKey: "sk-local-123" });
+  sandbox.__fetchCalls.length = 0;
+  await h["cdb-cm:provider-test"](okSenderEv, "ollama");
+  ok(sandbox.__fetchCalls[0].init.headers["x-api-key"] === "sk-local-123" && gwRoutes(sandbox).providers.find((x) => x.id === "ollama").apiKey === "sk-local-123",
+     "a key stored for a keyless provider is still sent");
+  // Per save: a save that does not restate it drops it.
+  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ollama", baseUrl: "http://localhost:11434", apiKey: "" });
+  ok(!("noKey" in jsonProvider("ollama")) && r.providers.find((x) => x.id === "ollama").noKey === false, "a save without noKey: true drops it");
+  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ollama", baseUrl: "http://localhost:11434", apiKey: "", noKey: "true" });
+  ok(!("noKey" in jsonProvider("ollama")), "only the boolean true counts (\"true\" does not)");
+  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ollama", baseUrl: "http://localhost:11434", apiKey: "", noKey: true });
+  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ollama", baseUrl: "http://192.168.1.20:11434", apiKey: "" });
+  ok(!("noKey" in jsonProvider("ollama")) && r.noKeyCleared === true, "an origin change that does not restate it drops it, and says so");
+  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ollama", baseUrl: "http://192.168.1.20:11434", apiKey: "", noKey: true });
+  ok(r.providers.find((x) => x.id === "ollama").noKeyRemote === true, "keyless on a LAN address: noKeyRemote for the page's warning");
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // A provider WITHOUT noKey and without a key still refuses; an 8-character key is a key.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.json"), JSON.stringify({ customModels: { providers: [
+    { id: "nokey", baseUrl: "https://a.example", models: [{ id: "x" }] },
+    { id: "yes", baseUrl: "https://b.example", noKey: "yes", models: [{ id: "y" }] },
+    { id: "eight", baseUrl: "https://c.example", apiKey: "12345678", models: [{ id: "z" }] }] } }));
+  const { h, sandbox } = load(dir);
+  sandbox.__fetchCalls.length = 0;
+  for (const ch of ["cdb-cm:provider-test", "cdb-cm:models-list"]) {
+    const r = await h[ch](okSenderEv, "nokey");
+    ok(r.ok === false && /no API key/.test(r.error), ch + ": a provider without a key and without noKey is refused");
+  }
+  const r = await h["cdb-cm:effort-probe"](okSenderEv, "yes", "y");
+  ok(r.ok === false && /no API key/.test(r.error) && sandbox.__fetchCalls.length === 0, "a hand-written noKey that is not true counts as no statement");
+  const d = await h["cdb-cm:config-read"](okSenderEv);
+  ok(d.providers.find((x) => x.id === "eight").keyOk === true, "an 8-character key is a key (the save rule, now also the page's)");
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // The preset.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  const { h } = load(dir);
+  const r = await h["cdb-cm:config-read"](okSenderEv);
+  const o = r.presets.find((x) => x.id === "ollama");
+  ok(!!o && o.label === "Ollama (local)" && o.baseUrl === "http://localhost:11434" && o.modelsUrl === "http://localhost:11434/v1/models" &&
+     o.noKey === true && o.context === "128k" && o.keyHint === "no key needed", "the Ollama preset: " + JSON.stringify(o));
+  const ids = r.presets.map((x) => x.id);
+  ok(ids.indexOf("ollama") === ids.indexOf("minimax") + 1 && ids.indexOf("opencode") === ids.indexOf("ollama") + 1 && ids[0] === "anthropic" && ids[ids.length - 1] === "gateway",
+     "placed between MiniMax and OpenCode: " + ids.join(","));
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // The loopback rule behind the "goes out without a key" warning.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  const { api } = load(dir);
+  const table = [["http://localhost:11434", true], ["http://localhost.:11434", true], ["http://LOCALHOST", true], ["http://127.0.0.1:8080", true],
+    ["http://127.1.2.3", true], ["http://[::1]:11434", true], ["http://0.0.0.0:11434", false], ["http://192.168.1.20:11434", false],
+    ["http://localhost.example.com", false], ["http://localhostx", false], ["https://api.example.com", false], ["not a url", false]];
+  const bad = table.filter(([u, want]) => api.loopbackUrl(u) !== want);
+  ok(bad.length === 0, "the loopback table holds: " + JSON.stringify(bad));
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // Ids the gateway could not tell apart (case, a [...] suffix) are refused.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  switchOn(dir);
+  const { h, diag } = load(dir);
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-test-1234567890" });
+  await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "Foo-Model" });
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "gw", baseUrl: "https://gw.example/anthropic", apiKey: "sk-test-1234567890" });
+  let r = await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "foo-model" });
+  ok(r.ok === false && /differs from claude-Foo-Model only by case/.test(r.error), "model-set refuses an id that differs only by case (same provider): " + r.error);
+  r = await h["cdb-cm:model-set"](okSenderEv, "gw", { id: "FOO-MODEL" });
+  ok(r.ok === false && /only by case/.test(r.error), "and on another provider");
+  // A hand-edited file with such a pair: the second is skipped, once in the log.
+  const jp = join(dir, "claude-desktop-extra.json");
+  const j = JSON.parse(readFileSync(jp, "utf8"));
+  j.customModels.providers[1].models = [{ id: "foo-MODEL" }];
+  writeFileSync(jp, JSON.stringify(j));
+  const load2 = load(dir);
+  const all = load2.api.readConfig().providers.flatMap((p) => p.models.map((m) => m.alias));
+  ok(all.join(",") === "claude-Foo-Model" && load2.diag.some((l) => /foo-MODEL would be listed as claude-foo-MODEL, which differs from claude-Foo-Model only by case/.test(l)),
+     "read from a hand-edited file: the colliding model is skipped with one log line: " + all.join(","));
+  void diag;
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // The main process and the gateway normalise ids the same way (one table, both functions).
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  const { api } = load(dir);
+  const gctx = vm.createContext({ require: Module.createRequire(import.meta.url), process, Buffer, URL, setTimeout, clearTimeout, console });
+  gctx.globalThis = gctx;
+  vm.runInContext(readFileSync(join(ROOT, "js/custom_models_gateway.js"), "utf8"), gctx);
+  const real = !/^\/\/ PLACEHOLDER/.test(readFileSync(join(ROOT, "js/custom_models_gateway.js"), "utf8"));
+  if (real) {
+    const g = gctx.__cdbCmGateway.create({ getRoutes: () => ({ providers: [] }), socketDir: dir, selftest: true });
+    const table = ["claude-Foo", " claude-foo [1m] ", "claude-foo[1m][1m]", "claude-foo[a][b]", "claude-foo [x] [1m]", "claude-qwen3.5:4b",
+      "CLAUDE-QWEN3.5:4B[1m]", "claude-x[a[b]]", "claude-x[]", "claude-x[1m]y", "  ", "claude-[1m]"];
+    const diff = table.filter((s) => api.normId(s) !== g.internals.normModel(s));
+    ok(diff.length === 0, "normId() (main) and normModel() (gateway) agree on every id of one table: " + JSON.stringify(diff.map((s) => [s, api.normId(s), g.internals.normModel(s)])));
+  } else ok(true, "placeholder gateway: normalisation table skipped");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- a retired alias never becomes an Anthropic web-search or small/fast model --------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  mkdirSync(join(dir, "custom-models"), { mode: 0o700 });
+  writeFileSync(join(dir, "custom-models", "aliases.json"), JSON.stringify({ aliases: ["claude-old-model", "claude-ds-flash"] }), { mode: 0o600 });
+  writeFileSync(join(dir, "claude-desktop-extra.json"), JSON.stringify({ customModels: { enabled: true,
+    webSearch: "claude-old-model", smallFastModel: "CLAUDE-Old-Model", providers: [
+      { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-test-1234567890", models: [{ id: "ds-flash" }] }] } }));
+  const { api, sandbox, on } = load(dir);
+  const cfg = api.readConfig();
+  ok(cfg.webSearch === "" && cfg.smallFastModel === "",
+     "before any bootstrap a retired alias (any spelling) is not taken for an Anthropic model: webSearch \"" + cfg.webSearch + "\", smallFastModel \"" + cfg.smallFastModel + "\"");
+  const env = await spawned(api);
+  ok(routedTo(env, sandbox) && !("ANTHROPIC_SMALL_FAST_MODEL" in env) && !("webSearch" in gwRoutes(sandbox)) &&
+     JSON.stringify(gwRoutes(sandbox).retired) === '["claude-old-model"]',
+     "so the gateway gets no web-search substitution and the session no small/fast slot for it");
+  // An Anthropic id the first bootstrap does not list: accepted before it,
+  // and the routes are rebuilt when the bootstrap comes.
+  const jp = join(dir, "claude-desktop-extra.json");
+  const j = JSON.parse(readFileSync(jp, "utf8")); j.customModels.webSearch = "claude-sonnet-9"; delete j.customModels.smallFastModel;
+  writeFileSync(jp, JSON.stringify(j));
+  api.syncRoutes();
+  ok(gwRoutes(sandbox).webSearch === "claude-sonnet-9", "setup: before a bootstrap, an unknown claude-* id that is not ours is taken as Anthropic's");
+  const f = fakeWc("https://claude.ai/code");
+  on["web-contents-created"]({}, f.wc);
+  f.listeners["did-start-navigation"]({ url: "https://claude.ai/code", isMainFrame: true });
+  f.wc.__body = { body: Buffer.from(JSON.stringify(bootstrap()), "utf8").toString("base64"), base64Encoded: true };
+  f.dbgListeners.message({}, "Fetch.requestPaused", { requestId: "bb", request: { url: "https://claude.ai/api/bootstrap/org-1" }, responseStatusCode: 200, responseHeaders: [] });
+  await settle();
+  ok(!("webSearch" in gwRoutes(sandbox)), "after the bootstrap (which does not list it) the routes are rebuilt without it: " + JSON.stringify(gwRoutes(sandbox).webSearch));
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- startup lines reach the log even though the sink appears later -------------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  mkdirSync(join(dir, "custom-models"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "custom-models", "routes.json"), "{}", { mode: 0o600 });
+  const home = mkdtempSync(join(TMP, "cdb-cm-home-"));
+  homes.push(home);
+  mkdirSync(join(home, ".claude"));
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://localhost:4000" } }));
+  const r = load(dir, {}, { home, lateDiag: true });
+  await settle();
+  ok(r.diag.length === 0, "before \"ready\" nothing is written (no sink yet)");
+  r.ready();
+  await settle();
+  ok(r.diag.some((l) => /removed .*routes\.json/.test(l)) && r.diag.some((l) => /installed \(main\)/.test(l)) &&
+     r.diag.some((l) => /local forwarder is not started - another gateway is configured/.test(l)),
+     "after \"ready\" the queued startup lines arrive: the leftover removed, installed, another gateway configured: " + r.diag.length + " line(s)");
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // The live run of an older build lost these two (written before the sink
+  // existed): a bad CDB_CUSTOM_MODELS_TRANSPORT and the forwarder's start line.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const r = load(dir, { CDB_CUSTOM_MODELS_TRANSPORT: "bogus" }, { lateDiag: true });
+  await settle(); await r.api.whenRouting();
+  ok(r.diag.length === 0, "before \"ready\": nothing written yet");
+  r.ready();
+  await settle();
+  ok(r.diag.some((l) => /CDB_CUSTOM_MODELS_TRANSPORT="bogus" is not tcp or unix - ignored/.test(l)) &&
+     r.diag.some((l) => /routing: local forwarder listening/.test(l)),
+     "after \"ready\" the transport warning and the forwarder's \"routing: ...\" start line both reach the log");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- a start that never settles costs the safety bound once, not at every session ------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const { api } = load(dir, {}, { gateway: "hang" });
+  let t0 = Date.now();
+  await spawned(api);
+  const first = Date.now() - t0;
+  t0 = Date.now();
+  const second = await spawned(api);
+  const again = Date.now() - t0;
+  ok(first >= 2900 && again < 500 && !("ANTHROPIC_UNIX_SOCKET" in second) && /did not start within 3 s/.test(api.routingState().reason),
+     "a hanging start: the first session waits the 3 s bound, the next does not wait again (" + first + " ms, then " + again + " ms): " + api.routingState().reason);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- keyless provider with a short key: one rule with the gateway -----------------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.json"), JSON.stringify({ customModels: { providers: [
+    { id: "kl", baseUrl: "http://localhost:11434", noKey: true, apiKey: "abc", models: [{ id: "m" }] },
+    { id: "kd", baseUrl: "https://kd.example", apiKey: "abc", models: [{ id: "n" }] }] } }));
+  const { h, sandbox } = load(dir);
+  const d = await h["cdb-cm:config-read"](okSenderEv);
+  const kl = d.providers.find((p) => p.id === "kl"), kd = d.providers.find((p) => p.id === "kd");
+  ok(kl.keyOk === true && kl.keyNotNeeded === true && kd.keyOk === false, "noKey with a 3-character key: no key problem, shown as not needed; a keyed provider with it: a key problem");
+  sandbox.__fetchCalls.length = 0;
+  const t = await h["cdb-cm:provider-test"](okSenderEv, "kl");
+  ok(t.ok === true && !("x-api-key" in sandbox.__fetchCalls[0].init.headers), "and the test sends no key for it (as the gateway does)");
+  const t2 = await h["cdb-cm:provider-test"](okSenderEv, "kd");
+  ok(t2.ok === false && /no API key/.test(t2.error) && sandbox.__fetchCalls.length === 1, "the keyed one is refused before any request");
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- another gateway in the query's settings or the project's settings -----------------
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+  switchOn(dir);
+  const { api, sandbox } = load(dir);
+  const managed = await spawned(api, {}, {}, { model: "claude-opus-5", managedSettings: { env: { ANTHROPIC_BASE_URL: "https://gw.corp.example" } } });
+  ok(!("ANTHROPIC_UNIX_SOCKET" in managed), "managed settings with a gateway (the query's managedSettings): not routed");
+  ok(await throws(() => spawned(api, {}, {}, { model: "claude-deepseek-flash", managedSettings: JSON.stringify({ env: { CLAUDE_CODE_USE_GATEWAY: "1" } }) }), /in managed settings/),
+     "and a custom model there is refused, naming the managed settings");
+  const proj = join(dir, "proj");
+  mkdirSync(join(proj, ".claude"), { recursive: true });
+  writeFileSync(join(proj, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://localhost:4000" } }));
+  const p1 = await spawned(api, {}, {}, { model: "claude-opus-5", cwd: proj });
+  ok(!("ANTHROPIC_UNIX_SOCKET" in p1), "a gateway in the project's .claude/settings.local.json: not routed");
+  ok(routedTo(await spawned(api, {}, {}, { model: "claude-opus-5", cwd: dir }), sandbox), "another project: routed");
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -602,8 +1530,8 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   r = await h["cdb-cm:websearch-set"](okSenderEv, "nope");
   ok(r.ok === false && /neither/.test(r.error), "web search only accepts a configured model or an Anthropic id");
   r = await h["cdb-cm:websearch-set"](okSenderEv, "claude-opus-5");
-  ok(r.ok === true && r.webSearch === "claude-opus-5" && JSON.parse(api.cliEnv().CDB_CUSTOM_MODELS_JSON).webSearch === "claude-opus-5",
-     "an Anthropic id is accepted as the web-search target and handed to the CLI");
+  ok(r.ok === true && r.webSearch === "claude-opus-5" && gwRoutes(sandbox).webSearch === "claude-opus-5",
+     "an Anthropic id is accepted as the web-search target and handed to the gateway");
   r = await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "nosearch", webSearch: false });
   ok(r.ok === true && r.providers[0].models[1].webSearch === false, "a model can be marked without the web search tool");
   r = await h["cdb-cm:websearch-set"](okSenderEv, "nosearch");
@@ -615,7 +1543,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(r.ok === true && r.webSearch === "claude-deepseek-flash", "websearch-set stores the alias");
   ok(JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels.webSearch === "claude-deepseek-flash",
      "as customModels.webSearch in the .json");
-  ok(JSON.parse(api.cliEnv().CDB_CUSTOM_MODELS_JSON).webSearch === "claude-deepseek-flash", "and hands it to the CLI");
+  ok(gwRoutes(sandbox).webSearch === "claude-deepseek-flash", "and hands it to the gateway");
   r = await h["cdb-cm:websearch-set"](okSenderEv, "");
   ok(r.ok === true && r.webSearch === "" && !("webSearch" in JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels),
      "an empty value goes back to Anthropic and drops the key");
@@ -624,17 +1552,17 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   // restriction - a model marked webSearch:false still qualifies, since the
   // slot covers WebFetch and the mid-turn classifier, not web search.
   ok(r.smallFastModel === "" && r.smallFastModelLocked === false, "the small/fast slot defaults to Anthropic");
-  ok(!("ANTHROPIC_SMALL_FAST_MODEL" in api.cliEnv()), "and is absent from the CLI env when unset");
+  ok(!("ANTHROPIC_SMALL_FAST_MODEL" in await spawned(api)), "and is absent from the CLI env when unset");
   r = await h["cdb-cm:smallfast-set"](okSenderEv, "nope");
   ok(r.ok === false && /neither/.test(r.error), "the small/fast slot only accepts a configured model or an Anthropic id");
   r = await h["cdb-cm:smallfast-set"](okSenderEv, "claude-opus-5");
-  ok(r.ok === true && r.smallFastModel === "claude-opus-5" && api.cliEnv().ANTHROPIC_SMALL_FAST_MODEL === "claude-opus-5",
+  ok(r.ok === true && r.smallFastModel === "claude-opus-5" && (await spawned(api)).ANTHROPIC_SMALL_FAST_MODEL === "claude-opus-5",
      "an Anthropic id is accepted as the small/fast model and lands in the CLI env");
   r = await h["cdb-cm:smallfast-set"](okSenderEv, "deepseek-flash");
   ok(r.ok === true && r.smallFastModel === "claude-deepseek-flash", "a custom alias is resolved and stored");
   ok(JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels.smallFastModel === "claude-deepseek-flash",
      "as customModels.smallFastModel in the .json");
-  ok(api.cliEnv().ANTHROPIC_SMALL_FAST_MODEL === "claude-deepseek-flash", "and is injected as ANTHROPIC_SMALL_FAST_MODEL in the CLI env");
+  ok((await spawned(api)).ANTHROPIC_SMALL_FAST_MODEL === "claude-deepseek-flash", "and is injected as ANTHROPIC_SMALL_FAST_MODEL in the CLI env");
   // A model marked without the web search tool is allowed for the slot (it is
   // not web search): the tool restriction is webSearch's, not the slot's.
   r = await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "nosearch", webSearch: false });
@@ -673,8 +1601,8 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
     { id: "~z-ai/glm-latest", name: "alias", context_length: 1310720 }] }), { status: 200 }));
   r = await h["cdb-cm:models-list"](okSenderEv, "ds");
   ok(r.ok === true && r.models.length === 3 && r.models[0].id === "qwen/qwen3.8-max-0902" && r.models[0].name === "Qwen: Qwen3.8 Max" &&
-     r.models[0].context === "1m" && r.models[1].context === "1m" && r.models[2].context === "200k",
-     "an OpenRouter listing: name as display name, 1m from a context_length of 1M+, aliases with ~ dropped: " + JSON.stringify(r.models));
+     r.models[0].context === "1m" && r.models[1].context === "1m" && r.models[2].context === "128k",
+     "an OpenRouter listing: name as display name, 1m from a context_length of 1M+, 128000 -> 128k, aliases with ~ dropped: " + JSON.stringify(r.models));
   ok(!("anthropic-version" in sandbox.__fetchCalls[0].init.headers), "the first try carries no anthropic-version - it flips OpenRouter into its paginated Anthropic shape");
   // The Anthropic Models API shape: 20 per page, has_more/last_id, ?after_id= - every page is fetched.
   sandbox.__fetchCalls.length = 0;
@@ -731,9 +1659,9 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(r.models.map((m) => m.id).join(",") === "chat-1m,chat-262k,no-vision,no-reasoning,unknown-caps,not-in-info" &&
      r.hidden.map((x) => x.id + ":" + x.mode).join(",") === "whisper:audio_transcription,embed:embedding",
      "models the gateway says are not chat models are left out and reported: " + JSON.stringify(r.hidden));
-  ok(byId["chat-1m"].context === "1m" && byId["chat-262k"].context === "200k" && byId["no-reasoning"].context === "200k" &&
+  ok(byId["chat-1m"].context === "1m" && byId["chat-262k"].context === "200k" && byId["no-reasoning"].context === "128k" &&
      !("vision" in byId["chat-1m"]) && !("thinking" in byId["chat-1m"]),
-     "max_input_tokens sets the context (1m only from 1M up), the first row of a repeated name wins: " + JSON.stringify(byId["chat-1m"]));
+     "max_input_tokens sets the context (the largest size at or below it: 262144 -> 200k, 131072 -> 128k), the first row of a repeated name wins: " + JSON.stringify(byId["chat-1m"]));
   ok(byId["no-vision"].vision === false && !("thinking" in byId["no-vision"]) && byId["no-reasoning"].thinking === false && !("vision" in byId["no-reasoning"]),
      "supports_vision / supports_reasoning false turn vision / thinking off");
   ok(!("context" in byId["unknown-caps"]) && !("vision" in byId["unknown-caps"]) && !("thinking" in byId["unknown-caps"]) &&
@@ -902,14 +1830,14 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
   switchOn(dir);
   const { h, sandbox } = load(dir);
-  const routes = () => JSON.parse(readFileSync(join(dir, "custom-models", "routes.json"), "utf8"));
+  const routes = () => gwRoutes(sandbox);
   const jsonProvider = (id) => JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels.providers.find((p) => p.id === id);
   let r = await h["cdb-cm:provider-set"](okSenderEv, { id: "or", baseUrl: "https://openrouter.ai/api", apiKey: "sk-or-1234567890",
     userAgent: " MyAgent/1.0 ", stripBillingHeader: true });
   ok(r.ok === true && r.providers[0].userAgent === "MyAgent/1.0" && r.providers[0].stripBillingHeader === true,
      "the panel saves userAgent (trimmed) and stripBillingHeader, and reads them back: " + JSON.stringify(r.providers && r.providers[0]));
   await h["cdb-cm:model-set"](okSenderEv, "or", { id: "meta/muse-spark" });
-  ok(routes().providers[0].userAgent === "MyAgent/1.0" && routes().providers[0].stripBillingHeader === true, "both reach routes.json");
+  ok(routes().providers[0].userAgent === "MyAgent/1.0" && routes().providers[0].stripBillingHeader === true, "both reach the gateway's routes");
   sandbox.__fetchCalls.length = 0;
   await h["cdb-cm:provider-test"](okSenderEv, "or");
   await h["cdb-cm:models-list"](okSenderEv, "or");
@@ -966,7 +1894,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
   switchOn(dir);
   const { h, sandbox, api } = load(dir);
-  const routes = () => JSON.parse(readFileSync(join(dir, "custom-models", "routes.json"), "utf8"));
+  const routes = () => gwRoutes(sandbox);
   const jsonProvider = (id) => JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels.providers.find((p) => p.id === id);
 
   let r = await h["cdb-cm:provider-set"](okSenderEv, { id: "gw", baseUrl: "https://gw.example/anthropic", apiKey: "sk-gw-1234567890",
@@ -974,7 +1902,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(r.ok === true && r.providers[0].sessionHeader === "x-opencode-session",
      "provider-set trims and returns sessionHeader: " + JSON.stringify(r.providers && r.providers[0]));
   await h["cdb-cm:model-set"](okSenderEv, "gw", { id: "m1" });
-  ok(routes().providers[0].sessionHeader === "x-opencode-session", "sessionHeader reaches routes.json");
+  ok(routes().providers[0].sessionHeader === "x-opencode-session", "sessionHeader reaches the gateway's routes");
 
   // Probes: test and effort-probe attach UUID v4; models-list does not.
   sandbox.__fetchCalls.length = 0;
@@ -1062,12 +1990,11 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
   const { h, sandbox } = load(dir);
   const secretsPath = join(dir, "custom-models", "secrets.json");
-  const routesPath = join(dir, "custom-models", "routes.json");
   const KEY = "sk-secret-1234567890";
   let r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: KEY, preset: "deepseek" });
   await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-flash" });
   await h["cdb-cm:pref-set"](okSenderEv, true);
-  ok(JSON.parse(readFileSync(routesPath, "utf8")).providers[0].apiKey === KEY, "setup: the key is stored and routed");
+  ok(gwRoutes(sandbox).providers[0].apiKey === KEY, "setup: the key is stored and routed");
 
   // Same host, other path: the key stays.
   r = await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic/v2", apiKey: "", preset: "deepseek" });
@@ -1081,7 +2008,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const j = JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8"));
   ok(!("apiKeyStored" in j.customModels.providers[0]) && !("preset" in j.customModels.providers[0]),
      "the .json entry loses apiKeyStored, and the preset of the host it left");
-  ok(!readFileSync(routesPath, "utf8").includes(KEY), "routes.json no longer carries the key");
+  ok(!JSON.stringify(gwRoutes(sandbox)).includes(KEY), "the gateway's routes no longer carry the key");
   sandbox.__fetchCalls.length = 0;
   r = await h["cdb-cm:provider-test"](okSenderEv, "ds");
   ok(r.ok === false && /no API key/.test(r.error), "provider-test has no key to send");
@@ -1123,20 +2050,19 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   rmSync(dir, { recursive: true, force: true });
 }
 
-// --- what the preload needs to send effort and web search right -------------------
+// --- what the gateway needs to send effort and web search right -------------------
 {
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
-  const { h } = load(dir);
-  const routesPath = join(dir, "custom-models", "routes.json");
+  const { h, sandbox } = load(dir);
   await h["cdb-cm:provider-set"](okSenderEv, { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-ds-1234567890", preset: "deepseek" });
   await h["cdb-cm:provider-set"](okSenderEv, { id: "gw", baseUrl: "https://gw.example/anthropic", apiKey: "sk-gw-1234567890" });
   await h["cdb-cm:model-set"](okSenderEv, "ds", { id: "deepseek-flash" });
   await h["cdb-cm:model-set"](okSenderEv, "gw", { id: "gw-model", webSearch: false });
   await h["cdb-cm:pref-set"](okSenderEv, true);
-  const routes = JSON.parse(readFileSync(routesPath, "utf8"));
+  const routes = gwRoutes(sandbox);
   const ds = routes.providers.find((p) => p.id === "ds"), gw = routes.providers.find((p) => p.id === "gw");
   ok(JSON.stringify(ds.effort) === '["low","high","max"]' && !("effort" in gw),
-     "routes carry a provider's explicit effort list (the preload sends those levels as they are), none for the default");
+     "routes carry a provider's explicit effort list (the gateway sends those levels as they are), none for the default");
   let r = await h["cdb-cm:smallfast-set"](okSenderEv, "gw-model");
   ok(r.ok === true && /without the web search tool/.test(r.searchConflict),
      "a small/fast model without the web search tool, no web-search model: the panel is told searches would fail");
@@ -1163,7 +2089,6 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const { h, api, sandbox, diag } = load(dir);
   const jp = join(dir, "claude-desktop-extra.json");
   const secretsPath = join(dir, "custom-models", "secrets.json");
-  const routesPath = join(dir, "custom-models", "routes.json");
   await h["cdb-cm:provider-set"](okSenderEv, { id: "gw", baseUrl: "https://gw.example/anthropic", apiKey: "sk-gw-1234567890" });
   await h["cdb-cm:model-set"](okSenderEv, "gw", { id: "gw-a" });
   await h["cdb-cm:model-set"](okSenderEv, "gw", { id: "gw-b", webSearch: false });
@@ -1190,7 +2115,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const cm = JSON.parse(readFileSync(jp, "utf8")).customModels;
   ok(r.webSearch === "" && r.smallFastModel === "" && r.subagentModel === "" && !("webSearch" in cm) && !("smallFastModel" in cm) && !("subagentModel" in cm),
      "deleting a model clears the web-search, small/fast and sub-agent choices that named it");
-  ok(!("ANTHROPIC_SMALL_FAST_MODEL" in api.cliEnv()), "so no session is handed an id nothing routes");
+  ok(!("ANTHROPIC_SMALL_FAST_MODEL" in await spawned(api)), "so no session is handed an id nothing routes");
   // A leftover custom alias no longer passes for an Anthropic id once the picker's list is known.
   api.rememberServerState(bootstrap(), api.readConfig());
   const j2 = JSON.parse(readFileSync(jp, "utf8")); j2.customModels.smallFastModel = "claude-gw-gone"; j2.customModels.webSearch = "claude-haiku-4-5-20251001";
@@ -1216,12 +2141,6 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const mm = r.providers.find((p) => p.id === "ds").models[0];
   ok(mm.agentName === "ds-coder" && mm.agentDefaults.name === "deepseek-chat",
      "the panel gets the generated name as the default, so it pre-fills the custom one (and a save keeps it)");
-
-  // routes.json deleted behind the app's back is written again.
-  await h["cdb-cm:pref-set"](okSenderEv, true);
-  rmSync(routesPath);
-  api.syncRoutes();
-  ok(existsSync(routesPath), "a deleted routes.json is written again on the next sync");
 
   // Redirects: followed on the provider's host, refused off it.
   sandbox.__fetchCalls.length = 0;
@@ -1261,7 +2180,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
   switchOn(dir);
-  const { h, api } = load(dir);
+  const { h, api, sandbox } = load(dir);
   let r = await h["cdb-cm:provider-set"](okSenderEv, { id: "deepseek", baseUrl: "https://elsewhere.example", apiKey: "" });
   ok(r.ok === false && /claude-desktop-extra\.jsonc/.test(r.error), "a .jsonc provider cannot be edited from the panel");
   r = await h["cdb-cm:model-set"](okSenderEv, "deepseek", { id: "x" });
@@ -1294,15 +2213,15 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   r = await h["cdb-cm:smallfast-set"](okSenderEv, "deepseek-flash");
   ok(r.ok === false && /claude-desktop-extra\.jsonc/.test(r.error), "a top-level smallFastModel in the .jsonc locks the select");
   ok(api.readConfig().smallFastModel === "claude-gw-model", "and wins");
-  ok(api.cliEnv().ANTHROPIC_SMALL_FAST_MODEL === "claude-gw-model", "and reaches the CLI env");
+  const env = await spawned(api);
+  ok(env.ANTHROPIC_SMALL_FAST_MODEL === "claude-gw-model", "and reaches the CLI env");
   const cfg = api.readConfig();
   ok(cfg.providers.length === 2 && cfg.providers[1].apiKey === "sk-gw-1234567890" && cfg.providers[1].keySource === "stored",
      "the routing config resolves the stored key of the .json provider");
-  const env = api.cliEnv();
-  const payload = JSON.parse(env.CDB_CUSTOM_MODELS_JSON);
-  ok(payload.providers.length === 2 && !("apiKey" in payload.providers[1]) &&
-     JSON.parse(readFileSync(join(dir, "custom-models", "routes.json"), "utf8")).providers[1].apiKey === "sk-gw-1234567890",
-     "and hands it to the CLI through routes.json, not the environment");
+  api.syncRoutes();
+  ok(gwRoutes(sandbox).providers.length === 2 && gwRoutes(sandbox).providers[1].apiKey === "sk-gw-1234567890" &&
+     !JSON.stringify(env).includes("sk-gw-1234567890") && !JSON.stringify(env).includes("sk-test-1234567890"),
+     "and hands it to the gateway from memory - never to the session's environment");
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -1478,6 +2397,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ] } }));
   switchOn(dir);
   const { api, diag } = load(dir);
+  const LOCAL = await local(api);
   const cfg = api.readConfig();
   const names = {};
   cfg.providers.forEach((p) => p.models.forEach((m) => { names[p.id + "/" + m.id] = m.agent ? m.agentName : null; }));
@@ -1522,7 +2442,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(api.appendSystemPrompt("  ", LOCAL) === line, "a blank suffix is replaced");
   const arr = api.appendSystemPrompt(["a", "b"], LOCAL);
   ok(Array.isArray(arr) && arr.length === 3 && arr[2] === line, "an array suffix gets one more entry");
-  ok(!("CLAUDE_CODE_SUBAGENT_MODEL" in api.cliEnv()), "no sub-agent default: the CLI env is silent about it");
+  ok(!("CLAUDE_CODE_SUBAGENT_MODEL" in await spawned(api)), "no sub-agent default: the CLI env is silent about it");
 
   // The default sub-agent model and the announce switch through the panel.
   const { h, api: api2 } = load(dir);
@@ -1532,8 +2452,9 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(r.ok === true && r.subagentModel === "claude-deepseek-flash[1m]", "subagent-set resolves a bare id (even with [1m]) to the listed id: " + r.subagentModel);
   ok(JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels.subagentModel === "claude-deepseek-flash",
      "and writes the alias");
-  ok(api2.cliEnv().CLAUDE_CODE_SUBAGENT_MODEL === "claude-deepseek-flash[1m]", "the CLI env then carries CLAUDE_CODE_SUBAGENT_MODEL");
-  ok(/Sub-agents launched without a model of their own run on claude-deepseek-flash\[1m\]\./.test(api2.appendSystemPrompt(undefined, LOCAL)),
+  const LOCAL2 = await local(api2);
+  ok(LOCAL2.options.env.CLAUDE_CODE_SUBAGENT_MODEL === "claude-deepseek-flash[1m]", "the CLI env then carries CLAUDE_CODE_SUBAGENT_MODEL");
+  ok(/Sub-agents launched without a model of their own run on claude-deepseek-flash\[1m\]\./.test(api2.appendSystemPrompt(undefined, LOCAL2)),
      "and the line mentions it");
   r = await h["cdb-cm:subagent-set"](okSenderEv, "");
   ok(r.ok === true && r.subagentModel === "" && !("subagentModel" in (JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels || {})),
@@ -1542,8 +2463,8 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(r.ok === false, "announce-set wants a boolean");
   r = await h["cdb-cm:announce-set"](okSenderEv, false);
   ok(r.ok === true && r.announce === false && r.announceText === "", "announce off: reported, no text");
-  ok(api2.appendSystemPrompt("keep", LOCAL) === "keep" && api2.appendSystemPrompt(undefined, LOCAL) === undefined, "and the suffix is left exactly as the app had it");
-  ok(api2.agents(undefined, LOCAL)["deepseek-flash"], "the types are still defined - only the line is off");
+  ok(api2.appendSystemPrompt("keep", LOCAL2) === "keep" && api2.appendSystemPrompt(undefined, LOCAL2) === undefined, "and the suffix is left exactly as the app had it");
+  ok(api2.agents(undefined, LOCAL2)["deepseek-flash"], "the types are still defined - only the line is off");
   r = await h["cdb-cm:announce-set"](okSenderEv, true);
   ok(r.ok === true && r.announce === true && !("announce" in (JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels || {})),
      "announce on again is the default, so the key is dropped");
@@ -1557,50 +2478,59 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   rmSync(dir, { recursive: true, force: true });
 }
 
-// --- only a session with the preload gets them; an SSH session loses cliEnv() --------
+// --- only a routed session gets them; an SSH session loses the marker --------
 {
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), JSON.stringify({ customModels: {
     enabled: true, subagentModel: "deepseek-flash", smallFastModel: "deepseek-flash", providers: [
       { id: "deepseek", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-test-1234567890", models: [{ id: "deepseek-flash" }] }] } }));
-  const { api, diag } = load(dir, { BUN_OPTIONS: "--smol" });
+  const { api, diag, sandbox } = load(dir, { BUN_OPTIONS: "--smol" });
+  const LOCAL = await local(api);
   const cowork = { options: { env: { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "t" } } };
   ok(api.agents(undefined, cowork) === undefined && api.appendSystemPrompt("x", cowork) === "x",
      "a query from another env builder (Cowork, Dispatch, a helper) gets no type and no line");
-  ok(api.agents(undefined, LOCAL)["deepseek-flash"], "a local Code session does");
+  ok(api.agents(undefined, LOCAL)["deepseek-flash"], "a local Code session routed through the gateway does");
+  // Recognised by identity: an env that merely looks routed is not.
+  const lookalike = { options: { env: Object.assign({}, LOCAL.options.env) } };
+  ok(api.agents(undefined, lookalike) === undefined, "a copy that only looks like a routed env is not taken for one (identity, not content)");
   ok(api.agents(undefined, undefined) === undefined && api.appendSystemPrompt(undefined, undefined) === undefined, "no transport: nothing");
   ok(api.agents(undefined, {}) === undefined && api.agents(undefined, {}) === undefined &&
      diag.filter((l) => /transport has no options\.env/.test(l)).length === 1,
      "a transport without options.env (upstream moved it): nothing, said once in the log");
+  ok(LOCAL.options.env.CLAUDE_CODE_SUBAGENT_MODEL === "claude-deepseek-flash[1m]" && LOCAL.options.env.ANTHROPIC_SMALL_FAST_MODEL === "claude-deepseek-flash",
+     "the model slots ride with the gateway's variables, in the spawn copy");
 
-  const env = Object.assign({ PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "t" }, api.cliEnv());
-  ok(env.CLAUDE_CODE_SUBAGENT_MODEL === "claude-deepseek-flash[1m]" && env.ANTHROPIC_SMALL_FAST_MODEL === "claude-deepseek-flash" &&
-     /--smol --preload=.*custom-models\/preload\.js$/.test(env.BUN_OPTIONS), "setup: cliEnv() set the preload and both model slots");
-  api.remoteSpawn({ env });
-  ok(!("CDB_CUSTOM_MODELS_JSON" in env) && !("CDB_CUSTOM_MODELS_ROUTES" in env) && !("CDB_CUSTOM_MODELS_LOG" in env),
-     "remoteSpawn() takes our variables out of an SSH session's env");
-  ok(env.BUN_OPTIONS === "--smol", "keeps the app's own BUN_OPTIONS, without our preload");
-  ok(!("CLAUDE_CODE_SUBAGENT_MODEL" in env) && !("ANTHROPIC_SMALL_FAST_MODEL" in env),
-     "and the model slots it set, which the remote spawner forwards (CLAUDE_*/ANTHROPIC_*) to a host without the preload");
-  ok(env.CLAUDE_CODE_OAUTH_TOKEN === "t" && env.PATH === "/usr/bin", "the rest of the session env is untouched");
-  ok(api.agents(undefined, { options: { env } }) === undefined, "so sub-patch C hands that session no sub-agent type");
-
-  // A slot the app had in its own environment is given back, not dropped.
-  const { api: api2 } = load(dir, { ANTHROPIC_SMALL_FAST_MODEL: "claude-haiku-9" });
-  const env2 = api2.cliEnv();
-  api2.remoteSpawn({ env: env2 });
-  ok(env2.ANTHROPIC_SMALL_FAST_MODEL === "claude-haiku-9" && !("BUN_OPTIONS" in env2), "a slot the app itself had is restored");
-  // An env cliEnv() never fed is left alone.
-  const plain = { BUN_OPTIONS: "--x", CLAUDE_CODE_SUBAGENT_MODEL: "claude-opus-5" };
-  api.remoteSpawn({ env: plain });
-  ok(plain.BUN_OPTIONS === "--x" && plain.CLAUDE_CODE_SUBAGENT_MODEL === "claude-opus-5", "an env without our marker is not touched");
+  // SSH / WSL: configureSSHSpawn (sub-patch D) runs on the session env B
+  // marked, before the query is spawned.
+  const base = { PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "t", ANTHROPIC_BASE_URL: "https://api.anthropic.com" };
+  const sshOpts = { env: Object.assign({}, base, await api.cliEnv(base)) };
+  ok(sshOpts.env.CDB_CUSTOM_MODELS_SESSION === "1", "setup: the SSH session's env carries the marker");
+  api.remoteSpawn(sshOpts);
+  ok(JSON.stringify(sshOpts.env) === JSON.stringify(base), "remoteSpawn() takes the marker out: the remote env is exactly upstream's");
+  ok(diag.some((l) => /remote session: custom models left out/.test(l)), "and logs it");
+  await api.whenRouting();
+  const sshSpawn = api.spawnEnv(Object.assign({}, sshOpts.env));
+  ok(!GATEWAY_VARS.some((k) => k in sshSpawn && sshSpawn[k] !== base[k]) && !("CLAUDE_CODE_SUBAGENT_MODEL" in sshSpawn) &&
+     !("ANTHROPIC_SMALL_FAST_MODEL" in sshSpawn),
+     "so the query's spawn copy gets neither the gateway's variables (no loopback address for the remote spawner) nor the model slots");
+  ok(api.agents(undefined, { options: { env: sshSpawn } }) === undefined, "and sub-patch C hands that session no sub-agent type");
+  ok(await throws(() => api.spawnEnv(Object.assign({}, sshOpts.env), { model: "claude-deepseek-flash" }), /only in local Code sessions on this computer/),
+     "an SSH session on a custom model is refused when its query is created (it would go to Anthropic)");
+  // Defensive: our gateway's own variables in a remote env are taken out too.
+  const leaked = { env: Object.assign({ PATH: "x" }, sandbox.__gws[0] ? { ANTHROPIC_UNIX_SOCKET: sandbox.__gws[0].sock, ANTHROPIC_BASE_URL: GW_URL } : {}) };
+  api.remoteSpawn(leaked);
+  ok(JSON.stringify(leaked.env) === '{"PATH":"x"}', "a gateway variable of ours in a remote env is removed");
+  const theirs = { env: { ANTHROPIC_UNIX_SOCKET: "/run/other.sock", ANTHROPIC_BASE_URL: "https://gw.corp.example" } };
+  api.remoteSpawn(theirs);
+  ok(theirs.env.ANTHROPIC_UNIX_SOCKET === "/run/other.sock" && theirs.env.ANTHROPIC_BASE_URL === "https://gw.corp.example",
+     "values that are not ours are left alone");
   api.remoteSpawn(undefined);
   api.remoteSpawn({});
   ok(true, "a missing options object or env is survived");
   rmSync(dir, { recursive: true, force: true });
 }
 
-// --- cliEnv() builds on the env upstream is about to send -----------------------------
+// --- the spawn copy builds on the env upstream is about to send ---------------------
 {
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), JSON.stringify({ customModels: {
@@ -1609,22 +2539,20 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const { api } = load(dir, { BUN_OPTIONS: "--from-process-env" });
   // The user's Code-tab variables are in upstream's env, not in process.env.
   const base = { PATH: "/usr/bin", BUN_OPTIONS: "--user-set", CLAUDE_CODE_SUBAGENT_MODEL: "claude-sonnet-9" };
-  const env = Object.assign({}, base, api.cliEnv(base));
-  ok(/^--user-set --preload=.*custom-models\/preload\.js$/.test(env.BUN_OPTIONS) && env.CLAUDE_CODE_SUBAGENT_MODEL === "claude-deepseek-flash[1m]",
-     "BUN_OPTIONS builds on the session's own value (the user's Code-tab setting), not the app's process.env: " + env.BUN_OPTIONS);
-  api.remoteSpawn({ env });
-  ok(env.BUN_OPTIONS === "--user-set" && env.CLAUDE_CODE_SUBAGENT_MODEL === "claude-sonnet-9",
-     "an SSH session gets back exactly what upstream would have sent, the user's slot value included");
+  const env = await spawned(api, base);
+  ok(env.BUN_OPTIONS === "--user-set" && env.CLAUDE_CODE_SUBAGENT_MODEL === "claude-deepseek-flash[1m]",
+     "the user's own BUN_OPTIONS is left as it is; the sub-agent default is ours while routed");
   rmSync(dir, { recursive: true, force: true });
 }
 {
-  // BUN_OPTIONS is split on whitespace: a profile path with a space cannot carry the preload.
+  // A profile path with a space was refused by BUN_OPTIONS; the socket has no such limit.
   const dir = mkdtempSync(join(tmpdir(), "cdb cm main "));
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), JSON.stringify({ customModels: { enabled: true, providers: [
     { id: "deepseek", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-test-1234567890", models: [{ id: "deepseek-flash" }] }] } }));
   const { api, diag } = load(dir);
-  ok(JSON.stringify(api.cliEnv()) === "{}" && diag.some((l) => /contains whitespace/.test(l)),
-     "a profile path with whitespace: the session is left alone, and the log says why");
+  const env = await spawned(api);
+  ok(env.ANTHROPIC_UNIX_SOCKET === join(dir, "custom-models", "run") + "/gw-0123456789ab.sock" && !diag.some((l) => /whitespace/.test(l)),
+     "a profile path with whitespace is routed like any other");
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -1679,7 +2607,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
 // sends. Such a model is now listed under claude-<provider>-<model>, so both
 // entries work; only a provider id that keeps the collision (a provider named
 // "opus") gets its models skipped. A family this rule does not know is
-// caught once a bootstrap lists it. api.anthropic.com is native: the preload
+// caught once a bootstrap lists it. api.anthropic.com is native: the gateway
 // forwards the CLI's request as it is.
 {
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
@@ -1691,7 +2619,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
     { id: "opus", baseUrl: "https://gw.example/anthropic", apiKey: "sk-gw-1234567890",
       models: [{ id: "claude-sonnet-5-5" }, { id: "gw-model" }] }
   ] } }));
-  const { h, api, diag } = load(dir);
+  const { h, api, diag, sandbox } = load(dir);
   const aliases = (c) => c.providers.flatMap((p) => p.models.map((m) => m.alias)).join(",");
   let cfg = api.readConfig();
   ok(aliases(cfg) === "claude-anthropic-opus-5-5,claude-anthropic-sonnet-5-5,claude-deepseek-flash,claude-nova-1,claude-ds-mythos-5-2,claude-ds-opus-5-5,claude-gw-model",
@@ -1728,12 +2656,12 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const det = await h["cdb-cm:config-read"](okSenderEv);
   ok(det.providers.find((p) => p.id === "opus").shadowed.length === 1 && det.providers.find((p) => p.id === "anthropic").native === true,
      "config-read hands the skipped ids and the native flag to the panel");
-  api.cliEnv({});
-  const routesFile = () => JSON.parse(readFileSync(join(dir, "custom-models", "routes.json"), "utf8"));
+  api.syncRoutes();
+  const routesFile = () => gwRoutes(sandbox);
   const ra = routesFile().providers.find((p) => p.id === "anthropic");
   ok(ra.native === true && ra.baseUrl === "https://api.anthropic.com" &&
      ra.models.map((m) => m.id + "=" + m.alias).join(",") === "claude-opus-5-5=claude-anthropic-opus-5-5,claude-sonnet-5-5=claude-anthropic-sonnet-5-5",
-     "routes.json names each model's alias and the native provider");
+     "the gateway's routes name each model's alias and the native provider");
   ok(!routesFile().providers.find((p) => p.id === "ds").native, "a compatible provider is not marked native");
   const boot = api.enrichBootstrap(bootstrap(), cfg);
   const ccd = boot.model_selector_config.find((s) => s.id === "ccd").models;
@@ -1758,8 +2686,8 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(cfg.providers.find((p) => p.id === "ds").models.some((m) => m.alias === "claude-ds-nova-1") && !aliases(cfg).split(",").includes("claude-nova-1"),
      "after it, that model moves under its provider's id: " + aliases(cfg));
   ok(api.rememberServerState(bootstrap(), cfg) === false, "nothing left to collide: false");
-  api.cliEnv({});
-  ok(routesFile().providers.find((p) => p.id === "ds").models.some((m) => m.alias === "claude-ds-nova-1"), "and routes.json follows");
+  api.syncRoutes(); // what the bootstrap handler does when rememberServerState() says true
+  ok(routesFile().providers.find((p) => p.id === "ds").models.some((m) => m.alias === "claude-ds-nova-1"), "and the gateway's routes follow");
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -1774,7 +2702,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
       { id: "deepseek", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-ds-1234567890", models: [{ id: "deepseek-chat" }] },
       { id: "or", baseUrl: "https://openrouter.example/api", apiKey: "sk-or-1234567890", models: [{ id: "other" }] }
     ] } }));
-  const { h, api, diag } = load(dir);
+  const { h, api, diag, sandbox } = load(dir);
   const aliases = (c) => c.providers.flatMap((p) => p.models.map((m) => p.id + "/" + m.id + "=" + m.alias)).join(",");
   ok(aliases(api.readConfig()) === "deepseek/deepseek-chat=claude-deepseek-chat,or/other=claude-other", "listed once: the plain name");
   let r = await h["cdb-cm:model-set"](okSenderEv, "or", { id: "deepseek-chat", name: "DeepSeek via OR" });
@@ -1789,11 +2717,11 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(json.smallFastModel === "claude-deepseek-deepseek-chat" && json.subagentModel === "claude-deepseek-deepseek-chat", "and are rewritten in the .json");
   await new Promise((res) => setTimeout(res, 5));
   ok(diag.some((l) => /smallFastModel named deepseek-chat, now listed as claude-deepseek-deepseek-chat - it follows/.test(l)), "the log says so");
-  api.cliEnv({});
-  const routes = JSON.parse(readFileSync(join(dir, "custom-models", "routes.json"), "utf8")).providers;
+  api.syncRoutes();
+  const routes = gwRoutes(sandbox).providers;
   ok(routes.find((p) => p.id === "deepseek").models[0].alias === "claude-deepseek-deepseek-chat" &&
      routes.find((p) => p.id === "or").models.find((m) => m.id === "deepseek-chat").alias === "claude-or-deepseek-chat",
-     "routes.json routes each name to its own provider, which receives the bare id");
+     "the gateway's routes send each name to its own provider, which receives the bare id");
   const ccd = api.enrichBootstrap(bootstrap(), cfg).model_selector_config.find((s) => s.id === "ccd").models;
   ok(ccd.some((m) => m.id === "claude-deepseek-deepseek-chat[1m]") && ccd.some((m) => m.id === "claude-or-deepseek-chat[1m]") &&
      !ccd.some((m) => /^claude-deepseek-chat(\[1m\])?$/.test(m.id)), "the picker has both entries and no longer the plain name");
@@ -1825,50 +2753,26 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   rmSync(dir, { recursive: true, force: true });
 }
 
-// --- Windows: a profile path with a space goes through its 8.3 short form ---
-// On Windows this module runs with
-// userData under C:\Users\<name>, which often has a space BUN_OPTIONS cannot
-// carry. The short-name lookup is cmd's job; it is stubbed here.
+// --- Windows (downstream build): the gateway's TCP branch ---------------------------
+// No socket directory; the gateway's env() names a 127.0.0.1 address with a
+// per-launch secret path and a NO_PROXY entry, which joins the session's own.
 {
   const dir = mkdtempSync(join(tmpdir(), "cdb cm win-"));
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
   switchOn(dir);
-  const calls = [];
-  let answer = "/short/CDBCMW~1\r\n";
-  const cp = { execFileSync: (file, args, o) => { calls.push({ file, args, o }); return answer; } };
-  const { api, diag } = load(dir, { ComSpec: "C:\\Windows\\system32\\cmd.exe" }, { platform: "win32", modules: { child_process: cp } });
-  const env = api.cliEnv();
-  ok(env.BUN_OPTIONS === "--preload=/short/CDBCMW~1/custom-models/preload.js",
-     "win32: the preload is passed through the short profile path: " + env.BUN_OPTIONS);
-  ok(calls.length === 1 && calls[0].file === "C:\\Windows\\system32\\cmd.exe" &&
-     calls[0].args.join(" ") === '/d /c for %I in ("' + dir + '") do @echo %~sI' &&
-     calls[0].o.windowsVerbatimArguments === true && calls[0].o.windowsHide === true,
-     "win32: only the profile directory is shortened, by cmd, quoted verbatim and hidden");
-  ok(env.CDB_CUSTOM_MODELS_ROUTES === join(dir, "custom-models", "routes.json"),
-     "win32: the other paths travel in their own variables, spaces and all");
-  api.cliEnv();
-  ok(calls.length === 1, "win32: the short form is looked up once per profile");
-  const spawnOpts = { env: Object.assign({ PATH: "x" }, env) };
-  api.remoteSpawn(spawnOpts);
-  ok(!("BUN_OPTIONS" in spawnOpts.env) && !("CDB_CUSTOM_MODELS_JSON" in spawnOpts.env),
-     "win32: an SSH/WSL session still loses the short-form preload");
-  // A volume without 8.3 names: cmd echoes the long path back.
-  answer = dir + "\r\n";
-  const r2 = load(dir, {}, { platform: "win32", modules: { child_process: cp } });
-  ok(JSON.stringify(r2.api.cliEnv()) === "{}" && r2.diag.some((l) => /8\.3 short name/.test(l)),
-     "win32 without short names: the session is left alone, and the log says why");
-  // Characters cmd would expand are never handed to it.
-  const calls0 = calls.length;
-  const pct = mkdtempSync(join(tmpdir(), "cdb cm %x%-"));
-  writeFileSync(join(pct, "claude-desktop-extra.jsonc"), PROVIDERS);
-  switchOn(pct);
-  const r3 = load(pct, {}, { platform: "win32", modules: { child_process: cp } });
-  ok(JSON.stringify(r3.api.cliEnv()) === "{}" && calls.length === calls0, "win32: a path with % is not passed to cmd");
-  // Linux keeps refusing a path with a space, without asking anyone.
-  const r4 = load(dir, {}, { modules: { child_process: cp } });
-  ok(JSON.stringify(r4.api.cliEnv()) === "{}" && calls.length === calls0, "linux: a path with a space is still refused, no lookup");
+  const { api, sandbox } = load(dir, { ComSpec: "C:\\Windows\\system32\\cmd.exe", XDG_RUNTIME_DIR: "/run/user/1000" }, { platform: "win32" });
+  const env = await spawned(api, { NO_PROXY: "corp.example" });
+  ok(sandbox.__gws.length === 1 && sandbox.__gws[0].opts.socketDir === null && sandbox.__gws[0].opts.platform === "win32",
+     "win32: the gateway is created without a socket directory, platform win32");
+  ok(env.ANTHROPIC_BASE_URL === "http://127.0.0.1:4555/s3cr3t" && env._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL === "1" &&
+     !("ANTHROPIC_UNIX_SOCKET" in env), "win32: the session gets the gateway's TCP address");
+  ok(env.NO_PROXY === "corp.example,127.0.0.1" && env.no_proxy === "127.0.0.1",
+     "win32: the gateway's noProxy() host joins the session's NO_PROXY, both spellings: " + env.NO_PROXY + " / " + env.no_proxy);
+  ok(!hasOurs(env), "win32: no BUN_OPTIONS, no CDB_CUSTOM_MODELS_*");
+  const ssh = { env: Object.assign({ PATH: "x" }, await api.cliEnv({ PATH: "x" })) };
+  api.remoteSpawn(ssh);
+  ok(JSON.stringify(ssh.env) === '{"PATH":"x"}', "win32: an SSH/WSL session loses the marker");
   rmSync(dir, { recursive: true, force: true });
-  rmSync(pct, { recursive: true, force: true });
 }
 
 // The sender guard is the shared one (js/sender_guard.js): exact-origin, with

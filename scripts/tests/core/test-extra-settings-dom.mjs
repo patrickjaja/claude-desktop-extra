@@ -36,6 +36,8 @@ import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { unescapeHtml } from "../lib/unescape-html.mjs";
+import vm from "node:vm";
+import { createRequire } from "node:module";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const PAGE_JS = readFileSync(join(ROOT, "js/extra_settings_page.js"), "utf8");
@@ -460,6 +462,19 @@ async function featuresPanel(featuresItem) {
     sbox.value = ""; sbox.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(30);
 
+    // The Community Features row agrees with the routing state too.
+    for (const [routing, want] of [
+      [{ ok: false, reason: "another gateway is configured: ANTHROPIC_BASE_URL points to https://llm.corp.example" },
+        "on, but not listed right now - 2 models from 1 provider (another gateway is configured: ANTHROPIC_BASE_URL points to https://llm.corp.example)"],
+      [{ ok: false, starting: true, reason: "the local forwarder is starting" }, "on - 2 models from 1 provider (listed once the local forwarder has started)"],
+      [{ ok: true, reason: "" }, "on - 2 models from 1 provider"]]) {
+      window.__customModelsState = { ok: true, enabled: true, configured: true, lockedByJsonc: false, source: "json", surfaces: ["code"], models: 2,
+        providers: [{ id: "deepseek", models: 2, keyOk: true }], routing };
+      featuresItem.click();
+      await sleep(120);
+      const rr = rowOf(document.querySelector(".cdbx-panel"));
+      ok(rr.querySelector(".cdbx-state").textContent === want, "Community Features row, routing " + JSON.stringify(routing) + ": " + rr.querySelector(".cdbx-state").textContent);
+    }
     window.__customModelsState = { ok: true, enabled: false, configured: false, lockedByJsonc: false, source: "default", surfaces: ["code"], models: 0, providers: [] };
     window.__cmConfig = { ok: true, enabled: false, configured: false, lockedByJsonc: false, source: "default",
       surfaces: ["code"], models: 0, providers: [], paths: {} };
@@ -2945,7 +2960,8 @@ async function modelsPanel(modelsItem) {
         userAgent: "claude-desktop-extra/1.0", stripBillingHeader: true }
     ],
     paths: { json: "/home/u/.config/Claude/claude-desktop-extra.json", jsonc: "/home/u/.config/Claude/claude-desktop-extra.jsonc",
-      secrets: "/home/u/.config/Claude/custom-models/secrets.json", routes: "/home/u/.config/Claude/custom-models/routes.json" },
+      secrets: "/home/u/.config/Claude/custom-models/secrets.json" },
+    routing: { ok: true, reason: "" },
     providers: [
       { id: "deepseek", baseUrl: "https://api.deepseek.com/anthropic", locked: false, keyOk: true, keySource: "stored", preset: "deepseek", modelsUrl: "https://api.deepseek.com/v1/models", effort: ["low", "high", "max"], context: "1m",
         models: [{ id: "deepseek-flash", alias: "claude-deepseek-flash", listedAs: ["claude-deepseek-flash[1m]"], name: "DeepSeek Flash", description: "", vision: true, thinking: true, context: "1m", effort: ["low", "high", "max"], effortDefault: "max", badge: "",
@@ -2993,8 +3009,40 @@ async function modelsPanel(modelsItem) {
     await sleep(200);
   }
   ok(/reach open sessions at once/.test(panel.querySelector(".cdbx-models-files").textContent) &&
-     /custom-models\/routes\.json/.test(panel.querySelector(".cdbx-models-files").textContent),
-     "the footer says routing is live and names the routes file");
+     !/routes\.json/.test(panel.querySelector(".cdbx-models-files").textContent),
+     "the footer says routing is live (no routes file any more)");
+  {
+    // Routing on: one plain sentence about the local forwarder, under the switch.
+    const note = panel.querySelectorAll(".cdbx-models-status .cdbx-models-routing");
+    ok(note.length === 1 && !note[0].classList.contains("cdbx-models-warn") &&
+       /requests pass through a local forwarder inside this app/.test(note[0].textContent) &&
+       /every other request goes on to Anthropic unchanged/.test(note[0].textContent),
+       "routing on: the Models panel says the Code tab's requests pass through a local forwarder: " + (note[0] && note[0].textContent));
+    ok(note.length === 1 && !/Remote Control/.test(note[0].textContent), "routing on: the forwarder note does not repeat the Remote Control sentence");
+    const LIMITS = [
+      "Custom models run in local Code sessions on this computer only - not in SSH, WSL or Cowork sessions.",
+      "While custom models are on, Remote Control is not available in Code sessions.",
+      "Programs started inside a Code session (shell commands, hooks, MCP servers) can reach the local forwarder and use these providers.",
+      "Custom models that are not listed as 1M share one context size per session: the smallest one declared."];
+    window.__cmLimits = LIMITS;
+    const lim = panel.querySelectorAll(".cdbx-models-limits li");
+    ok(lim.length === 4 && Array.from(lim).every((li, i) => li.textContent === LIMITS[i]) &&
+       (panel.textContent.match(/Remote Control is not available/g) || []).length === 1,
+       "switch on: the limits note lists the four restrictions, Remote Control said once: " + Array.from(lim).map((x) => x.textContent).join(" | "));
+    const ua = fieldControl(panel, "User-Agent");
+    void ua;
+  }
+  {
+    // The User-Agent help names what the forwarder sends by default.
+    panel.querySelector(".cdbx-models-add-provider").click();
+    await sleep(30);
+    const uf = panel.querySelector(".cdbx-models-form-provider-new");
+    const uaRow = Array.from(uf.querySelectorAll(".cdbx-models-field")).find((r) => r.querySelector(".cdbx-id").textContent === "User-Agent");
+    const uaHelp = uaRow && uaRow.querySelector(".cdbx-note");
+    ok(!!uaHelp && /Empty: "node" \(what the local forwarder and the app send by default\)/.test(uaHelp.textContent) && !/Bun/.test(uaHelp.textContent),
+       "the User-Agent help names \"node\" as the empty default, not Bun: " + (uaHelp && uaHelp.textContent));
+    Array.from(uf.querySelectorAll("button")).find((b) => b.textContent === "cancel").click();
+  }
   {
     // Like every panel, it ends in the files behind it, as links.
     const links = Array.from(panel.querySelectorAll(".cdbx-pathrow .cdbx-pathlink")).map((b) => b.textContent);
@@ -3089,11 +3137,18 @@ async function modelsPanel(modelsItem) {
     ok(Array.from(effortSel.options).map((o) => o.value).join(",") === "low,high,max" && effortSel.value === "max",
        "the default select lists the provider's levels, the highest preselected: " + effortSel.value);
     effortSel.value = "high";
-    ok(!!contextSel && Array.from(contextSel.options).map((o) => o.value).join(",") === "200k,1m,both" && contextSel.value === "1m",
-       "the context select offers 200k / 1M / both, the provider's (preset) value preselected: " + (contextSel && contextSel.value));
+    ok(!!contextSel && Array.from(contextSel.options).map((o) => o.value).join(",") === "1m,200k,128k,both" && contextSel.value === "1m",
+       "the context select offers 1M / 200k / 128k / both (no 64k), the provider's (preset) value preselected: " + (contextSel && contextSel.value));
     const ctxNote = contextSel.closest(".cdbx-models-field").querySelector(".cdbx-note");
-    ok(!!ctxNote && /reads only the id/.test(ctxNote.textContent) && /\[1m\]/.test(ctxNote.textContent) && /Preset default: 1m/.test(ctxNote.textContent),
-       "the context help explains the CLI reads the id, the [1m] spelling and the preset default");
+    ok(!!ctxNote && /context gauge/.test(ctxNote.textContent) && /real window or less/.test(ctxNote.textContent) && /Preset default: 1m/.test(ctxNote.textContent),
+       "the context help explains what the window drives, to pick the real window or less, and the preset default");
+    const shared = form.querySelector(".cdbx-models-shared-context");
+    ok(!!shared && shared.style.display === "none", "1M picked: the shared-size sentence is hidden");
+    contextSel.value = "128k"; contextSel.dispatchEvent(new Event("change"));
+    ok(!!shared && shared.style.display === "" &&
+       shared.textContent.indexOf("In a session, the smallest size among the custom models that are not listed as 1M is used for all of them.") === 0,
+       "a bare size picked: one sentence says the smallest size is shared: " + (shared && shared.textContent));
+    contextSel.value = "1m"; contextSel.dispatchEvent(new Event("change"));
     contextSel.value = "both";
     const boxes = form.querySelectorAll(".cdbx-models-field > .cdbx-row-aside > input[type=checkbox]");
     boxes[1].checked = false; // images off
@@ -3173,6 +3228,37 @@ async function modelsPanel(modelsItem) {
     const sentG = (window.__cmProviderPayloads || []).filter((p) => p.id === "gw2").pop();
     ok(!!sentG && sentG.userAgent === "" && sentG.sessionHeader === "" && sentG.stripBillingHeader === false,
        "untouched, they go empty and off: " + JSON.stringify(sentG));
+    ok(!!sentG && sentG.noKey === false, "by hand, the needs-no-key box is off: " + JSON.stringify(sentG && sentG.noKey));
+    // Keyless: the box, ticked by a preset that says so; the warning when the
+    // endpoint is not on this computer.
+    window.__cmConfig.presets.push({ id: "ollama", label: "Ollama (local)", baseUrl: "http://localhost:11434",
+      modelsUrl: "http://localhost:11434/v1/models", noKey: true, context: "128k", keyHint: "no key needed" });
+    panel.querySelector(".cdbx-models-add-provider").click();
+    await sleep(30);
+    const kf = panel.querySelector(".cdbx-models-form-provider-new");
+    const ksel = kf.querySelector("select");
+    const nk = fieldControl(kf, "This endpoint needs no API key");
+    ok(!!nk && nk.type === "checkbox" && nk.checked === false, "the provider form has a \"This endpoint needs no API key\" box, off by default");
+    ksel.value = "ollama";
+    ksel.dispatchEvent(new Event("change", { bubbles: true }));
+    const kurl = fieldControl(kf, "Base URL"), kkey = fieldControl(kf, "API key");
+    const kwarn = kf.querySelector(".cdbx-models-nokey-remote");
+    ok(nk.checked === true && kurl.value === "http://localhost:11434" && /none needed/.test(kkey.placeholder) && !!kwarn && kwarn.style.display === "none",
+       "the Ollama preset ticks it, the key field says none is needed, no warning on localhost: " + kkey.placeholder);
+    kurl.value = "http://192.168.1.20:11434"; kurl.dispatchEvent(new Event("input", { bubbles: true }));
+    ok(kwarn.style.display === "" && kwarn.textContent === "This endpoint is not on this computer: requests to it go out without a key.",
+       "keyless on a LAN address: the form warns: " + kwarn.textContent);
+    nk.checked = false; nk.dispatchEvent(new Event("change", { bubbles: true }));
+    ok(kwarn.style.display === "none", "and stops warning when the box is off");
+    nk.checked = true; nk.dispatchEvent(new Event("change", { bubbles: true }));
+    kurl.value = "http://127.0.0.1:11434"; kurl.dispatchEvent(new Event("input", { bubbles: true }));
+    ok(kwarn.style.display === "none", "127.0.0.1 is this computer: no warning");
+    kurl.value = "http://localhost:11434"; kurl.dispatchEvent(new Event("input", { bubbles: true }));
+    Array.from(kf.querySelectorAll("button")).find((b) => b.textContent === "Add provider").click();
+    await sleep(80);
+    const sentK = (window.__cmProviderPayloads || []).filter((p) => p.id === "ollama").pop();
+    ok(!!sentK && sentK.noKey === true && sentK.apiKey === "" && sentK.preset === "ollama", "Add provider sends noKey: true: " + JSON.stringify(sentK));
+    window.__cmConfig.presets.pop();
 
   // Edit the existing provider: detect is live there and ticks what the
   // provider accepted.
@@ -3399,8 +3485,77 @@ async function modelsPanel(modelsItem) {
     ok(window.__cmWrites.indexOf("provider-delete:deepseek") >= 0, "the second click deletes");
   }
 
+  // A keyless provider's card: "not needed" instead of MISSING, the warning
+  // off this computer, test and fetch models enabled.
+  {
+    const saved = window.__cmConfig.providers;
+    window.__cmConfig = Object.assign({}, window.__cmConfig, { providers: saved.concat([
+      { id: "ollama", baseUrl: "http://192.168.1.20:11434", locked: false, keyOk: true, noKey: true, noKeyRemote: true, keySource: "none",
+        effort: ["low", "medium", "high", "xhigh", "max"], context: "128k", models: [{ id: "qwen3.5:4b", alias: "claude-qwen3.5:4b", listedAs: ["claude-qwen3.5:4b"],
+          name: "qwen3.5:4b", description: "", vision: true, thinking: true, webSearch: true, context: "128k", effortDefault: "xhigh", badge: "",
+          agent: false, agentName: "", agentDescription: "", agentPrompt: "" }] }]) });
+    modelsItem.click();
+    await sleep(120);
+    const pk = document.querySelector(".cdbx-panel");
+    const kc = Array.from(pk.querySelectorAll(".cdbx-models-card")).find((c) => /^ollama/.test(c.querySelector(".cdbx-id").textContent));
+    const ks = kc && kc.querySelector(".cdbx-state");
+    ok(!!ks && /^API key: not needed/.test(ks.textContent) && !ks.classList.contains("cdbx-models-warn") && !/MISSING/.test(kc.textContent),
+       "a keyless provider's card says the key is not needed, not MISSING: " + (ks && ks.textContent));
+    const kw = kc && kc.querySelector(".cdbx-models-nokey-remote");
+    ok(!!kw && kw.textContent === "This endpoint is not on this computer: requests to it go out without a key.", "and warns that requests go out without a key");
+    ok(/128k context/.test(kc.textContent), "the model line names its 128k context");
+    // A model added on that card with the 128k size: the page's own payload
+    // (recorded by the fake bridge) goes through the real bridge and main
+    // handlers in the Node half of this harness.
+    kc.querySelector(".cdbx-models-add").click();
+    await sleep(30);
+    const kmf = kc.querySelector(".cdbx-models-form-model-new");
+    const kmi = kmf.querySelectorAll("input.cdbx-input");
+    kmi[0].value = "qwen3.5:4b";
+    const kctx = kmf.querySelectorAll("select")[1];
+    ok(kctx.value === "128k", "on a 128k provider the model form preselects 128k: " + kctx.value);
+    Array.from(kmf.querySelectorAll("button")).find((b) => b.textContent === "Add model").click();
+    await sleep(60);
+    const kt = Array.from(kc.querySelectorAll("button")).find((b) => b.textContent === "test");
+    ok(!!kt && !kt.disabled && /no key needed/.test(kt.title), "test is usable, its title says no key is needed: " + (kt && kt.title));
+    window.__cmWrites = [];
+    kt.click();
+    await sleep(40);
+    ok(window.__cmWrites.indexOf("test:ollama") >= 0, "and calls the bridge (no key required)");
+    window.__cmConfig = Object.assign({}, window.__cmConfig, { providers: saved });
+  }
+  // On, the forwarder still starting: a neutral line, not a warning.
+  window.__cmConfig = Object.assign({}, window.__cmConfig, { routing: { ok: false, starting: true, reason: "the local forwarder is starting" } });
+  modelsItem.click();
+  await sleep(120);
+  {
+    const ps = document.querySelector(".cdbx-panel");
+    const note = ps && ps.querySelectorAll(".cdbx-models-status .cdbx-models-routing");
+    ok(ps.querySelector(".cdbx-models-status .cdbx-state").textContent === "On - 2 models from 2 providers; they are listed once the local forwarder has started",
+       "routing starting: the status line agrees: " + ps.querySelector(".cdbx-models-status .cdbx-state").textContent);
+    ok(!!note && note.length === 1 && !note[0].classList.contains("cdbx-models-warn") && /is starting/.test(note[0].textContent) &&
+       !/not listed/.test(note[0].textContent), "routing starting: a neutral note, not a warning: " + (note && note[0] && note[0].textContent));
+  }
+  // On, but routing unavailable (another gateway in the session env): the
+  // reason in plain words, as a warning, instead of the forwarder sentence.
+  window.__cmConfig = Object.assign({}, window.__cmConfig, { routing: { ok: false,
+    reason: "another gateway is configured: ANTHROPIC_BASE_URL points to https://llm.corp.example" } });
+  modelsItem.click();
+  await sleep(120);
+  {
+    const pr = document.querySelector(".cdbx-panel");
+    const note = pr && pr.querySelectorAll(".cdbx-models-status .cdbx-models-routing");
+    ok(!!note && note.length === 1 && note[0].classList.contains("cdbx-models-warn") &&
+       note[0].textContent === "These models are not listed right now: another gateway is configured: ANTHROPIC_BASE_URL points to https://llm.corp.example." &&
+       !/local forwarder inside this app/.test(pr.textContent),
+       "routing unavailable: the panel says why, as a warning: " + (note && note[0] && note[0].textContent));
+    ok(pr.querySelector(".cdbx-models-status .cdbx-state").textContent === "On, but not listed right now - 2 models from 2 providers configured; the note below says why",
+       "routing unavailable: the status line no longer says the models are in the picker: " + pr.querySelector(".cdbx-models-status .cdbx-state").textContent);
+    const limU = pr.querySelectorAll(".cdbx-models-limits li");
+    ok(limU.length === 4 && limU[1].textContent === window.__cmLimits[1], "routing unavailable: the limits note is still shown");
+  }
   // Off but configured: the switch is off, a warning says nothing on the page is in use, and the switch turns it on.
-  window.__cmConfig = Object.assign({}, window.__cmConfig, { enabled: false });
+  window.__cmConfig = Object.assign({}, window.__cmConfig, { enabled: false, routing: { ok: false, reason: "" } });
   window.__customModelsCalls = [];
   modelsItem.click();
   await sleep(120);
@@ -3411,6 +3566,9 @@ async function modelsPanel(modelsItem) {
     ok(!!sw && sw.getAttribute("aria-checked") === "false" && !sw.disabled, "off: the switch is off and usable");
     ok(!!off && /Nothing on this page is in use while the switch is off/.test(off.textContent), "off: the row warns that nothing on the page is in use");
     ok(/^Off - 2 models configured but not listed/.test(p2.querySelector(".cdbx-state").textContent), "off: the state line says so");
+    ok(!p2.querySelector(".cdbx-models-routing"), "off: no routing note");
+    const limO = p2.querySelectorAll(".cdbx-models-limits li");
+    ok(limO.length === 4 && Array.from(limO).every((li, i) => li.textContent === window.__cmLimits[i]), "switch off: the limits note is shown all the same");
     if (sw) { sw.click(); await sleep(60); }
     ok(window.__customModelsCalls.length === 1 && window.__customModelsCalls[0] === true, "off: the switch calls customModelsSet(true) once: " + JSON.stringify(window.__customModelsCalls));
   }
@@ -4803,7 +4961,7 @@ window.cdbExtra = {
   customModelsWebSearchSet: function (v) { window.__cmWrites = (window.__cmWrites || []).concat(["websearch-set:" + v]); return Promise.resolve(window.__cmConfig); },
   customModelsSmallFastSet: function (v) { window.__cmWrites = (window.__cmWrites || []).concat(["smallfast-set:" + v]); return Promise.resolve(window.__cmConfig); },
   customModelsProviderDelete: function (id) { window.__cmWrites = (window.__cmWrites || []).concat(["provider-delete:" + id]); return Promise.resolve(window.__cmConfig); },
-  customModelsModelSet: function (pid, m) { window.__cmWrites = (window.__cmWrites || []).concat(["model-set:" + pid + ":" + m.id + ":" + m.name + ":" + m.thinking + ":" + m.vision + ":" + m.effortDefault + ":" + m.webSearch + (m.context ? ":" + m.context : "")]); if ("agent" in m) window.__cmWrites.push("model-agent:" + pid + ":" + m.id + ":" + m.agent + ":" + m.agentName + ":" + m.agentDescription + ":" + m.agentPrompt); return Promise.resolve(window.__cmConfig); },
+  customModelsModelSet: function (pid, m) { window.__cmModelPayloads = (window.__cmModelPayloads || []).concat([[pid, JSON.parse(JSON.stringify(m))]]); window.__cmWrites = (window.__cmWrites || []).concat(["model-set:" + pid + ":" + m.id + ":" + m.name + ":" + m.thinking + ":" + m.vision + ":" + m.effortDefault + ":" + m.webSearch + (m.context ? ":" + m.context : "")]); if ("agent" in m) window.__cmWrites.push("model-agent:" + pid + ":" + m.id + ":" + m.agent + ":" + m.agentName + ":" + m.agentDescription + ":" + m.agentPrompt); return Promise.resolve(window.__cmConfig); },
   customModelsSubagentSet: function (v) { window.__cmWrites = (window.__cmWrites || []).concat(["subagent-set:" + v]); return Promise.resolve(window.__cmConfig); },
   customModelsAnnounceSet: function (v) { window.__cmWrites = (window.__cmWrites || []).concat(["announce-set:" + v]); return Promise.resolve(window.__cmConfig); },
   customModelsModelDelete: function (pid, mid) { window.__cmWrites = (window.__cmWrites || []).concat(["model-delete:" + pid + ":" + mid]); return Promise.resolve(window.__cmConfig); },
@@ -5027,7 +5185,8 @@ ${DRIVER}
   await sleep(250);
   try { await run(); } catch (e) { results.push("FAIL driver threw: " + (e && e.stack || e)); }
   var pre = document.getElementById("cdb-results");
-  pre.textContent = "CDB-BEGIN\\n" + results.join("\\n") + "\\nCDB-END";
+  pre.textContent = "CDB-BEGIN\\n" + results.join("\\n") + "\\nCDB-END\\nCDB-PAYLOADS " +
+    JSON.stringify({ providers: window.__cmProviderPayloads || [], models: window.__cmModelPayloads || [] });
   document.title = "done";
 })();
 </script>
@@ -5057,6 +5216,7 @@ const scenarios = [
 
 let pass = 0;
 let fail = 0;
+let realPayloads = null;
 for (const [name, fixture] of scenarios) {
   const file = join(dir, name + ".html");
   writeFileSync(file, html(fixture, name), "utf8");
@@ -5082,6 +5242,10 @@ for (const [name, fixture] of scenarios) {
     continue;
   }
   const lines = m[1].split("\n").filter(Boolean).map(unescapeHtml);
+  if (name === "real") {
+    const pm = dump.match(/CDB-PAYLOADS ([^\n<]*)/);
+    try { realPayloads = JSON.parse(unescapeHtml(pm[1])); } catch (e) { realPayloads = null; }
+  }
   let n = 0;
   for (const line of lines) {
     if (line.startsWith("PASS")) { pass++; n++; continue; }
@@ -5089,6 +5253,78 @@ for (const [name, fixture] of scenarios) {
     console.error(`[${name}] ${line}`);
   }
   console.log(`[${name}] ${n}/${lines.length} assertions passed`);
+}
+
+// --- the page's own payloads through the REAL bridge into the REAL handlers ----
+// The scenarios above fake window.cdbExtra, and the main harness calls the IPC
+// handlers directly: a field the bridge drops (noKey once did) passes both.
+// Here the objects the page built in the "real" scenario go through
+// js/extra_settings_bridge.js to the handlers of js/custom_models_main.js, and
+// what main stored and answers is checked.
+{
+  const out = [];
+  const check = (c, n) => out.push((c ? "PASS " : "FAIL ") + n);
+  if (!realPayloads) check(false, "the real scenario reported the page's payloads");
+  else {
+    const profile = mkdtempSync(join(tmpdir(), "cdb-cm-pipe-"));
+    const handlers = {};
+    const nodeRequire = createRequire(import.meta.url);
+    const electron = { app: { getPath: () => profile, on: () => {} }, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } } };
+    const sandbox = { require: (m) => (m === "electron" ? electron : nodeRequire(m)),
+      process: { platform: "linux", env: {}, pid: process.pid, getuid: () => process.getuid() },
+      console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, Buffer, URL, AbortController,
+      fetch: () => Promise.reject(new Error("no network in this test")) };
+    sandbox.globalThis = sandbox;
+    sandbox.__cdbDiag = () => {};
+    const mctx = vm.createContext(sandbox);
+    vm.runInContext(readFileSync(join(ROOT, "js/sender_guard.js"), "utf8"), mctx);
+    vm.runInContext(readFileSync(join(ROOT, "js/custom_models_main.js"), "utf8"), mctx);
+    const ev = { sender: { getURL: () => "https://claude.ai/code", isDestroyed: () => false } };
+    let bridge = null;
+    const bsb = { console, require: (m) => {
+      if (m !== "electron") throw new Error("unexpected require " + m);
+      return { contextBridge: { exposeInMainWorld: (n, a) => { bridge = a; } },
+        ipcRenderer: { invoke: (ch, ...args) => (handlers[ch] ? Promise.resolve(handlers[ch](ev, ...args)) : Promise.resolve({ ok: false, error: "no handler " + ch })) } };
+    } };
+    vm.runInNewContext(readFileSync(join(ROOT, "js/extra_settings_bridge.js"), "utf8"), vm.createContext(bsb));
+    const stored = () => { try { return JSON.parse(readFileSync(join(profile, "claude-desktop-extra.json"), "utf8")).customModels || { providers: [] }; } catch (e) { return { providers: [] }; } };
+    const ollama = realPayloads.providers.filter((p) => p.id === "ollama").pop();
+    check(!!ollama && ollama.noKey === true, "the page built an Ollama provider payload with noKey: true");
+    if (ollama) {
+      const r = await bridge.customModelsProviderSet(ollama);
+      const sp = stored().providers.find((p) => p.id === "ollama");
+      check(!!sp && sp.noKey === true, "provider-set through the bridge stores noKey: true: " + JSON.stringify(sp || r));
+      const dp = r && r.providers && r.providers.find((p) => p.id === "ollama");
+      check(!!dp && dp.noKey === true && dp.keyOk === true && dp.keyNotNeeded === true && dp.noKeyRemote === false,
+        "and the answer the page reads says keyless, key fine, not needed: " + JSON.stringify(dp && { noKey: dp.noKey, keyOk: dp.keyOk, keyNotNeeded: dp.keyNotNeeded }));
+      const mm = realPayloads.models.filter((x) => x[0] === "ollama").pop();
+      check(!!mm && mm[1].context === "128k", "the page built a 128k model payload for it");
+      if (mm) {
+        const rm = await bridge.customModelsModelSet(mm[0], mm[1]);
+        const pm = rm && rm.providers && rm.providers.find((p) => p.id === "ollama");
+        check(!!pm && pm.models.length === 1 && pm.models[0].alias === "claude-qwen3.5:4b" && pm.models[0].context === "128k",
+          "model-set through the bridge stores the model at 128k: " + JSON.stringify(pm && pm.models[0] && { alias: pm.models[0].alias, context: pm.models[0].context }));
+        check(typeof rm.sharedContext === "number" && rm.routing && typeof rm.routing.ok === "boolean",
+          "the answer carries sharedContext and routing for the page: " + JSON.stringify({ sharedContext: rm.sharedContext, routing: rm.routing }));
+      }
+    }
+    // A model the page sent with an explicit context that differs from the provider's.
+    const ds = realPayloads.providers.filter((p) => p.id === "ds2").pop();
+    const dm = realPayloads.models.filter((x) => x[0] === "deepseek" && x[1].context === "both").pop();
+    if (ds && dm) {
+      await bridge.customModelsProviderSet(Object.assign({}, ds, { id: "deepseek" }));
+      await bridge.customModelsModelSet(dm[0], dm[1]);
+      const sm = stored().providers.find((p) => p.id === "deepseek").models.find((m) => m.id === dm[1].id);
+      check(!!sm && sm.context === "both" && sm.agent && sm.agent.name === dm[1].agentName.toLowerCase(),
+        "a model's context and sub-agent fields reach main through the bridge: " + JSON.stringify(sm));
+    } else check(false, "the page built a deepseek provider and a \"both\" model payload");
+    rmSync(profile, { recursive: true, force: true });
+  }
+  let n = 0;
+  for (const line of out) {
+    if (line.startsWith("PASS")) { pass++; n++; } else { fail++; console.error("[bridge-pipeline] " + line); }
+  }
+  console.log(`[bridge-pipeline] ${n}/${out.length} assertions passed`);
 }
 
 // --- source assertion: no nav metrics in our stylesheet --------------------

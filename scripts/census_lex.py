@@ -70,8 +70,20 @@ class Chunk:
         `f(a)/2` is a division."""
         s = self.s
         k = p - 1
-        while k >= 0 and s[k] in _WS:
-            k -= 1
+        # Skip whitespace AND comments: a comment is not a token, so in
+        # `[/a/i, // note\n /b'c/i]` the token before the second `/` is the
+        # `,`. Comments are recorded in self.lit in source order and nothing
+        # but whitespace lies between the latest one and p, so the latest
+        # literal ending right at k is the comment to step over.
+        li = len(self.lit) - 1
+        while True:
+            while k >= 0 and s[k] in _WS:
+                k -= 1
+            if li >= 0 and k >= 0 and self.lit[li][2] == "comment" and self.lit[li][1] - 1 == k:
+                k = self.lit[li][0] - 1
+                li -= 1
+                continue
+            break
         prev = s[k] if k >= 0 else 59
         if prev == 41:  # `)`
             o = open_of_close(k)

@@ -385,6 +385,12 @@ const STRESS = {
   postfix_increment_division: `var i=0,a=i++/2,s="${S}";var t="x/";`,
   regex_after_while: `while(a)/'/.test(b)&&a--;var s="${S}";`,
   call_paren_division: `var a=f(b)/2,s="${S}",c=g(d)/3;`,
+  // A regex literal on the line after a `//` comment: the comment is not the
+  // previous token (the `,` before it is), so the apostrophe stays in the regex.
+  regex_after_line_comment: "var r=[/a/i,   // x\n  /(?:model'?s? )?context/i];var s=\"" + S + "\";",
+  regex_after_block_comment: "var r=[/a/i, /* x */ /it's/i];var s=\"" + S + "\";",
+  regex_after_two_comments: "var r=[/a/i, // x\n // y\n /it's/i];var s=\"" + S + "\";",
+  division_after_comment: "var a=b // x\n /2,s=\"" + S + "\";var t='q';",
 };
 for (const [name, body] of Object.entries(STRESS)) {
   const dir = join(TMP, "s" + (n++));

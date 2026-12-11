@@ -177,6 +177,62 @@ On Hyprland the bundled wlroots-bridge captures each approved window on its own.
 1. Check: `claude-desktop --diagnose` (Computer Use section, `screenshot filter:`) and the `[claude-cu] screenshot:` lines in `claude-patches.log`; attach both when you report it.
 2. Workaround: start the app with `WLROOTS_BRIDGE_MASK_CAPTURE=output` in its environment. The bridge then captures the whole screen and paints over everything but the approved windows; notifications and other overlays then hide the approved app again where they cover it.
 
+## Custom models missing from the model picker
+
+Symptom: the Code tab's picker lists only Claude's models although Settings -> Extra -> Models has providers and the **Custom models** switch is on.
+
+Cause: the app lists custom models only while it can route them. Settings -> Extra -> Models shows "These models are not listed right now: <reason>." at the top, for example another gateway in the environment, in `~/.claude/settings.json`, in the project's `.claude/settings.json` or `.claude/settings.local.json`, in managed settings or the session's settings (the reason names the source), 3P mode ("the app runs in third-party mode (a managed inference provider) - custom models are not available there"), or a forwarder that could not start, including "the local forwarder did not start within 3 s" (restart the app).
+
+1. Check: the note on the Models page, and the `[custom-models] routing:` lines in `~/.config/Claude/logs/claude-patches.log`.
+2. Fix the item it names. A base URL or a `CLAUDE_CODE_USE_*` variable in the app's environment is removed before starting the app; one in the `env` section of `~/.claude/settings.json` or of the project's `.claude/settings.json` / `.claude/settings.local.json` is removed from that file. 3P mode and managed providers cannot list custom models.
+3. Without a note: tick at least one model on a provider card, turn the switch on and click **Reload the Code tab**.
+
+Custom models are for local Code sessions only. Details and the full list of limits: [custom-models.md](custom-models.md#limits).
+
+## A custom model's provider rejects its key
+
+Symptom: a turn on a custom model fails with "claude-desktop-extra custom models: the key stored for provider "<id>" was rejected by that provider (an access-denied answer) - replace it in Settings > Extra > Models. The provider's answer is in logs/custom-models.log." (for a provider set to need no key: "... provider "<id>" refused the request (an access-denied answer) - it is set to need no key; check in Settings > Extra > Models whether it needs one. ...").
+
+Cause: the provider answered 401 or 403. The app says it in its own words so that Claude Code does not mistake it for your Claude sign-in failing. Check: `grep '<- <id>/' ~/.config/Claude/logs/custom-models.log` shows the provider's own answer. Fix: paste the right key on the provider's card in Settings -> Extra -> Models, or tick "This endpoint needs no API key" for a server that takes none.
+
+## "The custom model X cannot run in this session"
+
+Symptom: a Code session fails to start, or a model switch fails, with "The custom model X cannot run in this session: <reason>. Start a new session, or switch this one to another model."
+
+Cause: the session is not routed to the app's local forwarder: an SSH, WSL or Cowork session, a session started before the forwarder was ready, another gateway in the environment or settings, or custom models switched off while a saved session still names a custom model (the reason then reads "custom models are switched off. Turn them on in Settings -> Extra -> Models, or switch this session to another model."). The app refuses instead of sending the custom model's name to Anthropic. `~/.config/Claude/logs/claude-patches.log` has the `[custom-models]` line with the reason.
+
+Fix: start a new session, or switch the session to another model.
+
+In the app the error shows a short headline ("Something went wrong" / "Try sending your message again.") and the full text in the error's details: "CustomModelNotRouted: The custom model <id> cannot run in this session: <reason>. ...".
+
+A different message applies to a session that is routed: if it asks for a model that was removed, or after custom models were switched off, the forwarder answers "<id> is no longer configured (removed, or custom models turned off in Settings > Extra) - pick another model", and `logs/custom-models.log` has a `refused:` line. The app shows the headline "Invalid request" / "The request couldn't be completed. If it happens again, rewind to an earlier message or start a new session.", with "400 claude-desktop-extra custom models: <id> is no longer configured ..." in the details, and the picker of that open session shows "Unsupported model". Check that the switch is on and the model is still ticked on its provider card, or pick another model. If the app has lost its list of removed models the answer reads "<id> is neither a configured custom model nor a Claude model (the app lost its list of removed models) - pick another model".
+
+## Remote Control is not available in Code sessions
+
+Symptom: Remote Control cannot be started in a Code session, or is missing.
+
+Cause: while **Custom models** is on, every local Code session talks to the app's local forwarder instead of api.anthropic.com, and Claude Code refuses Remote Control for any session that does not talk to api.anthropic.com directly. The Models page lists it under the switch: "While custom models are on, Remote Control is not available in Code sessions."
+
+Fix: turn the **Custom models** switch off (the Remote Control toggle is still shown in a routed session but does not work there), then start a new session (sessions that are already open keep the forwarder until they are closed).
+
+## A local model answers about missing functions
+
+Symptom: a model served by Ollama or another local server answers that "the provided functions are insufficient", repeats the word "assistant", or ignores Claude Code's tools.
+
+Cause: the model, or its server's prompt template for it, cannot use Claude Code's tools. Llama 4 (Scout, Maverick) on Ollama is the known case: its template replaces the caller's system prompt whenever tools are sent.
+
+Fix: use a model with tool-calling support, such as `qwen3-coder`, `gpt-oss:20b` or `glm-4.7-flash`. Recipe: [Local models with Ollama](cookbook/ollama.md#troubleshooting).
+
+## A local model is very slow
+
+Symptom: a session on a local model takes minutes per turn, or shows "Connection problem - Check your internet connection, VPN, or proxy and try again" with "No response from API (waited 3m, then 15m on the retry)".
+
+Cause: a Code session's own request is 43,000 to 48,000 tokens with 55 tools before any conversation (Claude Desktop 19.9903.1, Claude Code 2.1.345), and the model reads all of it on every first turn. Claude Code waits about 3 minutes for the first byte, retries, and gives up after 15 minutes per request (`API_TIMEOUT_MS=900000`, set by the app). Measured with Ollama 0.40.21 on a 16-thread laptop CPU without a GPU: `qwen3.5:4b` read about 30 tokens per second and `qwen3.5:0.8b` about 60, both too slow, so no answer arrived. A turn that ends without any visible answer means the model produced nothing usable: it is too small for the size of the request, so use a larger tool-capable model. Models that "think" before answering take the most time.
+
+Fix: untick **Thinking** on the model (Settings -> Extra -> Models, **edit** next to the model), run it on a GPU, or an Apple Silicon machine with enough memory, that reads prompts at a few hundred tokens per second or more. "Try again" makes Ollama read the whole request again from the start with some models, so wait for the automatic retry instead. Ollama needs a context of at least 128k for the preset (`OLLAMA_CONTEXT_LENGTH=128000`, check with `ollama ps`); a smaller one makes it refuse the prompt. See [Local models with Ollama](cookbook/ollama.md).
+
+Switching a running session to the local model while Ollama is still busy with another request can fail with "Couldn't switch to <model>. Claude Code couldn't reach the API to confirm the model. Pick it again in a moment." Wait until Ollama is idle and pick the model again.
+
 ## Known limitations
 
 - **App identity on Wayland.** `xdg-desktop-portal` resolves unsandboxed apps via the systemd user scope. We launch under `app-com.anthropic.Claude-*.scope` and install the `.desktop` as `com.anthropic.Claude.desktop` - the same reverse-DNS identity the official build uses, and the value Chromium derives the window `app_id` / `WM_CLASS` from - so scope, `app_id`, `StartupWMClass` and `.desktop` basename all agree. KDE global shortcuts and persistent portal authorizations (screen share / Computer Use consent) attach to that id and survive across sessions.

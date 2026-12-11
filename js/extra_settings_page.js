@@ -1422,7 +1422,11 @@
         var what = n + " model" + (n === 1 ? "" : "s") + " from " + (res.providers || []).length +
           " provider" + ((res.providers || []).length === 1 ? "" : "s") +
           (noKey.length ? " (no API key for " + noKey.join(", ") + ")" : "");
-        return on ? "on - " + what : "off - " + what + " configured";
+        if (!on) return "off - " + what + " configured";
+        var rs = res.routing;
+        return !rs || rs.ok ? "on - " + what
+          : rs.starting ? "on - " + what + " (listed once the local forwarder has started)"
+          : "on, but not listed right now - " + what + " (" + (rs.reason || "the local forwarder is not running") + ")";
       },
       writeArg: function (next) { return next; },
       toast: function (next) {
@@ -4579,6 +4583,30 @@
     });
   }
 
+  // Context sizes offered on the model form (js/custom_models_main.js
+  // CONTEXT_MODES).
+  var CONTEXT_LABELS = [
+    ["1m", "1M - listed as claude-<id>[1m], under its plain name"],
+    ["200k", "200k - listed as claude-<id>"],
+    ["128k", "128k - listed as claude-<id>"],
+    ["both", "both - two entries, \"<name>\" (200k) and \"<name> 1M\", like Sonnet and Opus"]
+  ];
+  var SHARED_CONTEXT_NOTE = "In a session, the smallest size among the custom models that are not listed as 1M is used for all of them.";
+  var NO_KEY_REMOTE = "This endpoint is not on this computer: requests to it go out without a key.";
+  var MODEL_LIMITS = [
+    "Custom models run in local Code sessions on this computer only - not in SSH, WSL or Cowork sessions.",
+    "While custom models are on, Remote Control is not available in Code sessions.",
+    "Programs started inside a Code session (shell commands, hooks, MCP servers) can reach the local forwarder and use these providers.",
+    "Custom models that are not listed as 1M share one context size per session: the smallest one declared."
+  ];
+  // localhost (also "localhost."), 127.0.0.0/8 and [::1] - the same rule as
+  // loopbackUrl() in js/custom_models_main.js.
+  function loopbackUrl(u) {
+    var h;
+    try { h = new URL(String(u)).hostname.toLowerCase(); } catch (e) { return false; }
+    h = h.replace(/\.$/, "");
+    return h === "localhost" || h === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+  }
   function drawModels(panel, state) {
     var host = el("div", "cdbx-models");
     panel.appendChild(host);
@@ -4625,8 +4653,13 @@
       if (!st.configured) {
         stateLine.textContent = "No model configured yet - add a provider and a model below.";
       } else if (st.enabled) {
-        stateLine.textContent = "On - " + n + " model" + (n === 1 ? "" : "s") + " from " + usable +
-          " provider" + (usable === 1 ? "" : "s") + " in the Code picker" +
+        // Agrees with the routing state: models are only in the picker while
+        // the local forwarder routes them.
+        var what = n + " model" + (n === 1 ? "" : "s") + " from " + usable + " provider" + (usable === 1 ? "" : "s");
+        var rs = st.routing;
+        stateLine.textContent = (!rs || rs.ok ? "On - " + what + " in the Code picker"
+          : rs.starting ? "On - " + what + "; they are listed once the local forwarder has started"
+          : "On, but not listed right now - " + what + " configured; the note below says why") +
           (st.lockedByJsonc ? " (switch set in claude-desktop-extra.jsonc)" : "");
       } else {
         stateLine.textContent = "Off - " + n + " model" + (n === 1 ? "" : "s") + " configured but not listed" +
@@ -4637,6 +4670,19 @@
         stMain.appendChild(el("div", "cdbx-note cdbx-models-off",
           "Nothing on this page is in use while the switch is off: the picker does not list these models and " +
           "no session is routed. The settings below are kept for when it is on."));
+      }
+      // Routing: say that the Code tab's requests pass through the app (and
+      // what that costs), that it is starting, or why the models are not
+      // listed (another gateway, no socket...).
+      if (st.enabled && st.routing) {
+        stMain.appendChild(st.routing.ok
+          ? el("div", "cdbx-note cdbx-models-routing",
+            "While Custom models is on, the Code tab's requests pass through a local forwarder inside this app: " +
+            "requests for these models go to their providers, every other request goes on to Anthropic unchanged.")
+          : st.routing.starting
+            ? el("div", "cdbx-note cdbx-models-routing", "The local forwarder for these models is starting.")
+            : el("div", "cdbx-note cdbx-models-warn cdbx-models-routing",
+              "These models are not listed right now: " + (st.routing.reason || "the local forwarder is not running") + "."));
       }
       stRow.appendChild(stMain);
       var stAside = el("div", "cdbx-row-aside");
@@ -4662,6 +4708,13 @@
       stRow.appendChild(stAside);
       stList.appendChild(stRow);
       host.appendChild(stList);
+      // What custom models cannot do, always in view - switch on or off.
+      var limits = el("div", "cdbx-note cdbx-models-limits");
+      limits.setAttribute("role", "note");
+      var limitList = el("ul", "cdbx-cubg-restr");
+      MODEL_LIMITS.forEach(function (t) { limitList.appendChild(el("li", null, t)); });
+      limits.appendChild(limitList);
+      host.appendChild(limits);
       if (st.configured && !st.lockedByJsonc) {
         // The picker is drawn from the page's bootstrap: a new model shows up
         // there after a reload of the Code tab (the routing itself is live).
@@ -4880,8 +4933,8 @@
 
       var files = el("div", "cdbx-note cdbx-models-files",
         "Keys are stored in " + (st.paths && st.paths.secrets) + " (0600), never in the files below. " +
-        "Routing changes (a key, a model, a provider) reach open sessions at once through " + (st.paths && st.paths.routes) +
-        ". New models show in the picker after the Code tab reloads. Sub-agent types, the default sub-agent " +
+        "Routing changes (a key, a model, a provider) reach open sessions at once. " +
+        "New models show in the picker after the Code tab reloads. Sub-agent types, the default sub-agent " +
         "model, the small/fast model and the system-prompt line are handed to each session as it opens. A " +
         "session opened while custom models were off needs reopening.");
       host.appendChild(files);
@@ -4903,12 +4956,15 @@
         (p.native ? " - Anthropic's API on your API credit: the CLI's requests go as they are (prompt caching kept), " +
           "Claude models listed as claude-" + p.id + "-<model> next to the subscription's" : "") +
         (p.locked ? " - locked: this provider and its models are edited in that file, not here" : "")));
-      var keyLine = p.keyOk
+      var keyLine = p.keyNotNeeded === true || (p.noKey && p.keySource === "none") ? "API key: not needed"
+        : p.keyOk
         ? "API key: " + ({ value: "in the config file", env: "from the environment", file: "from a key file", stored: "stored" })[p.keySource]
         : "API key: MISSING - sessions on these models fail until one is set";
       main.appendChild(el("div", "cdbx-state" + (p.keyOk ? "" : " cdbx-models-warn"), keyLine +
         " - effort levels " + (p.effort || []).join("/") +
         (p.sessionHeader ? " - session header " + p.sessionHeader : "")));
+      // Keyless, but not on this machine: say what that means.
+      if (p.noKeyRemote) main.appendChild(el("div", "cdbx-note cdbx-models-warn cdbx-models-nokey-remote", NO_KEY_REMOTE));
       // Models skipped because even under this provider's prefix they would
       // be listed with one of Anthropic's own ids (a provider named "opus"):
       // they are not in the list below, so they are named here, with a way
@@ -4942,7 +4998,7 @@
       var aside = el("div", "cdbx-row-aside");
       var test = el("button", "cdbx-clear", "test");
       test.type = "button";
-      test.title = "Send a minimal request to the first model with the stored key";
+      test.title = "Send a minimal request to the first model" + (p.keyNotNeeded === true || (p.noKey && p.keySource === "none") ? " (no key needed)" : " with the stored key");
       function showTest(text, bad) {
         testLine.textContent = text;
         testLine.className = "cdbx-note cdbx-models-testline" + (bad ? " cdbx-models-warn" : "");
@@ -5005,7 +5061,7 @@
         rm.appendChild(el("div", "cdbx-id", m.name + (m.name !== m.id && m.name.indexOf(m.id + " (") !== 0 ? "  (" + m.id + ")" : "")));
         var traits = [];
         traits.push("in the picker as " + (Array.isArray(m.listedAs) && m.listedAs.length ? m.listedAs.join(" and ") : m.alias));
-        traits.push(m.context === "1m" ? "1M context" : m.context === "both" ? "200k and a 1M twin" : "200k context");
+        traits.push(m.context === "1m" ? "1M context" : m.context === "both" ? "200k and a 1M twin" : (m.context || "200k") + " context");
         traits.push(m.thinking ? "default effort " + m.effortDefault : "no thinking");
         traits.push(m.vision ? "images" : "no images");
         traits.push(m.webSearch === false ? "no web search tool" : "web search tool");
@@ -5196,15 +5252,29 @@
       if (existing) id.disabled = true;
       var url = field(form, "Base URL", input("text", existing ? existing.baseUrl : "", "https://api.example.com/anthropic"),
         "The Anthropic-compatible endpoint; /v1/messages is appended.");
-      var key = field(form, "API key", input("password", "", existing && existing.keyOk ? "stored - type to replace" : "API key"),
+      var keyStored = !!(existing && existing.keyOk && existing.keySource !== "none");
+      var key = field(form, "API key", input("password", "", keyStored ? "stored - type to replace"
+          : existing && existing.noKey ? "none needed - type one only if the endpoint wants it" : "API key"),
         "Stored in a 0600 file in this profile, never shown again, sent only to that endpoint.");
+      var noKey = field(form, "This endpoint needs no API key", checkbox(!!(existing && existing.noKey)),
+        "On for a server that takes requests without a key (Ollama and other local servers): no key is sent and " +
+        "none is asked for. A key typed above is still stored and sent.");
+      var noKeyWarn = el("div", "cdbx-note cdbx-models-warn cdbx-models-nokey-remote", NO_KEY_REMOTE);
+      form.appendChild(noKeyWarn);
+      function syncNoKey() {
+        noKeyWarn.style.display = noKey.checked && url.value.trim() && !loopbackUrl(url.value.trim()) ? "" : "none";
+        if (!keyStored) key.placeholder = noKey.checked ? "none needed - type one only if the endpoint wants it" : (key.dataset.hint || "API key");
+      }
+      noKey.addEventListener("change", syncNoKey);
+      url.addEventListener("input", syncNoKey);
+      syncNoKey();
       var modelsUrl = field(form, "Models list URL", input("text", existing ? existing.modelsUrl || "" : "", "optional - found automatically"),
         "Where the provider lists its models (GET, OpenAI or Anthropic shape), on the base URL's host - the key " +
         "goes nowhere else. Left empty, fetch models tries the preset's address, then <base URL>/v1/models, " +
         "<origin>/v1/models and <origin>/models.");
       var userAgent = field(form, "User-Agent", input("text", existing ? existing.userAgent || "" : "", "optional - the runtime's own"),
         "Sent with every request to this endpoint: the sessions', and fetch models, test and detect here. Empty: " +
-        "Claude Code's runtime default (Bun/<version>), or on Anthropic's API the CLI's own. Printable ASCII, " +
+        "\"node\" (what the local forwarder and the app send by default), or on Anthropic's API the CLI's own. Printable ASCII, " +
         "300 characters at most.");
       var sessionHeader = field(form, "Session header", input("text", existing ? existing.sessionHeader || "" : "", "optional, e.g. x-opencode-session"),
         "Header carrying a stable per-conversation ID on every Messages request (and on test and detect here) for " +
@@ -5234,7 +5304,7 @@
       detect.type = "button";
       detect.title = "Send one minimal request with each level to this provider's first model and tick the ones it accepts";
       detect.disabled = !(existing && existing.keyOk && existing.models.length);
-      if (detect.disabled) detect.title = existing ? "Needs the key and at least one model" : "Save the provider and add a model first";
+      if (detect.disabled) detect.title = existing ? (existing.keyOk ? "Needs at least one model" : "Needs the key and at least one model") : "Save the provider and add a model first";
       detect.addEventListener("click", function () {
         detect.disabled = true;
         detect.textContent = "detecting...";
@@ -5267,7 +5337,9 @@
           if (!pr) return;
           id.value = pr.id;
           url.value = pr.baseUrl;
-          key.placeholder = pr.keyHint || "API key";
+          key.dataset.hint = pr.keyHint || "API key";
+          noKey.checked = pr.noKey === true;
+          syncNoKey();
           modelsUrl.value = pr.modelsUrl || "";
           userAgent.value = pr.userAgent || "";
           sessionHeader.value = pr.sessionHeader || "";
@@ -5281,13 +5353,14 @@
       save.type = "button";
       save.addEventListener("click", function () {
         save.disabled = true;
-        var payload = { id: id.value, baseUrl: url.value, apiKey: key.value, preset: chosenPreset, modelsUrl: modelsUrl.value,
+        var payload = { id: id.value, baseUrl: url.value, apiKey: key.value, noKey: noKey.checked === true, preset: chosenPreset, modelsUrl: modelsUrl.value,
           userAgent: userAgent.value, sessionHeader: sessionHeader.value,
           effort: EFFORT_LEVELS.filter(function (lv) { return levelBoxes[lv].checked; }) };
         if (stripBilling) payload.stripBillingHeader = stripBilling.checked;
         api.customModelsProviderSet(payload).then(function (r) {
           if (failed(r)) { save.disabled = false; toast("Could not save: " + reason(r), true); return; }
           refresh(r);
+          if (r.noKeyCleared) toast("Provider " + (existing ? existing.id : payload.id.trim()) + ": its base URL moved to another host, so \"needs no API key\" was cleared", true);
           if (r.keyCleared || r.headersCleared) {
             toast("Provider " + (existing ? existing.id : payload.id.trim()) + " saved - its base URL moved to another host, so " +
               (r.keyCleared && r.headersCleared ? "the stored key and the custom headers were" : r.keyCleared ? "the stored key was" : "the custom headers were") +
@@ -5342,25 +5415,29 @@
         "/anthropic API does). Off: that tool is stripped from its requests and the model is not offered as the " +
         "web-search model above. The model can still search through Claude Code's own WebSearch tool - that " +
         "search then runs where the Web search setting says, Anthropic by default.");
-      // The CLI trusts only the id for a model's context window: 200k for
-      // anything it does not know, 1M when the id ends in [1m]. The window
-      // drives the context gauge and auto-compaction.
-      var inheritedContext = p.context === "200k" || p.context === "both" ? p.context : "1m";
+      // The window Claude Code works with (context gauge, auto-compaction):
+      // 1M through the [1m] id, else the size declared for the session.
+      var inheritedContext = CONTEXT_LABELS.some(function (c) { return c[0] === p.context; }) ? p.context : "1m";
       var context = el("select", "cdbx-select");
-      [["200k", "200k - listed as claude-<id>"],
-       ["1m", "1M - listed as claude-<id>[1m], under its plain name"],
-       ["both", "both - two entries, \"<name>\" and \"<name> 1M\", like Sonnet and Opus"]].forEach(function (c) {
+      CONTEXT_LABELS.forEach(function (c) {
         var o = el("option", "", c[1]);
         o.value = c[0];
         context.appendChild(o);
       });
       context.value = existing && existing.context ? existing.context : inheritedContext;
       field(form, "Context window", context,
-        "What Claude Code believes the model's window is - it reads only the id: 200k for a model it does not " +
-        "know, 1M when the id ends in [1m]. It sets the context gauge and when the session auto-compacts, so a " +
-        "natively-1M model left on 200k is compacted at 200k. \"both\" is for a provider that prices the two windows " +
-        "differently. The provider receives the bare id either way." +
+        "The window Claude Code works with for this model: it sets the context gauge and when the session " +
+        "auto-compacts. Pick the model's real window or less - past it the provider refuses the request instead " +
+        "of the session compacting. \"both\" is for a provider that prices the two windows differently. The " +
+        "provider receives the bare id either way." +
         (presetContext(p, lastState) ? " Preset default: " + inheritedContext + "." : " Default here: " + inheritedContext + "."));
+      // Shown when it applies: this model listed under its bare id.
+      var sharedNote = el("div", "cdbx-note cdbx-models-shared-context", SHARED_CONTEXT_NOTE +
+        (lastState && lastState.sharedContext ? " Now: " + Math.round(lastState.sharedContext / 1000) + "k." : ""));
+      form.appendChild(sharedNote);
+      function syncShared() { sharedNote.style.display = context.value === "1m" ? "none" : ""; }
+      context.addEventListener("change", syncShared);
+      syncShared();
       var badge = field(form, "Badge", input("text", existing ? existing.badge : "", "optional, e.g. beta"),
         "Optional neutral badge next to the name.");
       // The sub-agent type: handed to the CLI with every new session, so

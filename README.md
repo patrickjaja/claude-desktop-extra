@@ -278,7 +278,7 @@ Run on Bedrock, Vertex AI, Azure AI Foundry or any Anthropic-compatible gateway,
 
 ## Custom Models
 
-Use models from other providers (DeepSeek, Kimi, GLM, MiniMax, Qwen, OpenRouter, a gateway, or Anthropic's API on your API credit) in the Code tab's model picker, next to Anthropic's. Sessions on them use your own key; everything else stays on your subscription. Off by default: add a provider in Settings → Extra → Models and turn it on. Details: [docs/custom-models.md](docs/custom-models.md).
+Use models from other providers (DeepSeek, Kimi, GLM, MiniMax, Qwen, OpenRouter, a gateway, Anthropic's API on your API credit, or a local model server such as Ollama) in the Code tab's model picker, next to Anthropic's. Sessions on them use your own key (a local server needs none); everything else stays on your subscription. Off by default: add a provider in Settings → Extra → Models and turn it on. Local Code sessions only, and while it is on, Remote Control is not available in Code sessions. Details: [docs/custom-models.md](docs/custom-models.md); local models: [docs/cookbook/ollama.md](docs/cookbook/ollama.md).
 
 ## Feature Flag Overrides (advanced)
 

@@ -78,6 +78,12 @@ ok(calls[1][1] === "Answer in Portuguese." && calls[2][1] === null && calls[3][1
   ok(calls[0][0] === "cdb-cm:provider-set" && p.id === "openrouter" && p.apiKey === "sk-x" && p.preset === "openrouter" &&
      p.modelsUrl === "https://openrouter.ai/api/v1/models" && p.effort.join(",") === "low,max" && !("secret" in p),
      "provider-set forwards its fields and nothing else");
+  calls.length = 0;
+  api.customModelsProviderSet({ id: "ollama", baseUrl: "http://localhost:11434", noKey: true });
+  api.customModelsProviderSet({ id: "ollama", baseUrl: "http://localhost:11434", noKey: "true" });
+  api.customModelsProviderSet({ id: "ollama", baseUrl: "http://localhost:11434" });
+  ok(calls[0][1].noKey === true && calls[1][1].noKey === false && calls[2][1].noKey === false,
+     "provider-set forwards \"This endpoint needs no API key\" as noKey, only the boolean true counts: " + calls.map((c) => c[1].noKey).join(","));
   ok(p.userAgent === undefined && p.sessionHeader === undefined && p.stripBillingHeader === undefined,
      "provider-set leaves out userAgent, sessionHeader and stripBillingHeader when the page does not send them");
 }

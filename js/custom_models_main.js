@@ -24,25 +24,25 @@
  *     model. Anthropic's list stays whatever the server sent - new Claude
  *     models keep appearing.
  *
- *  2. ROUTING. `cliEnv()` is spliced into the environment of every Code-tab
- *     session the app spawns (sub-patch B of the Nim patch): BUN_OPTIONS
- *     loads js/custom_models_preload.js inside the Claude Code binary, and
- *     CDB_CUSTOM_MODELS_JSON carries the resolved providers (endpoint, key,
- *     models). The preload hooks fetch there and forwards only our models.
- *     The app's own validator accepts any id in subscription mode; the CLI's
+ *  2. ROUTING. A gateway in this process (js/custom_models_gateway.js,
+ *     embedded ahead of this module) listens on a Unix socket; a local Code
+ *     session's CLI is pointed at it (see the routing section below). It
+ *     sends requests for our models to their provider with the provider's
+ *     key and every other request on to api.anthropic.com unchanged. The
+ *     app's own validator accepts any id in subscription mode; the CLI's
  *     accepts ^claude-\S+$, hence every custom id is exposed as "claude-<id>".
  *
  *  3. SUB-AGENTS. `agents()` and `appendSystemPrompt()` are routed through
  *     the session's `initialize` request (sub-patch C): one sub-agent type
  *     per model, so Claude can launch it by name (Agent tool, workflow
  *     agentType), and one system-prompt line that tells Claude the ids and
- *     the types exist - for a session spawned with cliEnv() only, the one
- *     kind that has the preload. CLAUDE_CODE_SUBAGENT_MODEL, when the user
- *     picks a default sub-agent model, rides in cliEnv().
+ *     the types exist - for a session whose CLI was pointed at the gateway
+ *     only. CLAUDE_CODE_SUBAGENT_MODEL, when the user picks a default
+ *     sub-agent model, is set together with the gateway's variables.
  *
  *  4. REMOTE SESSIONS. `remoteSpawn()` (sub-patch D, configureSSHSpawn)
- *     takes cliEnv()'s additions back out of an SSH/WSL session's env: its
- *     CLI runs on another host, without the preload.
+ *     takes the session marker back out of an SSH/WSL session's env: its CLI
+ *     runs on another host, which cannot reach the gateway's socket.
  *
  * SECURITY: the provider key never reaches the page - the bootstrap patch
  * carries names and ids only, and the panel's IPC never returns a key. The
@@ -50,10 +50,9 @@
  * every field they take; page-supplied values land only in the .json config
  * and the secrets file, never in a path. The page can drive those handlers,
  * so a stored key never follows its provider to another host (sameOrigin).
- * The key travels to the CLI in its environment, the same channel the app
- * uses for its own credentials in 3p mode, and the preload deletes it from
- * process.env before the CLI's code runs so no child process (Bash tool, MCP
- * servers) inherits it.
+ * The key stays in this process: the gateway reads it from memory per
+ * request (getRoutes), so no session, child process or file other than
+ * secrets.json carries it.
  */
 ;/*__CDB_CUSTOM_MODELS__*/(function () {
   "use strict";
@@ -70,18 +69,15 @@
   var _crypto = require("crypto");
   var _URL = require("url").URL;
 
-  var PRELOAD_SRC = "__CDB_CM_PRELOAD_SRC__";
   var PREF_KEY = "customModels";
   var JSONC_NAME = "claude-desktop-extra.jsonc";
   var JSON_NAME = "claude-desktop-extra.json";
   var SUBDIR = "custom-models";
-  var PRELOAD_NAME = "preload.js";
   var LOG_NAME = "custom-models.log";
   var SECRETS_NAME = "secrets.json";
-  // What the preload routes with, rewritten at every change of the
-  // configuration and re-read by the CLI sessions already open (live routing):
-  // the resolved providers WITH their keys, 0600 in the 0700 subdir - the same
-  // exposure as secrets.json. Empty when the feature is off.
+  // What the CLI-side routing of earlier versions read: the resolved
+  // providers WITH their keys. Nothing reads it any more (the gateway takes
+  // the routes from memory); a leftover is deleted at start.
   var ROUTES_NAME = "routes.json";
   // Picker surfaces as the bootstrap names them. The desktop Code tab reads
   // TWO of them: `ccd` is the catalogue the picker menu is drawn from, `code`
@@ -91,24 +87,47 @@
   // set_session_model MCP tool accepts) and the state the page persists
   // (PATCH model_selector_state/code). Both are needed. `ccr` is Claude Code
   // on the web, then chat/cowork/design/... - a Cowork session runs in a VM
-  // and cannot reach the preload, so those are not listed by default.
+  // and cannot reach the gateway, so those are not listed by default.
   var DEFAULT_SURFACES = ["ccd", "code"];
-  // How a model is exposed to the CLI, which trusts only the id for its
-  // context window: anything it does not know is 200k, unless the id ends in
-  // "[1m]" (the spelling it uses for Sonnet/Opus 1M) - then 1M. The window
-  // drives the context gauge and auto-compaction, so a natively-1M model
-  // listed under its bare id is compacted at 200k. The default is 1M for
-  // every provider and model; a listing that states a smaller window sets
-  // 200k by itself. A model whose real window is smaller (Haiku, many local
-  // models) must be set to 200k: past it, the provider refuses the request
-  // instead of the session compacting.
-  //   "200k": listed as claude-<id>
+  // How a model's context window reaches the CLI. The CLI reads it from the
+  // id: an id ending in "[1m]" (the spelling of Sonnet/Opus 1M) is 1M, and
+  // since CLI 2.1.323 every id it does not recognise is 1M too. The window
+  // drives the context gauge and auto-compaction. For the bare ids
+  // (claude-<id>) the window is declared through CLAUDE_CODE_MAX_CONTEXT_TOKENS
+  // (measured on CLI 2.1.341/2.1.345: honoured only for unrecognised ids
+  // without [1m], read once at process start, effective window = value -
+  // 20000; real Claude ids keep their own). It is one value per CLI process,
+  // so a session gets the SMALLEST size among the bare-listed custom models
+  // (sharedContextTokens), set with the gateway's variables. Claude Code's
+  // A Code session's own request in the desktop app is about 45k tokens before
+  // any conversation (measured: about 52 tools), so nothing below 128k is
+  // offered (64k leaves an effective window of 44k: no room at all).
+  //   "200k" / "128k": listed as claude-<id>, that window declared
   //   "1m":   listed as claude-<id>[1m] only, under its plain name
-  //   "both": claude-<id> and claude-<id>[1m] ("<name> 1M"), the way Sonnet
-  //           and Opus 1M are offered - for a provider that prices the two
-  //           windows differently
-  var CONTEXT_MODES = ["200k", "1m", "both"];
+  //   "both": claude-<id> (200k) and claude-<id>[1m] ("<name> 1M"), the way
+  //           Sonnet and Opus 1M are offered - for a provider that prices the
+  //           two windows differently
+  // The default is 1M; a listing that states a smaller window picks the
+  // largest size at or below it (contextModeFor). A model whose real window
+  // is smaller than its mode is refused by its provider instead of compacted.
+  var CONTEXT_MODES = ["200k", "128k", "1m", "both"];
   var DEFAULT_CONTEXT = "1m";
+  var BARE_SIZES = { "200k": 200000, "128k": 128000, both: 200000 };
+  // A stated context length -> the largest mode at or below it.
+  function contextModeFor(n) {
+    return n >= 1000000 ? "1m" : n >= 200000 ? "200k" : "128k";
+  }
+  // The window a bare-listed (claude-<id>) model declares, 0 for "1m" only.
+  function bareWindow(m) { return BARE_SIZES[m.context] || 0; }
+  // The CLAUDE_CODE_MAX_CONTEXT_TOKENS a session gets: the smallest declared
+  // size among the bare-listed models of an active config, 0 when none.
+  function sharedContextTokens(cfg) {
+    var min = 0;
+    (cfg ? cfg.providers : []).forEach(function (p) {
+      p.models.forEach(function (m) { var w = bareWindow(m); if (w && (!min || w < min)) min = w; });
+    });
+    return min;
+  }
   var SURFACE_RE = /^[a-z][a-z0-9_]{0,40}$/;
   var ID_PREFIX = "claude-";
   var ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,120}$/;
@@ -145,7 +164,7 @@
   // the same model on two endpoints gets two entries. Every copy, not only the
   // later ones: the file order then decides nothing, and a name never moves
   // from one provider to another - a session on a name that went away gets a
-  // clear error from the preload instead of another provider's answers.
+  // clear error from the gateway instead of another provider's answers.
   function sharedAliases(list) {
     var count = Object.create(null), shared = Object.create(null);
     list.forEach(function (p) {
@@ -187,7 +206,28 @@
 
   var DEBUG = process.env.CDB_CUSTOM_MODELS_DEBUG === "1";
 
-  function log(m) { (globalThis.__cdbDiag || console.log)("[custom-models] " + m); }
+  // __cdbDiag (claude-patches.log) only exists once upstream's "ready"
+  // handler ran, and console.log is discarded by the official build: a line
+  // logged before that (the deferred start: leftovers, the alias history, the
+  // first gateway start) is queued and flushed after "ready", as in
+  // js/window_controls_main.js.
+  var logQueue = [];
+  function emitLog(line) {
+    try { (globalThis.__cdbDiag || console.log)(line); } catch (e) {}
+  }
+  function flushLog() {
+    var q = logQueue;
+    logQueue = null;
+    for (var i = 0; q && i < q.length; i++) emitLog(q[i]);
+  }
+  function log(m) {
+    var line = "[custom-models] " + m;
+    if (logQueue && typeof globalThis.__cdbDiag !== "function") { logQueue.push(line); return; }
+    flushLog();
+    emitLog(line);
+  }
+  try { _app.whenReady().then(function () { setTimeout(flushLog, 0); }, function () {}); }
+  catch (e) { setTimeout(flushLog, 0); }
 
   function userDir() {
     try { return _app.getPath("userData"); } catch (e) { return null; }
@@ -233,7 +273,7 @@
   //                                 // WebFetch's page synthesis, the mid-turn intent
   //                                 // classifier, and - when webSearch is unset - the
   //                                 // web-search sub-request run on this model. A custom
-  //                                 // alias (routed by the preload), or any Anthropic id,
+  //                                 // alias (routed by the gateway), or any Anthropic id,
   //                                 // or absent for the CLI's own small default.
   //   subagentModel?: "deepseek-flash[1m]", // the model of sub-agents that name none
   //   providers: [{
@@ -271,8 +311,8 @@
     var d = pathFor(SUBDIR);
     return d ? _path.join(d, SECRETS_NAME) : null;
   }
-  // The subdir holds the keys (secrets.json, routes.json): 0700, and brought
-  // back to 0700 if something widened it.
+  // The subdir holds the keys (secrets.json): 0700, and brought back to 0700
+  // if something widened it.
   function ensureDir(dir) {
     _fs.mkdirSync(dir, { recursive: true, mode: 448 });
     try { if (_fs.statSync(dir).mode & 63) _fs.chmodSync(dir, 448); } catch (e) {}
@@ -283,7 +323,7 @@
     if (v) Object.keys(v).forEach(function (k) { if (typeof v[k] === "string") out[k] = v[k]; });
     return out;
   }
-  // noSync: the caller writes the .json next and syncs routes.json once,
+  // noSync: the caller writes the .json next and refreshes the routes once,
   // when both files agree.
   function writeSecrets(map, noSync) {
     var p = secretsPath();
@@ -351,6 +391,10 @@
     // is the spelling of the first release, kept as "both".
     if (CONTEXT_MODES.indexOf(raw.context) !== -1) m.context = raw.context;
     else if (raw.context1m === true) m.context = "both";
+    else if (raw.context !== undefined) {
+      warnOnce("ctx" + pid + id, "provider " + pid + ": model " + id + " has context " + JSON.stringify(raw.context) +
+        ", not one of " + CONTEXT_MODES.join(", ") + " - the provider's or default size is used");
+    }
     // Its sub-agent type: on unless `agent: false`; an object customises the
     // name, the description and the prompt (agentDefs fills the rest). The
     // name is resolved in readConfig, where uniqueness can be checked.
@@ -393,7 +437,11 @@
     }
     var k = resolveKey(Object.assign({}, raw, { id: id }), idx, secrets);
     var p = { id: id, baseUrl: baseUrl, apiKey: k.key, keySource: k.source, locked: locked, models: [] };
-    // Anthropic's own API (your API credit): the preload forwards the CLI's
+    // The endpoint needs no key (a local server): an explicit statement in the
+    // config, only the boolean true - never derived from an empty key. A key
+    // that IS stored is still sent.
+    p.noKey = raw.noKey === true;
+    // Anthropic's own API (your API credit): the gateway forwards the CLI's
     // request as it is - prompt caching, betas, signed thinking - with the
     // key instead of the subscription's login.
     p.native = originOf(baseUrl) === ANTHROPIC_API_ORIGIN;
@@ -409,11 +457,15 @@
     }
     if (!levels && pr && pr.effort) levels = pr.effort.slice();
     p.effort = levels || EFFORT_ORDER.slice();
-    // An explicit list is sent as it is by the preload; without one, the
-    // preload's default table (DeepSeek's convention) applies.
+    // An explicit list is sent as it is by the gateway; without one, the
+    // gateway's default table (DeepSeek's convention) applies.
     p.effortExplicit = !!levels;
     // The context window its models are exposed with (CONTEXT_MODES): the
     // file's value, else the preset's knowledge, else DEFAULT_CONTEXT.
+    if (raw.context !== undefined && CONTEXT_MODES.indexOf(raw.context) === -1) {
+      warnOnce("ctxp" + id, "provider " + id + ": context " + JSON.stringify(raw.context) +
+        " is not one of " + CONTEXT_MODES.join(", ") + " - the preset's or default size is used");
+    }
     if (CONTEXT_MODES.indexOf(raw.context) !== -1) p.context = raw.context;
     else if (pr && pr.context) p.context = pr.context;
     else p.context = DEFAULT_CONTEXT;
@@ -482,8 +534,16 @@
   // An Anthropic model id: claude-..., and - once a bootstrap has been seen -
   // one the picker lists. A custom alias whose model is gone has the same
   // spelling and must not pass for one.
-  function anthropicKnown(id) {
+  // Never one of our own ids, configured (`seen`: readConfig's normalised
+  // aliases) or retired (the alias history) - before the first bootstrap any
+  // claude-* spelling would pass, and a retired alias would then be sent to
+  // Anthropic as a web-search or small/fast model.
+  function anthropicKnown(id, seen) {
     if (!ANTHROPIC_ID_RE.test(id)) return false;
+    var n = normId(id);
+    if (seen && seen[n]) return false;
+    if (!realClaude(n) && Object.keys(loadAliases()).some(function (a) { return normId(a) === n; })) return false;
+    if (!realClaude(n) && aliasHistoryLost) return false;
     return !lastAnthropicModels.length || lastAnthropicModels.some(function (m) { return m.id === id; });
   }
   function readConfig() {
@@ -496,6 +556,9 @@
     var byId = Object.create(null);
     var seenModel = Object.create(null);
     var seenOwner = Object.create(null);
+    // The gateway matches ids trimmed, without trailing [...] groups and
+    // lower-cased (normId): two aliases equal that way would be one route.
+    var seenNorm = Object.create(null);
     function take(list, locked) {
       (Array.isArray(list) ? list : []).forEach(function (raw, idx) {
         var p = normaliseProvider(raw, idx, locked, secrets);
@@ -529,6 +592,13 @@
               " already lists - skipped");
           return false;
         }
+        var nid = normId(m.alias);
+        if (seenNorm[nid]) {
+          warnOnce("norm" + m.alias, "provider " + p.id + ": " + m.id + " would be listed as " + m.alias + ", which differs from " +
+            seenNorm[nid] + " only by case or a [...] suffix (the gateway could not tell them apart) - skipped");
+          return false;
+        }
+        seenNorm[nid] = m.alias;
         seenModel[m.alias] = m;
         seenOwner[m.alias] = p.id;
         return true;
@@ -582,7 +652,7 @@
       if (seenModel[alias]) {
         if (seenModel[alias].webSearch) webSearch = alias;
         else warnOnce("wsno" + want, "webSearch names " + want + ", which is marked without the web search tool - web search stays on Anthropic");
-      } else if (anthropicKnown(want)) webSearch = want;
+      } else if (anthropicKnown(want, seenNorm)) webSearch = want;
       else warnOnce("ws" + want, "webSearch names " + want + ", which " + (sharedNote(alias) ||
         "is neither a configured model nor an Anthropic model the picker lists") + " - web search stays on Anthropic");
     }
@@ -590,7 +660,7 @@
     // The CLI's "small/fast model" slot (ANTHROPIC_SMALL_FAST_MODEL): WebFetch
     // page synthesis, the mid-turn intent classifier, and - when webSearch is
     // not set - the web-search sub-request run on it. A custom alias (the
-    // preload routes it), or any Anthropic id, or "" for the CLI's own small
+    // gateway routes it), or any Anthropic id, or "" for the CLI's own small
     // default. Resolved like webSearch: .jsonc value, else .json, but - unlike
     // webSearch - no per-provider fallback (there was none to inherit from).
     var sfRaw = typeof a.smallFastModel === "string" ? a.smallFastModel
@@ -601,14 +671,14 @@
       var sfWant = sfRaw.trim().replace(/\[\w+\]$/, ""); // the [1m] twin is not the small/fast one
       var sfAlias = sfWant.indexOf(ID_PREFIX) === 0 ? sfWant : ID_PREFIX + sfWant;
       if (seenModel[sfAlias]) smallFastModel = sfAlias;
-      else if (anthropicKnown(sfWant)) smallFastModel = sfWant;
+      else if (anthropicKnown(sfWant, seenNorm)) smallFastModel = sfWant;
       else warnOnce("sf" + sfWant, "smallFastModel names " + sfWant + ", which " + (sharedNote(sfAlias) ||
         "is neither a configured model nor an Anthropic model the picker lists") + " - the small/fast model stays on Anthropic");
     }
     // While no web-search model is set, the CLI sends its web-search
     // sub-request to the session's model or to the small/fast one (a server
     // flag decides): a custom model without the web search tool cannot answer
-    // it, and the preload refuses it with that reason.
+    // it, and the gateway refuses it with that reason.
     var searchConflict = "";
     if (!webSearch) {
       var noTool = [];
@@ -1014,22 +1084,30 @@
     var dbg = wc.debugger;
     var id = params.requestId;
     function release() { dbg.sendCommand("Fetch.continueRequest", { requestId: id }).catch(function () {}); }
-    var cfg = activeConfig();
-    if (!cfg) { release(); return; }
-    var surface = surfaceOf(params.request.url);
-    var out = selectionOutcome(surface, params.request.method, params.request.postData, params.responseStatusCode, cfg, readChoices());
-    if (out.choices) writeChoices(out.choices);
-    if (!out.reply) { release(); return; }
-    var body = Buffer.from(JSON.stringify(out.reply), "utf8").toString("base64");
-    dbg.sendCommand("Fetch.fulfillRequest", {
-      requestId: id, responseCode: 200,
-      responseHeaders: [{ name: "content-type", value: "application/json" }],
-      body: body
-    }).then(function () {
-      log("selection: " + out.reply.model + " kept locally for surface " + surface + (params.responseStatusCode >= 400
-        ? " (claude.ai does not know that id, HTTP " + params.responseStatusCode + " - expected)" : " (thinking updated)"));
-    }, function (e) {
-      log("selection: " + (e && e.message ? e.message : String(e)));
+    if (!activeConfig()) { release(); return; }
+    whenRouting().then(function () {
+      // Nothing of ours is listed while routing is unavailable, so nothing of
+      // ours can be picked either.
+      var cfg = listingConfig();
+      if (!cfg) { release(); return; }
+      var surface = surfaceOf(params.request.url);
+      var out = selectionOutcome(surface, params.request.method, params.request.postData, params.responseStatusCode, cfg, readChoices());
+      if (out.choices) writeChoices(out.choices);
+      if (!out.reply) { release(); return; }
+      var body = Buffer.from(JSON.stringify(out.reply), "utf8").toString("base64");
+      return dbg.sendCommand("Fetch.fulfillRequest", {
+        requestId: id, responseCode: 200,
+        responseHeaders: [{ name: "content-type", value: "application/json" }],
+        body: body
+      }).then(function () {
+        log("selection: " + out.reply.model + " kept locally for surface " + surface + (params.responseStatusCode >= 400
+          ? " (claude.ai does not know that id, HTTP " + params.responseStatusCode + " - expected)" : " (thinking updated)"));
+      }, function (e) {
+        log("selection: " + (e && e.message ? e.message : String(e)));
+        release();
+      });
+    }).catch(function (e) {
+      log("selection: " + (e && e.message ? e.message : String(e)) + " - passing the response through");
       release();
     });
   }
@@ -1076,7 +1154,19 @@
     if (params.responseStatusCode !== 200) { release(); return; }
     var cfg = activeConfig();
     if (!cfg) { release(); return; }
-    dbg.sendCommand("Fetch.getResponseBody", { requestId: id }).then(function (res) {
+    // Fail closed: custom models are listed only while the gateway that
+    // routes them listens (a start still in flight is waited for, briefly).
+    whenRouting().then(function () {
+      cfg = listingConfig();
+      if (!cfg) {
+        var why = routingState().reason || "routing is unavailable";
+        if (lastUnlisted !== why) { lastUnlisted = why; log("bootstrap: custom models not listed - " + why); }
+        release();
+        return null;
+      }
+      return dbg.sendCommand("Fetch.getResponseBody", { requestId: id });
+    }).then(function (res) {
+      if (!res) return;
       var text = res.base64Encoded ? Buffer.from(res.body, "base64").toString("utf8") : res.body;
       var boot;
       try { boot = JSON.parse(text); }
@@ -1088,9 +1178,15 @@
           }).join(" "));
         } catch (e) {}
       }
-      if (rememberServerState(boot, cfg)) {
+      lastUnlisted = "";
+      var knownBefore = JSON.stringify(lastAnthropicModels);
+      var collided = rememberServerState(boot, cfg);
+      // The routes name the web-search target, which depends on the Anthropic
+      // models a bootstrap lists: rebuilt whenever that list changed.
+      if (!collided && JSON.stringify(lastAnthropicModels) !== knownBefore) syncRoutes();
+      if (collided) {
         syncRoutes();
-        cfg = activeConfig();
+        cfg = listingConfig();
         if (!cfg) { release(); return; }
       }
       var out = enrichBootstrap(boot, cfg, readChoices());
@@ -1186,69 +1282,515 @@
     attachedTo.clear();
   }
 
-  // ---- CLI environment ------------------------------------------------------
-  // Called at every local Code session spawn (sub-patch B). Writes the preload
-  // under userData (profile-isolated) when its content changed, and returns
-  // the env to splice in, or {} when the feature is off - in which case the
-  // session is exactly upstream's.
-  function ensurePreload() {
-    var dir = pathFor(SUBDIR);
-    if (!dir) return null;
-    var p = _path.join(dir, PRELOAD_NAME);
-    try {
-      ensureDir(dir);
-      var cur = null;
-      try { cur = _fs.readFileSync(p, "utf8"); } catch (e) {}
-      if (cur !== PRELOAD_SRC) {
-        var tmp = p + ".cdb-tmp";
-        _fs.writeFileSync(tmp, PRELOAD_SRC, { encoding: "utf8", mode: 420 });
-        _fs.renameSync(tmp, p);
-      }
-      return p;
-    } catch (e) {
-      log("cannot write " + p + ": " + (e && e.message ? e.message : String(e)));
-      return null;
-    }
+  // ---- routing: the gateway and the CLI environment --------------------------
+  // Since Claude Code CLI 2.1.339 the CLI loads no external JS (BUN_OPTIONS is
+  // ignored), so the routing runs in this process: the gateway module
+  // (js/custom_models_gateway.js, embedded ahead of this one) listens on a
+  // Unix socket (127.0.0.1 TCP on Windows), and a local Code session's CLI is
+  // pointed at it with the variables gateway.env() returns (a socket, a base
+  // URL and _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1, which keeps the CLI's
+  // first-party request shape). The gateway reads the routes per request
+  // (getRoutes), so a key fixed or a model added reaches open sessions at once.
+  //
+  // WHERE the variables enter matters. Upstream reads the session env it
+  // builds to decide whether the app talks to "its own endpoint" (an
+  // ANTHROPIC_UNIX_SOCKET, a base URL that is not Anthropic's https host...)
+  // and then holds Code Mode back, drops model variables, refuses side chats
+  // and more (the census is in baseline/CUSTOM_MODELS_ANCHORS.md). So they
+  // never enter that env:
+  //  - sub-patch B (buildSessionEnv) awaits cliEnv(), which adds only MARK_VAR:
+  //    a marker that says "a local Code session's env", nothing a consumer
+  //    reads. It waits for a gateway start in flight, so the first session
+  //    after the app starts is routed;
+  //  - sub-patch E calls spawnEnv() on the Agent SDK's own COPY of
+  //    options.env, made inside query() right before the transport spawns the
+  //    CLI, with the query's options. That copy is held by the transport
+  //    alone; only it gets the variables, and only when it carries the marker;
+  //  - sub-patch D (configureSSHSpawn) calls remoteSpawn(), which drops the
+  //    marker: an SSH/WSL session's CLI runs on another host;
+  //  - sub-patch F calls modelGuard() in the SDK's Query.setModel().
+  //
+  // FAIL CLOSED: a custom alias (configured or retired) must never be the
+  // model, the fallback model or a model slot of a CLI that is not pointed at
+  // the gateway - it would go, with the user's login and transcript, to
+  // Anthropic or to another endpoint. spawnEnv() (query creation: a resumed
+  // session, a scheduled task, a spare...) and modelGuard() (a model switch,
+  // a spare claimed by a session on a custom model) throw instead.
+  var MARK_VAR = "CDB_CUSTOM_MODELS_SESSION";
+  var FIRST_PARTY_BASE = "https://api.anthropic.com";
+  // The variables that select another provider or gateway: upstream's own
+  // list (its own-endpoint predicate's `switchedOn` entries) plus the
+  // gateway switch. Not every CLAUDE_CODE_USE_* is one
+  // (CLAUDE_CODE_USE_COWORK_PLUGINS is not).
+  var PROVIDER_SWITCHES = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY"];
+  // What the gateway's forward hop needs from a session's env (upstream
+  // writes managed proxy and CA settings there, not into process.env).
+  var NET_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+    "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "NODE_USE_SYSTEM_CA", "CLAUDE_CODE_CERT_STORE"];
+  // The env variables that name a model for the CLI (what the guard checks).
+  var MODEL_VAR_RE = /^(?:ANTHROPIC_MODEL|ANTHROPIC_SMALL_FAST_MODEL|ANTHROPIC_DEFAULT_[A-Z0-9]+_MODEL|CLAUDE_CODE_SUBAGENT_MODEL)$/;
+  var SOCKET_NAME_RE = /^gw-[0-9a-f]{8,32}\.sock$/;
+
+  var gw = null;            // the gateway, once it listened
+  var gwStarting = null;    // its start, while in flight
+  var gwReason = "";        // why it is not listening ("" = no failure seen)
+  var gwTempDir = null;     // a mkdtemp socket dir of ours, removed at quit
+  var stopping = false;     // the app is quitting: nothing starts any more
+  var lastForeignLogged = "";
+  var lastUnlisted = "";    // the last "not listed" reason logged
+  var netEnv = {};          // NET_VARS of the last routed session
+  var routesCache = { providers: [] };
+  // The env copies spawnEnv() pointed at the gateway: what sessionRouted()
+  // (sub-patch C) and modelGuard() (F) recognise a routed session by.
+  var routedEnvs = new WeakSet();
+
+  function errText(e) { return e && e.message ? e.message : String(e); }
+  // Logging must never make an upstream call path throw.
+  function safeLog(m) { try { log(m); } catch (e) {} }
+  function truthy(v) { return typeof v === "string" && /^(?:1|true|yes|on)$/i.test(v.trim()); }
+  function upperMap(env) {
+    var out = Object.create(null);
+    Object.keys(env).forEach(function (k) { if (typeof env[k] === "string") out[k.toUpperCase()] = env[k]; });
+    return out;
   }
-  // Windows only: the preload path with its profile directory in 8.3 short
-  // form (C:\Users\JOHNSM~1\...\Claude), so it carries no space. Only the
-  // profile directory is shortened: the custom-models\preload.js tail stays
-  // spelled out, which remoteSpawn() recognises. null when the volume does not
-  // generate short names or the path holds a character cmd would expand.
-  var shortPathCache = Object.create(null);
-  function shortPreloadPath(p) {
-    if (process.platform !== "win32") return null;
-    var profileDir = _path.dirname(_path.dirname(p));
-    var tail = p.slice(profileDir.length);
-    if (/\s/.test(tail) || /["%^!&|<>]/.test(profileDir)) return null;
-    if (!(profileDir in shortPathCache)) {
-      var short = null;
-      try {
-        // windowsVerbatimArguments: Node's own quoting (\") means nothing to
-        // cmd. The path is checked above for every character cmd treats
-        // specially inside quotes.
-        var out = require("child_process").execFileSync(process.env.ComSpec || "cmd.exe",
-          ["/d", "/c", "for %I in (\"" + profileDir + "\") do @echo %~sI"],
-          { encoding: "utf8", windowsHide: true, windowsVerbatimArguments: true, timeout: 5000 });
-        var line = String(out).split(/\r?\n/)[0].trim();
-        if (line && !/\s/.test(line) && _path.isAbsolute(line)) short = line;
-      } catch (e) { log("short path lookup failed: " + (e && e.message ? e.message : String(e))); }
-      shortPathCache[profileDir] = short;
-      if (short) log("profile path has a space; the preload is loaded through its short form " + short);
+  // Why an env cannot take our gateway: another provider, gateway or socket
+  // is already in it. "" when there is none.
+  function foreignGateway(env) {
+    if (!isObj(env)) return "";
+    var up = upperMap(env);
+    for (var i = 0; i < PROVIDER_SWITCHES.length; i++) {
+      if (truthy(up[PROVIDER_SWITCHES[i]])) {
+        return PROVIDER_SWITCHES[i] + " is set (" + (PROVIDER_SWITCHES[i] === "CLAUDE_CODE_USE_GATEWAY" ? "a gateway" : "a cloud provider") + ")";
+      }
     }
-    return shortPathCache[profileDir] ? shortPathCache[profileDir] + tail : null;
+    if (up.ANTHROPIC_UNIX_SOCKET) return "ANTHROPIC_UNIX_SOCKET is set by another setting";
+    if (truthy(up.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST)) return "the app manages the provider (third-party mode)";
+    if (truthy(up._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL)) return "the app's own settings gateway is in use";
+    var base = typeof up.ANTHROPIC_BASE_URL === "string" ? up.ANTHROPIC_BASE_URL.trim().replace(/\/+$/, "") : "";
+    if (base && base !== FIRST_PARTY_BASE) return "ANTHROPIC_BASE_URL points to " + (originOf(base) || "another address");
+    return "";
+  }
+  // The CLI applies the `env` of its user settings file itself: a gateway set
+  // there would take over the base URL next to our socket. Re-read only when
+  // the file's mtime or size changed.
+  var settingsCache = Object.create(null);
+  function settingsForeign(configDir) {
+    var dir = typeof configDir === "string" && configDir.trim() ? configDir.trim() : _path.join(_os.homedir(), ".claude");
+    return settingsFileForeign(_path.join(dir, "settings.json"));
+  }
+  function settingsFileForeign(p) {
+    var st = null;
+    try { st = _fs.statSync(p); } catch (e) {}
+    var key = st ? st.mtimeMs + ":" + st.size : "none";
+    var c = settingsCache[p];
+    if (c && c.key === key) return c.why;
+    var s = st ? readFileJson(p) : null;
+    var why = s && isObj(s.env) ? foreignGateway(s.env) : "";
+    if (why) why += " in " + p + " - remove it from the \"env\" section of that file to use custom models";
+    settingsCache[p] = { key: key, why: why };
+    return why;
+  }
+  // 3P mode (a managed inference provider) runs on its own userData
+  // directory, Claude-3p[-<profile>].
+  function thirdPartyMode() {
+    var d = userDir();
+    return !!d && /^Claude-3p(?:-|$)/.test(_path.basename(d));
+  }
+  // What keeps custom models off for every session, checked afresh at every
+  // call (listing, gateway start, session spawn): the app's environment, 3P
+  // mode, the CLI's user settings. "" when nothing does.
+  function globalForeign() {
+    var why = foreignGateway(process.env);
+    if (why) return why + " in the app's environment - unset it before starting the app to use custom models";
+    if (thirdPartyMode()) return "the app runs in third-party mode (a managed inference provider) - custom models are not available there";
+    return settingsForeign(process.env.CLAUDE_CONFIG_DIR);
+  }
+  function noteForeign(why) {
+    if (lastForeignLogged !== why) safeLog("routing: not routed - " + why);
+    lastForeignLogged = why;
   }
 
-  // The routing payload the preload works from: providers with their keys,
-  // models with what the sanitiser needs, the app-wide web-search target.
+  // Where the socket goes: $XDG_RUNTIME_DIR/claude-desktop-extra<-profile>
+  // when that is a private directory of ours, else a directory under the
+  // profile's userData, else a fresh mkdtemp directory (0700). The gateway
+  // refuses a socket path over 100 bytes (sun_path holds 108): the next
+  // candidate is tried then. TCP (Windows, or CDB_CUSTOM_MODELS_TRANSPORT=tcp):
+  // no directory.
+  function profileSuffix() {
+    var p = process.env.CLAUDE_PROFILE;
+    if (typeof p !== "string" || !p) return "";
+    return /^[A-Za-z0-9._-]{1,64}$/.test(p) ? "-" + p : null;
+  }
+  function runtimeDirUsable(d) {
+    try {
+      var st = _fs.statSync(d);
+      if (!st.isDirectory() || (st.mode & 63)) return false;
+      if (typeof process.getuid === "function" && st.uid !== process.getuid()) return false;
+      _fs.accessSync(d, _fs.constants.W_OK);
+      return true;
+    } catch (e) { return false; }
+  }
+  function socketDirCandidates() {
+    var out = [];
+    var xdg = process.env.XDG_RUNTIME_DIR, suffix = profileSuffix();
+    if (typeof xdg === "string" && _path.isAbsolute(xdg) && suffix !== null && runtimeDirUsable(xdg)) {
+      out.push({ dir: _path.join(xdg, "claude-desktop-extra" + suffix) });
+    }
+    var d = pathFor(SUBDIR);
+    if (d) out.push({ dir: _path.join(d, "run") });
+    out.push({ temp: true });
+    return out;
+  }
+  // Sockets a gateway of an earlier run left in one of our own directories
+  // (a crash skips the unlink): only our name pattern, only sockets, never
+  // through a symlink. Called before a gateway starts, when none is running.
+  function removeStaleSockets(dir) {
+    try {
+      var ds = _fs.lstatSync(dir);
+      if (!ds.isDirectory()) return;
+      _fs.readdirSync(dir).forEach(function (name) {
+        if (!SOCKET_NAME_RE.test(name)) return;
+        var p = _path.join(dir, name);
+        try { if (_fs.lstatSync(p).isSocket()) { _fs.unlinkSync(p); safeLog("removed the stale socket " + p); } } catch (e) {}
+      });
+    } catch (e) {}
+  }
+  // CDB_CUSTOM_MODELS_TRANSPORT: tcp | unix, for a measured comparison;
+  // anything else is ignored (the module's default stays).
+  var transportWarned = false;
+  function transportChoice() {
+    var v = process.env.CDB_CUSTOM_MODELS_TRANSPORT;
+    if (v === undefined || v === "") return "";
+    if (v === "tcp" || v === "unix") return v;
+    if (!transportWarned) { transportWarned = true; safeLog("routing: CDB_CUSTOM_MODELS_TRANSPORT=" + JSON.stringify(String(v).slice(0, 40)) + " is not tcp or unix - ignored"); }
+    return "";
+  }
+  function usageLogPath() {
+    var d = pathFor("logs");
+    return d ? _path.join(d, LOG_NAME) : null;
+  }
+  // No try/catch here on purpose: a getRoutes() that throws makes the gateway
+  // refuse every claude-* id that is not a real Claude id (fail closed).
+  function currentRoutes() { return routesCache; }
+  // The gateway's own lines (one per routed or refused request, starts and
+  // errors) go to logs/custom-models.log, timestamped as that file always was
+  // (ISO time, pid), truncated past 1 MB. Errors are mirrored to the patch log.
+  function gatewayLog(line) {
+    var p = usageLogPath();
+    if (p) {
+      try {
+        _fs.mkdirSync(_path.dirname(p), { recursive: true });
+        var st = _fs.statSync(p, { throwIfNoEntry: false });
+        if (st && st.size > 1000000) _fs.truncateSync(p, 0);
+        _fs.appendFileSync(p, new Date().toISOString() + " [" + process.pid + "] " + line + "\n");
+      } catch (e) {}
+    }
+    if (/^gateway (?:error|not started)/.test(String(line))) safeLog(line);
+  }
+
+  // Every alias ever listed, kept in custom-models/aliases.json (no keys): the
+  // ones no longer configured go to the gateway as `retired`, so a resumed
+  // session still on a removed model is refused instead of being forwarded to
+  // Anthropic - across restarts too. The list never shrinks. A file that
+  // cannot be read is kept as aliases.json.bad (the claude-* names in it are
+  // salvaged) and, for this run, every claude-* id that is not Anthropic's
+  // counts as ours (aliasHistoryLost) - the gateway gets the same flag.
+  var ALIASES_NAME = "aliases.json";
+  var knownAliases = null;
+  var aliasHistoryLost = false;
+  function aliasesPath() {
+    var d = pathFor(SUBDIR);
+    return d ? _path.join(d, ALIASES_NAME) : null;
+  }
+  function writeAliases() {
+    var p = aliasesPath();
+    if (!p) return;
+    try {
+      ensureDir(_path.dirname(p));
+      var tmp = p + ".cdb-tmp";
+      _fs.writeFileSync(tmp, JSON.stringify({ aliases: Object.keys(knownAliases).sort() }, null, 2) + "\n", { encoding: "utf8", mode: 384 });
+      _fs.renameSync(tmp, p);
+    } catch (e) {
+      if (!aliasHistoryLost) safeLog("cannot write " + p + ": " + errText(e) + " - the alias history is not kept; every claude-* id that is not Anthropic's is treated as a custom model");
+      aliasHistoryLost = true;
+    }
+  }
+  function loadAliases() {
+    if (knownAliases) return knownAliases;
+    knownAliases = Object.create(null);
+    var p = aliasesPath();
+    if (!p) return knownAliases;
+    var raw;
+    try { raw = _fs.readFileSync(p, "utf8"); }
+    catch (e) {
+      if (e && e.code !== "ENOENT") {
+        aliasHistoryLost = true;
+        safeLog("cannot read " + p + ": " + errText(e) + " - every claude-* id that is not Anthropic's is treated as a custom model");
+      }
+      return knownAliases;
+    }
+    var v = null;
+    try { v = JSON.parse(raw); } catch (e) {}
+    if (isObj(v) && Array.isArray(v.aliases) && v.aliases.every(function (a) { return typeof a === "string"; })) {
+      v.aliases.forEach(function (a) { if (a) knownAliases[a] = true; });
+      return knownAliases;
+    }
+    aliasHistoryLost = true;
+    (String(raw).match(/claude-[A-Za-z0-9._:\/-]+/g) || []).forEach(function (a) { knownAliases[a] = true; });
+    try { _fs.renameSync(p, p + ".bad"); } catch (e) {}
+    safeLog(p + " is unreadable - kept as " + ALIASES_NAME + ".bad, the names in it salvaged; until the app restarts every claude-* id " +
+      "that is not Anthropic's is treated as a custom model");
+    writeAliases();
+    return knownAliases;
+  }
+  function realClaude(bare) { return ANTHROPIC_FAMILY_RE.test(bare) || serverAnthropicIds[bare] === true; }
+  // An id the way the gateway matches it: trimmed, every trailing [...] group
+  // stripped, lower-cased.
+  // Same shape as normModel() in js/custom_models_gateway.js (a harness feeds
+  // both one table).
+  function normId(id) {
+    var s = String(id).trim();
+    for (;;) {
+      var t = s.replace(/\[[^\[\]]*\]$/, "").trim();
+      if (t === s) break;
+      s = t;
+    }
+    return s.toLowerCase();
+  }
+  // The id as given when it is one of ours (configured or retired), else "".
+  function customId(id) {
+    if (typeof id !== "string" || !id.trim()) return "";
+    var bare = normId(id);
+    try {
+      if (realClaude(bare)) return "";
+      var known = loadAliases(), mine = false;
+      Object.keys(known).forEach(function (a) { if (a.toLowerCase() === bare) mine = true; });
+      if (!mine) readConfig().allProviders.forEach(function (p) { p.models.forEach(function (m) { if (m.alias.toLowerCase() === bare) mine = true; }); });
+      if (mine) return id;
+      return aliasHistoryLost && /^claude-/.test(bare) ? id : "";
+    } catch (e) {
+      // Unknown state: a claude-* id that is not Anthropic's counts as ours.
+      return /^claude-/.test(bare) && !ANTHROPIC_FAMILY_RE.test(bare) ? id : "";
+    }
+  }
+  // The first custom model a query would run on: its model, its fallback
+  // model, or a model variable of its env.
+  function customModelIn(opts, env) {
+    var o = isObj(opts) ? opts : {};
+    var hit = customId(o.model) || customId(o.fallbackModel);
+    if (hit) return hit;
+    if (isObj(env)) {
+      var keys = Object.keys(env);
+      for (var i = 0; i < keys.length; i++) {
+        if (MODEL_VAR_RE.test(keys[i].toUpperCase())) { hit = customId(env[keys[i]]); if (hit) return hit; }
+      }
+    }
+    return "";
+  }
+  var OFF_REASON = "custom models are switched off";
+  // The refusal while the switch is off: where to turn them on.
+  function offRefusal(id) {
+    var e = new Error("The custom model " + id + " cannot run in this session: custom models are switched off. " +
+      "Turn them on in Settings -> Extra -> Models, or switch this session to another model.");
+    e.name = "CustomModelNotRouted";
+    return e;
+  }
+  // Off, but providers or an alias history exist: our ids are still known.
+  function switchedOffButKnown(full) {
+    try { return (!!full && full.allProviders.length > 0) || Object.keys(loadAliases()).length > 0 || aliasHistoryLost; }
+    catch (e) { return true; }
+  }
+  function customModelInSafe(opts, env) { try { return customModelIn(opts, env); } catch (e) { return ""; } }
+  function refusal(id, why) {
+    var e = new Error("The custom model " + id + " cannot run in this session: " + why +
+      ". Start a new session, or switch this one to another model.");
+    e.name = "CustomModelNotRouted";
+    return e;
+  }
+  function routesFor(active) {
+    var payload = routesPayload(active);
+    var known = loadAliases(), current = Object.create(null), grew = false;
+    if (active) {
+      active.providers.forEach(function (p) {
+        p.models.forEach(function (m) {
+          current[m.alias] = true;
+          if (!known[m.alias]) { known[m.alias] = true; grew = true; }
+        });
+      });
+    }
+    if (grew) writeAliases();
+    // An alias a bootstrap later showed to be Anthropic's own is not retired.
+    var retired = Object.keys(known).filter(function (a) { return !current[a] && !realClaude(a); }).sort();
+    if (retired.length) payload.retired = retired;
+    if (aliasHistoryLost) payload.aliasHistoryLost = true;
+    return payload;
+  }
+  // The forward hop's proxy / CA variables: the app's own, overlaid with those
+  // of the LAST routed session. LIMIT: the gateway is one per app, while
+  // upstream builds them per session (the Code tab's environment variables,
+  // per-organisation managed proxy, the system proxy); two sessions with
+  // different proxy settings share the latest one.
+  function forwardEnv() {
+    var out = {};
+    NET_VARS.forEach(function (k) { if (typeof process.env[k] === "string") out[k] = process.env[k]; });
+    return Object.assign(out, netEnv);
+  }
+
+  // Starts the gateway (once; concurrent callers share the start). Resolves
+  // true when it listens. Never while the feature is off, while another
+  // gateway is configured for every session, or while the app quits.
+  var lastStartBlock = "";
+  function ensureGateway() {
+    if (gw && gw.state().listening) return Promise.resolve(true);
+    if (gwStarting) return gwStarting;
+    if (stopping) return Promise.resolve(false);
+    var block = globalForeign();
+    if (block) {
+      if (lastStartBlock !== block) safeLog("routing: the local forwarder is not started - another gateway is configured: " + block);
+      lastStartBlock = block;
+      return Promise.resolve(false);
+    }
+    lastStartBlock = "";
+    var G = globalThis.__cdbCmGateway;
+    if (!G || typeof G.create !== "function") {
+      gwReason = "the local forwarder is missing from this build";
+      safeLog("routing: " + gwReason + " - sessions start without it and custom models are not listed");
+      return Promise.resolve(false);
+    }
+    // The routes it reads, current before it answers its first request.
+    routesCache = routesFor(activeConfig());
+    var transport = transportChoice();
+    var tcp = transport ? transport === "tcp" : process.platform === "win32";
+    var cands = tcp ? [{ none: true }] : socketDirCandidates();
+    var errors = [];
+    function next(i) {
+      if (i >= cands.length || stopping) return Promise.resolve(false);
+      var c = cands[i], dir = null, inst = null;
+      try {
+        if (c.temp) dir = _fs.mkdtempSync(_path.join(_os.tmpdir(), "cdx-cm-"));
+        else if (c.dir) { ensureDir(c.dir); removeStaleSockets(c.dir); dir = c.dir; }
+        // upstream: the gateway's own default (api.anthropic.com), never taken
+        // from a session env.
+        var o = { getRoutes: currentRoutes, socketDir: dir, platform: process.platform, log: gatewayLog, env: forwardEnv, debug: DEBUG };
+        if (transport) o.transport = transport;
+        inst = G.create(o);
+      } catch (e) {
+        errors.push((dir || c.dir || "socket dir") + ": " + errText(e));
+        if (c.temp && dir) { try { _fs.rmSync(dir, { recursive: true, force: true }); } catch (e2) {} }
+        return next(i + 1);
+      }
+      function drop() {
+        try { inst.stop(); } catch (e2) {}
+        if (c.temp && dir) { try { _fs.rmSync(dir, { recursive: true, force: true }); } catch (e3) {} }
+        else if (dir) { try { _fs.rmdirSync(dir); } catch (e4) {} } // only when empty
+      }
+      return Promise.resolve().then(function () { return inst.start(); }).then(function () {
+        var st = inst.state();
+        if (!st || !st.listening) throw new Error((st && st.error) || "not listening after start");
+        // Quit while it was starting: nothing may be left behind.
+        if (stopping) { drop(); return false; }
+        gw = inst;
+        if (c.temp) gwTempDir = dir;
+        return true;
+      }).catch(function (e) {
+        errors.push((dir || "tcp") + ": " + errText(e));
+        drop();
+        return next(i + 1);
+      });
+    }
+    var thisStart = next(0).then(function (okd) {
+      if (gwStarting === thisStart) gwStarting = null;
+      if (okd) {
+        gwReason = "";
+        var keys = Object.keys(gw.env() || {});
+        safeLog("routing: local forwarder listening" + (tcp ? " (127.0.0.1)" : " in " + (gwTempDir || "the runtime directory")) +
+          "; Code sessions get " + keys.join(", "));
+      } else if (!stopping) {
+        gwReason = "the local forwarder could not start (" + errors.join("; ") + ")";
+        safeLog("routing: " + gwReason + " - sessions start without it and custom models are not listed");
+      }
+      return okd;
+    });
+    gwStarting = thisStart;
+    return thisStart;
+  }
+  // A gateway that stopped listening by itself (an error) is let go of: the
+  // next configuration change starts a new one.
+  function gatewayAlive() {
+    if (!gw) return false;
+    var st = gw.state();
+    if (st && st.listening) return true;
+    gwReason = "the local forwarder stopped" + (st && st.error ? " (" + st.error + ")" : "");
+    safeLog("routing: " + gwReason + " - new sessions start without it and custom models are not listed");
+    try { gw.stop(); } catch (e) {}
+    gw = null;
+    return false;
+  }
+  // At quit: nothing starts any more (a session spawned now is not routed,
+  // and refused if it is on a custom model), the socket and a mkdtemp
+  // directory of ours go.
+  function stopGateway() {
+    stopping = true;
+    gwReason = "the app is quitting";
+    if (gw) { try { gw.stop(); } catch (e) {} }
+    gw = null;
+    if (gwTempDir) { try { _fs.rmSync(gwTempDir, { recursive: true, force: true }); } catch (e) {} gwTempDir = null; }
+  }
+  // Waits for a start in flight - the safety bound (3 s) only matters for a
+  // start that hangs. While on, a gateway nobody started yet (a bootstrap or
+  // a session ahead of the deferred start) is started here.
+  // A start that has not settled after 3 s is given up on for routing:
+  // the reason says so and gwStarting is dropped, so the next session does
+  // not wait again (should it still land, it is used from then on).
+  function whenRouting() {
+    if (!gw && !gwStarting && !gwReason && !stopping && activeConfig()) ensureGateway();
+    if (!gwStarting) return Promise.resolve();
+    var pending = gwStarting, timer = null;
+    return Promise.race([pending, new Promise(function (r) { timer = setTimeout(function () { r("timeout"); }, 3000); })]).then(function (v) {
+      if (timer) clearTimeout(timer);
+      if (v === "timeout" && gwStarting === pending) {
+        gwStarting = null;
+        gwReason = "the local forwarder did not start within 3 s";
+        safeLog("routing: " + gwReason + " - sessions start without it until it does");
+      }
+    });
+  }
+  // { ok, reason, starting? } for the Models page and the listing: ok only
+  // while the feature is on, nothing configures another gateway for every
+  // session, and the gateway listens. Computed afresh at every call.
+  function routingState(cfg) {
+    if (cfg === undefined) cfg = activeConfig();
+    if (!cfg) return { ok: false, reason: "" };
+    if (stopping) return { ok: false, reason: "the app is quitting" };
+    var why = globalForeign();
+    if (why) return { ok: false, reason: "another gateway is configured: " + why };
+    if (gatewayAlive()) return { ok: true, reason: "" };
+    if (gwStarting || (!gwReason && !gw)) return { ok: false, starting: true, reason: "the local forwarder is starting" };
+    return { ok: false, reason: gwReason || "the local forwarder is not running" };
+  }
+  // The configuration the picker may list: none while routing is unavailable.
+  function listingConfig() {
+    var cfg = activeConfig();
+    return cfg && routingState(cfg).ok ? cfg : null;
+  }
+
+  // The routes the gateway works from: providers with their keys, models with
+  // what the sanitiser needs, the app-wide web-search target.
   function routesPayload(cfg) {
     if (!cfg) return { providers: [] };
     var payload = { providers: cfg.providers.map(function (p) {
       var o = { id: p.id, baseUrl: p.baseUrl, apiKey: p.apiKey,
         models: p.models.map(function (m) {
-          return { id: m.id, alias: m.alias, vision: m.vision, thinking: m.thinking, webSearch: m.webSearch };
+          // window: what the gateway's over-context rewrite names as the
+          // maximum. 1M for a [1m]-only listing; a "both" model is 200k here
+          // and 1M for a request whose id carries [1m] (the gateway decides
+          // by the requested id).
+          return { id: m.id, alias: m.alias, vision: m.vision, thinking: m.thinking, webSearch: m.webSearch,
+            window: m.context === "1m" ? 1000000 : bareWindow(m) || 1000000 };
         }) };
       if (p.native) o.native = true;
+      if (p.noKey === true) o.noKey = true;
       if (p.headers) o.headers = p.headers;
       if (p.sessionHeader) o.sessionHeader = p.sessionHeader;
       if (p.userAgent) o.userAgent = p.userAgent;
@@ -1260,144 +1802,250 @@
     if (cfg.webSearch) payload.webSearch = cfg.webSearch;
     return payload;
   }
-  function routesPath() {
-    var d = pathFor(SUBDIR);
-    return d ? _path.join(d, ROUTES_NAME) : null;
-  }
-  // Rewrites routes.json from the current configuration - the sessions
-  // already open re-read it on their next request, so a key fixed, a model
-  // added or a provider removed takes effect without a restart. Off (or
-  // nothing configured) writes an empty list, which stops the routing in
-  // those sessions the same way. Only written when the content changed.
-  var lastRoutesText = null;
+  // Refreshes the routes the gateway reads, from the current configuration -
+  // called at every change (the panel's writes, hand edits through the
+  // watcher). On: the gateway is started when it is not running.
+  // Off (or nothing configured): an empty list with every known alias
+  // retired, so sessions opened while it was on stop routing their custom
+  // models at once. The gateway is NOT stopped then (maintainer's ruling
+  // 2026-12-11): those sessions' CLIs keep its address, and their Claude
+  // requests keep working through it; new sessions get nothing of ours. It
+  // stops only at quit.
   function syncRoutes() {
-    var p = routesPath();
-    if (!p) return;
     var active = activeConfig();
     if (!active) detachAll();
-    try {
-      var text = JSON.stringify(routesPayload(active), null, 2) + "\n";
-      // Unchanged and still there: nothing to write. Deleted behind our back:
-      // written again, or new sessions would start without their keys.
-      if (text === lastRoutesText && _fs.existsSync(p)) return;
-      ensureDir(_path.dirname(p));
-      var tmp = p + ".cdb-tmp";
-      _fs.writeFileSync(tmp, text, { encoding: "utf8", mode: 384 });
-      _fs.renameSync(tmp, p);
-      lastRoutesText = text;
-      watchForRoutes();
-    } catch (e) { log("cannot write " + p + ": " + (e && e.message ? e.message : String(e))); }
+    routesCache = routesFor(active);
+    if (active && !gwStarting && !stopping && !gatewayAlive()) ensureGateway();
+    if (active) watchForRoutes();
   }
-  // `base` is the env upstream is about to hand the session (sub-patch B
-  // passes it): what we add builds on it - the user's own Code-tab variables
-  // included - rather than on the app's process.env.
+  // Earlier versions kept the routes, keys included, in routes.json (and a
+  // routes.json.cdb-tmp after a crashed write) for the Bun preload, written
+  // as preload.js. Nothing reads them now: leftovers are deleted.
+  function removeLeftovers() {
+    var d = pathFor(SUBDIR);
+    if (!d) return;
+    [ROUTES_NAME, ROUTES_NAME + ".cdb-tmp", "preload.js", "preload.js.cdb-tmp"].forEach(function (name) {
+      var p = _path.join(d, name);
+      try {
+        var st = _fs.lstatSync(p, { throwIfNoEntry: false });
+        if (!st) return;
+        _fs.unlinkSync(p);
+        safeLog("removed " + p + " (left by an earlier version" + (/^routes/.test(name) ? "; it held provider keys" : "") +
+          " and nothing reads it any more)");
+      } catch (e) { safeLog("cannot remove " + p + ": " + errText(e)); }
+    });
+  }
+
+  // Sub-patch B: awaited at every Code session spawn with the base env
+  // upstream builds the session env from. {} when the feature is off (the
+  // session is exactly upstream's) or when another gateway is in play; else,
+  // once a gateway start in flight has settled, only the marker. Never a
+  // variable upstream reads.
   function cliEnv(base) {
+    var cfg;
+    try { cfg = activeConfig(); } catch (e) { return {}; }
+    if (DEBUG) safeLog("debug: cliEnv() called, active=" + !!cfg);
+    if (!cfg) return {};
     try {
-      var cfg = activeConfig();
-      if (DEBUG) log("debug: cliEnv() called, active=" + !!cfg);
-      if (!cfg) return {};
-      var preload = ensurePreload();
-      if (!preload) return {};
-      // BUN_OPTIONS is split on whitespace: a preload path with a space in it
-      // would load nothing, or break the CLI's start. On Windows, where the
-      // user folder often has one (C:\Users\John Smith), try its 8.3 short
-      // form first; otherwise leave the session alone.
-      if (/\s/.test(preload)) preload = shortPreloadPath(preload) || preload;
-      if (/\s/.test(preload)) {
-        warnOnce("preloadpath", "the profile path " + JSON.stringify(preload) + " contains whitespace, which BUN_OPTIONS cannot carry" + (process.platform === "win32" ? " (and the volume gave no space-free 8.3 short name)" : "") + " - sessions are not routed");
-        return {};
-      }
-      syncRoutes();
-      var from = isObj(base) ? base : process.env;
-      var logDir = pathFor("logs");
-      var prior = typeof from.BUN_OPTIONS === "string" ? from.BUN_OPTIONS.trim() : "";
-      var opt = "--preload=" + preload;
-      // The routes travel in the environment WITHOUT their keys - enough for
-      // the preload to know them should routes.json be unreadable, and for
-      // sub-patches C and D to recognise the session. The keys stay in
-      // routes.json (0600), which the preload reads at start.
-      var env = {
-        BUN_OPTIONS: prior && prior.indexOf(opt) === -1 ? prior + " " + opt : (prior || opt)
-      };
-      var rp = routesPath();
-      if (rp) env.CDB_CUSTOM_MODELS_ROUTES = rp;
-      if (logDir) env.CDB_CUSTOM_MODELS_LOG = _path.join(logDir, LOG_NAME);
-      if (DEBUG) env.CDB_CUSTOM_MODELS_DEBUG = "1"; // the preload then logs the passthroughs too
-      var owned = [];
-      // The CLI's own switch for the model of every sub-agent that names none
-      // - honoured with our ids the same way (checked 2026-09-14, CLI 2.1.266).
-      if (cfg.subagentModel) { env.CLAUDE_CODE_SUBAGENT_MODEL = cfg.subagentModel; owned.push("CLAUDE_CODE_SUBAGENT_MODEL"); }
-      // The CLI's "small/fast model" slot (getSmallFastModel()): WebFetch page
-      // synthesis and the mid-turn intent classifier run on it - read by the
-      // CLI at the same time (checked 2026-09-15, CLI 2.1.266: ANTHROPIC_SMALL_FAST_MODEL
-      // is returned verbatim, no validation). A custom alias the preload routes;
-      // an Anthropic id the CLI sends as-is.
-      if (cfg.smallFastModel) { env.ANTHROPIC_SMALL_FAST_MODEL = cfg.smallFastModel; owned.push("ANTHROPIC_SMALL_FAST_MODEL"); }
-      // Which of the CLI's own variables we set, and what they held before,
-      // so remoteSpawn() can give an SSH session back exactly upstream's.
-      var payload = routesPayload(cfg);
-      payload.providers.forEach(function (p) { delete p.apiKey; });
-      if (owned.length) {
-        payload.envKeys = owned;
-        payload.envPrior = {};
-        owned.forEach(function (k) { if (typeof from[k] === "string") payload.envPrior[k] = from[k]; });
-      }
-      env.CDB_CUSTOM_MODELS_JSON = JSON.stringify(payload);
-      return env;
+      var why = foreignGateway(isObj(base) ? base : {}) || globalForeign();
+      safeLog("session env: " + (why ? "not marked for the local forwarder - " + why : "marked for the local forwarder"));
+      if (why) { noteForeign(why); return {}; }
+      var env = {};
+      env[MARK_VAR] = "1";
+      return whenRouting().then(function () { return env; }, function () { return env; });
     } catch (e) {
-      log("cliEnv: " + (e && e.message ? e.message : String(e)) + " - session left untouched");
+      safeLog("cliEnv: " + errText(e) + " - session left untouched");
       return {};
     }
   }
 
+  // The variables a routed session gets: the gateway's env(), noProxy() in
+  // NO_PROXY / no_proxy, the model slots. Built apart, assigned in one step.
+  function routedAdditions(cfg, env) {
+    var add = gw.env();
+    if (!isObj(add) || typeof add.ANTHROPIC_BASE_URL !== "string" || !add.ANTHROPIC_BASE_URL) return null;
+    var out = {};
+    Object.keys(add).forEach(function (k) { out[k] = String(add[k]); });
+    var np = typeof gw.noProxy === "function" ? gw.noProxy() : "";
+    if (np) {
+      ["NO_PROXY", "no_proxy"].forEach(function (k) {
+        out[k] = typeof env[k] === "string" && env[k].trim() ? env[k] + "," + np : np;
+      });
+    }
+    // The CLI's own model slots (checked with CLI 2.1.266): the model of
+    // sub-agents that name none, and the small/fast model (WebFetch
+    // synthesis, the mid-turn classifier). Only ever together with the
+    // gateway's variables, so a custom id never goes to Anthropic.
+    // Never an id customId() knows but that has no route (a retired alias).
+    if (cfg.subagentModel && slotRouted(cfg.subagentModel, cfg)) out.CLAUDE_CODE_SUBAGENT_MODEL = cfg.subagentModel;
+    if (cfg.smallFastModel && slotRouted(cfg.smallFastModel, cfg)) out.ANTHROPIC_SMALL_FAST_MODEL = cfg.smallFastModel;
+    // The declared window of the bare-listed models (see CONTEXT_MODES); a
+    // value the user set for the session (Code-tab environment) is kept.
+    var tokens = sharedContextTokens(cfg);
+    if (tokens) {
+      var own = Object.keys(env).filter(function (k) { return k.toUpperCase() === "CLAUDE_CODE_MAX_CONTEXT_TOKENS"; })[0];
+      if (own) safeLog("spawn: CLAUDE_CODE_MAX_CONTEXT_TOKENS=" + String(env[own]).slice(0, 12) + " is set for this session - kept (custom models declare " + tokens + ")");
+      else out.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(tokens);
+    }
+    return out;
+  }
+
+  function slotRouted(id, cfg) {
+    if (!customId(id)) return true;
+    var n = normId(id), routed = false;
+    cfg.providers.forEach(function (p) { p.models.forEach(function (m) { if (normId(m.alias) === n) routed = true; }); });
+    return routed;
+  }
+  // The CLI applies the env of the settings it is given (the flag and
+  // managed settings in the query's options) and of the project's
+  // .claude/settings.json and settings.local.json itself: a gateway there
+  // would take over the base URL next to ours.
+  function optionsForeign(opts) {
+    if (!isObj(opts)) return "";
+    var why = "";
+    [["managed settings", opts.managedSettings], ["the session's settings", opts.settings]].some(function (x) {
+      var v = x[1];
+      if (typeof v === "string") { try { v = JSON.parse(v); } catch (e) { v = null; } }
+      var w = isObj(v) && isObj(v.env) ? foreignGateway(v.env) : "";
+      if (w) why = w + " in " + x[0];
+      return !!why;
+    });
+    if (why || typeof opts.cwd !== "string" || !opts.cwd) return why;
+    ["settings.json", "settings.local.json"].some(function (f) {
+      var w = settingsFileForeign(_path.join(opts.cwd, ".claude", f));
+      if (w) why = w;
+      return !!w;
+    });
+    return why;
+  }
+  // Sub-patch E: the Agent SDK's query() hands every session's env copy
+  // through here right before the CLI is spawned - Code, Cowork, Dispatch,
+  // side chats, spares alike - with the query's options. Feature off and no
+  // marker: returned as is, silently. A marked copy (a local Code session,
+  // see cliEnv) loses the marker and - while the feature is on, the gateway
+  // listens and no other gateway is in play - gets the gateway's variables
+  // and the model slots. Any query that is NOT routed is refused when its
+  // model, fallback model or a model variable is one of our aliases.
+  // Returns the same object, or throws that refusal.
+  function spawnEnv(env, opts) {
+    if (!isObj(env)) return env;
+    var marked = Object.prototype.hasOwnProperty.call(env, MARK_VAR);
+    var cfg = null, full = null;
+    try { full = readConfig(); cfg = full.enabled && full.configured ? full : null; } catch (e) { cfg = null; }
+    if (!marked && !cfg) {
+      // Switched off. Never configured (no provider, no alias history): the
+      // fast path, the very same object, no log line. Configured: a query on
+      // one of our ids is still refused - it would go to Anthropic.
+      if (!switchedOffButKnown(full)) return env;
+      var offHit = customModelInSafe(opts, env);
+      if (offHit) { safeLog("spawn: refused, the session asked for " + offHit + " while custom models are off"); throw offRefusal(offHit); }
+      return env;
+    }
+    if (marked) delete env[MARK_VAR];
+    var why = "", add = null, refuse = null, outcome;
+    try {
+      if (!marked) {
+        why = foreignGateway(env) || settingsForeign(env.CLAUDE_CONFIG_DIR) || "custom models run only in local Code sessions on this computer";
+      }
+      else if (!cfg) why = OFF_REASON;
+      else why = foreignGateway(env) || settingsForeign(env.CLAUDE_CONFIG_DIR) || optionsForeign(opts) || globalForeign();
+      if (why && marked && cfg) noteForeign(why);
+      if (!why && !gatewayAlive()) why = routingState(cfg).reason || "the local forwarder is not running";
+      if (!why) {
+        add = routedAdditions(cfg, env);
+        if (!add) why = "the local forwarder named no address";
+      }
+      if (add) {
+        var net = {};
+        NET_VARS.forEach(function (k) { if (typeof env[k] === "string") net[k] = env[k]; });
+        Object.assign(env, add);
+        routedEnvs.add(env);
+        netEnv = net;
+        outcome = "routed through the local forwarder";
+      }
+    } catch (e) {
+      add = null;
+      why = "the routing state could not be read (" + errText(e) + ")";
+    }
+    if (!add) {
+      var hit = customModelInSafe(opts, env);
+      if (hit) refuse = why === OFF_REASON ? offRefusal(hit) : refusal(hit, why);
+      outcome = "not routed - " + why + (hit ? "; refused, the session asked for " + hit : "");
+    }
+    // One line per marked spawn, and per refusal; the first other one (only
+    // while the feature is on, or with debug) proves the hook runs.
+    if (marked || refuse || DEBUG || !spawnHookSeen) safeLog("spawn: " + (marked ? "" : "(not a local Code session) ") + outcome);
+    spawnHookSeen = true;
+    if (refuse) throw refuse;
+    return env;
+  }
+  var spawnHookSeen = false;
+
+  // Sub-patch F, at the start of the SDK's Query.setModel(model): a switch to
+  // one of our aliases (the picker, a spare claimed by a session on a custom
+  // model, a resumed session) on a CLI that was not spawned through the
+  // gateway is refused - it would send that id to Anthropic.
+  function modelGuard(model, transport) {
+    var hit = customId(model);
+    if (!hit) return;
+    var env = transport && transport.options && transport.options.env;
+    if (isObj(env) && routedEnvs.has(env)) return;
+    var why;
+    try {
+      var cfg = activeConfig();
+      why = !cfg ? OFF_REASON
+        : "this session's Claude Code was not started through the local forwarder (it started before custom models could be routed, " +
+          "runs on another host, or uses another gateway)";
+    } catch (e) { why = "the routing state could not be read"; }
+    safeLog("model switch refused: " + hit + " - " + why);
+    throw why === OFF_REASON ? offRefusal(hit) : refusal(hit, why);
+  }
+
   // Sub-patch D, at the start of configureSSHSpawn(options, ...): an SSH (or
-  // WSL) session runs its CLI on another host, where the preload is not. The
-  // Code session env it starts from is the one cliEnv() fed, and the remote
-  // spawner forwards CLAUDE_*/ANTHROPIC_* variables (since v4.29.0 through an
-  // allowlist that still includes the model slots, e.g. ANTHROPIC_MODEL and
-  // CLAUDE_CODE_SUBAGENT_MODEL) - so the model
-  // slots we set would name ids nothing routes there. Take back what
-  // cliEnv() added: the remote session is exactly upstream's, and without
-  // CDB_CUSTOM_MODELS_JSON sub-patch C hands it no sub-agent type either.
-  var PRELOAD_TOKEN_RE = /^--preload=.*custom-models[\\/]preload\.js$/;
-  var CLI_ENV_KEYS = ["CDB_CUSTOM_MODELS_JSON", "CDB_CUSTOM_MODELS_ROUTES", "CDB_CUSTOM_MODELS_LOG", "CDB_CUSTOM_MODELS_DEBUG"];
+  // WSL) session runs its CLI on another host, which cannot reach the
+  // gateway's socket. Its env is the one cliEnv() marked; without the marker
+  // spawnEnv() does not route its spawn copy (and refuses it if it is on a
+  // custom model), and sub-patch C hands it no sub-agent type. Upstream's
+  // remote spawner (which refuses a loopback inference address) runs after
+  // this, on that unmarked env.
   function remoteSpawn(opts) {
     try {
       var env = opts && opts.env;
-      if (!isObj(env) || typeof env.CDB_CUSTOM_MODELS_JSON !== "string") return;
-      var sent = {};
-      try { sent = JSON.parse(env.CDB_CUSTOM_MODELS_JSON) || {}; } catch (e) {}
-      var prior = isObj(sent.envPrior) ? sent.envPrior : {};
-      (Array.isArray(sent.envKeys) ? sent.envKeys : []).forEach(function (k) {
-        if (typeof k !== "string") return;
-        if (typeof prior[k] === "string") env[k] = prior[k]; else delete env[k];
-      });
-      CLI_ENV_KEYS.forEach(function (k) { delete env[k]; });
-      if (typeof env.BUN_OPTIONS === "string") {
-        var kept = env.BUN_OPTIONS.split(/\s+/).filter(function (t) { return t && !PRELOAD_TOKEN_RE.test(t); }).join(" ");
-        if (kept) env.BUN_OPTIONS = kept; else delete env.BUN_OPTIONS;
+      var had = isObj(env) && Object.prototype.hasOwnProperty.call(env, MARK_VAR);
+      // A line only for a session we marked, or a user who configured the
+      // feature - not for every SSH session of everyone else.
+      var configured = false;
+      if (!had) { try { configured = readConfig().allProviders.length > 0; } catch (e) {} }
+      if (had || configured) {
+        safeLog("remote session: " + (had ? "custom models left out (its CLI runs on another host, which cannot reach the local forwarder)"
+          : "nothing of ours in its environment"));
       }
-      log("remote session: custom models left out (its CLI runs on another host, without the preload)");
+      if (!isObj(env)) return;
+      delete env[MARK_VAR];
+      // Our gateway variables only ever enter the spawn copy (sub-patch E);
+      // should one of them be here all the same, it goes too.
+      if (gw) {
+        var add = gw.env() || {};
+        Object.keys(add).forEach(function (k) { if (env[k] === add[k]) delete env[k]; });
+      }
     } catch (e) {
-      log("remoteSpawn: " + (e && e.message ? e.message : String(e)));
+      safeLog("remoteSpawn: " + errText(e));
     }
   }
 
-  // Sub-patch C passes the SDK query's transport: its options.env is the
-  // environment the CLI was started with. Only a session spawned with
-  // cliEnv() - a local Code session, which has the preload - carries
-  // CDB_CUSTOM_MODELS_JSON there. Cowork, Dispatch and every other Agent SDK
-  // query come from other env builders, and an SSH session lost it in
-  // remoteSpawn(): none of them can reach a custom model, so none gets the
-  // sub-agent types or the line that names them.
+  // Sub-patch C passes the SDK query's transport: its options.env is the env
+  // copy the CLI was spawned with - for a routed session, the very object
+  // spawnEnv() pointed at the gateway. Cowork, Dispatch, SSH and every
+  // unrouted session never got there: none of them can reach a custom model,
+  // so none gets the sub-agent types or the line that names them.
   var warnedTransport = false;
   function sessionRouted(transport) {
     try {
       var env = transport && transport.options && transport.options.env;
-      if (isObj(env)) return typeof env.CDB_CUSTOM_MODELS_JSON === "string";
+      if (isObj(env)) return routedEnvs.has(env);
       if (!warnedTransport && activeConfig()) {
         warnedTransport = true;
-        log("the SDK query's transport has no options.env - upstream moved it; sub-agent types and the system-prompt line " +
+        safeLog("the SDK query's transport has no options.env - upstream moved it; sub-agent types and the system-prompt line " +
           "are not handed to sessions (re-audit sub-patch C)");
       }
     } catch (e) {}
@@ -1452,7 +2100,7 @@
       if (!isObj(theirs)) return theirs;
       return Object.assign({}, ours, theirs);
     } catch (e) {
-      log("agents: " + (e && e.message ? e.message : String(e)) + " - session left untouched");
+      safeLog("agents: " + (e && e.message ? e.message : String(e)) + " - session left untouched");
       return theirs;
     }
   }
@@ -1484,7 +2132,7 @@
       if (Array.isArray(theirs)) return theirs.concat([text]);
       return text;
     } catch (e) {
-      log("appendSystemPrompt: " + (e && e.message ? e.message : String(e)) + " - session left untouched");
+      safeLog("appendSystemPrompt: " + (e && e.message ? e.message : String(e)) + " - session left untouched");
       return theirs;
     }
   }
@@ -1492,16 +2140,33 @@
   // ---- IPC (Settings -> Extra) ----------------------------------------------
   // The IPC sender validator is shared: js/sender_guard.js (issue #318). Looked up
   // at call time; a missing guard fails closed.
+  // The key rule the save and the gateway apply: at least 8 characters, or
+  // none at all for a provider stated to need none.
+  // For a noKey provider a key under 8 characters is no key (not sent, not a
+  // problem); the gateway applies the same rule.
+  function keyOk(p) { return p.apiKey.length >= 8 || p.noKey === true; }
+  function effectiveKey(p) { return p.noKey === true && p.apiKey.length < 8 ? "" : p.apiKey; }
+  // A base URL on this machine: localhost (also "localhost."), 127.0.0.0/8,
+  // [::1]. Anything else - 0.0.0.0, a LAN address, localhost.example - is not.
+  function loopbackUrl(u) {
+    var h;
+    try { h = new _URL(String(u)).hostname.toLowerCase(); } catch (e) { return false; }
+    h = h.replace(/\.$/, "");
+    return h === "localhost" || h === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+  }
+  function needsKey(p) { return p.noKey !== true && p.apiKey.length < 8; }
   function okSender(ev) { var g = globalThis.__cdbSenderGuard; return !!g && g.okSender(ev); }
   function summary(cfg) {
     var models = 0;
     var providers = cfg.providers.map(function (p) {
       models += p.models.length;
-      return { id: p.id, models: p.models.length, keyOk: p.apiKey.length > 8 };
+      return { id: p.id, models: p.models.length, keyOk: keyOk(p), noKey: p.noKey === true };
     });
     return { ok: true, enabled: cfg.enabled === true && cfg.configured, configured: cfg.configured,
       lockedByJsonc: cfg.source === "jsonc-locked", source: cfg.source,
-      surfaces: cfg.surfaces, models: models, providers: providers };
+      surfaces: cfg.surfaces, models: models, providers: providers,
+      // Whether the Code tab's requests can be routed now, and why not.
+      routing: routingState(cfg.enabled && cfg.configured ? cfg : null) };
   }
   // The panel's view of the configuration: every provider (usable or not),
   // never a key value - only where the key comes from and whether it is there.
@@ -1510,7 +2175,9 @@
     out.providers = cfg.allProviders.map(function (p) {
       return {
         id: p.id, baseUrl: p.baseUrl, locked: p.locked, preset: p.preset || "", modelsUrl: p.modelsUrl || "",
-        keyOk: p.apiKey.length > 8, keySource: p.keySource, effort: p.effort.slice(), context: p.context,
+        keyOk: keyOk(p), noKey: p.noKey === true, noKeyRemote: p.noKey === true && !loopbackUrl(p.baseUrl),
+        keyNotNeeded: p.noKey === true && !effectiveKey(p),
+        keySource: p.keySource, effort: p.effort.slice(), context: p.context,
         shadowed: p.shadowed.slice(), native: p.native === true,
         sessionHeader: p.sessionHeader || "", userAgent: p.userAgent || "", stripBillingHeader: p.stripBillingHeader === true,
         models: p.models.map(function (m) {
@@ -1529,6 +2196,9 @@
         })
       };
     });
+    // The window all bare-listed custom models share in a session (see
+    // CONTEXT_MODES), 0 when every model is listed as 1M only.
+    out.sharedContext = sharedContextTokens(cfg);
     out.webSearch = cfg.webSearch;
     out.webSearchLocked = cfg.webSearchLocked;
     out.smallFastModel = cfg.smallFastModel;
@@ -1540,7 +2210,7 @@
     out.announceLocked = cfg.announceLocked;
     out.announceText = cfg.enabled && cfg.configured && cfg.announce ? announceText(cfg) : "";
     out.anthropicModels = lastAnthropicModels.slice();
-    out.paths = { json: pathFor(JSON_NAME), jsonc: pathFor(JSONC_NAME), secrets: secretsPath(), routes: routesPath() };
+    out.paths = { json: pathFor(JSON_NAME), jsonc: pathFor(JSONC_NAME), secrets: secretsPath() };
     out.presets = PRESETS;
     return out;
   }
@@ -1577,6 +2247,12 @@
     // both serve an Anthropic Messages endpoint and accept x-opencode-session
     // for routing and prompt caching; Go requires it together with a non-generic
     // harness User-Agent.
+    // Ollama on this machine: no key, an OpenAI-shaped /v1/models
+    // ({object:"list",data:[{id}]}, ids like qwen3.5:4b). Its default context
+    // is small: 128k declared, the smallest size a Code session fits in
+    // (OLLAMA_CONTEXT_LENGTH must allow it).
+    { id: "ollama", label: "Ollama (local)", baseUrl: "http://localhost:11434",
+      modelsUrl: "http://localhost:11434/v1/models", noKey: true, context: "128k", keyHint: "no key needed" },
     { id: "opencode", label: "OpenCode Console (Zen)", baseUrl: "https://opencode.ai/inference/anthropic",
       modelsUrl: "https://opencode.ai/inference/v1/models", keyHint: "oc_sk_... from opencode.ai",
       sessionHeader: "x-opencode-session", userAgent: "claude-desktop-extra/1.0", stripBillingHeader: true },
@@ -1632,6 +2308,8 @@
     var baseUrl = cleanString(input.baseUrl, 300).replace(/\/+$/, "");
     if (!/^https?:\/\/[^\s]+$/.test(baseUrl)) return { error: "base URL must start with http:// or https://" };
     var out = { id: id, baseUrl: baseUrl };
+    // Stated per save: only an explicit true keeps the provider keyless.
+    if (input.noKey === true) out.noKey = true;
     var preset = cleanString(input.preset, 40);
     if (preset && presetOf(preset)) out.preset = preset;
     var modelsUrl = cleanString(input.modelsUrl, 300);
@@ -1816,7 +2494,7 @@
     // source a hand edit left in the .json. Otherwise a page could point a
     // provider at its own server and have test / fetch models / the next
     // session send it the key.
-    // The new key is written first, without syncing routes.json: the .json
+    // The new key is written first, without refreshing the routes: the .json
     // write below syncs once, when both files agree - a new key never pairs
     // with the previous host. If that write fails, the previous secrets are
     // put back.
@@ -1827,7 +2505,7 @@
       var ws = writeSecrets(secrets, true);
       if (!ws.ok) return ws;
     }
-    var fresh = false, keyCleared = false, headersCleared = false;
+    var fresh = false, keyCleared = false, headersCleared = false, noKeyCleared = false;
     var w = writeJson(function (cur) {
       var i = findJsonProvider(cur, pp.value.id);
       var prev = i === -1 ? {} : cur.providers[i];
@@ -1837,6 +2515,7 @@
         // Custom headers are credential material too (a gateway's auth
         // header): they stay with the host they were written for.
         keyCleared = i !== -1 && !key && !!(prev.apiKeyStored || prev.apiKey || prev.apiKeyEnv || prev.apiKeyFile);
+        noKeyCleared = i !== -1 && prev.noKey === true && pp.value.noKey !== true;
         headersCleared = i !== -1 && isObj(prev.headers) && Object.keys(prev.headers).length > 0;
         delete next.apiKeyStored; delete next.apiKey; delete next.apiKeyEnv; delete next.apiKeyFile; delete next.headers;
       }
@@ -1855,6 +2534,9 @@
       if (next.stripBillingHeader === false && !(pr && pr.stripBillingHeader)) delete next.stripBillingHeader;
       if (pp.value.effort && pp.value.effort.length === EFFORT_ORDER.length && !(pr && pr.effort)) delete next.effort;
       if (key) next.apiKeyStored = true;
+      // noKey: kept only when this request states it (an origin change that
+      // does not restate it drops it, like the key and the headers).
+      if (pp.value.noKey === true) next.noKey = true; else delete next.noKey;
       if (!Array.isArray(next.models)) next.models = [];
       if (i === -1) cur.providers.push(next); else cur.providers[i] = next;
     });
@@ -1866,12 +2548,14 @@
       var stale = readSecrets();
       if (stale[pp.value.id] !== undefined) { delete stale[pp.value.id]; writeSecrets(stale); }
     }
+    if (noKeyCleared) log("provider " + pp.value.id + ": base URL moved to " + originOf(pp.value.baseUrl) + " - \"needs no API key\" was cleared");
     if (keyCleared || headersCleared) {
       log("provider " + pp.value.id + ": base URL moved to " + originOf(pp.value.baseUrl) + " - its " +
         (keyCleared && headersCleared ? "key and custom headers were" : keyCleared ? "key was" : "custom headers were") + " cleared");
     }
     var out = detail(readConfig());
     if (keyCleared) out.keyCleared = true;
+    if (noKeyCleared) out.noKeyCleared = true;
     if (headersCleared) out.headersCleared = true;
     return out;
   });
@@ -1920,6 +2604,16 @@
       if (p.id !== providerId && p.models.some(function (m) { return m.alias === alias; })) clash = p.id;
     });
     if (clash) return { ok: false, error: mp.value.id + " would be listed as " + alias + ", which " + clash + " already lists" };
+    var twin = null;
+    cfg.allProviders.forEach(function (p) {
+      p.models.forEach(function (m) {
+        if (m.alias !== alias && normId(m.alias) === normId(alias) && !(p.id === providerId && m.id === mp.value.id)) twin = m.alias;
+      });
+    });
+    if (twin) {
+      return { ok: false, error: mp.value.id + " would be listed as " + alias + ", which differs from " + twin +
+        " only by case - the two could not be told apart; use the same spelling or remove the other" };
+    }
     var known = cfg.allProviders.some(function (p) { return p.id === providerId && !p.locked; });
     if (!known) return { ok: false, error: "provider " + providerId + " is not in " + JSON_NAME + " - add it first" };
     // A typed sub-agent name must be free: a generated one steps aside on
@@ -2079,7 +2773,9 @@
     return headers;
   }
   function probeHeaders(p) {
-    var h = Object.assign(Object.create(null), { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": p.apiKey });
+    var h = Object.assign(Object.create(null), { "content-type": "application/json", "anthropic-version": "2023-06-01" });
+    // A keyless provider gets no key header at all (not an empty one).
+    if (effectiveKey(p)) h["x-api-key"] = effectiveKey(p);
     return withProviderHeaders(p, h, p.sessionHeader ? _crypto.randomUUID() : "");
   }
   // Every request that carries a provider's key: a redirect is followed while
@@ -2126,7 +2822,7 @@
       var cl = isObj(m) ? (typeof m.context_length === "number" && isFinite(m.context_length) && m.context_length > 0 ? m.context_length
         : (typeof m.context_window === "number" && isFinite(m.context_window) && m.context_window > 0 ? m.context_window
           : (isObj(m.limit) && typeof m.limit.context === "number" && isFinite(m.limit.context) && m.limit.context > 0 ? m.limit.context : null))) : null;
-      if (cl !== null) e.context = cl >= 1000000 ? "1m" : "200k";
+      if (cl !== null) e.context = contextModeFor(cl);
       if (isObj(m) && isObj(m.modalities) && Array.isArray(m.modalities.input) && m.modalities.input.length > 0 &&
           !m.modalities.input.some(function (x) { return typeof x === "string" && /^image(?:\/|$)/i.test(x.trim()); })) {
         e.vision = false;
@@ -2175,7 +2871,7 @@
     var p = null;
     cfg.allProviders.forEach(function (x) { if (x.id === providerId) p = x; });
     if (!p) return { ok: false, error: "unknown provider " + providerId };
-    if (!p.apiKey) return { ok: false, error: "no API key for provider " + providerId };
+    if (needsKey(p)) return { ok: false, error: "no API key for provider " + providerId };
     var origin = originOf(p.baseUrl);
     var candidates = [];
     var pr = p.preset ? presetOf(p.preset) : null;
@@ -2197,7 +2893,9 @@
     // refused, the Anthropic Models API (anthropic-version - OpenRouter then
     // answers in that shape: 20 per page, ids prefixed, no context length).
     // Anthropic's own endpoint and gateways proxying it need the second.
-    var base = { "accept": "application/json", "x-api-key": p.apiKey, "authorization": "Bearer " + p.apiKey };
+    var base = { "accept": "application/json" };
+    var useKey = effectiveKey(p);
+    if (useKey) { base["x-api-key"] = useKey; base.authorization = "Bearer " + useKey; }
     withProviderHeaders(p, base);
     var headerSets = [base, Object.assign({}, base, { "anthropic-version": "2023-06-01" })];
     var failures = [];
@@ -2271,7 +2969,7 @@
           var e = info[m.id];
           if (!e) return m;
           var c = Object.assign({}, m);
-          if (!c.context && e.maxInput !== undefined) c.context = e.maxInput >= 1000000 ? "1m" : "200k";
+          if (!c.context && e.maxInput !== undefined) c.context = contextModeFor(e.maxInput);
           if (e.vision === false) c.vision = false;
           if (e.reasoning === false) c.thinking = false;
           return c;
@@ -2283,7 +2981,7 @@
   });
 
   // True for Claude models whose Messages API requires adaptive thinking instead
-  // of budget_tokens (same family/version rule as js/custom_models_preload.js):
+  // of budget_tokens (same family/version rule as js/custom_models_gateway.js):
   // Opus/Sonnet 4.6+, Haiku 5+, Fable 5+, Mythos (preview + 5+), bare or
   // gateway-prefixed/dotted.
   function adaptiveClaude(rawId) {
@@ -2318,7 +3016,7 @@
     var p = null;
     cfg.allProviders.forEach(function (x) { if (x.id === providerId) p = x; });
     if (!p) return { ok: false, error: "unknown provider " + providerId };
-    if (!p.apiKey) return { ok: false, error: "no API key for provider " + providerId };
+    if (needsKey(p)) return { ok: false, error: "no API key for provider " + providerId };
     if (!modelId && p.models.length) modelId = p.models[0].id;
     if (!ID_RE.test(modelId)) return { ok: false, error: "add a model first - the probe sends it one minimal request with each level" };
     var headers = probeHeaders(p);
@@ -2361,7 +3059,7 @@
   // provider's minimum billable request. max_tokens 16, not 1: some upstreams
   // refuse fewer than 16 output tokens (OpenRouter's meta/muse-spark answers
   // 400 "`max_output_tokens` The number must be `>= 16`") - the floor the
-  // preload applies to the sessions' requests too.
+  // gateway applies to the sessions' requests too.
   _ipc.handle("cdb-cm:provider-test", function (ev, providerId) {
     if (!okSender(ev)) return { ok: false, error: "rejected: unrecognized sender" };
     providerId = cleanString(providerId, 40);
@@ -2369,7 +3067,7 @@
     var p = null;
     cfg.allProviders.forEach(function (x) { if (x.id === providerId) p = x; });
     if (!p) return { ok: false, error: "unknown provider " + providerId };
-    if (!p.apiKey) return { ok: false, error: "no API key for provider " + providerId };
+    if (needsKey(p)) return { ok: false, error: "no API key for provider " + providerId };
     if (!p.models.length) return { ok: false, error: "add a model first - the test sends a minimal request to it" };
     var model = p.models[0];
     var body = { model: model.id, max_tokens: 16, messages: [{ role: "user", content: "ping" }] };
@@ -2391,22 +3089,23 @@
       });
   });
 
-  globalThis.__cdbCustomModels = { cliEnv: cliEnv, enrichBootstrap: enrichBootstrap, readConfig: readConfig,
+  globalThis.__cdbCustomModels = { cliEnv: cliEnv, spawnEnv: spawnEnv, enrichBootstrap: enrichBootstrap, readConfig: readConfig,
     selectionOutcome: selectionOutcome, rememberServerState: rememberServerState, listedIds: listedIds, syncRoutes: syncRoutes,
-    agents: agents, appendSystemPrompt: appendSystemPrompt, remoteSpawn: remoteSpawn };
+    agents: agents, appendSystemPrompt: appendSystemPrompt, remoteSpawn: remoteSpawn, modelGuard: modelGuard,
+    routingState: routingState, whenRouting: whenRouting, stopGateway: stopGateway, normId: normId, loopbackUrl: loopbackUrl };
 
   // The files edited by hand (the .jsonc, a key file's secrets.json) are not
-  // written through the panel: watch them so routes.json follows those
-  // edits too. One directory watch each, debounced; a watch that cannot be
-  // set (unusual filesystem) only costs the live update for hand edits.
-  // Started with the first routes.json - a profile that never used the
-  // feature gets no directory and no watcher.
+  // written through the panel: watch them so the gateway's routes follow
+  // those edits too. One directory watch each, debounced; a watch that cannot
+  // be set (unusual filesystem) only costs the live update for hand edits.
+  // Started once the feature is configured - a profile that never used it
+  // gets no watcher.
   var watching = false;
   function watchForRoutes() {
     if (watching) return;
     watching = true;
     var dirs = [pathFor(""), pathFor(SUBDIR)];
-    var names = { "claude-desktop-extra.jsonc": true, "claude-desktop-extra.json": true, "secrets.json": true, "routes.json": true };
+    var names = { "claude-desktop-extra.jsonc": true, "claude-desktop-extra.json": true, "secrets.json": true };
     var timer = null;
     dirs.forEach(function (d) {
       if (!d || !_fs.existsSync(d)) return;
@@ -2421,12 +3120,19 @@
     });
   }
 
+  // The socket is removed at quit (the gateway unlinks it, a mkdtemp
+  // directory of ours goes with it).
+  _app.on("will-quit", function () { stopGateway(); });
+
   setTimeout(function () {
     var c = readConfig();
     var n = 0, types = [];
     c.providers.forEach(function (p) { n += p.models.length; p.models.forEach(function (m) { if (m.agent && m.agentName) types.push(m.agentName); }); });
-    // A profile that never used the feature: nothing written, nothing watched.
-    if (c.configured || _fs.existsSync(routesPath() || "")) {
+    removeLeftovers();
+    loadAliases();
+    // A profile that never used the feature: nothing started, nothing watched.
+    // On: the gateway starts here, before the Code tab's first bootstrap.
+    if (c.configured) {
       syncRoutes();
       watchForRoutes();
     }
