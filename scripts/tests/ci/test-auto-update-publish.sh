@@ -146,7 +146,7 @@ mkrepo() {
 }
 pb() { # pb <repo> <end> [rehearsal]
   ( cd "$1" && VERSION=19.9903.0 BASE_SHA="$BASE" END="$2" RUN_URL=https://github.com/o/r/actions/runs/42 ISSUE=375 \
-      REHEARSAL="${3:-false}" BUNDLE_OUT="$1/out.bundle" WORK_DIR="$1/tmp/auto-update" \
+      REHEARSAL="${3:-false}" BUNDLE_OUT="$1/out.bundle" AUTO_UPDATE_DIR="$1/tmp/auto-update" \
       GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com \
       bash "$S" prepare-bundle )
 }
@@ -169,6 +169,19 @@ expect_eq "prepare-bundle normal: issue" "$(jq -r .issue "$st")" "375"
 expect_eq "prepare-bundle normal: version" "$(jq -r .version "$st")" "19.9903.0"
 check "prepare-bundle normal: no patch file" test ! -e "$r/tmp/auto-update/workflow-changes.patch"
 check "prepare-bundle normal: bundle verifies" git -C "$r" bundle verify "$r/out.bundle"
+
+# The workflow exports WORK_DIR (the work tree's path) for its own steps. The
+# script must not read it: status.json belongs in tmp/auto-update of the cwd.
+r=$(mkrepo workdirenv)
+gitc -C "$r" add -A && gitc -C "$r" commit -qm base
+BASE=$(git -C "$r" rev-parse HEAD)
+echo one >"$r/patches/b.txt"; gitc -C "$r" add -A; gitc -C "$r" commit -qm c1
+( cd "$r" && WORK_DIR="$r" VERSION=19.9903.0 BASE_SHA="$BASE" END=success RUN_URL=https://github.com/o/r/actions/runs/42 ISSUE= \
+    REHEARSAL=false BUNDLE_OUT="$r/tmp/auto-update/auto-update.bundle" \
+    GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com \
+    bash "$S" prepare-bundle ) >/dev/null 2>&1
+check "prepare-bundle with WORK_DIR in env: status.json in tmp/auto-update" test -s "$r/tmp/auto-update/status.json"
+check "prepare-bundle with WORK_DIR in env: nothing written to the repo root" test ! -e "$r/status.json"
 
 r=$(mkrepo wf)
 gitc -C "$r" add -A && gitc -C "$r" commit -qm base

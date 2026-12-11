@@ -106,9 +106,11 @@ jobs:
       issues: read
     container:
       image: archlinux:base-devel
-      # Chromium/Electron needs more than Docker's default 64 MB /dev/shm
-      # for the headless live check.
-      options: --shm-size=2g
+      # --shm-size: Chromium/Electron needs more than Docker's default 64 MB
+      # /dev/shm for the headless live check.
+      # --init: a real PID 1 that reaps orphaned children; without it a killed
+      # child stays a zombie and tests that wait for a process to go fail.
+      options: --shm-size=2g --init
     env:
       VERSION: ${{ inputs.version }}
       ISSUE: ${{ inputs.issue }}
@@ -140,9 +142,11 @@ jobs:
             git sudo curl \
             python nodejs npm imagemagick shellcheck nim nimble binutils tar zstd xz gnupg asar \
             github-cli jq sway grim wtype xorg-xwayland xorg-server-xvfb \
-            gtk3 nss alsa-lib libnotify libxss mesa libxkbcommon at-spi2-core
-          # The Electron runtime list above is a first guess; the headless
-          # sway spike (plan task T7) confirms or extends it.
+            gtk3 nss alsa-lib libnotify libxss mesa libxkbcommon at-spi2-core \
+            libpipewire xdg-utils chromium
+          # libpipewire: upstream's claude-native-binding.node links it (every
+          # package of ours depends on it). chromium: the page harnesses of the
+          # feature tests drive a headless browser.
 
       - name: Checkout workflow ref (scripts, settings)
         uses: actions/checkout@v7

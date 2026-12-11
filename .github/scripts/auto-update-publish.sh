@@ -4,14 +4,14 @@
 # Usage: auto-update-publish.sh <subcommand> [args]
 #   should-dispatch <version>       loop guard: "dispatch" or "skip: <reason>"
 #   classify <stream.jsonl> <exit>  print the end value of a Claude run
-#   prepare-bundle                  env VERSION BASE_SHA END RUN_URL ISSUE REHEARSAL BUNDLE_OUT [WORK_DIR]
+#   prepare-bundle                  env VERSION BASE_SHA END RUN_URL ISSUE REHEARSAL BUNDLE_OUT [AUTO_UPDATE_DIR]
 #   scan-transcript <file>          env SCAN_SECRET; exit 3 (file deleted) when the secret occurs
 #   render-body                     env VERSION ISSUE RESULT_DIR REPO [RUN_URL]; PR body on stdout
 #   publish                         env REPO VERSION ISSUE RESULT_DIR BUNDLE RUN_URL
 #   release-on-merge <event.json>   "dispatch <version>" or "skip: <reason>"
 #   push-ref <src> <branch>         internal: guarded push (used by publish, and by the test)
 #
-# Optional env: WORK_DIR (default tmp/auto-update), PUSH_REMOTE (default origin),
+# Optional env: AUTO_UPDATE_DIR (default tmp/auto-update), PUSH_REMOTE (default origin),
 #   REMOTE (should-dispatch; default https://github.com/$REPO.git when REPO is set, else origin).
 #
 # DRY_RUN=1: every mutating call (git push, git fetch of the bundle, gh label/pr/issue writes)
@@ -26,7 +26,7 @@ set -euo pipefail
 BRANCH_PREFIXES=("auto-update/v" "auto-update-rehearsal/v" "auto-update-rehearsal-base/v")
 REPORT_LIMIT=55000
 EMDASH="$(printf '\xe2\x80\x94')"
-WORK_DIR="${WORK_DIR:-tmp/auto-update}"
+AUTO_UPDATE_DIR="${AUTO_UPDATE_DIR:-tmp/auto-update}"
 PUSH_REMOTE="${PUSH_REMOTE:-origin}"
 
 die() { echo "auto-update-publish: $*" >&2; exit 1; }
@@ -176,13 +176,13 @@ cmd_prepare_bundle() {
   : "${VERSION:?}" "${BASE_SHA:?}" "${END:?}" "${BUNDLE_OUT:?}"
   local run_url="${RUN_URL:-}" issue="${ISSUE:-}" rehearsal=false head commits dropped=false
   is_true "${REHEARSAL:-false}" && rehearsal=true
-  mkdir -p "$WORK_DIR"
+  mkdir -p "$AUTO_UPDATE_DIR"
   head="$(git rev-parse HEAD)"
   commits="$(git rev-list --count "$BASE_SHA..HEAD")"
   rm -f "$BUNDLE_OUT"
 
   if [ "$commits" -gt 0 ] && ! git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/; then
-    git diff "$BASE_SHA" HEAD -- .github/workflows/ >"$WORK_DIR/workflow-changes.patch"
+    git diff "$BASE_SHA" HEAD -- .github/workflows/ >"$AUTO_UPDATE_DIR/workflow-changes.patch"
     dropped=true
     # Same tree as HEAD, but .github/workflows/ as it was at BASE_SHA; one squashed commit.
     local idx tree msg
@@ -221,7 +221,7 @@ Auto-Update-Run: $run_url"
     --arg base "$BASE_SHA" --arg head "$head" --argjson commits "$commits" \
     --argjson dropped "$dropped" --arg run_url "$run_url" --arg issue "$issue" \
     '{version:$version,end:$end,rehearsal:$rehearsal,base_sha:$base,head_sha:$head,commits:$commits,workflow_changes_dropped:$dropped,run_url:$run_url,issue:$issue}' \
-    >"$WORK_DIR/status.json"
+    >"$AUTO_UPDATE_DIR/status.json"
   echo "prepare-bundle: $commits commit(s), end=$END, workflow changes dropped=$dropped"
 }
 
