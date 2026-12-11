@@ -1,0 +1,64 @@
+name: Auto Update Release
+
+# Merging an automated /update pull request (head auto-update/v<X.Y.Z> in
+# this repository) dispatches the release run for that version.
+#
+# This lives outside auto-update.yml on purpose: auto-update.yml holds the
+# CLAUDE_TOKEN_CI secret and stays dispatch-only, so no pull_request event
+# can ever start the secret-bearing workflow. This workflow holds no secret,
+# never runs code from the PR head (it checks out master's scripts only), and
+# its job runs only for a merged PR whose head branch lives in this repository.
+on:
+  pull_request:
+    types: [closed]
+    branches: [master]
+
+permissions: {}
+
+jobs:
+  release-on-merge:
+    if: >-
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'auto-update/v') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write        # dispatch build-and-release.yml
+      contents: read        # sparse checkout of .github/scripts
+      pull-requests: write  # comment on the merged PR
+    steps:
+      - name: Checkout auto-update scripts (master, not the PR head)
+        uses: actions/checkout@v7
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Dispatch the release run for the merged version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          DECISION=$(bash .github/scripts/auto-update-publish.sh release-on-merge "$GITHUB_EVENT_PATH" | tail -n1)
+          case "$DECISION" in
+            "dispatch "*)
+              VERSION=${DECISION#dispatch }
+              [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected version from release-on-merge"; exit 1; }
+              ;;
+            skip:*)
+              echo "::notice::No release dispatch - ${DECISION#skip: }"
+              exit 0
+              ;;
+            *)
+              echo "::error::release-on-merge printed no decision"
+              exit 1
+              ;;
+          esac
+          gh workflow run build-and-release.yml --repo "$REPO" --ref master -f deb_version="$VERSION"
+          echo "::notice::Dispatched the release run for v${VERSION}"
+          RUNS="${SERVER_URL}/${REPO}/actions/workflows/build-and-release.yml"
+          gh pr comment "$PR_NUMBER" --repo "$REPO" \
+            --body "Release run for v${VERSION} dispatched: ${RUNS}. A green run closes the tracking issue and bumps \`.upstream-version\`."

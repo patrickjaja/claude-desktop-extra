@@ -94,7 +94,7 @@ jobs:
             echo "Upstream \`${UPSTREAM}\` detected (tracked: \`${TRACKED}\`). An automatic [release run](${RUNS}) has been dispatched."
             echo ""
             echo "- **Success:** this issue closes automatically."
-            echo "- **Failure:** a comment below links the failed run. Fix it with \`/update ${UPSTREAM}\` in a Claude Code session in this repo."
+            echo "- **Failure:** a comment below links the failed run, and an automated \`/update ${UPSTREAM}\` run starts and links a draft pull request here. By hand instead: \`/update ${UPSTREAM}\` in a Claude Code session in this repo."
           } > /tmp/issue-body.md
 
       - name: Create notification issue

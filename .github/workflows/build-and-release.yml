@@ -2,6 +2,9 @@ name: Build & Release
 
 on:
   pull_request:
+    # ready_for_review: the automated /update PR is a draft opened with the
+    # Actions token, which starts no run; "Ready for review" starts this build.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [master]
     paths-ignore:
       - '*.md'
@@ -70,7 +73,9 @@ concurrency:
 #   This is the AUTO-RELEASE path - version-check.yml dispatches it on a new
 #   upstream version. Green run = released unattended (+ closes the tracking
 #   issue via close-version-issue); red run = notify-version-issue-failure
-#   comments on the tracking issue so a human runs the /update skill.
+#   starts the automated /update run (auto-update.yml, once per version)
+#   and comments on the tracking issue; its draft PR is merged by hand,
+#   which dispatches this workflow again (auto-update-release.yml).
 # On workflow_dispatch with auto_pr=true: build + validate, then open a PR; no
 #   release is published (manual conservative alternative to auto-release).
 # ──────────────────────────────────────────────────────────────────────
@@ -339,6 +344,9 @@ jobs:
             exit 1
           fi
           echo "All scripts passed shellcheck"
+
+      - name: Offline test of the auto-update publish script
+        run: bash scripts/tests/ci/test-auto-update-publish.sh
 
       - name: Validate .desktop files
         run: |
@@ -3326,9 +3334,10 @@ jobs:
   # Version-issue bookkeeping for the AUTO-RELEASE flow.
   # version-check.yml opens a "new-version" tracking issue, then
   # dispatches this workflow in release mode. Green run -> close the
-  # issue (fully unattended update). Red run -> comment on the issue:
-  # that comment is the human's signal to run the /update skill (fix
-  # broken patch anchors, or remove/convert patches upstream fixed).
+  # issue (fully unattended update). Red run before publishing ->
+  # dispatch the automated /update run (auto-update.yml, once per
+  # version) and comment on the issue; a draft PR follows. The manual
+  # /update skill stays the fallback (loop guard hit, dispatch failed).
   # Both jobs only touch an open new-version issue matching the built
   # version, so manual dispatches behave sensibly too.
   # ================================================================
@@ -3364,12 +3373,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       issues: write
+      actions: write    # dispatch auto-update.yml
+      contents: read    # sparse checkout of .github/scripts
     steps:
-      - name: Comment on matching new-version issue
+      # Only the loop-guard script; never the code that was being built.
+      - name: Checkout auto-update scripts
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Comment on matching new-version issue (and start the automated /update run)
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check-version.outputs.version || github.event.inputs.deb_version }}
           REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RELEASE_RESULT: ${{ needs.release.result }}
         run: |
@@ -3395,10 +3414,54 @@ jobs:
             done
             exit 0
           fi
+
+          # Release did not publish: start the automated /update run, at
+          # most once per version (loop guard: branch auto-update/v<version>).
+          # Nothing here may fail the job before the comment is posted.
+          FIRST=$(printf '%s\n' "$NUMBERS" | head -n1)
+          OUTCOME=failed
+          DECISION=$(bash .github/scripts/auto-update-publish.sh should-dispatch "$VERSION" 2>/tmp/should-dispatch.err | tail -n1) || DECISION=""
+          case "$DECISION" in
+            dispatch)
+              if gh workflow run auto-update.yml --repo "$REPO" --ref master \
+                  -f version="$VERSION" -f issue="$FIRST" -f failed_run_id="$RUN_ID" 2>/tmp/dispatch.err; then
+                OUTCOME=dispatched
+                echo "::notice::Dispatched the automated /update run for v${VERSION} (issue #${FIRST})"
+              else
+                echo "::warning::Could not dispatch auto-update.yml"
+                cat /tmp/dispatch.err >&2 || true
+              fi
+              ;;
+            skip:*)
+              OUTCOME=skipped
+              echo "::notice::Loop guard: ${DECISION}"
+              ;;
+            *)
+              echo "::warning::Loop guard gave no decision; not starting the automated run"
+              cat /tmp/should-dispatch.err >&2 || true
+              ;;
+          esac
+
           {
-            echo "**Automatic release of v${VERSION} FAILED** - manual attention needed. ([failed run](${RUN_URL}))"
-            echo ""
-            echo "Most likely cause: the upstream re-minify moved a patch anchor (fix the regex), or upstream natively implemented something we patch (then remove the patch - see AGENTS.md, Patch Strictness Rules). Run \`/update ${VERSION}\` in a Claude Code session in this repo."
+            case "$OUTCOME" in
+              dispatched)
+                echo "**Automatic release of v${VERSION} FAILED** ([failed run](${RUN_URL}))."
+                echo ""
+                echo "An automated \`/update ${VERSION}\` run has been started and will link a draft pull request here. Nothing else to do until then. To fix it by hand instead: run \`/update ${VERSION}\` in a Claude Code session in this repo."
+                ;;
+              skipped)
+                echo "**Automatic release of v${VERSION} FAILED again** after an automated update for this version ([failed run](${RUN_URL}))."
+                echo ""
+                echo "Branch \`auto-update/v${VERSION}\` already exists, so no second automatic run starts. Fix it by hand with \`/update ${VERSION}\` in a Claude Code session in this repo, or re-dispatch the automated run: \`gh workflow run auto-update.yml -f version=${VERSION}\`."
+                ;;
+              *)
+                echo "**Automatic release of v${VERSION} FAILED** - manual attention needed. ([failed run](${RUN_URL}))"
+                echo ""
+                echo "The automated \`/update\` run could not be started (see the run log)."
+                echo ""
+                echo "Most likely cause: the upstream re-minify moved a patch anchor (fix the regex), or upstream natively implemented something we patch (then remove the patch - see AGENTS.md, Patch Strictness Rules). Run \`/update ${VERSION}\` in a Claude Code session in this repo."
+                ;;
+            esac
             echo ""
             echo "The 2-hourly version check will NOT retry while this issue stays open; a successful release run closes it automatically."
           } > /tmp/failure-comment.md
