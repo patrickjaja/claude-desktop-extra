@@ -756,7 +756,7 @@
     };
   }
 
-  // The managed-config key catalog of Claude Desktop v18.19841.1 (245 keys), read out of the
+  // The managed-config key catalog of Claude Desktop v19.9903.0 (274 keys), read out of the
   // bundle's own schema (flat key, zod leaf type, scopes, title). Upstream drives
   // its 3P Setup wizard from that schema; we cannot reach it from here (it is
   // module-scoped in managedConfigSchemas.js since v18.19841.1), so this is a PINNED COPY and is therefore
@@ -777,8 +777,8 @@
     // --- inference & connection ---------------------------------------------
     { key: "inferenceProvider", kind: "enum", group: "connection", scope: "3p",
       label: "Inference provider",
-      options: ["gateway", "vertex", "bedrock", "foundry", "anthropic"],
-      note: "The key that turns 3P on. Clearing it leaves a config with no inference block, which boots 1P." },
+      options: ["gateway", "vertex", "bedrock", "foundry", "anthropic", "anthropicAws", "anthropicGoogleCloud"],
+      note: "The key that turns 3P on. Clearing it leaves a config with no inference block, which boots 1P. anthropicAws (Claude Platform on AWS) and anthropicGoogleCloud (Claude Models on Google Cloud, Anthropic managed) were added in v19.9903.0." },
     { key: "inferenceModels", kind: "models", group: "connection", scope: "3p",
       label: "Model list",
       note: "One model id per line, first is the default. Append [1m] for the 1M-token context window." },
@@ -901,6 +901,18 @@
     { key: "inferenceAnthropicApiKey", kind: "secret", group: "connection", scope: "3p", only: "anthropic",
       label: "Claude API key" },
 
+    { key: "inferenceAnthropicAwsRegion", kind: "text", group: "connection", scope: "3p", only: "anthropicAws",
+      label: "Workspace region", note: "The AWS region of the Claude Platform on AWS workspace, such as us-west-2 (added in v19.9903.0)." },
+    { key: "inferenceAnthropicAwsWorkspaceId", kind: "text", group: "connection", scope: "3p", only: "anthropicAws",
+      label: "Workspace ID" },
+    { key: "inferenceAnthropicAwsApiKey", kind: "secret", group: "connection", scope: "3p", only: "anthropicAws",
+      label: "AWS API key", note: "For the static credential kind." },
+
+    { key: "inferenceAnthropicGoogleCloudProjectId", kind: "text", group: "connection", scope: "3p", only: "anthropicGoogleCloud",
+      label: "Google Cloud project ID", note: "The Google Cloud project of Claude Models on Google Cloud, Anthropic managed (added in v19.9903.0)." },
+    { key: "inferenceAnthropicGoogleCloudWorkspaceId", kind: "text", group: "connection", scope: "3p", only: "anthropicGoogleCloud",
+      label: "Claude workspace ID" },
+
     { key: "inferenceCredentialHelper", kind: "text", group: "connection", scope: "3p",
       label: "Credential helper script", note: "Absolute path; prints fresh credentials on demand." },
     { key: "inferenceCredentialHelperArgs", kind: "lines", group: "connection", scope: "3p",
@@ -958,6 +970,9 @@
 
     { key: "coworkVmIpv6Enabled", kind: "bool", group: "connection", scope: "3p",
       label: "Enable IPv6 in the workspace VM" },
+    { key: "coworkVmDiskSizeGB", kind: "int", group: "connection", scope: "3p", min: 10, max: 100,
+      label: "Workspace VM disk size (GB)",
+      note: "Size of each user's disk for Cowork's working files, 10 to 100 GB (10 when unset). An existing disk keeps its files and grows at the next start when the computer has 5 GB free (added in v19.9903.0)." },
 
     { key: "selfHostedUrl", kind: "text", group: "connection", scope: "3p",
       label: "Self-hosted execution URL",
@@ -1074,6 +1089,9 @@
     { key: "coworkEDRIntegrationConfig", kind: "json", group: "sandbox", scope: "both",
       label: "EDR Integration sensor configuration",
       lock: "read from device management only and hidden in upstream's own wizard (availableInVersion @next, added in v18.35363.2) - deploy it through /etc/claude-desktop/managed-settings.json" },
+    { key: "coworkFileCheckExportEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "File export through the file read check",
+      lock: "undocumented upstream (public-undocumented, availableInVersion @next, added in v19.9903.0) and hidden in its own wizard; it counts only beside coworkFileReadCheck, which this page never writes either" },
     { key: "coworkFileReadCheck", kind: "json", group: "sandbox", scope: "3p",
       label: "File read check",
       lock: "undocumented upstream (available since v2.37337.1, public-undocumented) and hidden in its own wizard, which never shows it, so this page never writes it either" },
@@ -1134,6 +1152,9 @@
     { key: "sshHostAllowlist", kind: "lines", group: "sandbox", scope: "3p",
       label: "SSH host allowlist",
       note: "One host pattern per line; empty means SSH sessions stay off unless the device's Claude Code managed-settings allowlist applies. * allows any host." },
+    { key: "iosSimulatorEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Allow the iOS Simulator",
+      note: "Shows the iOS Simulator in Code on macOS 15 or later with Xcode; it has no effect on Linux (added in v19.9903.0)." },
     { key: "sshConfigs", kind: "json", group: "sandbox", scope: "3p",
       label: "SSH connections",
       note: "JSON array of up to 100 { id, name, sshHost, sshPort, sshIdentityFile } connections offered for SSH sessions; id, name and sshHost are required, sshIdentityFile is a key path on the device. Upstream asks the user to consent before applying it (available since v2.42304.0)." },
@@ -1217,6 +1238,15 @@
     { key: "artifactsWhiteboardEnabled", kind: "bool", group: "sandbox", scope: "3p",
       label: "Reserved setting 9 (Claude Docs/Slides/Designs editors: Whiteboard)",
       lock: "upstream titles it \"Reserved setting 9\" (public-undocumented, available since 6.6395.0, added in v6.28899.2); it belongs to the editors above, whose 3P switches are not documented yet, so this page never writes it" },
+    { key: "artifactsDocsEnabled", kind: "bool", group: "sandbox", scope: "3p",
+      label: "Reserved setting 29 (Claude Docs/Slides/Designs editors: Docs)",
+      lock: "upstream titles it \"Reserved setting 29\" (public-undocumented, availableInVersion @next, added in v19.9903.0); only a self-hosted session host acts on it, so this page never writes it" },
+    { key: "artifactsSheetsEnabled", kind: "bool", group: "sandbox", scope: "3p",
+      label: "Reserved setting 30 (Claude Docs/Slides/Designs editors: Sheets)",
+      lock: "upstream titles it \"Reserved setting 30\" (public-undocumented, availableInVersion @next, added in v19.9903.0); only a self-hosted session host acts on it, so this page never writes it" },
+    { key: "artifactsDesignSystemsEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
+      label: "Allow design systems",
+      note: "Off keeps people from adding or picking a design system for Design and Slides (beta; added in v19.9903.0, availableInVersion @next)." },
     { key: "newSessionRunnerPool", kind: "text", group: "sandbox", scope: "3p",
       label: "Runner pool for new sessions",
       lock: "public-undocumented (availableInVersion @next, added in v18.35363.2): no released session host reserves a runner pool, so this page never writes it" },
@@ -1271,6 +1301,9 @@
     { key: "mcpFileDownloadsEnabled", kind: "bool", group: "connectors", scope: "3p", dflt: false,
       label: "Allow file downloads from managed MCP servers",
       lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "computerAccess", kind: "enum", group: "sandbox", scope: "3p", options: ["off", "scheduled-tasks"],
+      label: "Computer access",
+      lock: "public-undocumented (availableInVersion @next, added in v19.9903.0) for self-hosted sessions: only the session host acts on it, so this page never writes it" },
     { key: "voiceModeEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow voice mode",
       lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
@@ -1314,6 +1347,9 @@
       note: "JSON array of { serverUrl } patterns, with * wildcards, that a plugin's remote MCP server may not connect to even when the allowed list admits it; in Code sessions configuration-file servers too. Up to 100 entries; unset or empty blocks none." },
     { key: "mcpPersistentAlwaysAllowEnabled", kind: "bool", group: "connectors", scope: "3p",
       label: "Allow persistent tool approvals", dflt: true },
+    { key: "mcpWriteToolsAlwaysAllowEnabled", kind: "bool", group: "connectors", scope: "3p", dflt: true,
+      label: "Allow persistent approvals for write tools",
+      note: "Off keeps people from choosing \"Always allow\" outside Code for connector tools that are not marked read-only; approvals they saved for those tools stop applying there, except in scheduled tasks (added in v19.9903.0)." },
     { key: "mcpScheduledTaskApprovalLifetimeDays", kind: "int", group: "connectors", scope: "3p", max: 3650,
       label: "Scheduled-task tool approval lifetime (days)",
       note: "How many days a scheduled task may reuse a lasting MCP-tool approval before it asks again; blank changes nothing. Upstream also accepts 0 to remove the lasting option, which this page cannot write (available since v2.7032.0)." },
@@ -1729,6 +1765,7 @@
         if (!isFinite(n) || Math.floor(n) !== n || n <= 0) {
           return { error: entry.key + " must be a positive whole number" };
         }
+        if (entry.min !== undefined && n < entry.min) return { error: entry.key + " must be at least " + entry.min };
         if (entry.max && n > entry.max) return { error: entry.key + " must be at most " + entry.max };
         return { value: n };
       case "num":
