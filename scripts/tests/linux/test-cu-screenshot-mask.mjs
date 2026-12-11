@@ -523,11 +523,14 @@ console.log("\n[I] Claude's glow / teach overlay: --ignore-window");
     return { isDestroyed: () => false, isVisible: () => o.visible !== false, getNativeWindowHandle: () => h, webContents: { isDestroyed: () => false, getURL: () => url } };
   };
   const OVERLAYS = [
-    bw(37748800, "file:///tmp/cu-glow.html"),
+    bw(37748800, "file:///tmp/cu-glow-Ab3xZ9/index.html"),             // v19.9903.0: a private directory per window
     bw(37748900, "file:///tmp/cu-teach-1762800000000.html"),
     bw(37748740, "https://claude.ai/new"),                             // main window
-    bw(37749000, "file:///tmp/cu-glow.html", { visible: false }),      // hidden: not passed
-    bw(37749100, "file:///tmp/notes/cu-glow.html.bak")                 // other page
+    bw(37749000, "file:///tmp/cu-glow-Qq7LmN/index.html", { visible: false }), // hidden: not passed
+    bw(37749100, "file:///tmp/notes/cu-glow.html.bak"),                // other page
+    bw(37749200, "file:///tmp/so-hud-Ab3xZ9/index.html"),              // upstream's other page from the same helper
+    bw(37749300, "file:///tmp/cu-glow-Ab3xZ9/other.html"),             // not the glow's page
+    bw(37749400, "file:///tmp/cu-glow-/index.html")                    // no random part
   ];
   const ign = (rig) => { const a = rig.calls.filter((c) => c.args[0] === "zoom").pop(); const out = []; if (a) for (let i = 0; i < a.args.length; i++) if (a.args[i] === "--ignore-window") out.push(a.args[i + 1]); return out; };
   const rig = makeRig({ doctor: X11_DOCTOR_IGN, overlays: OVERLAYS });
@@ -548,7 +551,7 @@ console.log("\n[I] Claude's glow / teach overlay: --ignore-window");
 {
   // Older bridge (X11_BRIDGE_BIN override): behaviour as before + one line.
   const bw = (xid, url) => { const h = Buffer.alloc(8); h.writeUInt32LE(xid, 0); return { isDestroyed: () => false, isVisible: () => true, getNativeWindowHandle: () => h, webContents: { isDestroyed: () => false, getURL: () => url } }; };
-  const rig = makeRig({ doctor: X11_DOCTOR, overlays: [bw(37748800, "file:///tmp/cu-glow.html")] });
+  const rig = makeRig({ doctor: X11_DOCTOR, overlays: [bw(37748800, "file:///tmp/cu-glow-Ab3xZ9/index.html")] });
   await rig.ex.resolvePrepareCapture({ allowedBundleIds: ["google-chrome"], preferredDisplayId: 1 });
   await rig.ex.resolvePrepareCapture({ allowedBundleIds: ["google-chrome"], preferredDisplayId: 1 });
   ok(zoomArgs(rig).length === 2 && zoomArgs(rig).every((z) => !/--ignore-window/.test(z)), "bridge without screenshot_mask_ignore: no --ignore-window", JSON.stringify(zoomArgs(rig)));
@@ -560,7 +563,7 @@ console.log("\n[I] Claude's glow / teach overlay: --ignore-window");
 }
 {
   const bw = (xid, url) => { const h = Buffer.alloc(8); h.writeUInt32LE(xid, 0); return { isDestroyed: () => false, isVisible: () => true, getNativeWindowHandle: () => h, webContents: { isDestroyed: () => false, getURL: () => url } }; };
-  const ov = [bw(37748800, "file:///tmp/cu-glow.html")];
+  const ov = [bw(37748800, "file:///tmp/cu-glow.html")]; // the page name before v19.9903.0, still accepted
   // Background display: host XIDs never go to the target's bridge.
   const TS = [{ id: "screen", name: "screen", geometry: R(0, 0, 1280, 800), scale: 1, is_primary: true }];
   const tw = [xw(4194307, "Xterm", "xterm", R(0, 0, 640, 400))];
@@ -592,8 +595,14 @@ console.log("\n[I] Claude's glow / teach overlay: --ignore-window");
   if (!existsSync(dir)) console.log("  NOTE bundle check skipped: no extract at " + dir);
   else {
     const src = readdirSync(dir).filter((f) => /^index.*\.js$/.test(f)).map((f) => readFileSync(path.join(dir, f), "latin1")).join("\n");
-    ok(/["'`]cu-glow\.html["'`]/.test(src), "bundle still writes the glow page as cu-glow.html");
-    ok(/["'`]cu-glow\.html["'`][\s\S]{0,800}new [\w$.]+BrowserWindow\(\{[^}]*focusable:!1/.test(src), "the glow window is still focusable:false (override-redirect on X11)");
+    // v19.9903.0: the glow's page goes through upstream's page helper, which
+    // makes <tmpdir>/<name>-<random>/ with mkdtemp and loads its index.html
+    // (before: <tmpdir>/cu-glow.html, written next to the window's creation).
+    const helper = /async function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+)\)\{let ([\w$]+)=\(0,[\w$.]+mkdtemp\)\([\w$.]+\.join\([\w$.]+\.tmpdir\(\),`\$\{\3\}-`\)\)[\s\S]{0,200}?let ([\w$]+)=[\w$.]+\.join\(await \5,"index\.html"\);await\(0,[\w$.]+writeFile\)\(\6,\4,\{mode:384,flag:"wx"\}\),await \2\.loadFile\(\6\)/.exec(src);
+    ok(!!helper, "upstream's page helper: mkdtemp(<tmpdir>/<name>-) + index.html, loaded with loadFile", helper && helper[1]);
+    const glowLoad = /new [\w$.]+BrowserWindow\(\{[^}]*focusable:!1[^}]*\}[\s\S]{0,700}?await ([\w$.]+)\(([\w$]+)\.webContents,"cu-glow",[\w$]+\)/.exec(src);
+    ok(!!glowLoad && (src.match(/\.webContents,"cu-glow",/g) || []).length === 1, "the glow window loads the page named \"cu-glow\" through a helper, once (the name our lookups key on)", glowLoad && glowLoad[1]);
+    ok(!!glowLoad, "the glow window is still focusable:false (override-redirect on X11)");
     // Every unfocusable (override-redirect on X11) window upstream creates, as
     // of v18.19841.1 (Teach Mode removed, SableOtterHud / Artifact Apps added):
     // glow, SableOtter HUD, cu-overlay label, watch-record pill, 2 BaseWindows,

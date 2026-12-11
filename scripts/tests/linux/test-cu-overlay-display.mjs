@@ -126,7 +126,8 @@ let doctorCalls = 0;
 // browser-window-created listeners, so a "show" can be fired like Electron's.
 const fakeWins = [];
 const appListeners = {};
-function fakeGlow({ url = "file:///tmp/cu-glow.html", visible = false, loading = false } = {}) {
+// The glow page since v19.9903.0: <tmpdir>/cu-glow-<random>/index.html (before: <tmpdir>/cu-glow.html).
+function fakeGlow({ url = "file:///tmp/cu-glow-Ab3xZ9/index.html", visible = false, loading = false } = {}) {
   const ev = {};
   const w = {
     destroyed: false, visible, loading, url,
@@ -340,9 +341,12 @@ console.log("\n[1b] glow off on X11 without a compositing manager (issue #327)")
     // Unrelated windows are never touched.
     const other = fakeGlow({ url: "file:///tmp/cu-teach-1.html", visible: true });
     const main = fakeGlow({ url: "https://claude.ai/new", visible: true });
+    const hud = fakeGlow({ url: "file:///tmp/so-hud-Ab3xZ9/index.html", visible: true });
+    const oldName = fakeGlow({ url: "file:///tmp/cu-glow.html", visible: true });
     globalThis.__cdbCuGlowOff?.();
     await tick();
-    check("teach overlay and main window are never destroyed", other.destroyed || main.destroyed, false);
+    check("teach overlay, main window and upstream's other helper page are never destroyed", other.destroyed || main.destroyed || hud.destroyed, false);
+    check("the glow page name of builds before v19.9903.0 is still recognised", oldName.destroyed, true);
   }
   {
     // Compositor running throughout: the glow window is kept and reused.
@@ -711,7 +715,17 @@ if (!haveBin || !existsSync(path.join(BUILD_DIR, "index.js"))) {
       const cfg = /var ([\w$]+)=\{baseMs:[\d.]+,perBitMs:[\d.]+,targetPx:[\d.]+,minMs:[\d.]+,(?:maxMs:[\d.]+,)?curve:/.exec(dpChunk);
       const [, facName, wrapName] = DP_PATCHED_RE.exec(dpChunk) || [];
       const facSrc = facName ? fnSource(dpChunk, facName) : null;
-      const slice = cfg && facSrc ? dpChunk.slice(cfg.index, dpChunk.indexOf(facSrc) + facSrc.length) : "";
+      // v19.9903.0 keeps the glide planner (config .. planner function) apart
+      // from the pointer code (its state variables .. factory): about 90 KB of
+      // other modules sit between them, so the module is cut as those two
+      // parts. Before that they were adjacent and the two parts meet.
+      const planN = (/globalThis\.__cdbCuGlidePlan=\{plan:([\w$]+),/.exec(dpChunk) || [])[1];
+      const planSrc = planN ? fnSource(dpChunk, planN) : null;
+      const planEnd = planSrc ? dpChunk.indexOf(planSrc) + planSrc.length : -1;
+      const ptr = /var [\w$]+=null,([\w$]+)=!1,[\w$]+=\[\];(?:function [\w$]+\([\w$]+,[\w$]+\)\{return [\w$]+\([\w$]+,[\w$]+\)<=2\})?function [\w$]+\(([\w$]+)\)\{if\(!\2&&!\1\)return!0;/.exec(dpChunk);
+      const facEnd = facSrc ? dpChunk.indexOf(facSrc) + facSrc.length : -1;
+      const slice = cfg && facSrc && ptr && planEnd > cfg.index && ptr.index >= planEnd && facEnd > ptr.index ? dpChunk.slice(cfg.index, planEnd) + ";" + dpChunk.slice(ptr.index, facEnd) : "";
+      check("drawn-pointer module: planner part and pointer part located", !!planSrc && !!ptr && slice !== "", true);
       check("drawn-pointer module located (config .. factory, with our assignment)", !!slice && DP_PATCHED_RE.test(slice), true);
       const name = (re) => (re.exec(slice) || [])[1];
       const clampN = name(/Math\.round\(([\w$]+)\([\w$]+\.baseMs\+/);

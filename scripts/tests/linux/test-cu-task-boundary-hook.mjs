@@ -565,9 +565,12 @@ if (patchMissing || !existsSync(stub)) {
     // knows windows upstream's executor hid, so KWin capture exclusions stayed.
     console.log("\n[7] 4h routes upstream's turn-end unhide to the Linux executor");
     const UNHIDE_RE =
-      /async function ([\w$]+)\(([\w$]+)\)\{if\(\2\.length!==0\)\{if\(process\.platform===(["`])win32\3\)\{(?=[^;]{0,300}unhideComputerUseAppsWin32)(?:[^{}]|\{[^{}]{0,120}\}){1,600}?\}if\(process\.platform===\3linux\3\)\{let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \4\(\2\);return\}/g;
+      /async function ([\w$]+)\(([\w$]+)\)\{if\(\2\.length!==0\)\{if\(process\.platform===(["`])win32\3\)\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})+?)\}if\(process\.platform===\3linux\3\)\{let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \5\(\2\);return\}/g;
     const ROUTE = 'if(typeof globalThis.__linuxExecutor?.__unhideApps==="function"){await globalThis.__linuxExecutor.__unhideApps(';
-    const unhidePristine = [...blob.matchAll(UNHIDE_RE)];
+    // The win32 arm is matched brace-balanced (two nested levels: v19.9903.0
+    // waits in a `for` loop inside an `if` before its unhide) and must name
+    // upstream's win32 unhide, as the patch checks it.
+    const unhidePristine = [...blob.matchAll(UNHIDE_RE)].filter((m) => m[4].includes("unhideComputerUseAppsWin32") && m[4].length <= 1200);
     check("pristine unhide function present once", unhidePristine.length, 1);
     const unhideFn = unhidePristine[0]?.[1] || "\u0000";
     check("pristine: no __unhideApps routing yet", count(blob, "__unhideApps"), 0);
@@ -649,6 +652,9 @@ if (patchMissing || !existsSync(stub)) {
         // v6.28899.2 wraps the win32 arm's promise in a helper (`await qQt(Promise.resolve()...)`).
         const winWrap = /await ([\w$]+)\(Promise\.resolve\(\)/.exec(fnSrc)?.[1];
         if (winWrap) ctx[winWrap] = async (p) => await p;
+        // v19.9903.0: the win32 arm first waits while a win32-only check holds (`if(vT()){let{computerUseMayBeActing:e}=...`).
+        const winWait = /win32["`]\)\{if\(([\w$]+)\(\)\)\{let\{computerUseMayBeActing:/.exec(fnSrc)?.[1];
+        if (winWait) ctx[winWait] = () => false;
         if (executor) ctx.__linuxExecutor = executor(calls);
         vm.createContext(ctx);
         let error = null;

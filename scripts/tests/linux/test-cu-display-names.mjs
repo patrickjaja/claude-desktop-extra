@@ -110,12 +110,15 @@ console.log("\n[1] names");
     const v = cutFn(src, m[2]), q = /let t=([\w$]+)\(e\)/.exec(v)[1], qf = cutFn(src, q), z = /t=([\w$]+)\(t\);for/.exec(qf)[1];
     const ye = /&&([\w$]+)\.test\(t\)/.exec(v)[1], xe = /for\(let\[e,n\]of ([\w$]+)\)/.exec(qf)[1];
     const decl = (name) => { const mm = new RegExp("[,; ]" + name.replace(/\$/g, "\\$") + "=(/\\^\\[[^\\n]*?\\]\\+\\$/u|\\[\\[[^\\n]*?\\]\\])[,;]").exec(src); if (!mm) throw new Error("no " + name); return "var " + name + "=" + mm[1] + ";"; };
-    up = new Function(decl(ye) + decl(xe) + cutFn(src, z) + qf + v + cutFn(src, m[1]) + "\nreturn " + m[1] + ";")();
+    // v19.9903.0: `&&!Xn.test(t)` with Xn=/\p{Default_Ignorable_Code_Point}/u (absent before).
+    const no = /&&!([\w$]+)\.test\(t\)/.exec(v);
+    const declRe = (name) => { const mm = new RegExp("[,; ]" + name.replace(/\$/g, "\\$") + "=(/\\\\p\\{[A-Za-z_]+\\}/u)[,;]").exec(src); if (!mm) throw new Error("no " + name); return "var " + name + "=" + mm[1] + ";"; };
+    up = new Function(decl(ye) + (no ? declRe(no[1]) : "") + decl(xe) + cutFn(src, z) + qf + v + cutFn(src, m[1]) + "\nreturn " + m[1] + ";")();
     break;
   }
   if (!up) console.log("  SKIP upstream's naming function: no extract, or its shape moved");
   else {
-    const sets = [VM, [VM[1], VM[0]], UNIQUE, [mon(2, "LG", 0, 1, 1), mon(0, "LG", 0, 1, 1), mon(1, "LG", 0, 1, 1)], [mon(0, "  Dell “U2720Q”  ", 0, 1, 1), mon(1, "", 0, 1, 1), mon(2, "x".repeat(41), 0, 1, 1), mon(3, "bad\u0007name", 0, 1, 1), mon(4, undefined, 0, 1, 1)], [mon(0, "display 1", 0, 1, 1), mon(1, "", 0, 1, 1)], [mon(0, "Café → 1", 0, 1, 1), mon(1, "a…", 0, 1, 1)]];
+    const sets = [VM, [VM[1], VM[0]], UNIQUE, [mon(2, "LG", 0, 1, 1), mon(0, "LG", 0, 1, 1), mon(1, "LG", 0, 1, 1)], [mon(0, "  Dell “U2720Q”  ", 0, 1, 1), mon(1, "", 0, 1, 1), mon(2, "x".repeat(41), 0, 1, 1), mon(3, "bad\u0007name", 0, 1, 1), mon(4, undefined, 0, 1, 1)], [mon(0, "display 1", 0, 1, 1), mon(1, "", 0, 1, 1)], [mon(0, "Café → 1", 0, 1, 1), mon(1, "a…", 0, 1, 1)], [mon(0, "x\u0301 1", 0, 1, 1), mon(1, "LG\u3164", 0, 1, 1), mon(2, "LG\u034f", 0, 1, 1), mon(3, "LG", 0, 1, 1)]];
     for (const s of sets) {
       const a = J([...H.__dispNames(s)].sort()), b = J([...up(s)].sort());
       ok(a === b, "= upstream's names for " + J(s.map((d) => d.label)), a + (a === b ? "" : " vs " + b));

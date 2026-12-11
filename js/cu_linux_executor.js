@@ -2437,8 +2437,10 @@ function _glowHostRefresh(){
 // creates a fresh window with the visual of that moment. A glow window that
 // is shown while the latest answer is not "compositor" is destroyed just after
 // the show (deferred one tick so upstream's show function completes). The
-// window is upstream's cu-glow.html page (no code anchor).
-var CU_GLOW_PAGE_RE=/^file:\/\/.*\/cu-glow\.html$/;
+// window is found by upstream's glow page (no code anchor): since v19.9903.0
+// <tmpdir>/cu-glow-<random>/index.html (its page helper makes a private
+// directory per window with mkdtemp), before that <tmpdir>/cu-glow.html.
+var CU_GLOW_PAGE_RE=/^file:\/\/.*\/(?:cu-glow-[A-Za-z0-9]+\/index|cu-glow)\.html$/;
 function _glowWins(){
   var out=[];
   try{var B=_electron.BrowserWindow;(B&&typeof B.getAllWindows==="function"?B.getAllWindows():[]).forEach(function(bw){try{if(bw&&!bw.isDestroyed()&&bw.webContents&&!bw.webContents.isDestroyed()&&CU_GLOW_PAGE_RE.test(String(bw.webContents.getURL()||"")))out.push(bw)}catch(e){}})}catch(e){}
@@ -3443,7 +3445,8 @@ function _mkLog(be,taken,o){
   globalThis.__cdbDiag(s+")");
 }
 // ── Claude's own see-through overlays (issue #327) ──
-// Upstream's "Claude is using your computer" glow (<tmpdir>/cu-glow.html: the
+// Upstream's "Claude is using your computer" glow (since v19.9903.0
+// <tmpdir>/cu-glow-<random>/index.html, before that <tmpdir>/cu-glow.html: the
 // whole display, transparent, click-through, always on top, shown on every
 // non-Wayland session while Computer Use holds the lock) and its teach overlay
 // (<tmpdir>/cu-teach-<ms>.html, the work area) are BrowserWindows with
@@ -3457,11 +3460,11 @@ function _mkLog(be,taken,o){
 // a wrong id here can never uncover another app's window. Found by the page
 // each window loaded (no upstream code anchor): a renamed page finds nothing
 // and capture stays as before (masked under the overlay);
-// scripts/tests/linux/test-cu-screenshot-mask.mjs [I] checks both names in
-// the bundle. XID = getNativeWindowHandle() (X11: the window's XID as an
+// scripts/tests/linux/test-cu-screenshot-mask.mjs [I] checks the glow's page
+// in the bundle. XID = getNativeWindowHandle() (X11: the window's XID as an
 // unsigned long, little-endian; XIDs fit in 29 bits). Only for the host
 // display: a background display (_tgt) never shows Claude's windows.
-var CU_OWN_OVERLAY_PAGE_RE=/^file:\/\/.*\/(?:cu-glow|cu-teach-\d+)\.html$/;
+var CU_OWN_OVERLAY_PAGE_RE=/^file:\/\/.*\/(?:cu-glow-[A-Za-z0-9]+\/index|cu-glow|cu-teach-\d+)\.html$/;
 function _ownOverlayXids(){
   var out=[];
   if(_tgt||_wayland)return out;
