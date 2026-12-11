@@ -247,7 +247,8 @@ jobs:
       # ----------------------------------------------------------------
       # Branch preparation (as builder, in work/):
       #   base_ref set  -> rehearsal branch from that commit + overlay of
-      #                    the current update skill as its first commit
+      #                    the current update skill and apt helper as
+      #                    its first commit
       #   branch exists -> resume auto-update/v<version>
       #   otherwise     -> new auto-update/v<version> from master
       # BASE_SHA = the commit the run's own work starts from.
@@ -270,11 +271,15 @@ jobs:
             base_sha=$(git rev-parse --verify --quiet "${BASE_REF}^{commit}") \
               || { echo "::error::base_ref does not resolve to a commit in this repository" >&2; exit 1; }
             git switch -q -c "auto-update-rehearsal/v${VERSION}" "$base_sha" >&2
-            mkdir -p .claude/skills/update
-            cp "$CI_DIR/.claude/skills/update/SKILL.md" .claude/skills/update/SKILL.md
-            git add .claude/skills/update/SKILL.md
+            # Overlay what the unattended run needs but an old commit lacks:
+            # the current update skill and the apt helper it calls.
+            for f in .claude/skills/update/SKILL.md .github/scripts/apt-fetch-verify.sh; do
+              mkdir -p "$(dirname "$f")"
+              cp "$CI_DIR/$f" "$f"
+              git add "$f"
+            done
             if ! git diff --cached --quiet; then
-              git commit -q -m "chore(rehearsal): overlay current update skill" \
+              git commit -q -m "chore(rehearsal): overlay current update skill and apt helper" \
                 -m "Auto-Update-Run: ${RUN_URL}" >&2
             fi
             echo "Rehearsal branch auto-update-rehearsal/v${VERSION} at ${base_sha}" >&2
