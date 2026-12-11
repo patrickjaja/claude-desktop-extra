@@ -80,14 +80,18 @@ A green build deletes `tmp/auto-update/build/work/`: the patched tree exists onl
 ```bash
 mkdir -p tmp/auto-update/screens; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$(mktemp -d)}"
 printf 'output * resolution 1600x1000\ndefault_border none\n' > tmp/auto-update/sway.conf
-WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c tmp/auto-update/sway.conf &
+# Arch's sway carries the file capability cap_sys_nice=ep, which the container cannot grant ("Operation not permitted"
+# at exec): run a copy without it.
+mkdir -p tmp/auto-update/bin && cp --no-preserve=xattr /usr/bin/sway tmp/auto-update/bin/sway
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman setsid nohup tmp/auto-update/bin/sway -c tmp/auto-update/sway.conf > tmp/auto-update/sway.log 2>&1 &
+# wait for the socket; shell state does not survive between tool calls, so save SWAYSOCK / W / XDG_RUNTIME_DIR to a file and source it
 export SWAYSOCK=$(ls -t "$XDG_RUNTIME_DIR"/sway-ipc.*.sock | head -1); W=$(basename "$(ls "$XDG_RUNTIME_DIR"/wayland-? | head -1)")
 R=$PWD/tmp/auto-update/run
-swaymsg exec "env -u DISPLAY WAYLAND_DISPLAY=$W XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway CLAUDE_ELECTRON=$R/claude-desktop/claude $R/launcher/claude-desktop"
-# poll swaymsg -t get_tree until the app's window shows (about 2 minutes at most), then:
+swaymsg exec "env -u DISPLAY WAYLAND_DISPLAY=$W XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway CLAUDE_ELECTRON=$R/claude-desktop/claude $R/launcher/claude-desktop > $PWD/tmp/auto-update/app.log 2>&1"
+# poll swaymsg -t get_tree until the app's window shows (about 2 minutes at most; it took 4 s at v19.9903.0), then wait ~25 s for the page:
 WAYLAND_DISPLAY=$W grim tmp/auto-update/screens/first-window.png
 ```
-Read the screenshot, then `~/.config/Claude/logs/claude-patches.log` (the `[claude-cu]` init lines, patch errors) and `~/.config/Claude/logs/main.log`; quote what was seen. If the Chromium sandbox refuses to start (no SUID `chrome-sandbox` in the unpacked tree), relaunch with `--no-sandbox` appended and say so. What the runner cannot show goes under "Not verified live": everything behind the sign-in (Settings -> Extra pages, Code tab, custom models, signed-in claude.ai anchors), tray host, KDE/GNOME portals and the CU bridges, Quick Entry on a portal desktop, Cowork. A live check that cannot start is reported there, never a reason to fail. Nothing is saved to memory; edits to this skill are part of the diff.
+Read the screenshot, then `~/.config/Claude/logs/claude-patches.log` (the `[claude-cu]` init lines, patch errors) and `~/.config/Claude/logs/main.log`; quote what was seen. If the Chromium sandbox refuses to start (no SUID `chrome-sandbox` in the unpacked tree), relaunch with `--no-sandbox` appended and say so: `app.log` shows `setuid_sandbox_host.cc ... is not configured correctly` within a second, so read it after 5 s instead of polling the full two minutes for a window that never comes. A `Failed to load Claude Native` error in `main.log` is the runner when `ldd` on `resources/app.asar.unpacked/node_modules/@ant/claude-native/claude-native-binding.node` prints `not found` (v19.9903.0: `libpipewire-0.3.so.0`; every package of ours depends on it): it takes safe-fs (`ERR_SAFE_FS_ROOT` on window state, popouts) and upstream's own Computer Use down with it, so report those as not verified, not as patch errors. Without a session bus the Chromium `dbus/bus.cc` errors and `[tray-host] StatusNotifierWatcher unknown` are expected. When stopping the session, kill by the recorded PIDs: a `pgrep -f` on the tree's path also matches the shell that runs it. What the runner cannot show goes under "Not verified live": everything behind the sign-in (Settings -> Extra pages, Code tab, custom models, signed-in claude.ai anchors), tray host, KDE/GNOME portals and the CU bridges, Quick Entry on a portal desktop, Cowork. A live check that cannot start is reported there, never a reason to fail. Nothing is saved to memory; edits to this skill are part of the diff.
 
 **Report:** `tmp/auto-update/report.md` (`$CDB_UPDATE_REPORT`). Write it as a skeleton first and keep it current after every step, so an interrupted run still leaves one. Exactly these `##` sections, in this order:
 - `## Result`: COMPLETE or INCOMPLETE in the first line, the gates Claude ran with their result, what is left.
