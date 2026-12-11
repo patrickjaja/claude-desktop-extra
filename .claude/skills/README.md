@@ -26,7 +26,7 @@ A skill is more than a saved prompt:
 | `/3p` | auto (also on enterprise/ion-dist patch edits) | working on managed-settings.json, an inference gateway, or the Claude-3p deployment |
 | `/audit` | manual | you want a full project review |
 | `/deploy` | manual | you want to ship a release |
-| `/update` | manual | a new upstream Claude Desktop version dropped |
+| `/update` | manual (also runs unattended in CI, see its "Unattended mode (CI)" section) | a new upstream Claude Desktop version dropped |
 | `/fresh-upstream` | manual | you need a clean unpatched bundle to inspect |
 | `/debug` | manual | something is broken and you need the evidence |
 | `/comment` | manual | you want to reply to an issue reporter and ask for the evidence we still need |

@@ -2,6 +2,13 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-11
+
+### Automated `/update` pull requests
+
+- When a release run fails before publishing, `auto-update.yml` runs `/update <version>` headless in a container with a read-only token, re-runs the gates, and opens a draft pull request (verification table, session report, "Needs maintainer sign-off" list). Merging it triggers the release via `auto-update-release.yml`.
+- Needs the repository setting "Allow GitHub Actions to create and approve pull requests" and the secret `CLAUDE_TOKEN_CI`; without the setting, the branch is pushed and the tracking issue links to open the PR by hand. Start or smoke-test by hand with `gh workflow run auto-update.yml -f version=<version> [-f mode=smoke]`.
+
 ## 2026-12-10
 
 ### Upstream v19.9903.0 compatibility update
