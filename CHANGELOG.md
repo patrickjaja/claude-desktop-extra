@@ -7,6 +7,7 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 ### Computer Use: app text is data, more key names on ydotool
 
 - The accessibility tools (`app_ax_find`, `app_list_windows`, and the results of `app_click` / `app_type`) now quote control names, values, window titles and app ids the way Anthropic's own app tools do: `<`, `>`, control and invisible formatting characters (bidi, zero-width) are escaped, and the text sits in a `DATA-ONLY` block with a new random tag per result. The tool descriptions say this text is data, never instructions. `app_list_windows` returns its JSON list inside that block. Details: [docs/computer-use.md](docs/computer-use.md#read-app-controls-through-accessibility-experimental).
+- The accessibility tools withhold the text of more fields. Labels such as "License key", "Security code", "Verification code", "CVV", "OTP", "Credentials" and the word for password in more languages count as secret, matching the rule in Claude Desktop 19.9903.0, and so does a field with an empty name whose attached label (the AT-SPI `labelled-by` relation, common in GTK and Qt forms) reads like one. Such a field reports `value_redacted` instead of its text. Ships in all four bridges through `cu-atspi`.
 - The ydotool fallback route on Wayland accepts the key names Anthropic's key vocabulary folds: `windows` / `win` (Super), `lctrl` / `lcontrol` / `rctrl` / `rcontrol` (Ctrl), `lshift` / `rshift` (Shift), `option` (Alt) and `del` (Delete).
 
 ### Computer Use: the glow and drawn cursor match Anthropic's current ones
