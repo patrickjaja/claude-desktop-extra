@@ -2,6 +2,16 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-11
+
+### Upstream v19.9903.0 compatibility update
+
+- Updated patches, test harnesses, and baselines for **Claude Desktop v19.9903.0** (Electron 45.7.0, Claude Code CLI 2.1.341, Agent SDK 0.3.341). No patch was added or removed (`80` total).
+- **Patch re-fits:** [`add_feature_window_transparency.nim`](patches/community/add_feature_window_transparency.nim) (sub-patch C: `getDefaultWindowOptions(<registration>.props)`), [`fix_updater_state_linux.nim`](patches/linux/fix_updater_state_linux.nim) (the new `heldForAdmin` hold in front of `heldOnLowData`), [`fix_computer_use_linux.nim`](patches/linux/fix_computer_use_linux.nim) (`4h` win32 arm with a wait loop, `15d` accessibility-only refusal after the context, `17f` dialog wrapper moved into a helper) and [`add_feature_auto_archive_grace_ion.nim`](patches/community/add_feature_auto_archive_grace_ion.nim) (Rolldown-built ion-dist: `var` declarations and an alias statement after the imports).
+- **Computer Use follows three upstream changes the build cannot see:** the glow window is found by its new page path (`<tmpdir>/cu-glow-<random>/index.html`, was `<tmpdir>/cu-glow.html`), so X11 masked screenshots still look through it and it is still dropped without a compositing manager; monitor names follow upstream's new label rule (combining marks accepted, default-ignorable code points refused); `app_read_element` counts as an app-scoped tool for the Computer Use lock.
+- Refreshed the GrowthBook flag catalog (`1,792` flags), the **Extra -> Deployment** catalog (`274` keys: the Claude Platform on AWS and Google Cloud providers, `coworkVmDiskSizeGB`, `computerAccess`, `mcpWriteToolsAlwaysAllowEnabled` and others), `baseline/*` audits, and the predicate/refusal census baselines (upstream's new keyring desktop test is pinned).
+- Upstream now picks `--password-store=gnome-libsecret` itself on desktops Chromium does not map to a keyring; our launcher already passes it, so nothing changes for our packages.
+
 ## 2026-12-10
 
 ### Sessions in the sidebar (thanks @dcelasun, #374)
