@@ -16,7 +16,12 @@
 #
 # Gate order and ids are the contract in .agent/PLAN-auto-update-ci.md:
 #   build, tests-community, tests-core, tests-linux, sibling-noop, jsonc-sync,
-#   site-catalog-sync.
+#   site-catalog-sync, then bridge-<name> for every Computer Use repository the
+#   session committed in (CDB_BRIDGES_DIR + BRIDGE_BASES set; list order of
+#   .github/auto-update-bridges.txt). A bridge gate runs that project's own
+#   format, clippy and test commands (auto-update-bridges.sh gate) and counts
+#   like any gate: red makes overall red. Bridge gates also run when the .deb
+#   cannot be fetched (they do not need it).
 #
 # Build notes:
 #   - SKIP_SMOKE_TEST=1: the Electron smoke test stays off.
@@ -35,6 +40,7 @@ fi
 
 ROOT="$(pwd)"
 FETCHER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/apt-fetch-verify.sh"
+BRIDGES_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/auto-update-bridges.sh"
 WORK="$ROOT/tmp/auto-update"
 LOGS="$WORK/logs"
 DEB_DIR="$ROOT/tmp/auto-update/deb"
@@ -52,6 +58,11 @@ rm -rf "$LOGS" "$DEB_DIR" "$WORK/verify.json" "$WORK/make-failed"
 mkdir -p "$LOGS" "$DEB_DIR"
 
 GATES=(build tests-community tests-core tests-linux sibling-noop jsonc-sync site-catalog-sync)
+BRIDGE_CHANGED=()
+if [ -n "${CDB_BRIDGES_DIR:-}" ] && [ -f "${BRIDGE_BASES:-}" ]; then
+    mapfile -t BRIDGE_CHANGED < <(bash "$BRIDGES_SH" changed "$CDB_BRIDGES_DIR" "$BRIDGE_BASES")
+fi
+for b in "${BRIDGE_CHANGED[@]}"; do GATES+=("bridge-$b"); done
 declare -A STATUS SECS
 for g in "${GATES[@]}"; do
     STATUS[$g]=skipped
@@ -109,10 +120,10 @@ skip_gate() {
 
 print_table() {
     echo
-    printf '%-20s %-8s %8s  %s\n' GATE STATUS SECONDS LOG
+    printf '%-26s %-8s %8s  %s\n' GATE STATUS SECONDS LOG
     local g
     for g in "${GATES[@]}"; do
-        printf '%-20s %-8s %8s  logs/%s.log\n' "$g" "${STATUS[$g]}" "${SECS[$g]}" "$g"
+        printf '%-26s %-8s %8s  logs/%s.log\n' "$g" "${STATUS[$g]}" "${SECS[$g]}" "$g"
     done
     echo "overall: $OVERALL (tmp/auto-update/verify.json), total ${SECONDS}s"
 }
@@ -140,6 +151,13 @@ extract_pristine() {
     test -f "$ROOT/tmp/app.asar.contents/.vite/build/index.js"
 }
 
+bridge_gates() {
+    local b
+    for b in "${BRIDGE_CHANGED[@]}"; do
+        run_gate "bridge-$b" bash "$BRIDGES_SH" gate "$b" "$CDB_BRIDGES_DIR"
+    done
+}
+
 INPUTS_OK=1
 {
     echo "[auto-update-verify] fetching verified .deb for $VERSION"
@@ -148,11 +166,13 @@ INPUTS_OK=1
 
 if [ "$INPUTS_OK" -ne 1 ]; then
     for g in "${GATES[@]}"; do
+        case "$g" in bridge-*) continue ;; esac
         skip_gate "$g" "pristine inputs for $VERSION unavailable, see fetch.log below"
         cat "$LOGS/fetch.log" >> "$LOGS/$g.log"
     done
     STATUS[build]=red
     write_json
+    bridge_gates
     print_table
     exit 1
 fi
@@ -182,6 +202,7 @@ done
 run_gate sibling-noop bash -c 'cd "$1" && bash scripts/check-patch-sibling-noop.sh' _ "$ROOT"
 run_gate jsonc-sync bash -c 'cd "$1" && bash scripts/check-jsonc-template-sync.sh' _ "$ROOT"
 run_gate site-catalog-sync bash -c 'cd "$1" && bash scripts/check-site-catalog-sync.sh' _ "$ROOT"
+bridge_gates
 
 # ---------------------------------------------------------------- step 3: report
 write_json

@@ -1,0 +1,10 @@
+# Repositories the automated /update run checks out next to work/ (bridges/<name>).
+# Order = push order: the shared crates first, then the bridges that pin them.
+# Columns: name  repository  kind (crate | bridge). Default branch: main.
+cu-atspi            patrickjaja/cu-atspi            crate
+cu-overlay          patrickjaja/cu-overlay          crate
+cu-abort-watch      patrickjaja/cu-abort-watch      crate
+x11-bridge          patrickjaja/x11-bridge          bridge
+wlroots-bridge      patrickjaja/wlroots-bridge      bridge
+gnome-bridge        patrickjaja/gnome-bridge        bridge
+kwin-portal-bridge  patrickjaja/kwin-portal-bridge  bridge

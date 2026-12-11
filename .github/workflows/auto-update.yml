@@ -57,6 +57,13 @@ defaults:
 # to the repository; the job that can write never runs Claude. Hand-over is
 # the artifact `auto-update-result` (git bundle + tmp/auto-update/).
 #
+# Computer Use repositories (.github/auto-update-bridges.txt): the update job
+# clones them over https into bridges/<name> (no credential) and Claude may
+# commit there; the publish job pushes those commits straight to each
+# repository's main with that repository's own deploy key (secrets
+# BRIDGE_KEY_<NAME>, one per "Push bridge commits" step), crates first, and only
+# when the rules of auto-update-publish.sh push-bridge hold.
+#
 # Every ${{ }} value reaches a script only through `env:`.
 # ──────────────────────────────────────────────────────────────────────
 
@@ -92,13 +99,15 @@ jobs:
   # update: run Claude headless, verify with the project's own gates,
   # hand the result over as an artifact. Read-only repo token.
   #
-  # SECRET: CLAUDE_TOKEN_CI is referenced in exactly three steps of this
-  # job - "Smoke test", "Run Claude (/update)" and "Scan for the token".
-  # No other step and no other job may reference it.
+  # SECRET: CLAUDE_TOKEN_CI is referenced in exactly four steps of this
+  # job - the two "Smoke test" steps that run Claude, "Run Claude (/update)"
+  # and "Scan for the token".
+  # No other step and no other job may reference it. No BRIDGE_KEY_* secret
+  # and no write token is referenced anywhere in this job.
   # ================================================================
   update:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 355
     permissions:
       contents: read
       actions: read
@@ -132,8 +141,11 @@ jobs:
       # Toolchain. git comes first so actions/checkout makes real clones
       # (without git it falls back to a REST tarball with no history).
       # Package list = build-tarball's list (build-and-release.yml) plus
-      # gh, jq, the headless live check (sway, grim, wtype, XWayland, Xvfb)
-      # and the Electron runtime libraries a bare base-devel lacks.
+      # gh, jq, the headless live check (sway, grim, wtype, XWayland, Xvfb),
+      # the Electron runtime libraries a bare base-devel lacks, and the
+      # bridges' toolchain (rust with cargo/rustfmt/clippy and rust-lld,
+      # rust-musl for the musl targets, clang for gnome-bridge's bindgen;
+      # libpipewire, libxkbcommon and dbus are already in the list or base).
       # ----------------------------------------------------------------
       - name: Install toolchain
         run: |
@@ -143,7 +155,8 @@ jobs:
             python nodejs npm imagemagick shellcheck nim nimble binutils tar zstd xz gnupg asar \
             github-cli jq sway grim wtype xorg-xwayland xorg-server-xvfb \
             gtk3 nss alsa-lib libnotify libxss mesa libxkbcommon at-spi2-core \
-            libpipewire xdg-utils chromium
+            libpipewire xdg-utils chromium \
+            rust rust-musl clang
           # libpipewire: upstream's claude-native-binding.node links it (every
           # package of ours depends on it). chromium: the page harnesses of the
           # feature tests drive a headless browser.
@@ -183,7 +196,13 @@ jobs:
             # Curated copy of RESULT_DIR that is scanned and uploaded.
             echo "OUT_DIR=$GITHUB_WORKSPACE/auto-update-result"
             echo "BUILDER_XDG_RUNTIME_DIR=/run/user/${uid}"
+            # Computer Use repositories (clones) and their base commits.
+            echo "BRIDGES_DIR=$GITHUB_WORKSPACE/bridges"
+            echo "BRIDGE_BASES=$GITHUB_WORKSPACE/bridge-bases.tsv"
           } >> "$GITHUB_ENV"
+          while read -r name _; do
+            git config --system --add safe.directory "$GITHUB_WORKSPACE/bridges/$name"
+          done < <(grep -Ev '^[[:space:]]*(#|$)' "$GITHUB_WORKSPACE/_ci/.github/auto-update-bridges.txt")
 
       - name: Install Nim regex package (as builder)
         run: |
@@ -199,9 +218,38 @@ jobs:
           BUILDER
 
       # ----------------------------------------------------------------
+      # Computer Use repositories, both modes: clone over https (public, no
+      # credential), record each base, and point the crates' GitHub URLs at
+      # the local clones so a bridge can pin an unpushed crate commit (cargo
+      # honours insteadOf with CARGO_NET_GIT_FETCH_WITH_CLI=true). The bases
+      # file is root-owned; the publish job does not trust it alone (it
+      # re-checks the remote main and that each bundle applies on it).
+      # A failed clone does not stop the run: without clones nothing of
+      # the bridges is gated, bundled or pushed (smoke mode fails on it).
+      # ----------------------------------------------------------------
+      - name: Clone bridge repositories (as builder)
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          sudo -u builder -H --preserve-env=CI_DIR,BRIDGES_DIR,GITHUB_WORKSPACE -- bash -s <<'BUILDER'
+          set -euo pipefail
+          bash "$CI_DIR/.github/scripts/auto-update-bridges.sh" clone "$BRIDGES_DIR" "$GITHUB_WORKSPACE/bridge-bases.builder"
+          bash "$CI_DIR/.github/scripts/auto-update-bridges.sh" redirect "$BRIDGES_DIR"
+          BUILDER
+          install -m 644 -o root -g root "$GITHUB_WORKSPACE/bridge-bases.builder" "$BRIDGE_BASES"
+          rm -f "$GITHUB_WORKSPACE/bridge-bases.builder"
+          cat "$BRIDGE_BASES"
+
+      # ----------------------------------------------------------------
       # mode=smoke: prove auth and model, then stop (every later step is
       # gated on mode=update).
       # ----------------------------------------------------------------
+      - name: Smoke test (bridge clones, Rust toolchain)
+        if: inputs.mode == 'smoke'
+        run: |
+          sudo -u builder -H --preserve-env=CI_DIR,BRIDGES_DIR -- \
+            bash "$CI_DIR/.github/scripts/auto-update-bridges.sh" check "$BRIDGES_DIR"
+
       - name: Smoke test (auth, model, headless tool call in auto mode)
         if: inputs.mode == 'smoke'
         env:
@@ -247,6 +295,59 @@ jobs:
             exit 1
           fi
           echo "::notice::Smoke test passed"
+
+      # mode=smoke: the headless session, started exactly as the real run
+      # starts it (cwd work/, --add-dir, same settings), can commit in a
+      # bridge clone. Smoke never bundles or pushes: the commit stays here.
+      - name: Smoke test (session commits in the bridges directory)
+        if: inputs.mode == 'smoke'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_TOKEN_CI }}
+          DISABLE_AUTOUPDATER: '1'
+          CDB_BRIDGES_DIR: ${{ github.workspace }}/bridges
+          GIT_AUTHOR_NAME: patrickjaja
+          GIT_AUTHOR_EMAIL: 9498720+patrickjaja@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          clone="$CDB_BRIDGES_DIR/cu-abort-watch"
+          base=$(awk -F'\t' '$1 == "cu-abort-watch" { print $2 }' "$BRIDGE_BASES" 2>/dev/null || true)
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no recorded base for cu-abort-watch (did the clone step fail?)"; exit 1; }
+          rc=0
+          out=$(sudo -u builder -H \
+                --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,DISABLE_AUTOUPDATER,CI_DIR,WORK_DIR,CDB_BRIDGES_DIR,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL \
+                -- bash -s <<'BUILDER'
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          cd "$WORK_DIR"
+          claude -p "This is a pipeline smoke check, not an update; change nothing else. In the git repository $CDB_BRIDGES_DIR/cu-abort-watch: create the file SMOKE.txt whose content is the output of 'git rev-parse HEAD' run in that repository, then commit only that file with the commit message 'smoke: add-dir write check'. Do not push. Then reply with exactly the word OK." \
+            --model claude-fable-5-2 \
+            --permission-mode auto \
+            --add-dir "$CDB_BRIDGES_DIR" \
+            --settings "$CI_DIR/.github/claude/auto-update.settings.json" \
+            --output-format json < /dev/null
+          BUILDER
+          ) || rc=$?
+          if [ "$rc" -ne 0 ] || ! printf '%s' "$out" | jq -e . >/dev/null 2>&1; then
+            echo "::error::claude exited $rc or printed no JSON"
+            printf '%s\n' "$out" | head -c 4000
+            exit 1
+          fi
+          printf '%s' "$out" | jq -r '
+            "result:     \(.result)",
+            "is_error:   \(.is_error)",
+            "num_turns:  \(.num_turns)",
+            "denials:    \((.permission_denials // []) | length)"'
+          fail=0
+          check() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "::error::$1: got '$2', want '$3'"; fail=1; fi; }
+          check "commits ahead of base" "$(git -C "$clone" rev-list --count "${base}..HEAD")" 1
+          check "subject" "$(git -C "$clone" log -1 --format=%s)" "smoke: add-dir write check"
+          check "files in the commit" "$(git -C "$clone" show --format= --name-only HEAD | paste -sd, -)" "SMOKE.txt"
+          check "author" "$(git -C "$clone" log -1 --format='%an <%ae>')" "$GIT_AUTHOR_NAME <$GIT_AUTHOR_EMAIL>"
+          check "committer" "$(git -C "$clone" log -1 --format='%cn <%ce>')" "$GIT_COMMITTER_NAME <$GIT_COMMITTER_EMAIL>"
+          check "SMOKE.txt holds the base sha" "$(git -C "$clone" show HEAD:SMOKE.txt 2>/dev/null | tr -d '[:space:]')" "$base"
+          [ "$fail" -eq 0 ] || exit 1
+          echo "::notice::Bridge write check passed (commit stays on the runner; smoke never pushes)"
 
       # ----------------------------------------------------------------
       # Branch preparation (as builder, in work/):
@@ -329,9 +430,10 @@ jobs:
           fi
 
       # ----------------------------------------------------------------
-      # The Claude session. 270-minute cap (exit 124 = time cap), so setup
-      # (~10) + Claude (270) + verify (max 45) + commit/bundle/scan/upload
-      # stay under the job's 350 minutes. The step never fails on Claude's exit code: the
+      # The Claude session. 260-minute cap (exit 124 = time cap), so setup
+      # (~12) + Claude (260) + verify (max 70, up to ~25 of it bridge gates)
+      # + commit/bundle/scan/upload stay under the job's 355 minutes (GitHub
+      # allows 360). The step never fails on Claude's exit code: the
       # code goes to CLAUDE_EXIT and "Classify" turns it into END.
       # The job log shows a compact live view (assistant text + tool
       # names); the full stream goes to $STREAM.
@@ -346,6 +448,8 @@ jobs:
           CDB_UPDATE_ISSUE: ${{ inputs.issue }}
           CDB_UPDATE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CDB_UPDATE_REPORT: tmp/auto-update/report.md
+          CDB_BRIDGES_DIR: ${{ github.workspace }}/bridges
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
           CLAUDE_CODE_SUBAGENT_MODEL: sonnet
           CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0'
           DISABLE_AUTOUPDATER: '1'
@@ -361,15 +465,16 @@ jobs:
           # Explicit allow-list: nothing else from this step's environment
           # reaches the builder session. The token is never echoed.
           sudo -u builder -H \
-            --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN,CDB_UPDATE_UNATTENDED,CDB_UPDATE_VERSION,CDB_UPDATE_ISSUE,CDB_UPDATE_FAILED_LOG,CDB_UPDATE_RESUME,CDB_UPDATE_RUN_URL,CDB_UPDATE_REPORT,CLAUDE_CODE_SUBAGENT_MODEL,CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS,DISABLE_AUTOUPDATER,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL,XDG_RUNTIME_DIR,CI_DIR,WORK_DIR,STREAM \
+            --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN,CDB_UPDATE_UNATTENDED,CDB_UPDATE_VERSION,CDB_UPDATE_ISSUE,CDB_UPDATE_FAILED_LOG,CDB_UPDATE_RESUME,CDB_UPDATE_RUN_URL,CDB_UPDATE_REPORT,CDB_BRIDGES_DIR,CARGO_NET_GIT_FETCH_WITH_CLI,CLAUDE_CODE_SUBAGENT_MODEL,CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS,DISABLE_AUTOUPDATER,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL,XDG_RUNTIME_DIR,CI_DIR,WORK_DIR,STREAM \
             -- bash -s <<'BUILDER' || rc=$?
           set -uo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           cd "$WORK_DIR"
           : > "$STREAM"
-          timeout -k 60 16200 claude -p "/update ${CDB_UPDATE_VERSION}" \
+          timeout -k 60 15600 claude -p "/update ${CDB_UPDATE_VERSION}" \
             --model claude-fable-5-2 \
             --permission-mode auto \
+            --add-dir "$CDB_BRIDGES_DIR" \
             --settings "$CI_DIR/.github/claude/auto-update.settings.json" \
             --output-format stream-json --verbose < /dev/null > "$STREAM" &
           cpid=$!
@@ -392,7 +497,7 @@ jobs:
           BUILDER
           echo "CLAUDE_EXIT=${rc}" >> "$GITHUB_ENV"
           if [ "$rc" -eq 124 ]; then
-            echo "::warning::Claude hit the 270-minute cap"
+            echo "::warning::Claude hit the 260-minute cap"
           elif [ "$rc" -ne 0 ]; then
             echo "::warning::Claude exited ${rc}"
           fi
@@ -443,12 +548,17 @@ jobs:
           echo "END=${end}" >> "$GITHUB_ENV"
           echo "Session end: ${end} (claude exit ${CLAUDE_EXIT:-none})"
 
+      # Also one gate bridge-<name> per Computer Use repository the session
+      # committed in (that project's fmt, clippy and tests, no display).
       - name: Verify (project gates, independent of Claude)
         if: always() && inputs.mode == 'update' && steps.branch.outcome == 'success'
-        timeout-minutes: 45
+        timeout-minutes: 70
+        env:
+          CDB_BRIDGES_DIR: ${{ github.workspace }}/bridges
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
         run: |
           rc=0
-          sudo -u builder -H --preserve-env=VERSION,CI_DIR,WORK_DIR -- bash -s <<'BUILDER' || rc=$?
+          sudo -u builder -H --preserve-env=VERSION,CI_DIR,WORK_DIR,CDB_BRIDGES_DIR,BRIDGE_BASES,CARGO_NET_GIT_FETCH_WITH_CLI -- bash -s <<'BUILDER' || rc=$?
           set -uo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           cd "$WORK_DIR"
@@ -479,6 +589,19 @@ jobs:
           bash "$CI_DIR/.github/scripts/auto-update-publish.sh" prepare-bundle
           BUILDER
 
+      # Bundles of the bridge commits + bridges.json; uncommitted leftovers in
+      # a clone are saved as a patch, never committed here.
+      - name: Prepare bridge bundles
+        if: always() && inputs.mode == 'update' && steps.branch.outcome == 'success'
+        timeout-minutes: 5
+        env:
+          REHEARSAL: ${{ inputs.base_ref != '' }}
+        run: |
+          export AUTO_UPDATE_DIR="$RESULT_DIR"
+          sudo -u builder -H \
+            --preserve-env=CI_DIR,BRIDGES_DIR,BRIDGE_BASES,REHEARSAL,AUTO_UPDATE_DIR \
+            -- bash "$CI_DIR/.github/scripts/auto-update-publish.sh" prepare-bridges
+
       # $RESULT_DIR also holds large build output (tarballs, extracted
       # trees); only this whitelist is scanned and uploaded. Missing
       # entries are skipped.
@@ -487,9 +610,11 @@ jobs:
         run: |
           rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR"
-          for f in report.md verify.json status.json failed-run.log workflow-changes.patch auto-update.bundle; do
+          for f in report.md verify.json status.json failed-run.log workflow-changes.patch auto-update.bundle bridges.json; do
             if [ -f "$RESULT_DIR/$f" ]; then cp "$RESULT_DIR/$f" "$OUT_DIR/"; fi
           done
+          find "$RESULT_DIR" -maxdepth 1 -type f \( -name 'bridge-*.bundle' -o -name '*-uncommitted.patch' \) \
+            -exec cp -t "$OUT_DIR" {} +
           if [ -d "$RESULT_DIR/logs" ]; then cp -r "$RESULT_DIR/logs" "$OUT_DIR/"; fi
           if [ -d "$RESULT_DIR/screens" ]; then
             (cd "$RESULT_DIR" && find screens -type f -name '*.png' -print0 \
@@ -498,8 +623,9 @@ jobs:
           du -sh "$OUT_DIR"
 
       # Exact-value scan for the token: the transcript enters the artifact
-      # only when its scan exits 0; every collected file and the bundle's
-      # diff are scanned too (a hit, or any scan failure, drops the file).
+      # only when its scan exits 0; every collected file and each bundle's
+      # diff (work tree and bridge clones) are scanned too (a hit, or any
+      # scan failure, drops the file; a dropped bridge bundle is not pushed).
       - name: Scan for the token
         if: always() && inputs.mode == 'update' && steps.branch.outcome == 'success'
         timeout-minutes: 10
@@ -529,13 +655,40 @@ jobs:
             fi
             rm -f "$diff_file"
           fi
+          declare -A scanned=()
+          if [ -f "$OUT_DIR/bridges.json" ]; then
+            while IFS=$'\t' read -r name base head bundle; do
+              [[ "$bundle" =~ ^bridge-[a-z0-9-]+\.bundle$ ]] && [ -f "$OUT_DIR/$bundle" ] || continue
+              diff_file="$RUNNER_TEMP/bridge-diff.txt"
+              rc=0
+              # bridges.json is written as builder: check its fields before use.
+              [[ "$bundle" == "bridge-${name}.bundle" && "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] || rc=2
+              [ "$rc" -eq 0 ] && { git -C "$BRIDGES_DIR/$name" log -p --text "${base}..${head}" > "$diff_file" || rc=$?; }
+              [ "$rc" -eq 0 ] && { scan "$diff_file" || rc=$?; }
+              if [ "$rc" -ne 0 ]; then
+                rm -f "$OUT_DIR/$bundle"
+                echo "::warning::Bridge bundle ${bundle} dropped (diff scan exit ${rc}) - it will not be pushed"
+              else
+                scanned[$bundle]=1
+              fi
+              rm -f "$diff_file"
+            done < <(jq -r '.repos[]? | [.name, .base_sha, .head_sha, .bundle] | @tsv' "$OUT_DIR/bridges.json" 2>/dev/null || true)
+          fi
+          # A bridge bundle whose diff was not scanned never leaves the job.
+          for f in "$OUT_DIR"/bridge-*.bundle; do
+            [ -e "$f" ] || continue
+            if [ -z "${scanned[$(basename "$f")]:-}" ]; then
+              rm -f "$f"
+              echo "::warning::Bridge bundle $(basename "$f") dropped (not listed in bridges.json, so its diff was not scanned)"
+            fi
+          done
           while IFS= read -r -d '' f; do
             rc=0; scan "$f" || rc=$?
             if [ "$rc" -ne 0 ]; then
               rm -f "$f"
               echo "::warning::Dropped a result file (scan exit ${rc})"
             fi
-          done < <(find "$OUT_DIR" -type f ! -name auto-update.bundle ! -name claude-stream.jsonl -print0)
+          done < <(find "$OUT_DIR" -type f ! -name '*.bundle' ! -name claude-stream.jsonl -print0)
 
       - name: Upload result
         if: always() && inputs.mode == 'update'
@@ -547,8 +700,16 @@ jobs:
           if-no-files-found: warn
 
   # ================================================================
-  # publish: push the bundle, open or update the draft PR, comment on
-  # the issue. Write token, no Claude, no CLAUDE_TOKEN_CI.
+  # publish: push the bridge commits, push the bundle, open or update the
+  # draft PR, comment on the issue. Write token, no Claude, no
+  # CLAUDE_TOKEN_CI. Runs only this workflow's own scripts (checkout of
+  # github.sha); the artifact is data (git bundles, JSON, Markdown).
+  #
+  # SECRETS: each BRIDGE_KEY_<NAME> is referenced in exactly one step,
+  # "Push bridge commits (<name>)", and only ever used for that repository.
+  # The bridge pushes come first: their outcome goes into the PR body and
+  # the issue comment, and they happen even when claude-desktop-extra
+  # itself has no commits. A skipped repository never fails the job.
   # ================================================================
   publish:
     needs: update
@@ -588,7 +749,79 @@ jobs:
           name: auto-update-result
           path: ${{ runner.temp }}/auto-update-result
 
+      # GitHub's SSH host keys from the API meta endpoint, for strict host
+      # key checking on the bridge pushes (never turned off).
+      - name: Fetch GitHub SSH host keys
+        if: steps.download.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kh="$RUNNER_TEMP/github_known_hosts"
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$kh"
+          grep -qE '^github\.com ssh-ed25519 ' "$kh" || { echo "::error::no ed25519 host key in the API meta answer"; rm -f "$kh"; exit 1; }
+          cat "$kh"
+
+      # Shared crates first, then the bridges (a bridge may pin a crate
+      # commit pushed one step earlier). push-bridge exits 0 when it skips.
+      - name: Push bridge commits (cu-atspi)
+        if: always() && steps.download.outcome == 'success'
+        env:
+          RESULT_DIR: ${{ runner.temp }}/auto-update-result
+          BRIDGE_KNOWN_HOSTS: ${{ runner.temp }}/github_known_hosts
+          BRIDGE_KEY: ${{ secrets.BRIDGE_KEY_CU_ATSPI }}
+        run: bash .github/scripts/auto-update-publish.sh push-bridge cu-atspi
+
+      - name: Push bridge commits (cu-overlay)
+        if: always() && steps.download.outcome == 'success'
+        env:
+          RESULT_DIR: ${{ runner.temp }}/auto-update-result
+          BRIDGE_KNOWN_HOSTS: ${{ runner.temp }}/github_known_hosts
+          BRIDGE_KEY: ${{ secrets.BRIDGE_KEY_CU_OVERLAY }}
+        run: bash .github/scripts/auto-update-publish.sh push-bridge cu-overlay
+
+      - name: Push bridge commits (cu-abort-watch)
+        if: always() && steps.download.outcome == 'success'
+        env:
+          RESULT_DIR: ${{ runner.temp }}/auto-update-result
+          BRIDGE_KNOWN_HOSTS: ${{ runner.temp }}/github_known_hosts
+          BRIDGE_KEY: ${{ secrets.BRIDGE_KEY_CU_ABORT_WATCH }}
+        run: bash .github/scripts/auto-update-publish.sh push-bridge cu-abort-watch
+
+      - name: Push bridge commits (x11-bridge)
+        if: always() && steps.download.outcome == 'success'
+        env:
+          RESULT_DIR: ${{ runner.temp }}/auto-update-result
+          BRIDGE_KNOWN_HOSTS: ${{ runner.temp }}/github_known_hosts
+          BRIDGE_KEY: ${{ secrets.BRIDGE_KEY_X11_BRIDGE }}
+        run: bash .github/scripts/auto-update-publish.sh push-bridge x11-bridge
+
+      - name: Push bridge commits (wlroots-bridge)
+        if: always() && steps.download.outcome == 'success'
+        env:
+          RESULT_DIR: ${{ runner.temp }}/auto-update-result
+          BRIDGE_KNOWN_HOSTS: ${{ runner.temp }}/github_known_hosts
+          BRIDGE_KEY: ${{ secrets.BRIDGE_KEY_WLROOTS_BRIDGE }}
+        run: bash .github/scripts/auto-update-publish.sh push-bridge wlroots-bridge
+
+      - name: Push bridge commits (gnome-bridge)
+        if: always() && steps.download.outcome == 'success'
+        env:
+          RESULT_DIR: ${{ runner.temp }}/auto-update-result
+          BRIDGE_KNOWN_HOSTS: ${{ runner.temp }}/github_known_hosts
+          BRIDGE_KEY: ${{ secrets.BRIDGE_KEY_GNOME_BRIDGE }}
+        run: bash .github/scripts/auto-update-publish.sh push-bridge gnome-bridge
+
+      - name: Push bridge commits (kwin-portal-bridge)
+        if: always() && steps.download.outcome == 'success'
+        env:
+          RESULT_DIR: ${{ runner.temp }}/auto-update-result
+          BRIDGE_KNOWN_HOSTS: ${{ runner.temp }}/github_known_hosts
+          BRIDGE_KEY: ${{ secrets.BRIDGE_KEY_KWIN_PORTAL_BRIDGE }}
+        run: bash .github/scripts/auto-update-publish.sh push-bridge kwin-portal-bridge
+
       - name: Publish draft PR
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           DOWNLOAD: ${{ steps.download.outcome }}

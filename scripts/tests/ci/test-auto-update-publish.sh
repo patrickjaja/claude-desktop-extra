@@ -534,8 +534,372 @@ B=$(LC_ALL=C body "$d")
 cnt=$(printf '%s' "$B" | grep -o $'\xc3\xa9' | wc -l)
 expect_eq "render-body truncation under LC_ALL=C: cut mid multi-byte run keeps whole chars" "$cnt" "2"
 
+##### bridge repositories #####
+# A local "GitHub": bare repositories under $BW/gh/<owner>/<name>.git, reached through the URL
+# templates; the bridges' Cargo.toml pin the crates by the https URL as the real ones do.
+BS="$ROOT/.github/scripts/auto-update-bridges.sh"
+FAKEKEY="-----BEGIN OPENSSH PRIVATE KEY-----FAKEKEYMATERIAL0123456789abcdef-----END OPENSSH PRIVATE KEY-----"
+CRATES=(cu-atspi cu-overlay cu-abort-watch)
+BRIDGES=(x11-bridge wlroots-bridge gnome-bridge kwin-portal-bridge)
+ALL=("${CRATES[@]}" "${BRIDGES[@]}")
+keyvar() { local n="${1//-/_}"; echo "BRIDGE_KEY_${n^^}"; }
+
+# mkbw <name>: fresh world; sets BW GH CL BASES RD (result dir with status.json + green verify.json)
+mkbw() {
+  BW="$TMP/bw-$1"; GH="$BW/gh"; CL="$BW/bridges"; BASES="$BW/bases.tsv"; RD="$BW/res"
+  mkdir -p "$GH/patrickjaja" "$BW/seed" "$RD" "$BW/tmpdir"
+  local n s pins=""
+  for n in "${CRATES[@]}"; do
+    s="$BW/seed/$n"; git init -q -b main "$s"
+    printf '[package]\nname = "%s"\n' "$n" >"$s/Cargo.toml"; mkdir -p "$s/.github/workflows"; echo "name: ci" >"$s/.github/workflows/ci.yml"
+    gitc -C "$s" add -A; gitc -C "$s" commit -qm "init $n"
+    git clone -q --bare "$s" "$GH/patrickjaja/$n.git"
+    pins+="$n = { git = \"https://github.com/patrickjaja/$n\", rev = \"$(git -C "$s" rev-parse HEAD)\" }"$'\n'
+  done
+  for n in "${BRIDGES[@]}"; do
+    s="$BW/seed/$n"; git init -q -b main "$s"
+    printf '[package]\nname = "%s"\n\n[dependencies]\n%s' "$n" "$pins" >"$s/Cargo.toml"; mkdir -p "$s/.github/workflows"; echo "name: ci" >"$s/.github/workflows/ci.yml"
+    gitc -C "$s" add -A; gitc -C "$s" commit -qm "init $n"
+    git clone -q --bare "$s" "$GH/patrickjaja/$n.git"
+  done
+  BRIDGES_CLONE_TEMPLATE="$GH/%s.git" bash "$BS" clone "$CL" "$BASES" >/dev/null 2>&1
+  jq -n '{version:"19.9903.0",end:"success",rehearsal:false,base_sha:"abc123def",head_sha:"fed321cba",commits:0,workflow_changes_dropped:false,run_url:"https://github.com/o/r/actions/runs/42",issue:"375"}' >"$RD/status.json"
+  cp "$FX/verify-green.json" "$RD/verify.json"
+}
+bcommit() { # bcommit <name> <file> <subject>
+  echo "$RANDOM $3" >>"$CL/$1/$2"; gitc -C "$CL/$1" add -A; gitc -C "$CL/$1" commit -qm "$3"
+}
+bpin() { # bpin <bridge> <crate> <sha>: point the bridge's pin of <crate> at <sha> and commit
+  sed -i -E "s|(git = \"https://github.com/patrickjaja/$2\", rev = \")[0-9a-f]{40}|\\1$3|" "$CL/$1/Cargo.toml"
+  gitc -C "$CL/$1" add -A; gitc -C "$CL/$1" commit -qm "chore: pin $2 ${3:0:12}"
+}
+bgate() { # bgate <name> <green|red>: add or replace gate bridge-<name> in verify.json, overall follows
+  jq --arg g "bridge-$1" --arg s "$2" '.gates = ([.gates[] | select(.gate != $g)] + [{gate:$g,status:$s,seconds:5,log:("logs/" + $g + ".log")}])
+    | .overall = (if any(.gates[]; .status != "green") then "red" else "green" end)' "$RD/verify.json" >"$RD/v.tmp" && mv "$RD/v.tmp" "$RD/verify.json"
+}
+prepb() { # prepb [rehearsal]: prepare-bridges into $RD (as the update job does)
+  ( cd "$BW" && BRIDGES_DIR="$CL" BRIDGE_BASES="$BASES" REHEARSAL="${1:-false}" AUTO_UPDATE_DIR="$RD" bash "$S" prepare-bridges 2>&1 )
+}
+# pushb: push-bridges against the local GitHub with real git (GH_STUB), every key set unless KEYS_UNSET lists it
+pushb() {
+  local n envs=()
+  for n in "${ALL[@]}"; do
+    case " ${KEYS_UNSET:-} " in *" $n "*) envs+=("$(keyvar "$n")=") ;; *) envs+=("$(keyvar "$n")=$FAKEKEY-$n") ;; esac
+  done
+  ( cd "$BW" && env "${envs[@]}" GH_STUB=1 RESULT_DIR="$RD" BRIDGE_FETCH_TEMPLATE="$GH/%s.git" BRIDGE_PUSH_TEMPLATE="$GH/%s.git" \
+      BRIDGE_KNOWN_HOSTS="$BW/known_hosts" TMPDIR="$BW/tmpdir" bash "$S" push-bridges 2>&1 )
+}
+rmain() { git -C "$GH/patrickjaja/$1.git" rev-parse refs/heads/main; }
+bstat() { jq -r --arg n "$1" '[.results[]? | select(.name == $n)][0] | "\(.status)|\(.reason // "")"' "$RD/bridge-push.json"; }
+bpub() { # bpub <commits in claude-desktop-extra>: publish (DRY_RUN) with this world's result dir
+  jq --argjson c "$1" '.commits = $c' "$RD/status.json" >"$RD/s.tmp" && mv "$RD/s.tmp" "$RD/status.json"
+  DRY_RUN=1 REPO=o/r VERSION=19.9903.0 ISSUE=375 RESULT_DIR="$RD" BUNDLE="$RD/auto-update.bundle" \
+    RUN_URL=https://github.com/o/r/actions/runs/42 DRY_OPEN_PRS_JSON='[]' DRY_NEW_PR_NUMBER=601 bash "$S" publish 2>&1
+}
+bbody() { VERSION=19.9903.0 ISSUE=375 RESULT_DIR="$RD" REPO=o/r bash "$S" render-body; }
+
+# --- auto-update-bridges.sh clone / changed / redirect
+mkbw clone
+expect_eq "bridges clone: seven clones" "$(find "$CL" -mindepth 1 -maxdepth 1 -type d | wc -l)" "7"
+expect_eq "bridges clone: bases in list order" "$(cut -f1 "$BASES" | paste -sd' ')" "cu-atspi cu-overlay cu-abort-watch x11-bridge wlroots-bridge gnome-bridge kwin-portal-bridge"
+expect_eq "bridges clone: base is remote main" "$(awk -F'\t' '$1=="x11-bridge"{print $2}' "$BASES")" "$(rmain x11-bridge)"
+expect_eq "bridges changed: none" "$(bash "$BS" changed "$CL" "$BASES")" ""
+bcommit kwin-portal-bridge src.rs "feat: k"; bcommit cu-atspi src.rs "fix: a"
+expect_eq "bridges changed: list order" "$(bash "$BS" changed "$CL" "$BASES" | paste -sd' ')" "cu-atspi kwin-portal-bridge"
+GCF="$BW/gitconfig"; : >"$GCF"
+GIT_CONFIG_GLOBAL="$GCF" bash "$BS" redirect "$CL" >/dev/null 2>&1
+expect_eq "bridges redirect: crate URL resolves to the clone" "$(GIT_CONFIG_GLOBAL="$GCF" git ls-remote https://github.com/patrickjaja/cu-atspi refs/heads/main | cut -f1)" "$(git -C "$CL/cu-atspi" rev-parse HEAD)"
+expect_eq "bridges redirect: .git URL resolves to the clone" "$(GIT_CONFIG_GLOBAL="$GCF" git ls-remote https://github.com/patrickjaja/cu-atspi.git refs/heads/main | cut -f1)" "$(git -C "$CL/cu-atspi" rev-parse HEAD)"
+expect_lacks "bridges redirect: bridges are not redirected" "$(cat "$GCF")" "x11-bridge"
+
+# --- prepare-bridges
+mkbw prep
+out=$(prepb); BJ="$RD/bridges.json"
+check "prepare-bridges none: bridges.json written" test -s "$BJ"
+expect_eq "prepare-bridges none: empty repos" "$(jq -c .repos "$BJ")" "[]"
+check "prepare-bridges none: no bundle" test -z "$(find "$RD" -name 'bridge-*.bundle')"
+bcommit cu-atspi src.rs "fix(atspi): one"; bcommit cu-atspi src.rs "fix(atspi): two"
+bcommit x11-bridge .github/workflows/ci.yml "ci: touch"
+echo leftover >>"$CL/gnome-bridge/Cargo.toml"; echo new >"$CL/gnome-bridge/untracked.rs"
+out=$(prepb)
+expect_eq "prepare-bridges: entries (commits or leftovers, list order)" "$(jq -r '[.repos[].name] | join(" ")' "$BJ")" "cu-atspi x11-bridge gnome-bridge"
+expect_eq "prepare-bridges: repo" "$(jq -r '.repos[0].repo' "$BJ")" "patrickjaja/cu-atspi"
+expect_eq "prepare-bridges: kind" "$(jq -r '.repos[0].kind' "$BJ")" "crate"
+expect_eq "prepare-bridges: base_sha" "$(jq -r '.repos[0].base_sha' "$BJ")" "$(rmain cu-atspi)"
+expect_eq "prepare-bridges: head_sha" "$(jq -r '.repos[0].head_sha' "$BJ")" "$(git -C "$CL/cu-atspi" rev-parse HEAD)"
+expect_eq "prepare-bridges: commit list oldest first" "$(jq -r '[.repos[0].commits[].subject] | join("|")' "$BJ")" "fix(atspi): one|fix(atspi): two"
+expect_eq "prepare-bridges: commit sha" "$(jq -r '.repos[0].commits[1].sha' "$BJ")" "$(git -C "$CL/cu-atspi" rev-parse HEAD)"
+expect_eq "prepare-bridges: bundle name" "$(jq -r '.repos[0].bundle' "$BJ")" "bridge-cu-atspi.bundle"
+check "prepare-bridges: bundle verifies against remote main" bash -c "git clone -q --bare '$GH/patrickjaja/cu-atspi.git' '$BW/chk.git' && git -C '$BW/chk.git' bundle verify '$RD/bridge-cu-atspi.bundle'"
+expect_eq "prepare-bridges: clean tree" "$(jq -r '.repos[0].dirty' "$BJ")" "false"
+expect_eq "prepare-bridges: .github flag" "$(jq -r '.repos[1].touches_github' "$BJ")" "true"
+expect_eq "prepare-bridges: .github flag off" "$(jq -r '.repos[0].touches_github' "$BJ")" "false"
+expect_eq "prepare-bridges: leftovers only -> dirty" "$(jq -r '.repos[2].dirty' "$BJ")" "true"
+expect_eq "prepare-bridges: leftovers only -> no commits" "$(jq -r '.repos[2].commits | length' "$BJ")" "0"
+expect_eq "prepare-bridges: leftovers only -> no bundle" "$(jq -r '.repos[2].bundle' "$BJ")" ""
+expect_eq "prepare-bridges: leftovers patch named" "$(jq -r '.repos[2].uncommitted_patch' "$BJ")" "gnome-bridge-uncommitted.patch"
+expect_has "prepare-bridges: patch holds tracked change" "$(cat "$RD/gnome-bridge-uncommitted.patch")" "+leftover"
+expect_has "prepare-bridges: patch holds untracked file" "$(cat "$RD/gnome-bridge-uncommitted.patch")" "untracked.rs"
+expect_eq "prepare-bridges: leftovers are not committed" "$(git -C "$CL/gnome-bridge" rev-list --count "$(rmain gnome-bridge)..HEAD")" "0"
+expect_has "prepare-bridges: leftovers stay in the tree" "$(git -C "$CL/gnome-bridge" status --porcelain)" "Cargo.toml"
+expect_eq "prepare-bridges: rehearsal flag" "$(jq -r .rehearsal "$BJ")" "false"
+out=$(prepb true)
+expect_eq "prepare-bridges: rehearsal flag set" "$(jq -r .rehearsal "$BJ")" "true"
+out=$( cd "$BW" && BRIDGES_DIR="$BW/none" BRIDGE_BASES="$BW/none.tsv" AUTO_UPDATE_DIR="$RD/x" bash "$S" prepare-bridges 2>&1 ); rc=$?
+expect_eq "prepare-bridges without clones: exit 0" "$rc" "0"
+expect_eq "prepare-bridges without clones: empty repos" "$(jq -c .repos "$RD/x/bridges.json")" "[]"
+
+# --- push-bridges: order, all pushed, crate pin bump
+mkbw order
+for n in "${ALL[@]}"; do bcommit "$n" src.rs "feat($n): change"; done
+NEWA=$(git -C "$CL/cu-atspi" rev-parse HEAD)
+bpin x11-bridge cu-atspi "$NEWA"
+prepb >/dev/null; for n in "${ALL[@]}"; do bgate "$n" green; done
+OUT=$(pushb); rc=$?
+expect_eq "push-bridges: exit 0" "$rc" "0"
+expect_eq "push-bridges: order crates first, then bridges" "$(grep -oE '^push-bridge [a-z0-9-]+:' <<<"$OUT" | cut -d' ' -f2 | tr -d : | paste -sd' ')" "cu-atspi cu-overlay cu-abort-watch x11-bridge wlroots-bridge gnome-bridge kwin-portal-bridge"
+for n in "${ALL[@]}"; do
+  expect_eq "push-bridges: $n main is the session head" "$(rmain "$n")" "$(git -C "$CL/$n" rev-parse HEAD)"
+done
+expect_eq "push-bridges: bridge pinning the new crate commit pushed" "$(bstat x11-bridge)" "pushed|"
+expect_lacks "push-bridges: key not in output" "$OUT" "FAKEKEYMATERIAL"
+expect_lacks "push-bridges: key not in result" "$(cat "$RD/bridge-push.json")" "FAKEKEYMATERIAL"
+expect_eq "push-bridges: no key file left behind" "$(grep -rl FAKEKEYMATERIAL "$BW/tmpdir" 2>/dev/null | wc -l)" "0"
+expect_eq "push-bridges: result commit list" "$(jq -r '[.results[] | select(.name=="x11-bridge") | .commits[].subject] | join("|")' "$RD/bridge-push.json")" "feat(x11-bridge): change|chore: pin cu-atspi ${NEWA:0:12}"
+B=$(bbody)
+expect_has "body: Bridge commits section" "$B" "## Bridge commits"
+expect_has "body: pushed commit link" "$B" "https://github.com/patrickjaja/x11-bridge/commit/$(git -C "$CL/x11-bridge" rev-parse HEAD)"
+expect_has "body: pushed are already on main" "$B" "already on \`main\`"
+expect_has "body: ship with the next release regardless" "$B" "next release"
+p1=$(pos "$B" "## Verification"); p2=$(pos "$B" "## Bridge commits"); p3=$(pos "$B" "## Report")
+if [ "$p1" -lt "$p2" ] && [ "$p2" -lt "$p3" ]; then pass "body: Bridge commits between Verification and Report"; else fail "body: Bridge commits between Verification and Report" "$p1 $p2 $p3"; fi
+expect_lacks "body: key never in body" "$B" "FAKEKEYMATERIAL"
+OUT=$(pushb)
+expect_has "push-bridges second run: remote moved -> skipped, no force" "$(bstat cu-atspi)" "skipped|"
+
+# --- each skip condition on its own; one skip does not stop the others
+mkbw skips
+for n in cu-atspi cu-overlay cu-abort-watch x11-bridge wlroots-bridge gnome-bridge; do bcommit "$n" src.rs "fix($n): x"; done
+bcommit wlroots-bridge .github/workflows/ci.yml "ci: change"
+NEWO=$(git -C "$CL/cu-overlay" rev-parse HEAD)
+bpin gnome-bridge cu-overlay "$NEWO"
+prepb >/dev/null
+for n in "${ALL[@]}"; do bgate "$n" green; done
+bgate cu-overlay red                          # gate red -> cu-overlay skipped -> gnome-bridge pin unavailable
+jq '.gates |= map(select(.gate != "bridge-cu-abort-watch"))' "$RD/verify.json" >"$RD/v.tmp" && mv "$RD/v.tmp" "$RD/verify.json"
+ADV="$BW/adv"; git clone -q "$GH/patrickjaja/cu-atspi.git" "$ADV"; echo moved >"$ADV/m"; gitc -C "$ADV" add -A; gitc -C "$ADV" commit -qm "someone else"; git -C "$ADV" push -q origin main 2>/dev/null
+MOVED=$(rmain cu-atspi); X0=$(rmain x11-bridge)
+OUT=$(KEYS_UNSET="x11-bridge" pushb); rc=$?
+expect_eq "skips: exit 0" "$rc" "0"
+expect_has "skip remote moved: reason" "$(bstat cu-atspi)" "skipped|remote main moved"
+expect_eq "skip remote moved: remote untouched" "$(rmain cu-atspi)" "$MOVED"
+expect_has "skip gate red: reason" "$(bstat cu-overlay)" "skipped|gate bridge-cu-overlay is red"
+expect_has "skip gate missing: reason" "$(bstat cu-abort-watch)" "skipped|gate bridge-cu-abort-watch is missing"
+expect_has "skip key missing: reason" "$(bstat x11-bridge)" "skipped|secret BRIDGE_KEY_X11_BRIDGE is not set"
+expect_eq "skip key missing: remote untouched" "$(rmain x11-bridge)" "$X0"
+expect_has "skip .github: reason" "$(bstat wlroots-bridge)" "skipped|a commit touches .github/"
+expect_has "skip pin not on GitHub: reason" "$(bstat gnome-bridge)" "skipped|pins cu-overlay ${NEWO:0:12}"
+expect_eq "skip pin not on GitHub: remote untouched" "$(rmain gnome-bridge)" "$(awk -F'\t' '$1=="gnome-bridge"{print $2}' "$BASES")"
+expect_eq "skips: repository without commits gets no result" "$(bstat kwin-portal-bridge)" "null|"
+expect_eq "skips: nothing pushed at all" "$(jq '[.results[] | select(.status=="pushed")] | length' "$RD/bridge-push.json")" "0"
+B=$(bbody)
+expect_has "body skipped: reason shown" "$B" "gate bridge-cu-overlay is red"
+expect_has "body skipped: bundle named" "$B" "bridge-cu-overlay.bundle"
+expect_lacks "body skipped: no commit link for skipped" "$B" "https://github.com/patrickjaja/cu-overlay/commit/"
+expect_has "body skipped: artifact named" "$B" "auto-update-result"
+
+# one skipped, others pushed
+mkbw mixed
+bcommit cu-atspi src.rs "fix: a"; bcommit cu-abort-watch src.rs "fix: w"; bcommit kwin-portal-bridge src.rs "fix: k"
+prepb >/dev/null; bgate cu-atspi green; bgate cu-abort-watch red; bgate kwin-portal-bridge green
+OUT=$(pushb)
+expect_eq "mixed: cu-atspi pushed" "$(bstat cu-atspi)" "pushed|"
+expect_has "mixed: cu-abort-watch skipped" "$(bstat cu-abort-watch)" "skipped|"
+expect_eq "mixed: kwin-portal-bridge pushed after a skip" "$(bstat kwin-portal-bridge)" "pushed|"
+OUTP=$(bpub 0)
+expect_has "zero cde commits, bridges pushed: issue comment" "$OUTP" "DRY-RUN: gh issue comment 375"
+expect_has "zero cde commits: comment says no changes" "$OUTP" "no changes"
+expect_has "zero cde commits: comment lists pushed bridge" "$OUTP" "pushed to main: patrickjaja/cu-atspi (1 commit)"
+expect_has "zero cde commits: comment lists skipped bridge" "$OUTP" "skipped: patrickjaja/cu-abort-watch (gate bridge-cu-abort-watch is red)"
+OUTP=$(bpub 3)
+expect_has "PR comment lists bridge commits" "$OUTP" "patrickjaja/kwin-portal-bridge (1 commit)"
+expect_has "PR body file has the section" "$(cat "$RD/pr-body.md")" "## Bridge commits"
+OUTP=$(DRY_PR_CREATE_FAIL="boom" bpub 3)
+expect_has "PR create failure comment lists bridge commits" "$OUTP" "pushed to main: patrickjaja/cu-atspi"
+expect_lacks "publish: key never in output" "$OUTP" "FAKEKEYMATERIAL"
+
+# a bridge whose pinned crate commit was pushed in this run is pushed too
+mkbw pinok
+bcommit cu-abort-watch src.rs "feat: w"; NEWW=$(git -C "$CL/cu-abort-watch" rev-parse HEAD)
+bpin wlroots-bridge cu-abort-watch "$NEWW"
+prepb >/dev/null; bgate cu-abort-watch green; bgate wlroots-bridge green
+OUT=$(pushb)
+expect_eq "pin to crate pushed in this run: crate pushed" "$(bstat cu-abort-watch)" "pushed|"
+expect_eq "pin to crate pushed in this run: bridge pushed" "$(bstat wlroots-bridge)" "pushed|"
+
+# rehearsal never pushes
+mkbw reh
+bcommit cu-atspi src.rs "fix: a"; bcommit x11-bridge src.rs "fix: x"
+prepb true >/dev/null; bgate cu-atspi green; bgate x11-bridge green
+A0=$(rmain cu-atspi); X0=$(rmain x11-bridge)
+OUT=$(pushb)
+expect_has "rehearsal: crate skipped" "$(bstat cu-atspi)" "skipped|rehearsal"
+expect_has "rehearsal: bridge skipped" "$(bstat x11-bridge)" "skipped|rehearsal"
+expect_eq "rehearsal: crate remote untouched" "$(rmain cu-atspi)" "$A0"
+expect_eq "rehearsal: bridge remote untouched" "$(rmain x11-bridge)" "$X0"
+# status.json alone saying rehearsal is enough
+mkbw reh2
+bcommit cu-atspi src.rs "fix: a"; prepb >/dev/null; bgate cu-atspi green
+jq '.rehearsal = true' "$RD/status.json" >"$RD/s.tmp" && mv "$RD/s.tmp" "$RD/status.json"
+OUT=$(pushb)
+expect_has "rehearsal from status.json: skipped" "$(bstat cu-atspi)" "skipped|rehearsal"
+
+# a pin to a repository that is not a listed crate; a bridges.json that names another repository
+mkbw foreign
+bcommit wlroots-bridge src.rs "fix: w"
+sed -i -E 's|https://github.com/patrickjaja/cu-overlay"|https://github.com/someone/cu-overlay"|' "$CL/wlroots-bridge/Cargo.toml"
+gitc -C "$CL/wlroots-bridge" add -A; gitc -C "$CL/wlroots-bridge" commit -qm "chore: move pin"
+bcommit cu-atspi src.rs "fix: a"
+prepb >/dev/null; bgate wlroots-bridge green; bgate cu-atspi green
+jq '(.repos[] | select(.name == "cu-atspi") | .repo) = "patrickjaja/claude-desktop-extra"' "$RD/bridges.json" >"$RD/b.tmp" && mv "$RD/b.tmp" "$RD/bridges.json"
+OUT=$(pushb)
+expect_has "foreign pin: skipped" "$(bstat wlroots-bridge)" "skipped|refused git dependency cu-overlay: points at someone/cu-overlay"
+expect_eq "repository from the list file, not bridges.json: pushed to the listed one" "$(bstat cu-atspi)" "pushed|"
+expect_eq "repository from the list file: listed remote moved" "$(rmain cu-atspi)" "$(git -C "$CL/cu-atspi" rev-parse HEAD)"
+expect_eq "repository from the list file: recorded repo" "$(jq -r '.results[] | select(.name=="cu-atspi") | .repo' "$RD/bridge-push.json")" "patrickjaja/cu-atspi"
+
+# git dependency forms in Cargo.toml (rule: only the shared crates, only by full rev; crates too)
+bset() { # bset <name> <path> <content> <subject>: write a file and commit it
+  mkdir -p "$(dirname "$CL/$1/$2")"; printf '%s\n' "$3" >"$CL/$1/$2"; gitc -C "$CL/$1" add -A; gitc -C "$CL/$1" commit -qm "$4"
+}
+mkbw forms
+RA=$(rmain cu-atspi); RO=$(rmain cu-overlay)
+H='[package]
+name = "b"
+'
+bset x11-bridge Cargo.toml "$H
+[dependencies]
+cu-atspi = { git = \"https://github.com/patrickjaja/cu-atspi\", branch = \"main\" }" "chore: branch pin"
+bset wlroots-bridge Cargo.toml "$H
+[dependencies]
+cu-atspi = { git = \"https://github.com/patrickjaja/cu-atspi\" }" "chore: no pin"
+bset gnome-bridge Cargo.toml "$H
+[dependencies]
+cu-atspi = { git = \"ssh://git@github.com/patrickjaja/cu-atspi.git\", rev = \"$RA\" }" "chore: ssh url"
+bset kwin-portal-bridge Cargo.toml "$H
+[dependencies]
+serde = \"1\"
+
+[dependencies.cu-atspi]
+git = \"https://github.com/patrickjaja/cu-atspi.git\"
+rev = \"$RA\"
+features = [\"clap\"]
+
+[target.'cfg(unix)'.dev-dependencies]
+cu-overlay = { git = \"https://github.com/patrickjaja/cu-overlay\", rev = \"$RO\" }" "chore: section form"
+bset cu-overlay Cargo.toml "[package]
+name = \"cu-overlay\"
+
+[dependencies.helper]
+git = \"https://github.com/patrickjaja/x11-bridge\"
+rev = \"$RA\"" "chore: crate with a git dependency"
+bset cu-abort-watch Cargo.toml '[package
+name = "broken"' "chore: broken toml"
+bcommit cu-atspi src.rs "fix: a"
+prepb >/dev/null; for n in "${ALL[@]}"; do bgate "$n" green; done
+OUT=$(pushb); rc=$?
+expect_eq "dep forms: exit 0" "$rc" "0"
+expect_has "dep form branch pin: refused" "$(bstat x11-bridge)" "skipped|refused git dependency cu-atspi: not pinned by a full 40-hex rev (branch)"
+expect_has "dep form no pin: refused" "$(bstat wlroots-bridge)" "skipped|refused git dependency cu-atspi: not pinned by a full 40-hex rev"
+expect_has "dep form ssh URL: refused" "$(bstat gnome-bridge)" "skipped|refused git dependency cu-atspi: URL ssh://git@github.com/patrickjaja/cu-atspi.git is not https://github.com/"
+expect_eq "dep form section + target table, valid pins: pushed" "$(bstat kwin-portal-bridge)" "pushed|"
+expect_has "dep form in a crate (section, foreign repo): refused" "$(bstat cu-overlay)" "skipped|refused git dependency helper: points at patrickjaja/x11-bridge"
+expect_has "dep form unparsable Cargo.toml: refused" "$(bstat cu-abort-watch)" "skipped|cannot parse Cargo.toml"
+expect_eq "dep forms: crate without git dependencies pushed" "$(bstat cu-atspi)" "pushed|"
+expect_eq "dep forms: refused bridge remote untouched" "$(rmain x11-bridge)" "$(awk -F'\t' '$1=="x11-bridge"{print $2}' "$BASES")"
+
+mkbw forms2
+RA=$(rmain cu-atspi)
+bset x11-bridge Cargo.toml "$H
+[dependencies.cu-atspi]
+git = \"https://github.com/patrickjaja/cu-atspi\"
+branch = \"main\"" "chore: section branch"
+bset wlroots-bridge Cargo.toml "$H
+[dependencies]
+cu-atspi = { git = \"git+https://github.com/patrickjaja/cu-atspi\", rev = \"$RA\" }" "chore: git+ url"
+bset gnome-bridge Cargo.toml "$H
+[dependencies]
+cu-atspi = { git = \"https://github.com/patrickjaja/cu-atspi\", tag = \"v1\" }" "chore: tag"
+bset kwin-portal-bridge Cargo.toml "$H
+[dependencies]
+cu-atspi = { git = \"https://gitlab.com/patrickjaja/cu-atspi\", rev = \"$RA\" }" "chore: other host"
+bset cu-atspi .cargo/config.toml '[patch."https://github.com/patrickjaja/cu-overlay"]
+cu-overlay = { path = "../x" }' "chore: config patch"
+bset cu-abort-watch sub/Cargo.toml "[package]
+name = \"member\"
+[build-dependencies]
+x = { git = \"https://github.com/someone/x\", rev = \"$RA\" }" "chore: member with foreign git dep"
+prepb >/dev/null; for n in "${ALL[@]}"; do bgate "$n" green; done
+OUT=$(pushb)
+expect_has "dep form section + branch: refused" "$(bstat x11-bridge)" "skipped|refused git dependency cu-atspi: not pinned by a full 40-hex rev (branch)"
+expect_has "dep form git+ URL: refused" "$(bstat wlroots-bridge)" "skipped|refused git dependency cu-atspi: URL git+https://"
+expect_has "dep form tag: refused" "$(bstat gnome-bridge)" "skipped|refused git dependency cu-atspi: not pinned by a full 40-hex rev (tag)"
+expect_has "dep form other host: refused" "$(bstat kwin-portal-bridge)" "skipped|refused git dependency cu-atspi: URL https://gitlab.com/"
+expect_has "cargo config patch: refused" "$(bstat cu-atspi)" "skipped|.cargo/config.toml has [patch]"
+expect_has "member Cargo.toml checked too: refused" "$(bstat cu-abort-watch)" "skipped|sub/Cargo.toml: refused git dependency x: points at someone/x"
+
+# rejected push and missing bundle
+mkbw rej
+bcommit cu-atspi src.rs "fix: a"; bcommit x11-bridge src.rs "fix: x"; bcommit gnome-bridge src.rs "fix: g"
+prepb >/dev/null; bgate cu-atspi green; bgate x11-bridge green; bgate gnome-bridge green
+printf '#!/bin/sh\necho "remote: BRIDGE-HOOK-REJECT" >&2\nexit 1\n' >"$GH/patrickjaja/cu-atspi.git/hooks/pre-receive"; chmod +x "$GH/patrickjaja/cu-atspi.git/hooks/pre-receive"
+rm "$RD/bridge-x11-bridge.bundle"
+OUT=$(pushb)
+expect_has "rejected push: skipped with reason" "$(bstat cu-atspi)" "skipped|push rejected"
+expect_has "missing bundle: skipped" "$(bstat x11-bridge)" "skipped|bundle"
+expect_eq "rejected push: later repository still pushed" "$(bstat gnome-bridge)" "pushed|"
+
+# DRY_RUN: printed, not pushed
+mkbw dry
+bcommit cu-atspi src.rs "fix: a"; NEWA=$(git -C "$CL/cu-atspi" rev-parse HEAD); bpin kwin-portal-bridge cu-atspi "$NEWA"
+prepb >/dev/null; bgate cu-atspi green; bgate kwin-portal-bridge green
+A0=$(rmain cu-atspi); K0=$(rmain kwin-portal-bridge)
+OUT=$( cd "$BW" && DRY_RUN=1 RESULT_DIR="$RD" BRIDGE_FETCH_TEMPLATE="$GH/%s.git" BRIDGE_KEY_CU_ATSPI="$FAKEKEY" BRIDGE_KEY_KWIN_PORTAL_BRIDGE="$FAKEKEY" \
+  TMPDIR="$BW/tmpdir" bash "$S" push-bridges 2>&1 )
+expect_has "dry run: push printed" "$OUT" "DRY-RUN: git push git@github.com:patrickjaja/cu-atspi.git $NEWA:refs/heads/main"
+expect_eq "dry run: remote untouched" "$(rmain cu-atspi)" "$A0"
+expect_eq "dry run: bridge pinning the simulated crate push is pushed (simulated)" "$(bstat kwin-portal-bridge)" "pushed|"
+expect_eq "dry run: bridge remote untouched" "$(rmain kwin-portal-bridge)" "$K0"
+expect_eq "dry run: marked simulated" "$(jq -r '.results[0].simulated' "$RD/bridge-push.json")" "true"
+expect_lacks "dry run: key not printed" "$OUT" "FAKEKEYMATERIAL"
+expect_has "dry run body: says simulated" "$(bbody)" "dry run"
+OUT=$( cd "$BW" && DRY_RUN=1 RESULT_DIR="$RD" BRIDGE_KEY="$FAKEKEY" bash "$S" push-bridge cu-atspi 2>&1 ); rc=$?
+expect_eq "dry run without local mirrors: exit 0" "$rc" "0"
+expect_has "dry run without local mirrors: skipped, no network" "$(bstat cu-atspi)" "skipped|dry run without local mirrors"
+
+# missing / corrupt bridges.json, and no section when no bridge changed
+for kind in missing corrupt; do
+  d=$(mkres br-$kind success 2 false green report-full.md)
+  if [ "$kind" = corrupt ]; then echo '{nope' >"$d/bridges.json"; fi
+  out=$(RESULT_DIR="$d" GH_STUB=1 bash "$S" push-bridges 2>&1); rc=$?
+  expect_eq "push-bridges $kind bridges.json: exit 0" "$rc" "0"
+  expect_has "push-bridges $kind bridges.json: note" "$out" "bridges.json"
+  B=$(body "$d")
+  expect_has "render-body $kind bridges.json: section with note" "$B" "## Bridge commits"
+  expect_has "render-body $kind bridges.json: note" "$B" "did not produce a result"
+  OUT=$(DRY_OPEN_PRS_JSON='[]' pub "$d"); rc=$?
+  expect_eq "publish $kind bridges.json: exit 0" "$rc" "0"
+  expect_has "publish $kind bridges.json: comment note" "$OUT" "Bridge commits: no result"
+done
+d=$(mkres br-none success 2 false green report-full.md)
+echo '{"rehearsal":false,"repos":[]}' >"$d/bridges.json"
+B=$(body "$d")
+expect_lacks "render-body no bridge changes: no section" "$B" "## Bridge commits"
+OUT=$(DRY_OPEN_PRS_JSON='[]' pub "$d")
+expect_lacks "publish no bridge changes: comment silent about bridges" "$OUT" "Bridge commits"
+
 ##### global hygiene #####
-if [ -z "$(grep -F "$EMDASH" "$S" "${BASH_SOURCE[0]}" || true)" ]; then pass "no em-dash in scripts"; else fail "no em-dash in scripts"; fi
+if [ -z "$(grep -F "$EMDASH" "$S" "$BS" "$ROOT/.github/scripts/auto-update-verify.sh" "$ROOT/.github/auto-update-bridges.txt" "$ROOT/.github/workflows/auto-update.yml" "${BASH_SOURCE[0]}" || true)" ]; then pass "no em-dash in scripts"; else fail "no em-dash in scripts"; fi
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "ALL PASSED"; else echo "$FAILS FAILED"; exit 1; fi

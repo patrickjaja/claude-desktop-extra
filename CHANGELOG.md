@@ -18,6 +18,7 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 - When a release run fails before publishing, `auto-update.yml` runs `/update <version>` headless in a container with a read-only token, re-runs the gates, and opens a draft pull request (verification table, session report, "Needs maintainer sign-off" list). Merging it triggers the release via `auto-update-release.yml`.
 - Needs the repository setting "Allow GitHub Actions to create and approve pull requests" and the secret `CLAUDE_TOKEN_CI`; without the setting, the branch is pushed and the tracking issue links to open the PR by hand. Start or smoke-test by hand with `gh workflow run auto-update.yml -f version=<version> [-f mode=smoke]`.
+- The run also checks out the seven Computer Use repositories (`cu-atspi`, `cu-overlay`, `cu-abort-watch`, `x11-bridge`, `wlroots-bridge`, `gnome-bridge`, `kwin-portal-bridge`). When an upstream change needs an adjustment there, the session commits in them and the publish job pushes those commits to each repository's `main` with a per-repository deploy key (secrets `BRIDGE_KEY_<NAME>`), only when that repository's own checks are green; the PR body lists them under "Bridge commits". They ship with the next release.
 
 ## 2026-12-10
 
