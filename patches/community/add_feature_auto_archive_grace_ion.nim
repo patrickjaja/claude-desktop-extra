@@ -24,7 +24,10 @@
 # the chunk it was read from (all three must import the same vendor-frame
 # file), and that export to the target chunk's own local name through the
 # target chunk's import list; the rail's own `aside` call must use the same
-# jsxs.
+# jsxs. Since v19.9903.0 the chunks declare `var` where they had `let` and use
+# aliases from one top-level `var a=b,...;` statement after the imports
+# (vendorImports resolves them); the preference subscriber moved to a chunk
+# of its own.
 import std/[os, strutils, tables]
 import regex
 
@@ -46,7 +49,7 @@ proc vendorImports(
 ): tuple[file: string, byExport, byLocal: Table[string, string]] =
   let m = unique(
     s,
-    re2"""import\{([^}]+)\}from"(\./vendor-frame-[^"]+\.js)"""",
+    re2"""import\{([^}]+)\}from"(\./vendor-frame-[^"]+\.js)";""",
     "vendor-frame import list",
   )
   result.file = s[m.group(1)]
@@ -60,6 +63,23 @@ proc vendorImports(
         parts[0]
     result.byExport[exported] = local
     result.byLocal[local] = exported
+  # v19.9903.0 (Rolldown): the import prologue is followed by one top-level
+  # alias statement, `var It=gl,Cn=VC,Ln=Rr,...;`, and the chunk's code uses
+  # those aliases instead of the import locals. An alias of a vendor-frame
+  # local (directly or through an earlier alias of the block) resolves to the
+  # same export. Only that one statement is read: it must start right after
+  # the import statements and consist of `name=name` pairs only. The import
+  # locals stay in scope, so byExport keeps naming them.
+  var aliasM: RegexMatch2
+  if s.find(
+    re2"""(?:import[^;"]*"[^"]+";)*var ((?:[\w$]+=[\w$]+,)*[\w$]+=[\w$]+);""",
+    aliasM,
+    m.boundaries.b + 1,
+  ) and aliasM.boundaries.a == m.boundaries.b + 1:
+    for pair in s[aliasM.group(0)].split(','):
+      let sides = pair.split('=')
+      if sides.len == 2 and sides[1] in result.byLocal and sides[0] notin result.byLocal:
+        result.byLocal[sides[0]] = result.byLocal[sides[1]]
 
 type Aliases = object
   vendor: string
@@ -68,15 +88,15 @@ type Aliases = object
 const subOldRe =
   re2"""\[[\w$]+,[\w$]+\]=([\w$]+)\(\),[^;]*;return [^;]*;let [^;]*?ccAutoArchiveOnPrClose===!0\)\};return [^;]*?getPreferences[^;]*?,([\w$]+)\([\w$]+,[\w$]+\),[\w$]+\}"""
 const subNewRe =
-  re2"""\{0:[\w$]+,1:[\w$]+\}=([\w$]+)\(\);return ([\w$]+)\(\(\)=>\{if\(![\w$]+\)return;let [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\([\w$]+,[\w$]+\),[\w$]+\([\w$]+\)\},[\w$]+\([\w$]+\)\),[\w$]+\}"""
+  re2"""\{0:[\w$]+,1:[\w$]+\}=([\w$]+)\(\);return ([\w$]+)\(\(\)=>\{if\(![\w$]+\)return;(?:let|var) [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\([\w$]+,[\w$]+\),[\w$]+\([\w$]+\)\},[\w$]+\([\w$]+\)\),[\w$]+\}"""
 const divRe =
   re2"""([\w$]+)\("div",\{role:"status","aria-live":"polite","data-find-omitted":"",className:(`[^`]*`|"[^"]*"),children:([^}]+)\}\)"""
 const onscreenRe =
   re2"""if\([\w$]+!==void 0&&[\w$]+\([\w$]+\)\)return [^;]*?([\w$]+)\([\w$]+,\{sessionRef:[\w$]+\}\)"""
 const rowOldRe =
-  re2"""function [\w$]+\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?([\w$]+)\(([\w$]+),\{children:\[[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\]\}\)\):[\w$]+\[\d+\]\}"""
+  re2"""function [\w$]+\([\w$]+,[\w$]+\)\{(?:let|var) [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?([\w$]+)\(([\w$]+),\{children:\[[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\]\}\)\):[\w$]+\[\d+\]\}"""
 const rowNewRe =
-  re2"""function [\w$]+\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?[\w$]+\(([\w$]+),[\w$]+\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\)\)\}"""
+  re2"""function [\w$]+\([\w$]+,[\w$]+\)\{(?:let|var) [\w$]+=[\w$]+\(\d+\),\{repoKey:[\w$]+,sessionRef:[\w$]+,sessionRepo:[\w$]+,(?:sessionRepos:[\w$]+,)?isPrimary:[\w$]+,[\s\S]*?[\w$]+\(([\w$]+),[\w$]+\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\)\)\}"""
 
 proc resolveAliases(pref, notice, row: string): Aliases =
   let subOld = pref.findAll(subOldRe)
@@ -191,7 +211,7 @@ proc restoreRail(s: string): string =
 proc applyNotice(s: string, aliases: Aliases): string =
   let site = unique(
     s,
-    re2"""function ([\w$]+)\(([\w$]+)\)\{let [\w$]+=[\w$]+\(\d+\),\{hold:[\w$]+,sessionRef:[\w$]+\}=[\w$]+,""",
+    re2"""function ([\w$]+)\(([\w$]+)\)\{(?:let|var) [\w$]+=[\w$]+\(\d+\),\{hold:[\w$]+,sessionRef:[\w$]+\}=[\w$]+,""",
     "notice",
   )
   let jsx = unique(
@@ -219,7 +239,7 @@ proc applyNotice(s: string, aliases: Aliases): string =
 proc applyRail(s: string, aliases: Aliases): string =
   let site = unique(
     s,
-    re2"""function ([\w$]+)\(([\w$]+)\)\{let [\w$]+=[\w$]+\(\d+\),\{session:[\w$]+,pullRequests:[\w$]+,plan:[\w$]+,artifacts:[\w$]+,[^}]+outputsSession:[\w$]+,""",
+    re2"""function ([\w$]+)\(([\w$]+)\)\{(?:let|var) [\w$]+=[\w$]+\(\d+\),\{session:[\w$]+,pullRequests:[\w$]+,plan:[\w$]+,artifacts:[\w$]+,[^}]+outputsSession:[\w$]+,""",
     "session rail",
   )
   let bodyEnd = s.find("function ", site.boundaries.b)
@@ -241,7 +261,10 @@ proc applyRail(s: string, aliases: Aliases): string =
   let imports = vendorImports(s)
   let jsxMany = imports.byExport[aliases.exports[3]]
   let jsxOne = imports.byExport[aliases.exports[2]]
-  if body[aside.group(0)] != jsxMany:
+  # The aside's callee is the import local, or (v19.9903.0) an alias of it.
+  let asideLocal = body[aside.group(0)]
+  if asideLocal notin imports.byLocal or
+      imports.byLocal[asideLocal] != aliases.exports[3]:
     raise newException(ValueError, "session rail: aside is not built with jsxs")
   let name = s[site.group(0)]
   let arg = s[site.group(1)]

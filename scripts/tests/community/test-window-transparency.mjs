@@ -997,6 +997,21 @@ function openPopout(r, opener, name, opts) {
     ok(plain.overrideBrowserWindowOptions.transparent === false && plain.overrideBrowserWindowOptions.show === false,
        "patched handler: without the module the options are upstream's");
 
+    // 19.9903.0: getDefaultWindowOptions takes the registration's props.
+    const MGR19 = MGR.replace("getDefaultWindowOptions(){", "getDefaultWindowOptions(e){")
+      .replace("n=this.getDefaultWindowOptions()", "n=this.getDefaultWindowOptions(a.props)");
+    ok(MGR19 !== MGR && MGR19.includes("getDefaultWindowOptions(a.props)"), "fixture: the 19.9903.0 shape differs from the old one");
+    const good19 = run('"use strict";' + MAIN + MGR19);
+    ok(good19.code === 0 && /\[OK\] pop-out window options: wrapped/.test(good19.out) &&
+       good19.text.split("overrideBrowserWindowOptions:(globalThis.__cdbWinTransPopout||function(w,f,o){return o})(e,r,{...n,...t,").length - 1 === 1,
+       "fixture (19.9903.0, defaults built from the registration's props): the pop-out sub-patch applies once");
+    const again19 = run(good19.text);
+    ok(again19.code === 0 && again19.text === good19.text && /already present \(idempotent\)/.test(again19.out),
+       "fixture (19.9903.0): a second run is idempotent and says so");
+    const skewDefaults = run('"use strict";' + MAIN + MGR19.replace("getDefaultWindowOptions(a.props)", "getDefaultWindowOptions(x.props)"));
+    ok(skewDefaults.code !== 0 && /do not line up/.test(skewDefaults.out),
+       "fixture whose defaults are built from another registration's props: the patch fails");
+
     // Shapes the sub-patch must refuse loudly instead of passing silently.
     const absent = run('"use strict";' + MAIN + "class M{}\n");
     ok(absent.code !== 0 && /matched 0\/1/.test(absent.out), "fixture without the window manager: the patch fails");

@@ -33,8 +33,10 @@
 #   C. Pop-out windows: the window manager's window.open handler (v5.1231.2)
 #        let{frameName:r,url:i}=t,a=this.pendingWindows.get(r);
 #        if(i==="about:blank"&&a){if(a.ownerWebContentsId!==e.id)return ...;
-#        let t=this.buildConstructorOptions(a.props,e),n=this.getDefaultWindowOptions();
+#        let t=this.buildConstructorOptions(a.props,e),n=this.getDefaultWindowOptions(a.props);
 #        return{action:"allow",overrideBrowserWindowOptions:{...n,...t,webPreferences:{...},show:!1}}}
+#      (v19.9903.0 hands the registration's props to getDefaultWindowOptions;
+#      up to v18.57950.2 the call had no argument - both are accepted)
 #      gets its options literal wrapped as
 #        (globalThis.__cdbWinTransPopout||function(w,f,o){return o})(e,r,{...})
 #      - <opener webContents>, <frame name>, the untouched literal. The
@@ -73,12 +75,14 @@ const EXPECTED_PATCHES = 3 # head injection + options-literal spread + pop-out w
 # arg, 4 url var compared to about:blank, 5 registration tested, 6 registration
 # whose owner is checked, 7 opener in the owner check, 8 constructor-options
 # var, 9 registration whose props are built, 10 opener passed to
-# buildConstructorOptions, 11 defaults var, 12 the options literal, 13 its
-# first spread (defaults), 14 its second spread (constructor options).
+# buildConstructorOptions, 11 defaults var, 12 registration whose props go to
+# getDefaultWindowOptions (v19.9903.0; empty for the argument-less call up to
+# v18.57950.2), 13 the options literal, 14 its first spread (defaults), 15 its
+# second spread (constructor options).
 let popoutPattern = re2(
   """let\{frameName:([\w$]+),url:([\w$]+)\}=[\w$]+,([\w$]+)=this\.pendingWindows\.get\(([\w$]+)\);""" &
     """if\(([\w$]+)==="about:blank"&&([\w$]+)\)\{if\(([\w$]+)\.ownerWebContentsId!==([\w$]+)\.id\)return[^;]*;""" &
-    """let ([\w$]+)=this\.buildConstructorOptions\(([\w$]+)\.props,([\w$]+)\),([\w$]+)=this\.getDefaultWindowOptions\(\);""" &
+    """let ([\w$]+)=this\.buildConstructorOptions\(([\w$]+)\.props,([\w$]+)\),([\w$]+)=this\.getDefaultWindowOptions\((?:([\w$]+)\.props)?\);""" &
     """return\{action:"allow",overrideBrowserWindowOptions:(\{\.\.\.([\w$]+),\.\.\.([\w$]+),webPreferences:\{[^{}]*\},show:!1\})\}"""
 )
 
@@ -98,8 +102,15 @@ proc wrapPopoutOptions*(input: string): string =
   proc g(i: int): string =
     input[m.group(i)]
 
+  let m12 = m.group(12)
+  let defaultsArg =
+    if m12.b >= m12.a:
+      input[m12]
+    else:
+      ""
   if g(0) != g(3) or g(1) != g(4) or g(2) != g(5) or g(2) != g(6) or g(2) != g(9) or
-      g(7) != g(10) or g(8) != g(14) or g(11) != g(13):
+      g(7) != g(10) or g(8) != g(15) or g(11) != g(14) or
+      (defaultsArg.len > 0 and defaultsArg != g(2)):
     raise newException(
       ValueError,
       "window manager open handler: identifiers do not line up (frame name, url, registration, opener or spreads) - re-audit",
@@ -112,7 +123,7 @@ proc wrapPopoutOptions*(input: string): string =
       ValueError,
       "window manager open handler: a spread variable shadows the frame name or the opener - re-audit",
     )
-  let lit = m.group(12)
+  let lit = m.group(13)
   result =
     input[0 ..< lit.a] & POPOUT_FN & "(" & g(10) & "," & g(0) & "," & input[lit] & ")" &
     input[lit.b + 1 .. ^1]

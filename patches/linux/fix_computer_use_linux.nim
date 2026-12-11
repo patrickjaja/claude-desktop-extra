@@ -1392,12 +1392,30 @@ proc apply*(input: string): string =
   # {let{unhideComputerUseAppsWin32:..}=...}if(process.platform==="linux"){
   # let{unhideComputerUseAppsLinux:X}=...;await X(P);return}`, exactly once (the
   # export names are the stable part).
+  #
+  # v19.9903.0 put a wait in front of the win32 arm's import
+  # (`{if(vT()){let{computerUseMayBeActing:e}=await ...;for(;...;)await(...)}
+  # await NMn(...unhideComputerUseAppsWin32...);return}`): the arm now holds
+  # statements and two nested brace levels. It is still matched loosely: a
+  # brace-balanced body of up to two nested levels, which must name
+  # unhideComputerUseAppsWin32 (checked on the matched arm below, so the name
+  # cannot come from another arm) and stay under 1200 characters.
   block:
     let pat =
-      re"""(async function ([\w$]+)\(([\w$]+)\)\{if\(\3\.length!==0\)\{if\(process\.platform===(["`])win32\4\)\{(?=[^;]{0,300}unhideComputerUseAppsWin32)(?:[^{}]|\{[^{}]{0,120}\}){1,600}?\}if\(process\.platform===\4linux\4\)\{)(let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \6\(\3\);return\})"""
-    let hits = countMatches(content, pat)
+      re"""(async function ([\w$]+)\(([\w$]+)\)\{if\(\3\.length!==0\)\{if\(process\.platform===(["`])win32\4\)\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})+?\}if\(process\.platform===\4linux\4\)\{)(let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \6\(\3\);return\})"""
+    var hits = 0
+    var winArmOk = false
+    for m in content.findIter(pat):
+      inc hits
+      let head = m.captures[0]
+      let armStart = head.find("win32")
+      winArmOk =
+        armStart >= 0 and head.len - armStart <= 1200 and
+        head[armStart ..^ 1].contains("unhideComputerUseAppsWin32")
     if hits != 1:
       echo &"  [FAIL] 4h unhide routing: {hits} matches of upstream's unhide function, expected 1"
+    elif not winArmOk:
+      echo "  [FAIL] 4h unhide routing: the win32 arm in front of the Linux arm does not name unhideComputerUseAppsWin32 (or grew past 1200 characters) - re-audit"
     else:
       let fnName = content.find(pat).get().captures[1]
       let n = replaceFirst(
@@ -3241,11 +3259,19 @@ proc apply*(input: string): string =
     # dispatch's adapter (qaPat group 2) only when upstream's takes one.
     let tierPat =
       re"""function ([\w$]+)\((?:([\w$]+),)?([\w$]+),([\w$]+),([\w$]+)\)\{let ([\w$]+)=\3\.allowedApps\.find\(\(?([\w$]+)=>\7\.bundleId===\4\)\)?;if\(!\6\)(?:return |\{let (?:[\w$]+=[^;{}]{1,120},)?[\w$]+=(?:[\w$]+\|\|)?)\3\.policyDeniedBundleIds"""
+    # v19.9903.0: the context declaration is followed by an early refusal,
+    # `o=xd(e,r),s=ml(e,t);if(s)return s;` (ml: a tool outside the
+    # accessibility-only set while the adapter's getAccessibilityOnlyEnabled()
+    # is true; never true on Linux, where the appScoped flag is a constant
+    # false). It stays in front of our hook like upstream's other early gates.
     let qaPat =
-      re"""(async function [\w$]+\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,([\w$]+)=[\w$]+\((?:\2,)?\5\);[\s\S]{0,1500}?,([\w$]+)=[\w$]+\(\4\);[\s\S]{0,1500}?if\(([\w$]+)\(\3\)\)\{)(let [\w$]+=\2\.executor\.appScoped;return )"""
+      re"""(async function [\w$]+\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{(?:if\([\w$]+\(\3,\4\)\)\{[^{}]{0,250}\})?let\{logger:[\w$]+,serverName:[\w$]+\}=\2,([\w$]+)=[\w$]+\((?:\2,)?\5\)(?:,([\w$]+)=[\w$]+\(\2,\3\);if\(\7\)return \7)?;[\s\S]{0,1500}?,([\w$]+)=[\w$]+\(\4\);[\s\S]{0,1500}?if\(([\w$]+)\(\3\)\)\{)(let [\w$]+=\2\.executor\.appScoped;return )"""
     let nSid = countMatches(content, sidPat)
     let nTier = countMatches(content, tierPat)
     let nQa = countMatches(content, qaPat)
+    # qaPat groups: 1 everything up to the app_* branch's `{`, 2 adapter,
+    # 3 tool name, 4 raw args, 5 session, 6 context, 7 the early refusal
+    # (optional, v19.9903.0), 8 parsed args, 9 app_* predicate, 10 branch head.
     if nSid != 1 or nTier != 1 or nQa != 1:
       echo &"  [FAIL] 15d dispatch anchors: session context {nSid}, tier check {nTier}, app_* branch {nQa} match(es), expected 1 each"
     else:
@@ -3254,7 +3280,7 @@ proc apply*(input: string): string =
       let qaM = content.find(qaPat).get()
       let tierFn = tierM.captures[0]
       let tierTakesAdapter = 1 in tierM.captureBounds
-      let eiFn = qaM.captures[7]
+      let eiFn = qaM.captures[8]
       # The app_* predicate must be upstream's: `function Ei(e){return
       # e==="app_release"||...`. And all three sites live in one chunk part:
       # the tier check is called by name, and the session id travels on the
@@ -3283,14 +3309,14 @@ proc apply*(input: string): string =
           proc(m: RegexMatch): string =
             let toolName = m.captures[2]
             let ctxVar = m.captures[5]
-            let argsVar = m.captures[6]
+            let argsVar = m.captures[7]
             let tierArgs = (if tierTakesAdapter: m.captures[1] & ","
             else: "") & ctxVar
             m.captures[0] &
               "if(process.platform===\"linux\"&&globalThis.__cdbAxHandles?.(" & toolName &
               "))return await globalThis.__cdbAxCall(" & toolName & "," & argsVar &
               ",{sid:" & ctxVar & ".__cdbAxSid,ctx:" & ctxVar & ",tier:(__cdbA,__cdbT)=>" &
-              tierFn & "(" & tierArgs & ",__cdbA,__cdbT)});" & m.captures[8],
+              tierFn & "(" & tierArgs & ",__cdbA,__cdbT)});" & m.captures[9],
         )
         if n1 == 1 and n2 == 1:
           echo &"  [OK] 15d dispatch: Linux accessibility tools before upstream's app_* branch, tier check {tierFn} (2 sites)"
@@ -3778,7 +3804,32 @@ proc apply*(input: string): string =
               svEsc & """\.delete\(\2\))"""
           ),
         )
-        if wrapHits != 1:
+        # v19.9903.0 moved the bookkeeping out of the wrapper into a helper:
+        #   e[t]=(...e)=>bhe(e[0],n.apply(u.dialog,e))
+        #   function bhe(e,t){let n=++ghe;return hhe.set(n,e),t.finally((()=>{
+        #   hhe.delete(n),vhe.emit("closed")}))}
+        # Accepted when the wrapper hands the dialog's first argument and the
+        # dialog promise to exactly one helper, and that helper is the one
+        # that sets and deletes the state map.
+        var helperShape = false
+        if wrapHits == 0:
+          var helperCalls: seq[RegexMatch] = @[]
+          for m in dPart.findIter(
+            re"""\[(["'`])showMessageBox\1,\1showOpenDialog\1,\1showSaveDialog\1\]\)\{[^}]{0,240}?=\(\.\.\.([\w$]+)\)=>([\w$]+)\(\2\[0\],[\w$]+\.apply\([\w$.]+,\2\)\)\}"""
+          ):
+            helperCalls.add m
+          if helperCalls.len == 1:
+            let helperDefs = countMatches(
+              dPart,
+              re(
+                "(?<=[;}])function " & escapeRe(helperCalls[0].captures[2]) &
+                  """\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\+\+[\w$]+;return """ & svEsc &
+                  """\.set\(\3,\1\),\2\.finally\(\(?\(\)=>\{""" & svEsc &
+                  """\.delete\(\3\)"""
+              ),
+            )
+            helperShape = helperDefs == 1
+        if wrapHits != 1 and not helperShape:
           echo &"  [FAIL] 17f dialog-open predicate {fn}: the showMessageBox/showOpenDialog/showSaveDialog wrapper does not track {stateVar} ({wrapHits} matches, expected 1) - re-audit"
         else:
           let absStart = dps + defHits[0].matchBounds.a

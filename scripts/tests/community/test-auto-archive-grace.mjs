@@ -377,6 +377,54 @@ await test("ion patch: PR bar row in its own chunk (v6.28899.2) resolves jsxs / 
     finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
   }
 });
+// v19.9903.0 layout (Rolldown): `var` where the chunks had `let`, one top-level
+// alias statement after the imports whose names the code uses instead of the
+// import locals, and the preference subscriber in a chunk of its own.
+const v19Notice = [
+  'const __vite__mapDeps=(i,m=__vite__mapDeps)=>i;import{Ga as jx,Ka as jxs,Wa as Frag,To as st,go as eff,An as arr}from"./vendor-frame-test.js";import{J9 as ji}from"./shared-frame-test.js";import"./side-effect.js";var It=jx,aC=jxs,Bc=Frag,OD=arr,J9=ji;',
+  'function Note(e){var $=J9(10),{hold:t,sessionRef:n}=e,r=en();if(n!==void 0&&iB(t))return G1($,0,It(f1,{sessionRef:n}));var i=GG(r,t),a=t.reason==="on_screen"&&It(Id,{sessionRef:n});return N2($,7,i,a,0)||($[9]=aC("div",{role:"status","aria-live":"polite","data-find-omitted":"",className:"max-w-full text-footnote min-w-0 text-secondary",children:OD(i,a)}))}',
+  'function f1(e){return "' + ION_TARGET + '"}'
+].join("\n");
+const v19Pref = [
+  'import{To as Zt,go as Gw,An}from"./vendor-frame-test.js";import{fC}from"./shared-3-test.js";var _v=Zt,OD=An;',
+  'function OO(e){var{0:t,1:n}=_v();return Gw(()=>{if(!e)return;var t=e=>{n(e.ccAutoArchiveOnPrClose===!0)};return bC?.getPreferences?.().then(t,Tb),fC(t)},OD(e)),t}function Tb(){}'
+].join("\n");
+const v19Row = [
+  'import{Ka as VC,Wa as Rr,An}from"./vendor-frame-test.js";import{C2}from"./shared-frame-test.js";var Cn=VC,Ln=Rr,qX=An,G2=C2;',
+  'function Row(e,t){var $=J9(544),{repoKey:n,sessionRef:r,sessionRepo:i,sessionRepos:a,isPrimary:o,inRail:M,railRowAlone:F}=e,L=F!==void 0&&F;return G2($,543,Cn(Ln,qX(mi,hi,gi,_i,vi,yi)))}'
+].join("\n");
+const v19Rail = [
+  'import{Ga as Rf,Ka as UK,Wa as hx,To as Zt,go as Gw}from"./vendor-frame-test.js";var Eqr=Rf,B9=UK,xY=hx,lO5=Zt,Ca_=Gw;',
+  'function Side(e){var $=Q7(124),{session:t,pullRequests:n,plan:r,artifacts:i,repoMenuItems:a,outputsSession:s,controls:k}=e;var x=Eqr(Vb,{id:"environment",title:"Environment"}),z=Eqr(Vb,{id:"pullRequests",title:"Changes"});if(!t)return null;var je="header",We="content";return J4($,118,ke,Ae,je,We)?K4($,118,ke,Ae,je,We,B9("aside",{ref:De,"aria-label":ke,tabIndex:-1,onMouseDownCapture:Km,onClickCapture:Km,onDoubleClickCapture:Km,className:Ae,children:[je,We]})):$[122]}function After(){}'
+].join("\n");
+await test("ion patch: v19.9903.0 layout (var declarations, alias statement after the imports, preference subscriber in its own chunk)", async () => {
+  const out = checkIon(v19Notice, v19Rail, v19Row, v19Pref);
+  // The helpers and wrappers name each chunk's import locals for the exports
+  // the aliases resolve to (To = useState, go = useEffect, Ga = jsx, Ka = jsxs, Wa = Fragment).
+  assert.match(out.notice, /function Note\(e\)\{return jx\(__cdbArchiveGraceView,\{sessionRef:e\.sessionRef,hold:e\.hold,lineClass:"max-w-full text-footnote min-w-0 text-secondary",children:jx\(__cdbArchiveNativeNotice,e\)\}\)\}/);
+  for (const alias of ["= st(null)", "eff(() =>", "jxs(Frag, {children:"]) assert.ok(out.notice.includes(alias), "notice helper uses " + alias);
+  for (const alias of ["= Zt(null)", "Gw(() =>", "UK(hx, {children:"]) assert.ok(out.rail.includes(alias), "rail helper uses " + alias);
+  assert.match(out.rail, /return __cdbRail&&Array\.isArray\(__cdbRail\.props\?\.children\)\?UK\(__cdbRail\.type,.*Rf\(__cdbArchiveGraceView,\{sessionRef:e\.outputsSession,rail:!0\}\)/);
+  for (const text of [out.notice, out.rail]) assert.ok(!/__cdb(ReactState|ReactEffect|JsxOne|JsxMany|Fragment)\b/.test(text));
+  const broken = [
+    // an alias of something that is not a vendor-frame import
+    [v19Notice.replace("var It=jx,", "var It=ji,"), v19Rail, v19Row, v19Pref],
+    [v19Notice, v19Rail, v19Row.replace("Ln=Rr,", "Ln=C2,"), v19Pref],
+    [v19Notice, v19Rail, v19Row, v19Pref.replace("var _v=Zt,", "var _v=fC,")],
+    // the alias statement is only read right after the import statements
+    [v19Notice, v19Rail, v19Row, v19Pref.replace("var _v=Zt,OD=An;", "function Tc(){}var _v=Zt,OD=An;")],
+    // the aside built with something that does not resolve to jsxs
+    [v19Notice, v19Rail.replace('B9("aside"', 'Eqr("aside"'), v19Row, v19Pref],
+    [v19Notice, v19Rail.replace("B9=UK,", "B9=hx,"), v19Row, v19Pref],
+    // no preference subscriber anywhere
+    [v19Notice, v19Rail, v19Row, undefined]
+  ];
+  for (const [notice, rail, row, pref] of broken) {
+    const r = runIon(notice, rail, row, pref);
+    try { assert.notEqual(r.run.status, 0, "must fail"); assert.match(r.run.stdout + r.run.stderr, /\[FAIL\]/); }
+    finally { fs.rmSync(r.dir, { recursive: true, force: true }); }
+  }
+});
 await test("ion wrappers: the keep control is appended inside the rail's aside, ref/key kept; the notice wrapper passes hold and class", async () => {
   const out = checkIon(noticeFixture, railFixture);
   const ctx = { o: (type, props, key) => ({ type, props, key: key ?? null }), c: (type, props, key) => ({ type, props, key: key ?? null }),
@@ -403,7 +451,7 @@ await test("ion wrappers: the keep control is appended inside the rail's aside, 
 // directory or ion-dist.asar), else tmp/extract's resources/ion-dist.asar.
 const isRailChunk = buf => buf.includes('id:"environment",title:') && buf.includes('id:"pullRequests",title:') && buf.includes("outputsSession:");
 const isRowChunk = buf => buf.includes("repoKey:") && buf.includes("sessionRepo:") && buf.includes("isPrimary:");
-const isPrefChunk = buf => /\{0:[\w$]+,1:[\w$]+\}=[\w$]+\(\);return [\w$]+\(\(\)=>\{if\(![\w$]+\)return;let [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\(/.test(buf.toString("utf8"));
+const isPrefChunk = buf => /\{0:[\w$]+,1:[\w$]+\}=[\w$]+\(\);return [\w$]+\(\(\)=>\{if\(![\w$]+\)return;(?:let|var) [\w$]+=[\w$]+=>\{[\w$]+\([\w$]+\.ccAutoArchiveOnPrClose===!0\)\};return [\w$]+\?\.getPreferences\?\.\(\)\.then\(/.test(buf.toString("utf8"));
 function readAsarChunks(file) {
   const fd = fs.openSync(file, "r"), found = {};
   try {

@@ -21,13 +21,18 @@ proc apply*(input: string): string =
   #   case`idle`:return e.heldOnLowData===void 0
   #     ?{status:X.Idle}
   #     :{status:X.Idle,versionNumber:e.heldOnLowData,heldOnLowData:!0,heldOnExpensiveNetwork:...}
-  # The plain branch is the only one reachable on Linux (the hold needs a
+  # Since v19.9903.0 an admin hold wraps that ternary:
+  #   case"idle":return e.heldForAdmin===void 0
+  #     ?e.heldOnLowData===void 0?{status:X.Idle}:{...,heldOnLowData:!0,...}
+  #     :{status:X.Idle,versionNumber:e.heldForAdmin,heldForAdmin:!0}
+  # (the `heldForAdmin===void 0?` prefix is optional in both patterns below).
+  # The plain branch is the only one reachable on Linux (both holds need a
   # discovered update), and it is the one without version/versionNumber, so
-  # that is the branch we extend. The held branch already carries a string
-  # versionNumber and is left alone.
+  # that is the branch we extend. The held branches already carry a string
+  # versionNumber and are left alone.
   # Check if already patched (positive assertion of OUR injected end-state).
   let already =
-    re2"""case["`]idle["`]:return [\w$]+\.heldOnLowData===void 0\?\{status:[\w$]+(?:\.[\w$]+)+,version:"",versionNumber:""\}:\{status:[\w$]+(?:\.[\w$]+)+,versionNumber:[\w$]+\.heldOnLowData,heldOnLowData:!0"""
+    re2"""case["`]idle["`]:return (?:[\w$]+\.heldForAdmin===void 0\?)?[\w$]+\.heldOnLowData===void 0\?\{status:[\w$]+(?:\.[\w$]+)+,version:"",versionNumber:""\}:\{status:[\w$]+(?:\.[\w$]+)+,versionNumber:[\w$]+\.heldOnLowData,heldOnLowData:!0"""
   if input.contains(already):
     echo "  [OK] Updater idle state: already patched (skipped)"
     return input
@@ -35,7 +40,7 @@ proc apply*(input: string): string =
   # Pattern: case`idle`:return e.heldOnLowData===void 0?{status:<ns>.Idle}:{status:<ns>.Idle,versionNumber:e.heldOnLowData,heldOnLowData:!0
   # Add version:"",versionNumber:"" before the closing brace of the plain branch.
   let pattern =
-    re2"""(case["`]idle["`]:return [\w$]+\.heldOnLowData===void 0\?\{status:[\w$]+(?:\.[\w$]+)+)(\}:\{status:[\w$]+(?:\.[\w$]+)+,versionNumber:[\w$]+\.heldOnLowData,heldOnLowData:!0)"""
+    re2"""(case["`]idle["`]:return (?:[\w$]+\.heldForAdmin===void 0\?)?[\w$]+\.heldOnLowData===void 0\?\{status:[\w$]+(?:\.[\w$]+)+)(\}:\{status:[\w$]+(?:\.[\w$]+)+,versionNumber:[\w$]+\.heldOnLowData,heldOnLowData:!0)"""
   var count = 0
   result = input.replace(
     pattern,
