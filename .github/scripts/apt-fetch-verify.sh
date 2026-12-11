@@ -26,10 +26,12 @@
 # Subcommands:
 #   poll               Print the highest version across amd64+arm64 (GPG-verified).
 #                      Output (stdout): a single line "VERSION".
-#   resolve <arch>     Print "VERSION<TAB>FILENAME<TAB>SHA256" for the highest
-#                      version of the given arch (amd64|arm64). GPG-verified.
-#   download <arch> <out-dir>
-#                      Resolve highest <arch>, download the .deb into <out-dir>,
+#   resolve <arch> [version]
+#                      Print "VERSION<TAB>FILENAME<TAB>SHA256" for the highest
+#                      version of the given arch (amd64|arm64), or for exactly
+#                      [version] (X.Y.Z) when given. GPG-verified.
+#   download <arch> <out-dir> [version]
+#                      Resolve highest (or exactly [version]) <arch>, download the .deb into <out-dir>,
 #                      verify its SHA256. Prints the resolved metadata to stderr
 #                      and writes <out-dir>/claude-desktop_<arch>.meta with
 #                      VERSION=, FILENAME=, SHA256=, DEB_PATH= for the caller.
@@ -158,10 +160,39 @@ print(f"{best[1]}\t{best[2]}\t{best[3]}")
 PY
 }
 
+# Like highest_stanza but for exactly version $2 (a "-debrevision" suffix is
+# accepted). Exits non-zero with a message when the index has no such version.
+exact_stanza() {
+  python3 - "$1" "$2" <<'PY'
+import re, sys
+data = open(sys.argv[1], encoding="utf-8").read()
+want = sys.argv[2]
+for stanza in re.split(r"\n\n+", data.strip()):
+    v = re.search(r"^Version:\s*(.+)$", stanza, re.M)
+    if not v:
+        continue
+    ver = v.group(1).strip()
+    if ver != want and not ver.startswith(want + "-"):
+        continue
+    f = re.search(r"^Filename:\s*(.+)$", stanza, re.M)
+    h = re.search(r"^SHA256:\s*(.+)$", stanza, re.M)
+    print(f"{ver}\t{f.group(1).strip() if f else ''}\t{h.group(1).strip() if h else ''}")
+    sys.exit(0)
+sys.exit(1)
+PY
+}
+
 cmd_resolve() {
-  local arch="${1:?usage: resolve <amd64|arm64>}"
+  local arch="${1:?usage: resolve <amd64|arm64> [version]}"
+  local want="${2:-}"
   local pkgs; pkgs="$(verified_packages "$arch")"
-  highest_stanza "$pkgs"
+  if [ -z "$want" ]; then
+    highest_stanza "$pkgs"
+    return
+  fi
+  [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid version '${want}' (expected X.Y.Z)"
+  exact_stanza "$pkgs" "$want" \
+    || die "version ${want} not found in the signed ${arch} Packages index"
 }
 
 cmd_poll() {
@@ -178,11 +209,12 @@ PY
 }
 
 cmd_download() {
-  local arch="${1:?usage: download <amd64|arm64> <out-dir>}"
-  local out="${2:?usage: download <amd64|arm64> <out-dir>}"
+  local arch="${1:?usage: download <amd64|arm64> <out-dir> [version]}"
+  local out="${2:?usage: download <amd64|arm64> <out-dir> [version]}"
+  local want="${3:-}"
   mkdir -p "$out"
   local line ver filename sha
-  line="$(cmd_resolve "$arch")"
+  line="$(cmd_resolve "$arch" "$want")"
   ver="$(echo "$line" | cut -f1)"
   filename="$(echo "$line" | cut -f2)"
   sha="$(echo "$line" | cut -f3)"
@@ -211,5 +243,5 @@ case "${1:-}" in
   poll)     shift; cmd_poll "$@" ;;
   resolve)  shift; cmd_resolve "$@" ;;
   download) shift; cmd_download "$@" ;;
-  *) die "usage: $0 {poll|resolve <arch>|download <arch> <out-dir>}" ;;
+  *) die "usage: $0 {poll|resolve <arch> [version]|download <arch> <out-dir> [version]}" ;;
 esac

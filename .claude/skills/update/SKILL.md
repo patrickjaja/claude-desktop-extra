@@ -38,6 +38,72 @@ Use sequential thinking and delegate independent analysis (diff, flag audit, ion
 - Upstream chunks can emit direct `exports.<K>=<local>` assignments (in addition to `Object.defineProperty(exports,"<K>",...)`) and rolldown-split worker directories (`*-worker/*.js`); `apply_patches.py`, `validate-patches.sh`, and `check-predicate-consumers.py` must handle both.
 - Since v18.57950.2, `index.chunk-*.js` files are wrapped in `(function (exports, require, module, __filename, __dirname) { ... }).apply(this,arguments);` (so `census_lex.py` must not count that wrapper as an enclosing function, and test harnesses `new Function`-evaling a chunk must pass `exports, require, module, __filename, __dirname` in that order or strip the wrapper); also `fileIndexWorker.js` drops `exports._test` (trigger `host.loadForList(20000)` to load `FileIndex`).
 
+## Unattended mode (CI)
+Active when `CDB_UPDATE_UNATTENDED=1`: a headless `claude -p "/update <version>"` in GitHub Actions, target `CDB_UPDATE_VERSION`. Where this section and a step disagree, this section wins.
+
+**Environment.** Fresh `archlinux:base-devel` container on a GitHub runner, non-root, no display, no Claude account, no KVM, no `./tmp` leftovers, no memory directory, no user-level CLAUDE.md, no sibling `../computer-use` checkouts. The session's token reads the repo and Actions logs but cannot push. After Claude ends, the workflow publishes the branch, opens the draft PR and re-runs the gates itself (build, the three feature-test groups, sibling-noop, jsonc sync, site-catalog sync) into the PR's verification table: a result Claude reports as green that is not green shows there.
+
+**Read first:** `AGENTS.md` (every rule holds; never skip or weaken a strictness rule to get green), `.claude/skills/architecture/SKILL.md`, `.claude/skills/linux/SKILL.md`. Skills with `disable-model-invocation: true` (`fresh-upstream`, `audit`, `debug`, `deploy`, `check-issue`, `check-pr`, `comment`) cannot be invoked: read their `SKILL.md` and follow it.
+
+**Autonomy.** Nobody answers. Never ask, never wait, never stop early because something is a maintainer decision: do everything that does not depend on it and record the decision in the report. Fix what is found: patch re-fits, absorbed-patch removals, a new always-on Linux compatibility patch for a gate upstream added, launcher or packaging changes the new build requires, drifted HTML/DOM anchors (selector + `baseline/*_ANCHORS.md` + test in one change, seen through the greps the baselines give and the `test-native` session), tests, fixtures, baselines, docs, this skill.
+
+**Hold back** (leave undone, describe under "Decisions for the maintainer", continue with the rest):
+- Removing or weakening a security check of ours (sender guard, permission and consent gates, Computer Use lock) for any reason other than "upstream ships the same check".
+- A new native binary, a change to the glibc floor, or a change to how packages are signed or published.
+- A change to behavior while a community switch is OFF, or a new opt-in feature: an update keeps features working, it does not add them.
+- Any file under `.github/workflows/`: the Actions token cannot push workflow changes, so one such commit makes the whole branch unpushable. Write the needed change into the report as a diff.
+
+**Done, then signed off.** A removed patch, a gate-loosening entry (the kinds AGENTS.md lists) and a new patch are done AND listed under "Needs maintainer sign-off" with verbatim evidence (upstream snippet, probe or census output). Never write `@patrickjaja` into a commit message: the maintainer's merge of the PR is the sign-off.
+
+**Subagents.** No global rules exist on the runner, so these tiers apply: `sonnet` by default for read-only audits and mechanical work; `opus` for patch re-fit groups, absorb-versus-refit verdicts and census decisions; nothing above `opus`. Each dispatch gives its tier's reason in one clause. Claude coordinates and verifies; subagents work on their own copies as "When many patches fail at once" says.
+
+**Inputs.**
+- Failed run's log: the file in `CDB_UPDATE_FAILED_LOG` when set (grep it as Step 0 says); empty means start from the build.
+- New `.deb`: `.github/scripts/apt-fetch-verify.sh download amd64 ./tmp "$CDB_UPDATE_VERSION"` (exactly that version, GPG and SHA256 verified; `fresh-upstream`'s form without a version takes the highest one, which may already be newer than the target).
+- Previous `.deb`: the same command with the version in `.upstream-version` (the apt index keeps every release). Extract both sides as the search rules describe.
+
+**Already handled.** If `.upstream-version` already equals `CDB_UPDATE_VERSION` (a re-dispatch after the version was fixed by hand, or a rehearsal of the pipeline itself): no audit and no re-fit. Build once, run the live check, write the report (`## Result`: nothing to update) and end.
+
+**Resume.** `CDB_UPDATE_RESUME=1` means the branch already carries commits from an earlier unattended run for this version: read them (`git log --stat origin/master..HEAD`) and the earlier report (the draft PR's body: `gh pr view "auto-update/v$CDB_UPDATE_VERSION" --json body -q .body`) and continue from there instead of starting over.
+
+**Build on the runner.** Not `build-local.sh` (Arch packaging: needs `makepkg`, builds a package nobody installs here). Use the ingest script directly; it runs the probe, all patches, `node --check` per chunk and both censuses, with the Electron smoke test off. CU bridges are absent from this build (no `../computer-use`); that is expected.
+```bash
+SKIP_SMOKE_TEST=1 ./scripts/build-patched-tarball.sh "./tmp/claude-desktop_${CDB_UPDATE_VERSION}_amd64.deb" tmp/auto-update/build
+mkdir -p tmp/auto-update/run && tar -xzf tmp/auto-update/build/claude-desktop-"$CDB_UPDATE_VERSION"-1-linux.tar.gz -C tmp/auto-update/run
+asar extract tmp/auto-update/run/claude-desktop/resources/app.asar "tmp/patched-$CDB_UPDATE_VERSION"   # census re-runs
+```
+A green build deletes `tmp/auto-update/build/work/`: the patched tree exists only in the tarball (`claude-desktop/` with the `claude` binary, `launcher/claude-desktop`). A red build leaves its half-patched tree in `work/`.
+
+**Commits.** Local only, logical, conventional subjects (`fix(patches): ...`, `docs: ...`), each message ending with the line `Auto-Update-Run: <value of $CDB_UPDATE_RUN_URL>`. Author and committer are preset through `GIT_AUTHOR_*` / `GIT_COMMITTER_*`: do not configure an identity. After staging, run `bash .githooks/pre-commit`. No co-author trailer, no push, no `/deploy`, no `.upstream-version` bump (the release job stamps it after the merge), no README install-version edits. Commit each finished part at once: work that is not committed is lost.
+
+**Live check** (Step 10), headless sway per `test-native`:
+```bash
+mkdir -p tmp/auto-update/screens; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$(mktemp -d)}"
+printf 'output * resolution 1600x1000\ndefault_border none\n' > tmp/auto-update/sway.conf
+# Arch's sway carries the file capability cap_sys_nice=ep, which the container cannot grant ("Operation not permitted"
+# at exec): run a copy without it.
+mkdir -p tmp/auto-update/bin && cp --no-preserve=xattr /usr/bin/sway tmp/auto-update/bin/sway
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman setsid nohup tmp/auto-update/bin/sway -c tmp/auto-update/sway.conf > tmp/auto-update/sway.log 2>&1 &
+# wait for the socket; shell state does not survive between tool calls, so save SWAYSOCK / W / XDG_RUNTIME_DIR to a file and source it
+export SWAYSOCK=$(ls -t "$XDG_RUNTIME_DIR"/sway-ipc.*.sock | head -1); W=$(basename "$(ls "$XDG_RUNTIME_DIR"/wayland-? | head -1)")
+R=$PWD/tmp/auto-update/run
+swaymsg exec "env -u DISPLAY WAYLAND_DISPLAY=$W XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway CLAUDE_ELECTRON=$R/claude-desktop/claude $R/launcher/claude-desktop > $PWD/tmp/auto-update/app.log 2>&1"
+# poll swaymsg -t get_tree until the app's window shows (about 2 minutes at most; it took 4 s at v19.9903.0), then wait ~25 s for the page:
+WAYLAND_DISPLAY=$W grim tmp/auto-update/screens/first-window.png
+```
+Read the screenshot, then `~/.config/Claude/logs/claude-patches.log` (the `[claude-cu]` init lines, patch errors) and `~/.config/Claude/logs/main.log`; quote what was seen. If the Chromium sandbox refuses to start (no SUID `chrome-sandbox` in the unpacked tree), relaunch with `--no-sandbox` appended and say so: `app.log` shows `setuid_sandbox_host.cc ... is not configured correctly` within a second, so read it after 5 s instead of polling the full two minutes for a window that never comes. A `Failed to load Claude Native` error in `main.log` is the runner when `ldd` on `resources/app.asar.unpacked/node_modules/@ant/claude-native/claude-native-binding.node` prints `not found` (v19.9903.0: `libpipewire-0.3.so.0`; every package of ours depends on it): it takes safe-fs (`ERR_SAFE_FS_ROOT` on window state, popouts) and upstream's own Computer Use down with it, so report those as not verified, not as patch errors. Without a session bus the Chromium `dbus/bus.cc` errors and `[tray-host] StatusNotifierWatcher unknown` are expected. When stopping the session, kill by the recorded PIDs: a `pgrep -f` on the tree's path also matches the shell that runs it. What the runner cannot show goes under "Not verified live": everything behind the sign-in (Settings -> Extra pages, Code tab, custom models, signed-in claude.ai anchors), tray host, KDE/GNOME portals and the CU bridges, Quick Entry on a portal desktop, Cowork. A live check that cannot start is reported there, never a reason to fail. Nothing is saved to memory; edits to this skill are part of the diff.
+
+**Report:** `tmp/auto-update/report.md` (`$CDB_UPDATE_REPORT`). Write it as a skeleton first and keep it current after every step, so an interrupted run still leaves one. Exactly these `##` sections, in this order:
+- `## Result`: COMPLETE or INCOMPLETE in the first line, the gates Claude ran with their result, what is left.
+- `## Upstream changes`: changelog entries and Step 2-7 findings that touch Linux or our patches.
+- `## Patches re-fitted`: per patch, what moved upstream, the change, the test evidence.
+- `## Patches removed`: per patch, the absorption evidence.
+- `## The three questions`: the answers to "What a bump has to answer".
+- `## Needs maintainer sign-off`: one top-level list item per removed patch, gate-loosening entry and new patch, with verbatim evidence (a script counts the items), or the single word `None`.
+- `## Decisions for the maintainer`: each held-back change, what Claude would do and why it stopped; workflow changes as a diff.
+- `## Not verified live`: each runtime item and anchor not observed on the runner, and why.
+- `## After merge`: manual checks and follow-ups left once merged (the workflow adds the release mechanics).
+
 ## Step 0 - clean slate
 ```bash
 cd "$(git rev-parse --show-toplevel)"
@@ -45,6 +111,7 @@ git status                  # must be clean before starting
 rm -rf build/ extract/      # old artifacts
 ```
 Note current `.upstream-version`. If you're here because the auto-release failed, read the failed run's log first - it names exactly which patch (and which sub-patch counter) failed: `gh run view <id> --log-failed | grep -aE '\[FAIL\]|FAILED|ABSORBED|PARTIAL|absorbed-probe'`. A patch stops at its first failing sub-patch, so the log under-counts: the Computer Use patch showed 1 failure in CI and needed 14 re-fits at v6.28899.2.
+Unattended: see "Unattended mode (CI)" (failed log from `CDB_UPDATE_FAILED_LOG`, resume, old `.deb` by version).
 
 ## Step 1 - build & fix patches
 Run the build for this OS (Arch here). It auto-downloads the latest official `.deb`, applies patches, packages:
@@ -54,6 +121,7 @@ Run the build for this OS (Arch here). It auto-downloads the latest official `.d
 # Fedora/RHEL:   ./scripts/build-fedora-local.sh
 # Specific version / local .deb: --version 1.17282.0 | --deb /path/to/claude-desktop_amd64.deb
 ```
+Unattended: see "Unattended mode (CI)" (`build-patched-tarball.sh` instead of `build-local.sh`; `fresh-upstream` is read, not invoked).
 If patches fail (upstream renamed identifiers / refactored / removed a feature):
 1. Get a clean unpatched extract (run `/fresh-upstream`, or it's already in `./tmp/app.asar.contents/.vite/build/`). `./scripts/validate-patches.sh ./tmp/app.asar.contents` runs every patch against it and lists the failures.
 2. For each failing patch, find the new pattern with `grep -ao '.{0,50}anchor.{0,50}'`, then fix `patches/<group>/<name>.nim` with capture/replace, reusing the captured names:
@@ -116,7 +184,7 @@ diff <(grep -aoE '[\w$]+\("[0-9]{6,}"\)' "$OLD"|sort -u) <(grep -aoE '[\w$]+\("[
 ```
 Check `enable_local_agent_mode.nim`'s override list still covers the cowork/code flags and its Zod schema includes them. Update the doc + version-history table.
 
-Also refresh the flag catalog in `js/growthbook_overrides.js` (TEMPLATE): it lists every store-consulted flag of the audited version, commented out. Extract IDs from EVERY quoted 6-10 digit literal, not only call-shaped ones (many IDs are hoisted into a variable first, e.g. `var Ou="1169442571";...t.u1(Ou,!0)`, or sit in arrays; a call-shaped grep found 516 of 619 at v3.1623.0): `grep -aoE '["`][0-9]{6,10}["`]' <new-bundle-concat> | tr -d '"`' | sort -u`, then drop non-flag constants (git modes like `100644`/`160000`, registry dwords, `0123456789`, size/limit literals) and dead gates, each after reading its site. Drop the IDs force-rewritten by patches (`grep -oI '"[0-9]{6,10}"' patches/*/*.nim`, minus IDs only mentioned in comments), keep the `growthbookOverrides` entries sorted **numerically by integer ID (`key=int`)** (never lexicographically, to avoid ~1,600-line diff churn), and update descriptions + the version stamp in the header. Then regenerate the browsable copy and rebuild the binary:
+Also refresh the flag catalog in `js/growthbook_overrides.js` (TEMPLATE): it lists every store-consulted flag of the audited version, commented out. Extract IDs from EVERY quoted 6-10 digit literal, not only call-shaped ones (many IDs are hoisted into a variable first, e.g. `var Ou="1169442571";...t.u1(Ou,!0)`, or sit in arrays; a call-shaped grep found 516 of 619 at v3.1623.0): `grep -aoE '["`][0-9]{6,10}["`]' <new-bundle-concat> | tr -d '"`' | sort -u`, then drop non-flag constants (git modes like `100644`/`160000`, registry dwords, `0123456789`, size/limit literals) and dead gates, each after reading its site. Drop the IDs force-rewritten by patches (`grep -oI '"[0-9]{6,10}"' patches/*/*.nim`, minus IDs only mentioned in comments), keep the `growthbookOverrides` entries sorted **numerically by integer ID (`key=int`)** (never lexicographically, to avoid ~1,600-line diff churn), and update descriptions, `CATALOG_EXPECTED` (must match the template entry count), and the version stamp in the header. Then regenerate the browsable copy and rebuild the binary:
 ```bash
 bash scripts/check-jsonc-template-sync.sh --write   # updates docs/claude-desktop-extra.jsonc
 touch patches/core/add_growthbook_overrides.nim && (cd patches && make)
@@ -133,7 +201,7 @@ grep -l 'org-plugins' "$ION/assets/v1/"*.js                                  # c
 grep -aoE 'mountPath:\{.{0,200}\}' "$ION/assets/v1/"*.js                     # a linux key here = maybe upstreamed
 grep -aoE '/Library/Application Support.{0,60}|%ProgramFiles%.{0,60}' "$ION/assets/v1/"*.js
 ```
-`fix_ion_dist_linux.nim` finds its target by content signature, not filename. Update `ION.md` / the patch if anything moved.
+`fix_ion_dist_linux.nim` finds its target by content signature, not filename. Update `ION.md` / the patch if anything moved. Note: Rolldown-built `ion-dist` chunks may emit `var` instead of `let` and a top-level `var localAlias=vendorLocal` block after `vendor-frame-*` imports.
 
 ## Step 6 - platform-gate re-audit
 Read `baseline/PLATFORM_GATE_BASELINE.md` first; only gates that don't map to an existing row matter.
@@ -161,8 +229,10 @@ Update only what changed:
 echo "<NEW_VERSION>" > .upstream-version    # closes the "new version detected" issue, greens the README badge
 ```
 Then commit + push to `master` directly, only when the user says to. After merge, release with `/deploy` (or `/deploy force` for patch-only changes where upstream version didn't move). The commit that carries loosened census entries needs @patrickjaja in its message (AGENTS.md).
+Unattended: see "Unattended mode (CI)" (local commits with the `Auto-Update-Run:` trailer; no `.upstream-version` bump, no push, no `/deploy`, no `@patrickjaja`).
 
 ## Step 10 - live spot-check and self-improvement
+Unattended: see "Unattended mode (CI)" (headless sway live check, `tmp/auto-update/report.md` as the final report, nothing saved to memory).
 - **Live spot-check** (a green build proves the patches applied, not that they work): install the built package (the user allowed `sudo-pw.txt` in the repo root for this during `/update`; otherwise hand over the command) and check the items the re-fit reports marked as "runtime risk". Standing list: app starts and `claude-patches.log` shows the `[claude-cu]` init lines and no patch error; title-bar modes and transparent window; tray icon, left click and hidden start; Settings -> Extra pages open (Features lists the new flag count, Deployment the new keys); Code tab with custom models writes an `active:` line to `custom-models.log`; Ctrl+P quick open; the `[cdb-*]` and `[archive-grace-ui]` anchor warnings in the logs (remote claude.ai code moves without a desktop release).
 - How to drive it on an X11 host without touching the user's sessions: record the log sizes first and read only the new bytes; `wmctrl -lx` + `import -window <id>` for screenshots; `xdotool key ctrl+comma` opens Settings; the tray's left click is `gdbus call --session --dest <bus name of the app's StatusNotifierItem> --object-path /StatusNotifierItem --method org.kde.StatusNotifierItem.Activate 0 0` (names from `RegisteredStatusNotifierItems` on `org.kde.StatusNotifierWatcher`); `claude-desktop --toggle` twice for Quick Entry (`[quick-entry] shown` in the log). Do not start Code or Cowork sessions in the user's account for a check: list those items as unverified (the Claude Code CLI of the new version is only downloaded when a session starts). Leave the app in the state it was found in.
 - User-visible text must not carry a hardcoded upstream version (the Deployment page did, four majors stale): grep `js/*_page.js` for `v[0-9]+\.[0-9]+\.[0-9]+` inside UI strings.
