@@ -384,6 +384,13 @@ section("[8] values are coerced and validated, or refused with a reason");
 
   ok(s("inferenceGatewayAuthScheme", "telepathy").ok === false, "an enum rejects a value it has not got");
   ok(s("inferenceGatewayAuthScheme", "bearer").ok === true, "and takes one it has");
+  ok(s("inferenceGatewayAuthScheme", "x-api-key").ok === true, "x-api-key is accepted too");
+  ok(s("inferenceGatewayAuthScheme", "auto").ok === false, "auto is refused: the build's schema rejects it");
+  ok(s("inferenceGatewayAuthScheme", "sso").ok === false, "sso is refused: a deprecated alias the schema no longer lists");
+  {
+    const g = p.call("cdb-deploy:read").keys.find((k) => k.key === "inferenceGatewayAuthScheme");
+    ok(!!g && g.options.join(",") === "bearer,x-api-key", "the auth scheme list is pinned to the two values the schema accepts");
+  }
 
   ok(s("inferenceTokenWindowHours", "abc").ok === false, "an int rejects text");
   ok(s("inferenceTokenWindowHours", 0).ok === false, "and zero");

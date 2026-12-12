@@ -4594,7 +4594,7 @@
   var SHARED_CONTEXT_NOTE = "In a session, the smallest size among the custom models that are not listed as 1M is used for all of them.";
   var NO_KEY_REMOTE = "This endpoint is not on this computer: requests to it go out without a key.";
   var MODEL_LIMITS = [
-    "Custom models run in local Code sessions on this computer only - not in SSH, WSL or Cowork sessions.",
+    "Custom models run in local Code sessions on this computer only - not in Chat, SSH, WSL or Cowork sessions. To run Chat and Cowork on your own models, use third-party inference (Extra -> Deployment); it replaces the claude.ai login for this profile.",
     "While custom models are on, Remote Control is not available in Code sessions.",
     "Programs started inside a Code session (shell commands, hooks, MCP servers) can reach the local forwarder and use these providers.",
     "Custom models that are not listed as 1M share one context size per session: the smallest one declared."
@@ -4712,7 +4712,11 @@
       var limits = el("div", "cdbx-note cdbx-models-limits");
       limits.setAttribute("role", "note");
       var limitList = el("ul", "cdbx-cubg-restr");
-      MODEL_LIMITS.forEach(function (t) { limitList.appendChild(el("li", null, t)); });
+      MODEL_LIMITS.forEach(function (t) {
+        var li = el("li", null);
+        setLinkedText(li, t, [{ text: "Deployment", kind: "deploy" }]);
+        limitList.appendChild(li);
+      });
       limits.appendChild(limitList);
       host.appendChild(limits);
       if (st.configured && !st.lockedByJsonc) {
@@ -6419,6 +6423,13 @@
           opt.value = o;
           control.appendChild(opt);
         });
+        if (isSet(value) && entry.options.indexOf(String(value)) < 0) {
+          // A stored value the catalog does not list (an old list, or a value written by hand):
+          // show it instead of a blank select, so the user sees what is stored and can replace it.
+          var stale = el("option", "", String(value) + " (not accepted by this build)");
+          stale.value = String(value);
+          control.appendChild(stale);
+        }
         control.value = isSet(value) ? String(value) : "";
         control.disabled = readOnly || !!entry.lock;
         control.addEventListener("change", function () { save(control.value || null); });

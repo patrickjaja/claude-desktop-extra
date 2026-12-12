@@ -2,6 +2,15 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-12
+
+### Local models in Chat and Cowork: the 3P route with Ollama, documented (#377)
+
+- **Ollama recipe.** [docs/cookbook/ollama.md](docs/cookbook/ollama.md) now starts with the choice of route: the Code tab next to Claude (custom models), or Chat, Cowork and Code on Ollama through third-party inference with Ollama as the gateway. The new section gives the values to set, a three-file setup for a second profile that needs no login, the Deployment page steps, and what to expect (request sizes, the Cowork VM, speed on a CPU, thinking).
+- **Models page.** The limits note now says that custom models do not reach Chat, and links to Extra -> Deployment for running Chat and Cowork on your own models.
+- **Deployment page.** The gateway auth scheme list offers only `bearer` and `x-api-key`, the values this build accepts (`auto` made the app reject the configuration). A stored value that a list no longer offers is shown as "not accepted by this build" instead of an empty field.
+- **Third-party inference guide.** Gateway rules corrected for v19.9903.1: base URL without `/v1`, plain http on loopback only, a key is required, Chat is on by default and `desktopHome` selects the surfaces; 3P logs are under `~/.config/Claude-3p/logs/`.
+
 ## 2026-12-11
 
 ### Custom models work again with current Claude Code, plus Ollama and providers without a key (#377)

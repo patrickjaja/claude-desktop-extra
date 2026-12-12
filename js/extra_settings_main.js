@@ -825,7 +825,7 @@
     { key: "inferenceGatewayApiKey", kind: "secret", group: "connection", scope: "3p", only: "gateway",
       label: "Gateway API key" },
     { key: "inferenceGatewayAuthScheme", kind: "enum", group: "connection", scope: "3p", only: "gateway",
-      label: "Gateway auth scheme", options: ["bearer", "x-api-key", "auto", "sso"] },
+      label: "Gateway auth scheme", options: ["bearer", "x-api-key"] },
     { key: "inferenceGatewayOidc", kind: "json", group: "connection", scope: "3p", only: "gateway", secret: true,
       label: "Gateway SSO IdP (OIDC)" },
     { key: "inferenceGatewayOidcAuthFlow", kind: "enum", group: "connection", scope: "3p", only: "gateway",

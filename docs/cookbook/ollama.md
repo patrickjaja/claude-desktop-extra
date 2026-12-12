@@ -1,8 +1,19 @@
 # Local models with Ollama
 
-Run a model on your own computer with [Ollama](https://ollama.com) and pick it in the Code tab, next to Claude's models. The prompts and answers of those sessions never leave your machine, and no API key is involved. Everything else in the app (the Chat tab, the Claude models, your login) stays as it is.
+Run a model on your own computer with [Ollama](https://ollama.com) and pick it in the Code tab, next to Claude's models. The prompts and answers of those sessions never leave your machine, and no API key is involved. Everything else in the app (the Chat tab, the Claude models, your login) stays as it is. To run Chat on a local model too, there is a second route: see [Which route?](#which-route).
 
 ![The provider form with the "Ollama (local)" preset chosen and the "This endpoint needs no API key" box ticked](img/ollama-preset.png)
+
+## Which route?
+
+There are two ways to use an Ollama model in Claude Desktop, and they cover different tabs:
+
+- **Code tab, next to Claude - keep your claude.ai login.** The local model appears in the Code tab's picker after the Claude models. Chat, Cowork and the Claude models stay on your subscription. Set up under **Settings -> Extra -> Models**: steps 1 to 4 below.
+- **Chat, Cowork and Code on Ollama - no claude.ai login.** Third-party inference (3P) mode with Ollama as the gateway: every tab of that profile runs on your local models, and the Claude models are not available there. Set up with three small files or under **Settings -> Extra -> Deployment**: [Chat, Cowork and Code on Ollama (3P mode)](#chat-cowork-and-code-on-ollama-3p-mode).
+
+The two do not mix in one profile: custom models are not listed in 3P mode. To have both, keep your login in the default profile and run Ollama in a second [profile](../profiles.md).
+
+Steps 1 to 3 (install Ollama, set its context, pull a model) apply to both routes.
 
 ## What you get
 
@@ -12,7 +23,7 @@ How it works, in short: while **Custom models** is on, the app runs a small forw
 
 ## Prerequisites
 
-- Claude Desktop from this package (any distro), signed in with a claude.ai account. Custom models are not available in third-party (3P) mode.
+- Claude Desktop from this package (any distro). For the Code tab route: signed in with a claude.ai account, because custom models are not available in third-party (3P) mode. The 3P route needs no login.
 - Ollama 0.14 or newer. The measurements below used Ollama 0.40.21.
 - Hardware that reads long prompts fast. A Code session's request is 43,000 to 48,000 tokens with 55 tools before any conversation (Claude Desktop 19.9903.1, Claude Code 2.1.345). Claude Code waits about 3 minutes for the first byte of an answer, retries, and gives up after 15 minutes per request. Measured with Ollama 0.40.21 on a laptop CPU with 16 threads and no GPU: `qwen3.5:4b` read about 30 tokens per second, with no answer inside the limit; `qwen3.5:0.8b` averaged about 60 tokens per second, still too slow; only a 350M-parameter test model read the request in time (about 120 to 160 tokens per second, about 9 minutes per turn), and its answers were not usable. **On a CPU-only machine a local model is not usable in the Code tab.** You need hardware that reads a few hundred tokens per second or more (a GPU, or Apple Silicon with enough memory) and a model that supports tool calling. A full session on a GPU was not measured here. With the bare `claude` command-line program, whose request is about 12,000 tokens, `qwen3.5:4b` completed a tool call and answered a plain question on the same CPU.
 
@@ -93,6 +104,90 @@ Small models "think" before they answer by default, and that costs most of the t
 - **Any program started inside a routed Code session** (shell commands, hooks, MCP servers) can reach the forwarder, and so can use the providers you configured. Run only what you trust there.
 - If the forwarder was running when you turned the switch off, it keeps serving the sessions that were already open until the app quits; their custom models are refused from then on.
 
+## Chat, Cowork and Code on Ollama (3P mode)
+
+In [third-party inference](../third-party-inference.md) mode the app sends its model requests to one gateway instead of Anthropic, and Ollama can be that gateway. The start screen then reads "Claude is set up to run through a custom gateway using the configuration saved on this device. No Claude.ai account needed." The requests to the model go to Ollama only. The app itself still downloads Claude Code from Anthropic on first use, and the Cowork VM bundle when the default home is used.
+
+![A chat in 3P mode answered by qwen3:1.7b, with the model name under the composer](img/ollama-3p-chat.png)
+
+A Chat in 3P mode is not a plain chat request. Every turn is a Claude Code request with a tool list, like a Code session. So the same two things decide whether it works: a model that supports tool calling (step 3), and hardware that reads long prompts fast. The numbers are under [What to expect in 3P mode](#what-to-expect-in-3p-mode).
+
+### What you set
+
+| Setting on the Deployment page | Key | Value for Ollama |
+|---|---|---|
+| Inference provider | `inferenceProvider` | `gateway` |
+| Gateway base URL | `inferenceGatewayBaseUrl` | `http://localhost:11434`, without `/v1` (the app adds the path itself) |
+| Gateway API key | `inferenceGatewayApiKey` | any value, for example `ollama`. Ollama ignores it, but the app starts no session without one |
+| Gateway auth scheme | `inferenceGatewayAuthScheme` | `bearer` |
+| Model list | `inferenceModels` | the names exactly as `ollama list` prints them, the first is the default. Or leave the list empty and turn on **Model discovery** (`modelDiscoveryEnabled`), which reads Ollama's own list |
+| Desktop home | `desktopHome` | `no-vm`: Chat without the Cowork VM, and about half the request size. Recommended for a local model |
+| Stream idle timeout (s) | `inferenceStreamIdleTimeoutSec` | `1800` on slow hardware. With the default, a request that delivered nothing for about 6 minutes is dropped and sent again |
+
+![Settings -> Extra -> Deployment of a profile that runs in 3P mode: the 1P / 3P switch and the Gateway base URL set to http://localhost:11434](img/ollama-3p-deployment.png)
+
+One switch belongs to it: **Settings -> Extra -> Community -> Allow non-Anthropic models**. Without it the app removes every model whose name does not look like a Claude model, which is every Ollama model.
+
+### Way in A: a second profile, set up by file
+
+This leaves the default profile and its claude.ai login as they are, and needs no login. Three files, then one start. Use a profile name that does not exist yet (`ls ~/.config | grep Claude-`): the block overwrites that profile's `_meta.json` and `claude-desktop-extra.json`.
+
+```bash
+P=ollama   # the profile name
+D="$HOME/.config/Claude-$P-3p"
+ID=$(cat /proc/sys/kernel/random/uuid)
+mkdir -p "$D/configLibrary"
+cat > "$D/configLibrary/$ID.json" <<'EOF'
+{
+  "inferenceProvider": "gateway",
+  "inferenceGatewayBaseUrl": "http://localhost:11434",
+  "inferenceGatewayApiKey": "ollama",
+  "inferenceGatewayAuthScheme": "bearer",
+  "inferenceModels": ["qwen3:1.7b"],
+  "desktopHome": "no-vm",
+  "inferenceStreamIdleTimeoutSec": 1800
+}
+EOF
+printf '{ "appliedId": "%s", "entries": [{ "id": "%s", "name": "Ollama" }] }\n' "$ID" "$ID" > "$D/configLibrary/_meta.json"
+echo '{ "allowNonAnthropicModels": true }' > "$D/claude-desktop-extra.json"
+claude-desktop --profile=$P
+```
+
+The block uses `qwen3:1.7b`, the small model the measurements below were made with (`ollama pull qwen3:1.7b`); put in the model you want to use. The app opens with "Welcome to Claude"; click **Continue**, and the model is in the picker of the composer.
+
+![The home screen in 3P mode with the model picker open and the Ollama model listed](img/ollama-3p-picker.png)
+
+- The configuration file must be named after a UUID, and `_meta.json` must name that id. Without `_meta.json`, or with another kind of name, the app opens as a personal install ("Claude for Linux", **Get started**).
+- `claude-desktop-extra.json` is the **Allow non-Anthropic models** switch, written before the first start so that no restart is needed.
+- On the first start the app seals the key with your desktop's keyring (seen with GNOME Keyring): the file then holds a `__sealed__` value and is readable by your user only.
+- `claude-desktop --profile=ollama` starts this profile again. For a launcher entry and a `claude-desktop-ollama` command, see [profiles](../profiles.md).
+
+### Way in B: the Deployment page
+
+For a profile you are signed in to and want to switch to Ollama. A signed-out app has no Settings, so without a login use way A.
+
+1. Open **Settings -> Extra -> Deployment**. Under *Inference & connection* set **Inference provider** to `gateway`; the gateway fields appear once it is selected.
+2. Fill in the values from [What you set](#what-you-set). **Model list** takes one name per line and has its own **save** button.
+
+3. Flip the switch at the top to **3P** and restart when the page asks.
+4. Now in 3P mode, open **Settings -> Extra -> Community**, group **Models and 3P**, turn on **Allow non-Anthropic models** and restart again. The switch is stored per mode, so it has to be set while in 3P mode. Until then the picker shows a greyed "Default model" and an amber banner "Configuration may need attention".
+5. Open a new chat, pick the model and send a message.
+
+To go back to your claude.ai login, flip the same switch to **1P**, or start with `claude-desktop --1p`. The Ollama configuration stays on disk.
+
+### What to expect in 3P mode
+
+Measured with Claude Desktop 19.9903.1-2 and Ollama 0.40.21 on a laptop CPU with 16 threads and no GPU; unless a line says otherwise, with `qwen3:1.7b` and a context of 40960:
+
+- **Request size.** A Chat turn with **Desktop home** `no-vm` is about 14,000 tokens with 14 tools. With the default home it is 30,000 to 32,000 tokens with 17 tools. A Code session in 3P mode is about 29,000 tokens with 37 tools. Ollama's context has to hold the request and the answer; the 128k from step 2 covers all three.
+- **The default home starts the Cowork VM.** The first Chat message starts it without asking: it needs KVM, downloads 1.4 GB and takes about 12 GB on disk. `no-vm` avoids all of that. Chat then keeps file uploads, projects and plugins, and loses work on folders ("Add folder", "Scheduled") and the shell tool.
+- **Speed.** With `no-vm` and the stream idle timeout at 1800, the first answer came after about 7 minutes in one run (first byte after 367 s) and about 10 minutes in another. With the default timeout the request was dropped at about 6 minutes and answered on the second attempt, about 8 minutes after sending. With the default home the first answer took about 23 minutes and the second turn in the same chat 231 s. A new chat starts cold again: only about 6,400 tokens of the prompt were reused from one chat to the next. A CPU-only machine is enough to try it, not to work with it. A GPU was not measured here.
+- **Models.** The advice from step 3 on tool calling applies here as well. On slow hardware one more thing matters: after a dropped request Ollama reads the whole prompt again for some models. `qwen3.5:4b` (context 32768) and `qwen3.5:0.8b` behaved that way and never answered on this CPU with the default home and the default timeout; they were not tried with `no-vm`. `qwen3:1.7b` keeps what it has read, so a retry continues. A model of that size is enough to prove the setup, not to work with: in one run it answered with a tool call written out as text.
+- **Thinking cannot be switched off.** The picker lists only models. **Default model effort** `low` reaches the request, but the model still thought before answering. On the Code tab route the model's **Thinking** box does this.
+- **Titles.** Two requests for a chat title go to the model before the turn and are given up after 15 and about 30 seconds, so on a slow model a chat keeps its first message as the title.
+- **Cowork and Code.** Cowork needs the default home and the local Cowork VM ([Cowork setup](../cowork.md)); cloud Cowork is not available in 3P mode. A Code session sends its request to Ollama the same way as Chat. Neither a Cowork task nor a full Code turn on a local model was run here.
+- **Ollama on another computer.** The app accepts plain `http://` only for `localhost`, `127.0.0.1` and `[::1]`; another host needs `https://`.
+
 ## Troubleshooting
 
 - **The model is missing from the picker.** The **Custom models** switch is off, no model is ticked on the card, the Code tab was not reloaded, or another gateway is configured. The Models page says which; see [Troubleshooting](../troubleshooting.md#custom-models-missing-from-the-model-picker).
@@ -106,6 +201,14 @@ Small models "think" before they answer by default, and that costs most of the t
 - **The test names an unknown model.** Type the name exactly as `ollama list` prints it, tag included (for example `qwen3.5:4b`).
 - **"The custom model ... cannot run in this session", or "<id> is no longer configured ...".** The first is a session that is not routed, the second a routed session asking for a model that was removed or switched off. See [Troubleshooting](../troubleshooting.md#the-custom-model-x-cannot-run-in-this-session).
 
+In 3P mode (logs: `~/.config/Claude-<profile>-3p/logs/`, default profile `~/.config/Claude-3p/logs/`):
+
+- **"Your provider setup needs a fix" ("Some required fields are missing or malformed. Open Setup to finish configuring it."), and the picker is empty.** The gateway API key is missing: type any value, for example `ollama`. A setting with a value the app does not accept leads to the same state; `main.log` in the profile's logs directory names it.
+- **A greyed "Default model", and the banner "Configuration may need attention".** **Allow non-Anthropic models** is off, the app was not restarted after turning it on, or it was turned on while in 1P mode. After a restart with the switch on, `grep cdb-models ~/.config/Claude-<profile>-3p/logs/claude-patches.log | tail -n 1` prints `[cdb-models] installed - non-Anthropic model bypass active`.
+- **"Nothing new from Claude for 3 minutes", then "Request failed. Retrying now (attempt 1 of 10)".** The model did not deliver a first byte in time. Set **Stream idle timeout (s)** to `1800` and **Desktop home** to `no-vm`, and use hardware that reads prompts faster.
+- **The app opens with "Claude for Linux" and Get started instead of "Welcome to Claude".** No stored configuration was found: the file in `configLibrary/` is not named after a UUID, or `_meta.json` is missing. `claude-desktop --3p` alone does not switch a profile that has no configuration.
+- **The setup window (Developer -> Configure Third-Party Inference) says "Doesn't look like an Anthropic model".** **Allow non-Anthropic models** is off. Use way A, which sets the switch before the first start, or turn the switch on in 3P mode, restart, and open the window again.
+
 ## Other local servers
 
 Other local servers that offer the Messages API on `/v1/messages` work the same way: llama.cpp's `llama-server` (started with `--jinja`), LM Studio and vLLM. Add one with **Add a provider**, choose no preset, enter its base URL (without `/v1`) and tick **This endpoint needs no API key** (its help text: "On for a server that takes requests without a key"). These were not tested here; only Ollama was.
@@ -115,5 +218,6 @@ A provider that is not on this computer and has no key shows the warning "This e
 ## See also
 
 - [Custom models](../custom-models.md) - every setting, the context window rules, the limits.
+- [Third-party inference on Linux](../third-party-inference.md) - every key and route of 3P mode, and how to switch between 1P and 3P.
 - [Troubleshooting](../troubleshooting.md) - entries for custom models.
 - [Ollama](https://ollama.com) - its own documentation names the models that suit Claude Code.

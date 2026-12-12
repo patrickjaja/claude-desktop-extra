@@ -3020,7 +3020,7 @@ async function modelsPanel(modelsItem) {
        "routing on: the Models panel says the Code tab's requests pass through a local forwarder: " + (note[0] && note[0].textContent));
     ok(note.length === 1 && !/Remote Control/.test(note[0].textContent), "routing on: the forwarder note does not repeat the Remote Control sentence");
     const LIMITS = [
-      "Custom models run in local Code sessions on this computer only - not in SSH, WSL or Cowork sessions.",
+      "Custom models run in local Code sessions on this computer only - not in Chat, SSH, WSL or Cowork sessions. To run Chat and Cowork on your own models, use third-party inference (Extra -> Deployment); it replaces the claude.ai login for this profile.",
       "While custom models are on, Remote Control is not available in Code sessions.",
       "Programs started inside a Code session (shell commands, hooks, MCP servers) can reach the local forwarder and use these providers.",
       "Custom models that are not listed as 1M share one context size per session: the smallest one declared."];
@@ -3029,6 +3029,9 @@ async function modelsPanel(modelsItem) {
     ok(lim.length === 4 && Array.from(lim).every((li, i) => li.textContent === LIMITS[i]) &&
        (panel.textContent.match(/Remote Control is not available/g) || []).length === 1,
        "switch on: the limits note lists the four restrictions, Remote Control said once: " + Array.from(lim).map((x) => x.textContent).join(" | "));
+    const depLink = panel.querySelector(".cdbx-models-limits li .cdbx-link");
+    ok(!!depLink && depLink.textContent === "Deployment" && panel.querySelectorAll(".cdbx-models-limits li .cdbx-link").length === 1,
+       "the limits note links the word Deployment (and only that) to the Deployment panel");
     const ua = fieldControl(panel, "User-Agent");
     void ua;
   }
@@ -3863,6 +3866,14 @@ async function deployPanel(deployItem) {
   clearAll.click();
   await sleep(60);
   ok(window.__deployCalls.indexOf("clear") >= 0, "the second click clears");
+
+  // --- a stored enum value the catalog does not list stays visible and replaceable
+  const staleRow = Array.from(panel.querySelectorAll(".cdbx-sections .cdbx-row"))
+    .find(function (r) { return keyOf(r) === "inferenceGatewayAuthScheme"; });
+  const staleSel = staleRow && staleRow.querySelector("select.cdbx-select");
+  ok(!!staleSel && staleSel.value === "auto" && /auto \(not accepted by this build\)/.test(staleSel.selectedOptions[0].textContent) &&
+     Array.from(staleSel.options).map(function (o) { return o.value; }).join(",") === ",bearer,x-api-key,auto",
+     "a stored value outside the option list is shown as its own option beside the valid ones: " + (staleSel && staleSel.value));
 
   // --- a secret is never sent to the page
   const secret = Array.from(panel.querySelectorAll(".cdbx-sections .cdbx-row"))
@@ -4790,6 +4801,7 @@ window.__deployState = {
       inferenceProvider: "gateway",
       inferenceGatewayBaseUrl: "http://127.0.0.1:4000",
       inferenceGatewayApiKey: "__cdb_unchanged__",
+      inferenceGatewayAuthScheme: "auto",
       inferenceModels: ["claude-opus-4-8", { name: "claude-sonnet-4-6", labelOverride: "Sonnet" }]
     },
     unknown: [],
@@ -4807,6 +4819,8 @@ window.__deployState = {
       label: "Gateway base URL" },
     { key: "inferenceGatewayApiKey", kind: "secret", group: "connection", scope: "3p", only: "gateway",
       label: "Gateway API key" },
+    { key: "inferenceGatewayAuthScheme", kind: "enum", group: "connection", scope: "3p", only: "gateway",
+      label: "Gateway auth scheme", options: ["bearer", "x-api-key"] },
     { key: "inferenceVertexProjectId", kind: "text", group: "connection", scope: "3p", only: "vertex",
       label: "GCP project ID" },
     { key: "chatTabEnabled", kind: "bool", group: "sandbox", scope: "3p", label: "Chat tab", dflt: false },

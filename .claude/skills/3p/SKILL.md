@@ -1,6 +1,6 @@
 ---
 name: 3p
-description: Reference for the 3p / enterprise / inference-gateway deployment of Claude Desktop on Linux - how /etc/claude-desktop/managed-settings.json is read, what "3p mode" changes (separate ~/.config/Claude-3p userData, hidden Chat tab, the false VM-download banner), how Cowork still runs under it, which hardcoded paths are safe vs split under the -3p switch, and how to verify it all from logs. Use when working on managed-settings.json, inferenceProvider/gateway/Bedrock/Vertex configs, the 3p setup SPA (ion-dist), the Claude-3p directory, or debugging managed-deployment Cowork.
+description: Reference for the 3p / enterprise / inference-gateway deployment of Claude Desktop on Linux - how /etc/claude-desktop/managed-settings.json is read, what "3p mode" changes (separate ~/.config/Claude-3p userData, the desktopHome surface switch, the false VM-download banner), how Cowork still runs under it, which hardcoded paths are safe vs split under the -3p switch, and how to verify it all from logs. Use when working on managed-settings.json, inferenceProvider/gateway/Bedrock/Vertex configs, the 3p setup SPA (ion-dist), the Claude-3p directory, or debugging managed-deployment Cowork.
 when_to_use: When the user mentions managed-settings.json (or the old enterprise.json), managed/MDM config, 3p / third-party deployment, inferenceProvider (gateway/bedrock/vertex/foundry/mantle), an inference gateway / LiteLLM, the Claude-3p config dir, the "Download a one-time package" banner, deploymentMode, the 3P setup window, or edits fix_marketplace_linux / fix_ion_dist_linux.
 ---
 
@@ -10,7 +10,7 @@ when_to_use: When the user mentions managed-settings.json (or the old enterprise
 backend (Bedrock, Vertex, Azure, or a self-hosted **gateway** like LiteLLM) and/or an MDM-managed config.
 On Linux it is driven by `/etc/claude-desktop/managed-settings.json`.
 Minified names below are version-specific (they churn every release - see `/linux`); anchor on stable
-strings. Verified against v1.14271.0.
+strings. Verified against v1.14271.0; the surface row and the gateway key rules against v19.9903.1.
 
 ## managed-settings.json (`/etc/claude-desktop/managed-settings.json`)
 
@@ -24,6 +24,12 @@ Schema is documented in memory `project_enterprise_json_schema` - the load-beari
 - Inference-gateway keys: `inferenceProvider` (`"gateway"`/`"bedrock"`/`"vertex"`/…), `inferenceGatewayBaseUrl`,
   `inferenceGatewayApiKey`, `inferenceGatewayAuthScheme`, `inferenceModels` (array; first is default),
   `disableDeploymentModeChooser:true`.
+- Gateway rules (v19.9903.1): base URL without `/v1` (the app appends `/v1/messages` and `/v1/models`);
+  `http://` only on `localhost` / `127.0.0.1` / `[::1]`, https elsewhere (MCS `q({allowLoopbackHttp:!0})`).
+  A non-empty `inferenceGatewayApiKey` is required: without it the credentials reader throws and the app
+  boots degraded ("Your provider setup needs a fix", empty picker), so a keyless local server still needs a
+  dummy value. `inferenceGatewayAuthScheme` is `bearer` (default) or `x-api-key`; `sso` is a deprecated alias
+  rewritten to `inferenceCredentialKind:"interactive"`; `auto` is rejected (`invalid_enum_value`).
 - **Any** of `inferenceProvider` / `bootstrapUrl` present + (`disableDeploymentModeChooser` OR persisted
   `deploymentMode!=="1p"`) flips the app into 3p mode.
 
@@ -32,7 +38,7 @@ Schema is documented in memory `project_enterprise_json_schema` - the load-beari
 | Effect | Why | Our stance |
 |---|---|---|
 | **userData -> `~/.config/Claude-3p/`** | Upstream `setPath("userData", base+"-3p")` at bootstrap, guarded by `!process.env.CLAUDE_USER_DATA_DIR`. Logs `[custom-3p] ...`. | **Intended** - isolates 1p login from 3p. Keep it. (To collapse: export `CLAUDE_USER_DATA_DIR` in the launcher - it short-circuits the suffix. Not done by default.) |
-| **Chat tab hidden** | `chatTabEnabled:A=>A.chatTabEnabled===!0` (strict; default off in 3p). Cowork/Code stay (`!==!1`). | **Intended.** To restore: add `"chatTabEnabled": true` to managed-settings.json (config-only, no patch). |
+| **Surfaces via `desktopHome`** (v19.9903.1) | Unset = `"standard"` in 3p: Chat (with file analysis) + Cowork + Code all shown (`surfaceGrantsWhenUnset`, `surfaceGrants` in `managedConfigSchemas.js`). `"simple"` = Chat with file analysis, no Cowork; `"no-vm"` = Chat without file analysis, no Cowork; `"off"` = Code only. `chatTabEnabled` / `coworkTabEnabled` / `chatAdvancedFileAnalysisEnabled` are deprecated for `desktopHome` and stop being accepted on 2026-12-17. | **Intended**, config-only. To hide Chat/Cowork set `desktopHome`; `isClaudeCodeForDesktopEnabled:false` hides Code. |
 | **3P setup SPA** at `app://localhost/setup-desktop-3p` | The ion-dist config UI. | `fix_ion_dist_linux` + `fix_marketplace_linux`. Config-key schema in `baseline/ION.md`. |
 
 `[custom-3p]` in `main.log` is **upstream's own** log namespace - do not mistake it for a patch tag.

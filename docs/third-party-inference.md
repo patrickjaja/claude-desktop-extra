@@ -123,14 +123,21 @@ Foundry keys: `inferenceFoundryResource`, `inferenceFoundryApiKey`.
 ```json
 {
   "inferenceProvider": "gateway",
-  "inferenceGatewayBaseUrl": "https://your-gateway.example.com/v1",
+  "inferenceGatewayBaseUrl": "https://your-gateway.example.com",
   "inferenceGatewayApiKey": "...",
   "inferenceGatewayAuthScheme": "bearer",
   "inferenceModels": [{ "name": "claude-sonnet-4-6" }]
 }
 ```
 
-`inferenceGatewayAuthScheme` accepts `"auto"`, `"x-api-key"`, `"bearer"`, or `"sso"`. For gateways that expose a `/v1/models` endpoint, `inferenceModels` is optional - the picker uses model discovery.
+Gateway rules (v19.9903.1):
+
+- **Base URL without `/v1`.** The app appends `/v1/messages` and `/v1/models` itself, so a URL ending in `/v1` calls `/v1/v1/...`. Plain `http://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`; any other host needs `https://`.
+- **The API key is required.** Without a non-empty `inferenceGatewayApiKey` the app starts degraded ("Your provider setup needs a fix", empty model picker) and sends no request. A server that needs no key, such as a local one, still needs some value typed in; it is sent and ignored.
+- **`inferenceGatewayAuthScheme`** is `"bearer"` (default, `Authorization: Bearer <key>`) or `"x-api-key"` (`x-api-key: <key>`). `"sso"` is a deprecated alias for the gateway's own interactive sign-in (`inferenceCredentialKind: "interactive"`); any other value is rejected.
+- For gateways that expose a `/v1/models` endpoint, `inferenceModels` is optional - the picker uses model discovery.
+
+A local server such as Ollama works as the gateway too: see the [Ollama recipe](cookbook/ollama.md#chat-cowork-and-code-on-ollama-3p-mode).
 
 #### 5-minute local quickstart (LiteLLM container)
 
@@ -190,15 +197,13 @@ sudo tee /etc/claude-desktop/managed-settings.json >/dev/null <<'JSON'
     { "name": "claude-opus-4-8" },
     { "name": "claude-sonnet-4-6" }
   ],
-  "disableDeploymentModeChooser": true,
-  "chatTabEnabled": true,
-  "coworkTabEnabled": true
+  "disableDeploymentModeChooser": true
 }
 JSON
 sudo chmod 644 /etc/claude-desktop/managed-settings.json
 ```
 
-> **Surface toggles** (all `scopes:["3p"]`): `chatTabEnabled` brings back the **Chat** tab (the claude.ai web surface), `coworkTabEnabled` the **Cowork** tab, and `isClaudeCodeForDesktopEnabled` the **Code** tab. Omit one to hide that surface. At least one surface has to stay on - the app re-enables Cowork if you switch them all off. See the [maximum example](#maximum-managed-settingsjson-every-key) below for the full set.
+> **Surfaces** (v19.9903.1, `scopes:["3p"]`): Chat, Cowork and Code are all on by default. `desktopHome` decides Chat and Cowork: unset or `"standard"` gives Chat with file analysis plus Cowork, `"simple"` Chat with file analysis and no Cowork, `"no-vm"` Chat without file analysis and no Cowork, `"off"` neither (Code only). `isClaudeCodeForDesktopEnabled: false` hides the **Code** tab. With `"off"` and Code turned off too, the app has nothing to open and says so. `chatTabEnabled`, `coworkTabEnabled` and `chatAdvancedFileAnalysisEnabled` are deprecated in favour of `desktopHome` and stop being accepted on December 17, 2026. See the [maximum example](#maximum-managed-settingsjson-every-key) below for the full set.
 
 > **Every key in this file must be one the running build knows.** A single unrecognized key makes Claude Desktop discard the **whole** managed file (`[managedConfig] Ignoring …: unrecognized configuration key`) and fall back to no policy at all - so drop keys you copied from an older deployment rather than leaving them in "just in case". `betaFeaturesEnabled` is one of those: it was accepted by builds up to ~v1.14271 and is gone since v1.24012.9 (same in v1.26832.0). The [Deployment panel](#route-a-the-in-app-deployment-panel) renders the current build's key set and refuses to write anything outside it, which is the cheapest way to check a file.
 
@@ -207,7 +212,7 @@ sudo chmod 644 /etc/claude-desktop/managed-settings.json
 ```bash
 pkill -x claude-desktop 2>/dev/null
 nohup claude-desktop >/dev/null 2>&1 &
-tail -f ~/.config/Claude/logs/main.log | grep -E 'custom-3p|account|inference'
+tail -f ~/.config/Claude-3p/logs/main.log | grep -E 'custom-3p|account|inference'
 ```
 
 You should see `[custom-3p] 3P mode active { provider: 'gateway' }` and an identity-changed line within a few seconds. Open a Cowork or Code session and confirm the model picker shows your two models.
@@ -218,7 +223,7 @@ You should see `[custom-3p] 3P mode active { provider: 'gateway' }` and an ident
 
 ## Maximum `managed-settings.json` (every key)
 
-The quickstart above is intentionally minimal. Below is a **feature-complete** gateway config that turns on every surface and shows the governance, telemetry, sandbox, and plugin knobs an enterprise rollout typically wants. Every key here is a real managed-config setting in v1.26832.0 (`scopes:["3p"]` or `["3p","1p"]`); add only the ones you need - and only ones the running build knows, or the whole file is ignored. Settings → **Extra** → **Deployment** lists this build's full key set with the same grouping. Keys marked **secret** must hold real credentials - keep this file readable only as needed and never commit real values.
+The quickstart above is intentionally minimal. Below is a **feature-complete** gateway config that turns on every surface and shows the governance, telemetry, sandbox, and plugin knobs an enterprise rollout typically wants. Every key here is a real managed-config setting in v19.9903.1 (`scopes:["3p"]` or `["3p","1p"]`); add only the ones you need - and only ones the running build knows, or the whole file is ignored. Settings → **Extra** → **Deployment** lists this build's full key set with the same grouping. Keys marked **secret** must hold real credentials - keep this file readable only as needed and never commit real values.
 
 ```jsonc
 {
@@ -226,7 +231,7 @@ The quickstart above is intentionally minimal. Below is a **feature-complete** g
   "inferenceProvider": "gateway",                 // anthropic | gateway | bedrock | vertex | foundry
   "inferenceGatewayBaseUrl": "http://127.0.0.1:4000",
   "inferenceGatewayApiKey": "sk-your-gateway-token",   // secret
-  "inferenceGatewayAuthScheme": "bearer",         // auto | x-api-key | bearer | sso
+  "inferenceGatewayAuthScheme": "bearer",         // bearer (default) | x-api-key
   "inferenceModels": [
     // For providers with their own model IDs (Bedrock profiles, gateway aliases),
     // set anthropicFamilyTier so the app knows which Claude tier the ID maps to.
@@ -238,12 +243,9 @@ The quickstart above is intentionally minimal. Below is a **feature-complete** g
   "disableDeploymentModeChooser": true,           // lock to 3P; hide personal claude.ai sign-in
 
   // ── Surfaces / tabs ─────────────────────────────────────────────────────
-  "chatTabEnabled": true,                         // the Chat tab (claude.ai web surface)
-  "coworkTabEnabled": true,                       // the Cowork tab
+  "desktopHome": "standard",                      // standard (default) | simple | no-vm | off - Chat and Cowork
   "isClaudeCodeForDesktopEnabled": true,          // the Code tab (Claude Code)
-  "chatAdvancedFileAnalysisEnabled": true,        // code-execution / advanced file analysis in Chat
   "autoModeEnabled": true,                        // allow Cowork "Auto" mode
-  "claudeAiImport": true,                         // allow importing claude.ai data
 
   // ── MCP, plugins, extensions ────────────────────────────────────────────
   "managedMcpServers": [
@@ -284,7 +286,7 @@ The quickstart above is intentionally minimal. Below is a **feature-complete** g
 
 | Provider | Minimum required keys |
 |---|---|
-| **gateway** | `inferenceGatewayBaseUrl`, `inferenceGatewayApiKey`, `inferenceGatewayAuthScheme` |
+| **gateway** | `inferenceGatewayBaseUrl`, `inferenceGatewayApiKey` (`inferenceGatewayAuthScheme` is optional, default `bearer`) |
 | **vertex** | `inferenceVertexProjectId`, `inferenceVertexRegion` (+ ADC or `inferenceVertexCredentialsFile`) |
 | **bedrock** | `inferenceBedrockRegion` + one auth: `inferenceBedrockBearerToken` *or* `inferenceBedrockProfile` *or* `inferenceBedrockSso{StartUrl,Region,AccountId,RoleName}` |
 | **foundry** | `inferenceFoundryResource`, `inferenceFoundryApiKey` (or `inferenceFoundryTenantId` + `inferenceFoundryClientId`) |
@@ -294,10 +296,10 @@ For credential rotation without static keys, all providers support an external h
 
 ## Verifying it worked
 
-After restart, tail the log:
+After restart, tail the log. In 3P mode it is under `~/.config/Claude-3p/` (named profile: `~/.config/Claude-<profile>-3p/`):
 
 ```bash
-tail -f ~/.config/Claude/logs/main.log | grep -E 'custom-3p|account|inference'
+tail -f ~/.config/Claude-3p/logs/main.log | grep -E 'custom-3p|account|inference'
 ```
 
 You should see (within a few seconds of launch):
@@ -325,7 +327,7 @@ python3 -c 'import json; json.load(open("/etc/claude-desktop/managed-settings.js
 
   If the chosen config has an inference block, the app boots 3P and relocates userData to `~/.config/Claude-3p/` - *unless* the persisted `"deploymentMode"` key in `~/.config/Claude-3p/claude_desktop_config.json` is `"1p"`, which forces 1P even while a 3P config is still stored. (Exception: a managed config with `authentication.disableClaudeAiSignIn: true` always wins - enterprise-enforced 3P cannot be overridden.) To switch modes:
   - **In the app (this package):** Settings → **Extra** → **Deployment**, the switch at the top. It writes the same `deploymentMode` key, shows which mode the next start will use and why, and offers the restart. See [Route A](#route-a-the-in-app-deployment-panel).
-  - **Launcher flags (this package):** `claude-desktop --1p` or `claude-desktop --3p` persist the `deploymentMode` key for you. Persistent until switched back; takes effect on the next full start, so quit any running instance first. The upstream one-shot flag `--boot-1p-once` from the MSIX-era builds was **removed** in the official `.deb` bundle and is no longer read - the persisted key is the only user-side switch left.
+  - **Launcher flags (this package):** `claude-desktop --1p` or `claude-desktop --3p` persist the `deploymentMode` key for you. Persistent until switched back; takes effect on the next full start, so quit any running instance first. `--3p` only chooses between configs: on a profile without a stored or managed config that has an inference block, the app still boots 1P (v19.9903.1). The upstream one-shot flag `--boot-1p-once` from the MSIX-era builds was **removed** in the official `.deb` bundle and is no longer read - the persisted key is the only user-side switch left.
   - **Manual equivalent:**
     ```bash
     python3 - <<'PY'
