@@ -167,6 +167,7 @@ community/add_feature_theme_picker: \
 # stylesheet; the bridge half embeds the preload snippet.
 core/add_feature_extra_settings: \
   ../js/sender_guard.js \
+  ../js/ollama_probe.js \
   ../js/extra_settings_main.js \
   ../js/extra_settings_page.js \
   ../js/extra_settings_page.css
