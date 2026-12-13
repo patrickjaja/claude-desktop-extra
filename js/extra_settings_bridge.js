@@ -371,6 +371,8 @@
     customModelsModelDelete: function (providerId, modelId) {
       return ipcRenderer.invoke("cdb-cm:model-delete", String(providerId || ""), String(modelId || ""));
     },
+    // The answer passes through whole: its ollama field ({context, gpuPercent,
+    // window}, issue #377) is what the card's context line is built from.
     customModelsTest: function (id) {
       return ipcRenderer.invoke("cdb-cm:provider-test", String(id || ""));
     },
@@ -481,6 +483,12 @@
     },
     deploySaveRaw: function (text) {
       return ipcRenderer.invoke("cdb-deploy:save-raw", String(text));
+    },
+    // The Ollama line under "Gateway base URL" (issue #377). Deliberately takes
+    // no argument: the main side reads the address from the stored
+    // configuration and only ever asks a gateway on this machine.
+    deployOllama: function () {
+      return ipcRenderer.invoke("cdb-deploy:ollama");
     },
 
     // Computer Use on a background display (issue #300). The key lives in our

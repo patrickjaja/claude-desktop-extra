@@ -2,6 +2,17 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-13
+
+### Ollama context check on the Models and Deployment pages (#377)
+
+- **Why.** Ollama runs a model with a small default context (often 4,096 tokens) unless it is raised, and the context cannot be set per request. The app's requests are far larger, so newer models answer "the prompt is longer than the context length" and older ones cut the prompt and answer nonsense, while the Models page **test** still reported success.
+- **Models page.** After a successful **test** of a keyless or local provider, the line names the context Ollama runs the tested model with, and warns at 48,000 tokens or less (a Code session's request is about 47,000) or below the model's declared size. It also says how much of the model runs on the CPU.
+- **Deployment page.** With a gateway on this computer, a line under **Gateway base URL** shows Ollama's version and each loaded model's context, with a warning below 32,000 tokens and a **check again** button. Only a gateway on `localhost`, `127.0.0.0/8` or `[::1]` is asked, without its key; a server that is not Ollama shows nothing.
+- **Recipe.** [docs/cookbook/ollama.md](docs/cookbook/ollama.md) now puts the context first for both routes: the two ways a too-small context shows, how much each use needs, the model copy with `PARAMETER num_ctx` as the fix that needs no restart, and measurements on an 11 GB graphics card (a Chat answer in about 5 s; an 8B Llama 3.1 does not manage the tools).
+- **How.** One shared probe (`js/ollama_probe.js`, embedded by [`add_feature_extra_settings.nim`](patches/core/add_feature_extra_settings.nim)) asks Ollama's `/api/version` and `/api/ps`: no credentials, no redirects, 64 KiB and 3 s at most. New IPC channel `cdb-deploy:ollama`, which takes no address from the page.
+- **Custom models:** third-party mode is now recognised in named profiles too (userData `Claude-<profile>-3p`), so the Models page no longer says the models are in the Code picker there.
+
 ## 2026-12-12
 
 ### Local models in Chat and Cowork: the 3P route with Ollama, documented (#377)

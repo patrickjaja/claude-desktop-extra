@@ -105,6 +105,9 @@ function load(profileDir, env, opts) {
   sandbox.__gws = [];
   const ctx = vm.createContext(sandbox);
   vm.runInContext(readFileSync(join(ROOT, "js/sender_guard.js"), "utf8"), ctx);
+  // The shared Ollama probe (js/ollama_probe.js), emitted by the core patch in
+  // the app: only when asked, so the suites that count fetch calls see none.
+  if (opts.ollamaProbe) vm.runInContext(readFileSync(join(ROOT, "js/ollama_probe.js"), "utf8"), ctx);
   if (opts.gateway === "placeholder") vm.runInContext(readFileSync(join(ROOT, "js/custom_models_gateway.js"), "utf8"), ctx);
   else if (opts.gateway !== "none") sandbox.__cdbCmGateway = fakeGateway(sandbox, opts.gateway);
   vm.runInContext(src, ctx);
@@ -691,6 +694,32 @@ const SLOTS_CFG = (dir) => {
   ok(/third-party mode/.test(r3.api.routingState().reason) && r3.sandbox.__gws.length === 0, "3P mode (userData Claude-3p): not ok, not started");
   rmSync(dir, { recursive: true, force: true });
   rmSync(dirname(p3), { recursive: true, force: true });
+}
+{
+  // A NAMED profile in 3P mode: upstream appends "-3p" to the profile's
+  // userData (Claude-o377 -> Claude-o377-3p), the same test the Deployment
+  // page applies. Seen live: Claude-o377-3p was taken for 1P, the forwarder
+  // started and the Models page said the models were in the Code picker.
+  const base = mkdtempSync(join(TMP, "cdb-cm-3pn-"));
+  for (const [name, threeP] of [["Claude-3p", true], ["Claude-o377-3p", true], ["Claude-3p-old", true], ["Claude", false], ["Claude-o377", false]]) {
+    const d = join(base, name);
+    mkdirSync(d);
+    writeFileSync(join(d, "claude-desktop-extra.jsonc"), PROVIDERS);
+    switchOn(d);
+    const r = load(d);
+    await settle();
+    await r.api.whenRouting();
+    const st = await r.h["cdb-cm:pref-read"](okSenderEv);
+    if (threeP) {
+      ok(/third-party mode/.test(r.api.routingState().reason) && r.api.routingState().ok !== true && r.sandbox.__gws.length === 0 &&
+         st.routing && st.routing.ok !== true && /third-party mode/.test(st.routing.reason),
+         "userData " + name + ": third-party mode - the page's routing reason says so, the forwarder is not started: " + st.routing.reason);
+    } else {
+      ok(r.api.routingState().ok === true && r.sandbox.__gws.length === 1 && !/third-party/.test(String(st.routing && st.routing.reason)),
+         "userData " + name + ": not third-party mode - routing ok, the forwarder started");
+    }
+  }
+  rmSync(base, { recursive: true, force: true });
 }
 {
   // The CLI's settings.json of the session's own CLAUDE_CONFIG_DIR.
@@ -2794,6 +2823,147 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
     }
     ok((await h[ch](from("app://localhost/", {}))).ok === false, ch + ": an app://localhost subframe is rejected");
   }
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- the Ollama context probe (js/ollama_probe.js, issue #377) ------------------------
+// The helper itself: Ollama's /api/ps shape only, tag matching, and every
+// failure (garbage, oversize, redirect, timeout, throw) is null within its bound.
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-ollama-"));
+  const { sandbox } = load(dir, {}, { ollamaProbe: true });
+  const P = sandbox.__cdbOllamaProbe;
+  ok(!!P && typeof P.probe === "function" && Object.isFrozen(P), "the probe is installed, frozen, on globalThis.__cdbOllamaProbe");
+  const PS = { models: [
+    { name: "llama3.1-48k:latest", model: "llama3.1-48k:latest", size: 8344567807, size_vram: 8344567807, context_length: 49152 },
+    { name: "qwen2.5:7b", model: "qwen2.5:7b", size: 1000, size_vram: 800, context_length: 4096 }] };
+  const json = (o, init) => Promise.resolve(new Response(typeof o === "string" ? o : JSON.stringify(o), init || { status: 200 }));
+  sandbox.__fetchCalls.length = 0;
+  sandbox.__fetchImpl = (url) => /\/api\/version$/.test(url) ? json({ version: "0.40.22" }) : json(PS);
+  let r = await P.probe("http://localhost:11434/some/path?x=1");
+  ok(!!r && r.version === null && r.models.length === 2 && r.models[0].name === "llama3.1-48k:latest" && r.models[0].context === 49152 &&
+     r.models[0].gpuPercent === 100 && r.models[1].gpuPercent === 80, "a valid /api/ps: names, contexts and the GPU share: " + JSON.stringify(r));
+  const c0 = sandbox.__fetchCalls[0];
+  ok(sandbox.__fetchCalls.length === 1 && c0.url === "http://localhost:11434/api/ps" && c0.init.redirect === "manual" &&
+     JSON.stringify(Object.keys(c0.init.headers)) === '["accept"]', "without version only /api/ps on the origin, redirects not followed, no header but Accept");
+  sandbox.__fetchCalls.length = 0;
+  r = await P.probe("http://127.0.0.1:11434", { version: true });
+  ok(!!r && r.version === "0.40.22" && sandbox.__fetchCalls.map((c) => c.url).join(" ") === "http://127.0.0.1:11434/api/version http://127.0.0.1:11434/api/ps",
+     "with version: /api/version first, then /api/ps");
+  ok(P.findModel(r.models, "llama3.1-48k") === r.models[0] && P.findModel(r.models, "llama3.1-48k:latest") === r.models[0] &&
+     P.findModel(r.models, "qwen2.5:7b") === r.models[1] && P.findModel(r.models, "qwen2.5") === null && P.findModel(r.models, "llama3.1") === null,
+     "tag matching: a bare name is <name>:latest, a tagged one matches itself only");
+  ok(P.findModel([{ name: "foo", model: "foo", context: 1, gpuPercent: null }], "foo:latest") !== null &&
+     P.findModel([{ name: "foo", model: "foo", context: 1, gpuPercent: null }], "foo") !== null &&
+     P.findModel([{ name: "foo:7b", model: "foo:7b", context: 1, gpuPercent: null }], "foo:latest") === null &&
+     P.findModel([{ name: "foo", model: "foo", context: 1, gpuPercent: null }], ":latest") === null,
+     "symmetric: an id foo:latest matches an entry named foo; another tag does not; a bare \":latest\" matches nothing");
+  sandbox.__fetchImpl = () => json({ models: [] });
+  r = await P.probe("http://localhost:11434");
+  ok(!!r && r.models.length === 0, "an idle server: an empty list, not null");
+  sandbox.__fetchImpl = () => json({ models: Array.from({ length: 12 }, (_, i) => ({ name: "m" + i, context_length: 8192 })) });
+  r = await P.probe("http://localhost:11434");
+  ok(!!r && r.models.length === 8 && r.models[0].gpuPercent === null, "at most 8 entries; no sizes -> gpuPercent null");
+  const bad = [
+    ["garbage", () => json("<html>not json</html>")],
+    ["no models array", () => json({ models: "x" })],
+    ["a context that is not a positive integer", () => json({ models: [{ name: "a", context_length: 4096.5 }] })],
+    ["a zero context", () => json({ models: [{ name: "a", context_length: 0 }] })],
+    ["a missing context (an older Ollama)", () => json({ models: [{ name: "a" }] })],
+    ["no name", () => json({ models: [{ context_length: 4096 }] })],
+    ["a size that is not a number", () => json({ models: [{ name: "a", context_length: 4096, size: "big" }] })],
+    ["HTTP 500", () => json(PS, { status: 500 })],
+    ["a redirect", () => Promise.resolve(new Response("", { status: 302, headers: { location: "http://evil.example/api/ps" } }))],
+    ["an oversize body (streamed)", () => json(JSON.stringify(PS) + " ".repeat(70 * 1024))],
+    ["an oversize Content-Length", () => Promise.resolve(new Response(JSON.stringify(PS), { status: 200, headers: { "content-length": String(1 << 20) } }))],
+    ["a rejected fetch", () => Promise.reject(new Error("ECONNREFUSED"))],
+    ["a throwing fetch", () => { throw new Error("boom"); }]
+  ];
+  for (const [what, impl] of bad) {
+    sandbox.__fetchImpl = impl;
+    let threw = false;
+    try { r = await P.probe("http://localhost:11434"); } catch (e) { threw = true; }
+    ok(!threw && r === null, what + " -> null, no throw");
+  }
+  sandbox.__fetchImpl = () => json({ version: "<script>" });
+  ok((await P.probe("http://localhost:11434", { version: true })) === null, "a version that is not a version string -> null (not Ollama)");
+  for (const u of ["file:///etc/passwd", "ftp://localhost/", "not a url", "", null]) {
+    sandbox.__fetchCalls.length = 0;
+    ok((await P.probe(u)) === null && sandbox.__fetchCalls.length === 0, "no request for a base URL that is not http(s): " + u);
+  }
+  // A server that never answers (and ignores the abort): null at the 3 s bound.
+  sandbox.__fetchImpl = () => new Promise(() => {});
+  const t0 = Date.now();
+  r = await P.probe("http://localhost:11434");
+  const took = Date.now() - t0;
+  // Upper bound generous: a loaded CI runner may be slow to fire the timer.
+  ok(r === null && took >= 2900 && took < 15000, "a hanging server: null after the 3 s bound (" + took + " ms)");
+  // Headers arrive, then the body stalls: still null at the deadline.
+  sandbox.__fetchImpl = () => Promise.resolve(new Response(new ReadableStream({
+    start(c) { c.enqueue(new TextEncoder().encode('{"models":[')); } // never closed
+  }), { status: 200 }));
+  const t1 = Date.now();
+  r = await P.probe("http://localhost:11434");
+  const took1 = Date.now() - t1;
+  ok(r === null && took1 >= 2900 && took1 < 15000, "a body that stalls after the headers: null at the 3 s bound (" + took1 + " ms)");
+  ok(P.loopback("http://localhost:1") && P.loopback("http://127.9.0.1/") && P.loopback("http://[::1]:11434") && P.loopback("http://localhost.:1") &&
+     !P.loopback("http://0.0.0.0:1") && !P.loopback("http://192.168.1.20:11434") && !P.loopback("http://localhost.example/"),
+     "loopback: localhost, 127.0.0.0/8 and [::1] only");
+  rmSync(dir, { recursive: true, force: true });
+}
+// The test handler: ollama added only for a keyless or local provider whose
+// tested model Ollama lists; a keyed remote provider is never probed.
+{
+  const dir = mkdtempSync(join(TMP, "cdb-cm-ollama-"));
+  writeFileSync(join(dir, "claude-desktop-extra.json"), JSON.stringify({ customModels: { providers: [
+    { id: "ollama", baseUrl: "http://localhost:11434", noKey: true, context: "128k", models: [{ id: "llama3.1-48k" }] },
+    { id: "lan", baseUrl: "http://192.168.1.20:11434", noKey: true, models: [{ id: "qwen2.5:7b", context: "200k" }] },
+    { id: "local", baseUrl: "http://127.0.0.1:11434", apiKey: "sk-local-123", models: [{ id: "other" }] },
+    { id: "ds", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-remote-123", models: [{ id: "llama3.1-48k" }] }] } }));
+  const { h, sandbox } = load(dir, {}, { ollamaProbe: true });
+  const PS = { models: [
+    { name: "llama3.1-48k:latest", model: "llama3.1-48k:latest", size: 100, size_vram: 75, context_length: 49152 },
+    { name: "qwen2.5:7b", model: "qwen2.5:7b", context_length: 4096 }] };
+  sandbox.__fetchImpl = (url) => Promise.resolve(new Response(JSON.stringify(/\/api\/ps$/.test(url) ? PS : { id: "msg" }), { status: 200 }));
+  sandbox.__fetchCalls.length = 0;
+  let t = await h["cdb-cm:provider-test"](okSenderEv, "ollama");
+  ok(t.ok === true && t.status === 200 && t.model === "llama3.1-48k" && JSON.stringify(t.ollama) === '{"context":49152,"gpuPercent":75,"window":128000}',
+     "a keyless local provider: the test result carries Ollama's context, GPU share and the declared window: " + JSON.stringify(t));
+  ok(sandbox.__fetchCalls.map((c) => c.url).join(" ") === "http://localhost:11434/v1/messages http://localhost:11434/api/ps" &&
+     !("x-api-key" in sandbox.__fetchCalls[1].init.headers), "the probe runs after the test request and sends no key");
+  t = await h["cdb-cm:provider-test"](okSenderEv, "lan");
+  ok(t.ok === true && t.ollama && t.ollama.context === 4096 && t.ollama.window === 200000 && t.ollama.gpuPercent === null,
+     "keyless on a LAN address: probed too (no key to leak), tagged id matched: " + JSON.stringify(t.ollama));
+  sandbox.__fetchCalls.length = 0;
+  t = await h["cdb-cm:provider-test"](okSenderEv, "local");
+  ok(t.ok === true && !("ollama" in t) && sandbox.__fetchCalls.some((c) => /\/api\/ps$/.test(c.url)),
+     "a keyed local provider is probed, but a model Ollama does not list adds nothing: " + JSON.stringify(t));
+  ok(!sandbox.__fetchCalls.some((c) => /\/api\/ps$/.test(c.url) && c.init.headers["x-api-key"]), "and its key never goes to /api/ps");
+  sandbox.__fetchCalls.length = 0;
+  t = await h["cdb-cm:provider-test"](okSenderEv, "ds");
+  ok(t.ok === true && !("ollama" in t) && sandbox.__fetchCalls.length === 1 && !sandbox.__fetchCalls.some((c) => /\/api\//.test(c.url)),
+     "a keyed remote provider: NO request to /api/ps, nothing added: " + sandbox.__fetchCalls.map((c) => c.url).join(" "));
+  // A failed test is never followed by a probe.
+  sandbox.__fetchImpl = (url) => Promise.resolve(new Response(JSON.stringify(/\/api\/ps$/.test(url) ? PS : { error: { message: "nope" } }), { status: /\/api\/ps$/.test(url) ? 200 : 400 }));
+  sandbox.__fetchCalls.length = 0;
+  t = await h["cdb-cm:provider-test"](okSenderEv, "ollama");
+  ok(t.ok === false && !("ollama" in t) && sandbox.__fetchCalls.length === 1, "a failed test: no probe, no ollama field");
+  // Not Ollama at the address: the result is exactly as before.
+  sandbox.__fetchImpl = (url) => Promise.resolve(new Response(/\/api\/ps$/.test(url) ? "404 page not found" : JSON.stringify({ id: "msg" }), { status: /\/api\/ps$/.test(url) ? 404 : 200 }));
+  t = await h["cdb-cm:provider-test"](okSenderEv, "ollama");
+  ok(JSON.stringify(t) === '{"ok":true,"status":200,"model":"llama3.1-48k"}', "not Ollama: the result is unchanged: " + JSON.stringify(t));
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // Without the probe module (a build where the core patch did not run): the
+  // test result is unchanged and nothing else is asked.
+  const dir = mkdtempSync(join(TMP, "cdb-cm-ollama-"));
+  writeFileSync(join(dir, "claude-desktop-extra.json"), JSON.stringify({ customModels: { providers: [
+    { id: "ollama", baseUrl: "http://localhost:11434", noKey: true, models: [{ id: "llama3.1-48k" }] }] } }));
+  const { h, sandbox } = load(dir);
+  sandbox.__fetchCalls.length = 0;
+  const t = await h["cdb-cm:provider-test"](okSenderEv, "ollama");
+  ok(t.ok === true && !("ollama" in t) && sandbox.__fetchCalls.length === 1, "no probe installed: one request, no ollama field");
   rmSync(dir, { recursive: true, force: true });
 }
 

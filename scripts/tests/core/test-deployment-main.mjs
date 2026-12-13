@@ -723,5 +723,97 @@ section("[16] the page is injected into our origins (1P and 3P), and only those"
   }
 }
 
+// --- [17] the Ollama line under "Gateway base URL" (issue #377) -------------
+// cdb-deploy:ollama takes no address from the page: it reads the gateway URL
+// of the configuration in effect and asks only a gateway on this machine.
+section("[17] cdb-deploy:ollama: loopback gateways only, the address from the stored configuration");
+{
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  let impl = null;
+  globalThis.fetch = (url, init) => { calls.push({ url: String(url), init }); return impl(String(url), init); };
+  const reply = (o, status) => Promise.resolve(new Response(JSON.stringify(o), { status: status || 200 }));
+  const PS = { models: [{ name: "llama3.1-48k:latest", model: "llama3.1-48k:latest", size: 100, size_vram: 80, context_length: 49152 }] };
+  impl = (url) => /\/api\/version$/.test(url) ? reply({ version: "0.40.22" }) : reply(PS);
+  try {
+    const p = install();
+    const id = "12345678-90ab-4cde-8f01-234567890abc";
+    mkdirSync(p.libDir, { recursive: true });
+    writeFileSync(p.metaFile, JSON.stringify({ appliedId: id, entries: [{ id: id, name: "Ollama" }] }));
+    const entry = (cfg) => writeFileSync(join(p.libDir, id + ".json"), JSON.stringify(cfg));
+    if (p.call("cdb-deploy:read").source === "managed") {
+      ok(true, "SKIP: a usable managed policy file on this machine decides the configuration");
+    } else {
+      ok(typeof p.handlers["cdb-deploy:ollama"] === "function", "the handler is registered");
+      entry({ inferenceProvider: "gateway", inferenceGatewayBaseUrl: "http://localhost:11434" });
+      calls.length = 0;
+      let r = await p.call("cdb-deploy:ollama", "http://attacker.example:11434");
+      ok(r.ok === true && r.ollama && r.ollama.version === "0.40.22" &&
+         JSON.stringify(r.ollama.models) === '[{"name":"llama3.1-48k:latest","context":49152,"gpuPercent":80}]',
+         "a local Ollama gateway: version and loaded models", JSON.stringify(r));
+      ok(calls.map((c) => c.url).join(" ") === "http://localhost:11434/api/version http://localhost:11434/api/ps",
+         "asked at the STORED address only - an argument from the page is ignored", calls.map((c) => c.url).join(" "));
+      ok(calls.every((c) => JSON.stringify(Object.keys(c.init.headers)) === '["accept"]' && c.init.redirect === "manual"),
+         "no key, no header but Accept, no redirect followed");
+      entry({ inferenceProvider: "gateway", inferenceGatewayBaseUrl: "http://[::1]:11434/v1", inferenceGatewayApiKey: "sk-secret-123" });
+      calls.length = 0;
+      r = await p.call("cdb-deploy:ollama");
+      ok(r.ollama && calls[0].url === "http://[::1]:11434/api/version" &&
+         !calls.some((c) => JSON.stringify(c.init).indexOf("sk-secret-123") >= 0), "[::1] with a path: the origin is asked, the gateway key never sent");
+      for (const u of ["https://gateway.example", "http://192.168.1.20:11434", "http://0.0.0.0:11434", "http://localhost.example:11434"]) {
+        entry({ inferenceProvider: "gateway", inferenceGatewayBaseUrl: u });
+        calls.length = 0;
+        r = await p.call("cdb-deploy:ollama");
+        ok(r.ok === true && r.ollama === null && calls.length === 0, "a non-loopback gateway " + u + " makes NO request");
+      }
+      entry({ inferenceProvider: "vertex", inferenceGatewayBaseUrl: "http://localhost:11434" });
+      calls.length = 0;
+      r = await p.call("cdb-deploy:ollama");
+      ok(r.ollama === null && calls.length === 0, "another provider: no request");
+      entry({ inferenceProvider: "gateway" });
+      calls.length = 0;
+      r = await p.call("cdb-deploy:ollama");
+      ok(r.ollama === null && calls.length === 0, "no base URL: no request");
+      entry({ inferenceProvider: "gateway", inferenceGatewayBaseUrl: "http://localhost:4000" });
+      impl = (url) => /\/api\/version$/.test(url) ? reply({ error: "not found" }, 404) : reply(PS);
+      calls.length = 0;
+      r = await p.call("cdb-deploy:ollama");
+      ok(r.ok === true && r.ollama === null && calls.length === 1, "a local gateway that is not Ollama (LiteLLM): nothing to say, /api/ps not asked");
+      impl = () => Promise.reject(new Error("ECONNREFUSED"));
+      r = await p.call("cdb-deploy:ollama");
+      ok(r.ok === true && r.ollama === null, "nothing listening: ollama null, no error");
+      impl = (url) => /\/api\/version$/.test(url) ? reply({ version: "0.40.22" }) : reply({ models: [] });
+      r = await p.call("cdb-deploy:ollama");
+      ok(r.ollama && r.ollama.models.length === 0, "an idle server: the version and an empty list");
+      p.call("cdb-deploy:apply", "");
+      calls.length = 0;
+      r = await p.call("cdb-deploy:ollama");
+      ok(r.ollama === null && calls.length === 0, "no applied configuration: no request");
+      // The same sender guard as its siblings.
+      entry({ inferenceProvider: "gateway", inferenceGatewayBaseUrl: "http://localhost:11434" });
+      p.call("cdb-deploy:apply", id);
+      calls.length = 0;
+      for (const u of ["https://evil.example/", "file:///tmp/x.html", "http://localhost:3000/"]) {
+        const bad = await p.handlers["cdb-deploy:ollama"]({ sender: { isDestroyed: () => false, getURL: () => u }, senderFrame: { parent: null } });
+        ok(bad.ok === false && /unrecognized sender/.test(bad.error), "sender " + u + " is rejected");
+      }
+      const sub = await p.handlers["cdb-deploy:ollama"]({ sender: { isDestroyed: () => false, getURL: () => "https://claude.ai/" }, senderFrame: { parent: {} } });
+      ok(sub.ok === false && calls.length === 0, "so is a subframe, and none of them made a request");
+      // The probe module missing (a partial build): ok, nothing to say, no request.
+      const saved = globalThis.__cdbOllamaProbe;
+      delete globalThis.__cdbOllamaProbe;
+      try {
+        calls.length = 0;
+        r = await p.call("cdb-deploy:ollama");
+        ok(JSON.stringify(r) === '{"ok":true,"ollama":null}' && calls.length === 0, "no probe installed: {ok:true, ollama:null}, no request", JSON.stringify(r));
+      } finally {
+        globalThis.__cdbOllamaProbe = saved;
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
 console.log("\n" + (fail ? `${pass} passed, ${fail} FAILED` : `ALL ${pass} CHECKS PASSED`));
 process.exit(fail ? 1 : 0);

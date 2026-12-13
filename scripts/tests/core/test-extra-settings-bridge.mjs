@@ -16,13 +16,15 @@ let pass = 0, fail = 0;
 const ok = (c, n) => { if (c) { pass++; console.log("  ok   " + n); } else { fail++; console.log("  FAIL " + n); } };
 
 const calls = [];
+// What a channel answers, when a test needs more than {ok: true}.
+const replies = {};
 let exposed = null;
 const sandbox = {
   require: (m) => {
     if (m !== "electron") throw new Error("unexpected require " + m);
     return {
       contextBridge: { exposeInMainWorld: (name, api) => { exposed = { name, api }; } },
-      ipcRenderer: { invoke: (...args) => { calls.push(args); return Promise.resolve({ ok: true }); } }
+      ipcRenderer: { invoke: (...args) => { calls.push(args); return Promise.resolve(replies[args[0]] || { ok: true }); } }
     };
   },
   console
@@ -185,6 +187,22 @@ calls.length = 0;
 api.jiraSidebarRead(); api.jiraSidebarSet("yes"); api.jiraSidebarSet(true);
 ok(JSON.stringify(calls) === '[["cdb-jira:sidebar-read"],["cdb-jira:sidebar-set",false],["cdb-jira:sidebar-set",true]]',
    "jiraSidebar methods hit their fixed channels with boolean-coerced arguments: " + JSON.stringify(calls));
+{
+  // Issue #377: the Ollama context of a test and the Deployment page's Ollama
+  // line. The test's answer reaches the page whole (its ollama field included);
+  // the Deployment channel takes no argument, so the page can never name an
+  // address for main to ask.
+  replies["cdb-cm:provider-test"] = { ok: true, status: 200, model: "llama3.1-48k", ollama: { context: 49152, gpuPercent: 75, window: 128000 } };
+  replies["cdb-deploy:ollama"] = { ok: true, ollama: { version: "0.40.22", models: [{ name: "qwen2.5:7b", context: 4096, gpuPercent: null }] } };
+  calls.length = 0;
+  const t = await api.customModelsTest("ollama");
+  ok(JSON.stringify(t.ollama) === '{"context":49152,"gpuPercent":75,"window":128000}' && t.model === "llama3.1-48k",
+     "customModelsTest passes the answer's ollama field through: " + JSON.stringify(t));
+  const d = await api.deployOllama("http://attacker.example:11434", { url: "http://evil.example" });
+  ok(JSON.stringify(calls[1]) === '["cdb-deploy:ollama"]', "deployOllama hits its fixed channel with NO argument, whatever the page passes: " + JSON.stringify(calls[1]));
+  ok(d.ollama && d.ollama.version === "0.40.22" && d.ollama.models[0].context === 4096, "and its answer reaches the page whole");
+  delete replies["cdb-cm:provider-test"]; delete replies["cdb-deploy:ollama"];
+}
 ok(typeof api.invoke !== "function" && typeof api.send !== "function", "no generic passthrough to arbitrary channels");
 
 console.log(`\n${pass} passed, ${fail} failed`);

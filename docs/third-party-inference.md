@@ -139,6 +139,8 @@ Gateway rules (v19.9903.1):
 
 A local server such as Ollama works as the gateway too: see the [Ollama recipe](cookbook/ollama.md#chat-cowork-and-code-on-ollama-3p-mode).
 
+When the gateway is Ollama on this computer (provider `gateway`, `inferenceGatewayBaseUrl` on `localhost`, `127.0.0.0/8` or `[::1]`), **Settings → Extra → Deployment** shows a line under **Gateway base URL** with Ollama's version and the context each loaded model runs with, for example "Ollama 0.40.22 answers at this address. Loaded now: llama3.1-48k with a context of 49,152 tokens." Below 32,000 tokens it is a warning: a Chat request is about 15,000 tokens with Desktop home "no-vm" and about 32,000 with the default home, a Code session about 30,000, so raise the context in Ollama (`OLLAMA_CONTEXT_LENGTH=64000`, or a model copy made with `PARAMETER num_ctx`). **check again** asks once more. The page asks only `/api/version` and `/api/ps` at that address, without the key, and never asks a gateway on another host.
+
 #### 5-minute local quickstart (LiteLLM container)
 
 Want to see Linux 3P working end-to-end before wiring it to your real fleet gateway? Stand up a [LiteLLM](https://github.com/BerriAI/litellm) proxy locally, point Claude Desktop at it, and you'll be running Cowork + Code against your own inference endpoint in a few minutes. This is the exact shape used in production - just trimmed to Anthropic-only so it's copy-paste runnable.

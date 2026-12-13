@@ -4672,6 +4672,37 @@
       return { ok: true, appliedId: wanted, expected: after.expected, path: paths.metaFile };
     },
 
+    // The Ollama line under "Gateway base URL" (issue #377): the version of an
+    // Ollama server at the gateway address and the context each loaded model
+    // runs with - Ollama's default is far below one Chat or Code request. Takes
+    // NO argument from the page: the address is read from the configuration in
+    // effect (the managed policy file when it is the source, else the applied
+    // entry), and only a gateway on this machine is ever asked - never a remote
+    // one. The probe (js/ollama_probe.js) sends no key and settles within 3 s;
+    // ollama: null means "say nothing".
+    "cdb-deploy:ollama": function () {
+      var none = { ok: true, ollama: null };
+      var probe = globalThis.__cdbOllamaProbe;
+      if (!probe || typeof probe.probe !== "function") return none;
+      var s = __cdbEx_deployState();
+      var cfg = null;
+      if (s.source === "managed") {
+        var m = __cdbEx_readJson(__cdbEx_ETC_FILE);
+        cfg = m.value || null;
+      } else if (s.source === "local") {
+        cfg = s.local.values;
+      }
+      if (!cfg || cfg.inferenceProvider !== "gateway") return none;
+      var url = typeof cfg.inferenceGatewayBaseUrl === "string" ? cfg.inferenceGatewayBaseUrl.trim() : "";
+      if (!url || !probe.originOf(url) || !probe.loopback(url)) return none;
+      return probe.probe(url, { version: true }).then(function (r) {
+        if (!r) return none;
+        return { ok: true, ollama: { version: r.version, models: r.models.map(function (x) {
+          return { name: x.name, context: x.context, gpuPercent: x.gpuPercent };
+        }) } };
+      }, function () { return none; });
+    },
+
     // The escape hatch for keys this page renders as JSON, and the honest view of
     // what is actually on disk - with every secret replaced by the placeholder,
     // which is written back unchanged.

@@ -4593,6 +4593,85 @@
   ];
   var SHARED_CONTEXT_NOTE = "In a session, the smallest size among the custom models that are not listed as 1M is used for all of them.";
   var NO_KEY_REMOTE = "This endpoint is not on this computer: requests to it go out without a key.";
+
+  // ---- Ollama context lines (issue #377) ------------------------------------
+  // Ollama runs every model with a small default context unless the user
+  // raises it; the app's requests are far larger, and the context cannot be
+  // set per request. Measured 2026-12 on Ollama 0.40.21/0.40.22 - re-measure
+  // when the app's prompts grow, and change the number and its wording together:
+  //   a Code tab session on the Models-page route: about 47,000 tokens in its
+  //     first request, so a context at or below OLLAMA_CODE_MIN is too small;
+  //   3P mode: a Chat request about 15,000 tokens with Desktop home "no-vm"
+  //     and about 32,000 with the default home, a Code session about 30,000,
+  //     so a context below OLLAMA_3P_MIN is too small.
+  var OLLAMA_CODE_MIN = 48000;
+  var OLLAMA_CODE_REQUEST = "47,000";
+  var OLLAMA_3P_MIN = 32000;
+  var OLLAMA_3P_TOO_SMALL = " A context below 32,000 tokens is too small for this app: a Chat request is about 15,000 tokens with Desktop home \"no-vm\" and " +
+    "about 32,000 with the default home, a Code session about 30,000. Ollama refuses longer prompts " +
+    "(\"the prompt is longer than the context length\") or cuts them, and the answers stop making sense. " +
+    "Raise the context in Ollama: start it with OLLAMA_CONTEXT_LENGTH=64000, or use a model copy made with " +
+    "\"PARAMETER num_ctx\" and put its name in the Model list (Ollama recipe, step 2).";
+  // 49152 -> "49,152", whatever the locale.
+  function fmtTokens(n) {
+    return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  function windowLabel(n) {
+    return n >= 1000000 ? "1M" : Math.round(n / 1000) + "k";
+  }
+  function ollamaShown(name) { return String(name || "").replace(/:latest$/, ""); }
+  function validOllamaContext(n) { return typeof n === "number" && isFinite(n) && n > 0; }
+  // " 20% of the model runs on the CPU, ..." for a known share below 100 %.
+  function ollamaCpuSentence(gpuPercent, subject) {
+    if (typeof gpuPercent !== "number" || !isFinite(gpuPercent) || gpuPercent >= 100) return "";
+    var cpu = Math.max(1, Math.round(100 - gpuPercent));
+    return " " + cpu + "% of " + subject + " runs on the CPU, which slows every turn.";
+  }
+  // The Models page test line: {text, bad}. o is the test result's ollama
+  // field ({context, gpuPercent, window}); without one the line is as before.
+  function modelsTestText(id, r) {
+    var head = "Provider " + id + " answered (" + r.model + ", HTTP " + r.status + ")";
+    var o = r && r.ollama;
+    if (!o || typeof o !== "object" || !validOllamaContext(o.context)) return { text: head, bad: false };
+    var ctx = fmtTokens(o.context);
+    var cpu = ollamaCpuSentence(o.gpuPercent, "the model");
+    var win = validOllamaContext(o.window) ? o.window : 1000000;
+    if (o.context <= OLLAMA_CODE_MIN) {
+      return { bad: true, text: head + ", but Ollama runs it with a context of " + ctx + " tokens. " +
+        "A Code session's own request is about " + OLLAMA_CODE_REQUEST + " tokens, so Ollama refuses or cuts the prompt at once or after a few turns. " +
+        "Raise the context in Ollama: start it with OLLAMA_CONTEXT_LENGTH=64000 or more, or use a model copy made with " +
+        "\"PARAMETER num_ctx\" (Ollama recipe, step 2)." + cpu };
+    }
+    if (o.context < win) {
+      return { bad: true, text: head + ". Ollama runs it with a context of " + ctx + " tokens, less than the " +
+        windowLabel(win) + " declared here: a long session reaches Ollama's limit before the app compacts the " +
+        "conversation. Raise the context in Ollama or keep sessions short." + cpu };
+    }
+    return { bad: false, text: head + ". Ollama runs it with a context of " + ctx + " tokens." + cpu };
+  }
+  // The Deployment page line under "Gateway base URL": {text, bad}, or null
+  // (not Ollama, or no answer: nothing is shown).
+  function deployOllamaText(o) {
+    if (!o || typeof o !== "object" || typeof o.version !== "string" || !o.version || !Array.isArray(o.models)) return null;
+    var models = o.models.filter(function (m) { return m && typeof m.name === "string" && validOllamaContext(m.context); });
+    var text = "Ollama " + o.version + " answers at this address.";
+    if (!models.length) {
+      return { bad: false, text: text + " No model is loaded right now: send a first message, then use \"check again\" to see the context it runs with." };
+    }
+    if (models.length === 1) {
+      text += " Loaded now: " + ollamaShown(models[0].name) + " with a context of " + fmtTokens(models[0].context) + " tokens.";
+    } else {
+      text += " Loaded now: " + models.map(function (m) {
+        return ollamaShown(m.name) + " (" + fmtTokens(m.context) + ")";
+      }).join(", ") + ".";
+    }
+    var bad = models.some(function (m) { return m.context < OLLAMA_3P_MIN; });
+    if (bad) text += OLLAMA_3P_TOO_SMALL;
+    models.forEach(function (m) {
+      text += ollamaCpuSentence(m.gpuPercent, models.length === 1 ? "the model" : ollamaShown(m.name));
+    });
+    return { bad: bad, text: text };
+  }
   var MODEL_LIMITS = [
     "Custom models run in local Code sessions on this computer only - not in Chat, SSH, WSL or Cowork sessions. To run Chat and Cowork on your own models, use third-party inference (Extra -> Deployment); it replaces the claude.ai login for this profile.",
     "While custom models are on, Remote Control is not available in Code sessions.",
@@ -5019,7 +5098,7 @@
           test.disabled = false;
           test.textContent = "test";
           if (failed(r)) showTest("Provider " + p.id + ": " + reason(r), true);
-          else showTest("Provider " + p.id + " answered (" + r.model + ", HTTP " + r.status + ")");
+          else { var tt = modelsTestText(p.id, r); showTest(tt.text, tt.bad); }
         }, function (err) {
           test.disabled = false;
           test.textContent = "test";
@@ -6316,6 +6395,43 @@
       return bits.join(" - ");
     }
 
+    // The Ollama line under "Gateway base URL" (issue #377): asked of the main
+    // side when the panel opens, when that key or the provider is saved, and
+    // on "check again". Main reads the address itself and asks only a gateway
+    // on this machine; the answer is kept here, so redrawing the rows (the
+    // filter box) does not ask again.
+    var ollamaRes = null, ollamaSeq = 0, ollamaMain = null;
+    function ollamaApplies() {
+      return currentProvider() === "gateway" && typeof api.deployOllama === "function";
+    }
+    function paintOllama() {
+      if (!ollamaMain) return;
+      var old = ollamaMain.querySelector(".cdbx-deploy-ollama");
+      if (old) old.remove();
+      var t = deployOllamaText(ollamaRes);
+      if (!t) return;
+      var line = el("div", "cdbx-note cdbx-deploy-ollama" + (t.bad ? " cdbx-warn" : ""), t.text);
+      var again = el("button", "cdbx-clear", "check again");
+      again.type = "button";
+      again.title = "Ask the Ollama server at this address again";
+      again.addEventListener("click", function () { again.disabled = true; probeOllama(); });
+      line.appendChild(again);
+      ollamaMain.appendChild(line);
+    }
+    function probeOllama() {
+      var seq = ++ollamaSeq;
+      if (!ollamaApplies()) { ollamaRes = null; paintOllama(); return; }
+      api.deployOllama().then(function (r) {
+        if (seq !== ollamaSeq) return;
+        ollamaRes = !failed(r) && r && r.ollama ? r.ollama : null;
+        paintOllama();
+      }, function () {
+        if (seq !== ollamaSeq) return;
+        ollamaRes = null;
+        paintOllama();
+      });
+    }
+
     // One row per key. Every control commits through the same save(), so the
     // state line, the clear chip and the restart bar stay in sync however the
     // value was edited.
@@ -6380,6 +6496,13 @@
           // Only the provider changes which rows belong on screen; redrawing on
           // every other save would tear down the row being edited.
           if (entry.key === "inferenceProvider") draw(search.value);
+          // A new address or provider: the old answer is not shown under it
+          // while the new one is asked.
+          if (entry.key === "inferenceProvider" || entry.key === "inferenceGatewayBaseUrl") {
+            ollamaRes = null;
+            paintOllama();
+            probeOllama();
+          }
           toast(entry.key + (isSet(values[entry.key]) ? " saved" : " removed") + " - restart to apply");
         }, function (err) {
           toast("Could not save " + entry.key + ": " +
@@ -6489,6 +6612,7 @@
       }
 
       syncClear();
+      if (entry.key === "inferenceGatewayBaseUrl") { ollamaMain = main; paintOllama(); }
       return node;
     }
 
@@ -6536,6 +6660,7 @@
     }
     draw(initFilter);
     syncSetCount();
+    probeOllama();
 
     // --- raw file + paths --------------------------------------------------
     var rawHead = el("div", "cdbx-sec-h");

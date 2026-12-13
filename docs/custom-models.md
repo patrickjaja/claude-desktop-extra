@@ -13,7 +13,7 @@ This is not [third-party inference](third-party-inference.md), which replaces th
 3. Turn on the **Custom models** switch at the top of the page.
 4. Click **Reload the Code tab**. The new models appear in the picker after the Claude models. After turning the switch off, the picker keeps listing them until you click **Reload the Code tab** (or reload the view).
 
-**test** on a provider card sends a minimal request with the stored key, so a wrong URL or key shows up there rather than in a session.
+**test** on a provider card sends a minimal request with the stored key, so a wrong URL or key shows up there rather than in a session. For a provider that needs no key or runs on this computer, a test that succeeded also asks Ollama's `/api/ps` (no key sent) which context the tested model runs with and adds it to the line, for example "Provider ollama answered (qwen3-coder, HTTP 200). Ollama runs it with a context of 131,072 tokens." At 48,000 tokens or less the line is a warning: a Code session's own request is about 47,000 tokens, so raise the context in Ollama (`OLLAMA_CONTEXT_LENGTH=64000` or more, or a model copy made with `PARAMETER num_ctx`); below the model's declared size here it warns that a long session reaches Ollama's limit before the app compacts. When part of the model runs on the CPU the line says how much. A server that is not Ollama leaves the line as it was.
 
 ![Settings → Extra → Models: a provider with one model, the switch at the top, and the web search and small / fast model settings below](extra/models.png)
 

@@ -3468,6 +3468,36 @@ async function modelsPanel(modelsItem) {
     ok(window.__cmWrites.indexOf("test:deepseek") >= 0, "test calls the bridge");
     const line = panel.querySelectorAll(".cdbx-models-card")[0].querySelector(".cdbx-models-testline");
     ok(!!line && !line.hidden && /answered \(deepseek-flash, HTTP 200\)/.test(line.textContent), "the result stays on the card: " + (line && line.textContent));
+    // Issue #377: the context Ollama runs the tested model with, when the
+    // answer carries it. Exact strings: the wording is the feature.
+    const HEAD = "Provider deepseek answered (deepseek-flash, HTTP 200)";
+    const variants = [
+      [null, HEAD, false, "no ollama field: the line is exactly as before"],
+      [{ context: 131072, gpuPercent: 100, window: 128000 }, HEAD + ". Ollama runs it with a context of 131,072 tokens.", false,
+        "a context at or above the declared window: a plain line"],
+      [{ context: 49152, gpuPercent: 100, window: 128000 }, HEAD + ". Ollama runs it with a context of 49,152 tokens, less than the 128k declared here: " +
+        "a long session reaches Ollama's limit before the app compacts the conversation. Raise the context in Ollama or keep sessions short.", true,
+        "between 48,000 and the declared window: a warning naming both"],
+      [{ context: 200000, gpuPercent: null, window: 1000000 }, HEAD + ". Ollama runs it with a context of 200,000 tokens, less than the 1M declared here: " +
+        "a long session reaches Ollama's limit before the app compacts the conversation. Raise the context in Ollama or keep sessions short.", true,
+        "a 1M model: the window is named 1M"],
+      [{ context: 4096, gpuPercent: 75, window: 128000 }, HEAD + ", but Ollama runs it with a context of 4,096 tokens. A Code session's own request is about 47,000 tokens, " +
+        "so Ollama refuses or cuts the prompt at once or after a few turns. Raise the context in Ollama: start it with OLLAMA_CONTEXT_LENGTH=64000 or more, or use a model copy made with " +
+        "\"PARAMETER num_ctx\" (Ollama recipe, step 2). 25% of the model runs on the CPU, which slows every turn.", true,
+        "at or below 48,000: the Code-session warning, plus the CPU share"],
+      [{ context: 48000, gpuPercent: 99, window: 200000 }, HEAD + ", but Ollama runs it with a context of 48,000 tokens. A Code session's own request is about 47,000 tokens, " +
+        "so Ollama refuses or cuts the prompt at once or after a few turns. Raise the context in Ollama: start it with OLLAMA_CONTEXT_LENGTH=64000 or more, or use a model copy made with " +
+        "\"PARAMETER num_ctx\" (Ollama recipe, step 2). 1% of the model runs on the CPU, which slows every turn.", true,
+        "exactly 48,000 is still too small; 99% on the GPU says 1% on the CPU"],
+      [{ context: "lots" }, HEAD, false, "an ollama field without a numeric context is ignored"]
+    ];
+    for (const [o, want, warn, label] of variants) {
+      window.__cmTestReply = o ? { ok: true, status: 200, model: "deepseek-flash", ollama: o } : null;
+      test.click(); await sleep(40);
+      const l = panel.querySelectorAll(".cdbx-models-card")[0].querySelector(".cdbx-models-testline");
+      ok(!!l && l.textContent === want && l.classList.contains("cdbx-models-warn") === warn, label + ": " + (l && l.textContent));
+    }
+    window.__cmTestReply = null;
   }
   // The locked card has no key: test says so on the card instead of staying mute.
   const lockedTest = Array.from(panel.querySelectorAll(".cdbx-models-card")[1].querySelectorAll(".cdbx-row-aside button")).find((b) => b.textContent === "test");
@@ -3946,6 +3976,91 @@ async function deployPanel(deployItem) {
        return r.querySelector(".cdbx-pathlink").textContent;
      }).every(function (t) { return t.indexOf("/") === 0; }),
      "every link shows an absolute path");
+
+  // --- the Ollama line under "Gateway base URL" (issue #377)
+  const gwRow = () => Array.from(document.querySelectorAll(".cdbx-panel .cdbx-sections .cdbx-row"))
+    .find(function (r) { return keyOf(r) === "inferenceGatewayBaseUrl"; });
+  const ollamaLine = () => { const r = gwRow(); return r ? r.querySelector(".cdbx-deploy-ollama") : null; };
+  const lineText = (l) => l && l.firstChild ? l.firstChild.nodeValue : "";
+  const reopen = async () => { deployItem.click(); await sleep(140); };
+  ok((window.__deployOllamaCalls || []).length >= 1 && window.__deployOllamaCalls.every(function (n) { return n === 0; }),
+     "the panel asked main for the Ollama line, passing no argument (no address): " + JSON.stringify(window.__deployOllamaCalls));
+  ok(!!gwRow() && !ollamaLine(), "not Ollama (main answers null): nothing is rendered under the row");
+  const HEAD = "Ollama 0.40.22 answers at this address.";
+  const TOO_SMALL = " A context below 32,000 tokens is too small for this app: a Chat request is about 15,000 tokens with Desktop home \"no-vm\" and about 32,000 with the default home, " +
+    "a Code session about 30,000. Ollama refuses longer prompts (\"the prompt is longer than the context length\") or cuts them, and the answers stop " +
+    "making sense. Raise the context in Ollama: start it with OLLAMA_CONTEXT_LENGTH=64000, or use a model copy made with \"PARAMETER num_ctx\" and put " +
+    "its name in the Model list (Ollama recipe, step 2).";
+  const dv = [
+    [{ version: "0.40.22", models: [] }, HEAD + " No model is loaded right now: send a first message, then use \"check again\" to see the context it runs with.", false,
+      "Ollama, nothing loaded"],
+    [{ version: "0.40.22", models: [{ name: "llama3.1-48k:latest", context: 49152, gpuPercent: 100 }] },
+      HEAD + " Loaded now: llama3.1-48k with a context of 49,152 tokens.", false, "one model, enough context, :latest stripped"],
+    [{ version: "0.40.22", models: [{ name: "llama3.1-48k:latest", context: 49152, gpuPercent: 100 }, { name: "qwen2.5:7b", context: 32768, gpuPercent: 80 }] },
+      HEAD + " Loaded now: llama3.1-48k (49,152), qwen2.5:7b (32,768). 20% of qwen2.5:7b runs on the CPU, which slows every turn.", false,
+      "several models: listed with their contexts, the CPU share names its model"],
+    [{ version: "0.40.22", models: [{ name: "llama3.1:latest", context: 4096, gpuPercent: 60 }] },
+      HEAD + " Loaded now: llama3.1 with a context of 4,096 tokens." + TOO_SMALL + " 40% of the model runs on the CPU, which slows every turn.", true,
+      "a context below 32,000: the warning, plus the CPU share"],
+    [{ version: "0.40.22", models: [{ name: "a:latest", context: 65536, gpuPercent: null }, { name: "b:9b", context: 8192, gpuPercent: null }] },
+      HEAD + " Loaded now: a (65,536), b:9b (8,192)." + TOO_SMALL, true, "any one model below 32,000 makes it a warning"]
+  ];
+  for (const [o, want, warn, label] of dv) {
+    window.__deployOllama = o;
+    await reopen();
+    const l = ollamaLine();
+    ok(!!l && lineText(l) === want && l.classList.contains("cdbx-warn") === warn && l.classList.contains("cdbx-note"),
+       label + ": " + lineText(l));
+  }
+  // "check again" re-asks and repaints; the filter box redraws rows without asking.
+  const again = ollamaLine() && Array.from(ollamaLine().querySelectorAll("button.cdbx-clear")).find(function (b) { return b.textContent === "check again"; });
+  ok(!!again, "the line carries a check-again button");
+  const before = window.__deployOllamaCalls.length;
+  window.__deployOllama = { version: "0.40.22", models: [] };
+  again.click(); await sleep(60);
+  ok(window.__deployOllamaCalls.length === before + 1 && /No model is loaded/.test(lineText(ollamaLine())), "check again asks once more and repaints the line");
+  const filt = document.querySelector(".cdbx-panel .cdbx-search");
+  filt.value = "Gateway"; filt.dispatchEvent(new Event("input", { bubbles: true })); await sleep(30);
+  ok(window.__deployOllamaCalls.length === before + 1 && !!ollamaLine(), "filtering redraws the row from the kept answer, without asking again");
+  filt.value = ""; filt.dispatchEvent(new Event("input", { bubbles: true })); await sleep(30);
+  window.__deployOllama = null;
+  const again2 = Array.from(ollamaLine().querySelectorAll("button.cdbx-clear")).find(function (b) { return b.textContent === "check again"; });
+  ok(!!again2 && !again2.disabled, "the repainted line has a fresh, enabled check-again button");
+  again2.click(); await sleep(60);
+  ok(!ollamaLine(), "Ollama gone on check again: the line disappears");
+  // A saved new address: the old answer is gone at once, not left under the
+  // new address while main is asked (the answer is held back here).
+  window.__deployOllama = { version: "0.40.22", models: [{ name: "llama3.1:latest", context: 4096, gpuPercent: 100 }] };
+  await reopen();
+  ok(!!ollamaLine(), "an Ollama line is painted before the save");
+  const realOllama = window.cdbExtra.deployOllama;
+  let release = null;
+  window.cdbExtra.deployOllama = function () {
+    window.__deployOllamaCalls.push(arguments.length);
+    return new Promise(function (res) { release = function () { res({ ok: true, ollama: { version: "0.40.22", models: [] } }); }; });
+  };
+  const gwInput = gwRow().querySelector("input.cdbx-input");
+  gwInput.value = "http://127.0.0.1:11435";
+  gwInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await sleep(60);
+  ok(window.__deployCalls.indexOf('set:inferenceGatewayBaseUrl="http://127.0.0.1:11435"') >= 0 && !!release && !ollamaLine(),
+     "saving the base URL clears the old line before the new answer arrives");
+  if (release) release();
+  await sleep(40);
+  ok(!!ollamaLine() && /No model is loaded/.test(lineText(ollamaLine())), "and the new answer is painted when it arrives");
+  window.cdbExtra.deployOllama = realOllama;
+  window.__deployState.local.values.inferenceGatewayBaseUrl = "http://127.0.0.1:4000";
+  window.__deployOllama = null;
+  // Another provider: main is not asked at all.
+  const vals = window.__deployState.local.values;
+  const prov = vals.inferenceProvider;
+  vals.inferenceProvider = "vertex";
+  const n0 = window.__deployOllamaCalls.length;
+  window.__deployOllama = { version: "0.40.22", models: [] };
+  await reopen();
+  ok(window.__deployOllamaCalls.length === n0 && !document.querySelector(".cdbx-panel .cdbx-deploy-ollama"), "a provider other than gateway: no call, no line");
+  vals.inferenceProvider = prov;
+  window.__deployOllama = null;
 }
 
 async function themesPanel(themesItem) {
@@ -4979,7 +5094,7 @@ window.cdbExtra = {
   customModelsSubagentSet: function (v) { window.__cmWrites = (window.__cmWrites || []).concat(["subagent-set:" + v]); return Promise.resolve(window.__cmConfig); },
   customModelsAnnounceSet: function (v) { window.__cmWrites = (window.__cmWrites || []).concat(["announce-set:" + v]); return Promise.resolve(window.__cmConfig); },
   customModelsModelDelete: function (pid, mid) { window.__cmWrites = (window.__cmWrites || []).concat(["model-delete:" + pid + ":" + mid]); return Promise.resolve(window.__cmConfig); },
-  customModelsTest: function (id) { window.__cmWrites = (window.__cmWrites || []).concat(["test:" + id]); return Promise.resolve({ ok: true, status: 200, model: "deepseek-flash" }); },
+  customModelsTest: function (id) { window.__cmWrites = (window.__cmWrites || []).concat(["test:" + id]); return Promise.resolve(window.__cmTestReply || { ok: true, status: 200, model: "deepseek-flash" }); },
   customModelsEffortProbe: function (pid, mid) { window.__cmWrites = (window.__cmWrites || []).concat(["probe:" + pid + ":" + mid]); return Promise.resolve({ ok: true, accepted: ["low", "max"], rejected: { medium: "x", high: "x", xhigh: "x" } }); },
   // Load large sessions in full. Without these two the row is silently skipped
   // (renderToggleRow answers nothing when its bridge half is missing), so a
@@ -5129,6 +5244,12 @@ window.cdbExtra = {
     return Promise.resolve({ ok: true, opened: "/tmp/" + name, mode: how === "folder" ? "folder" : "file" });
   },
   deploySaveRaw: stub({ ok: true, path: "/tmp/cfg.json" }),
+  // The Ollama line (issue #377): records how many arguments the page passed
+  // (it must pass none) and answers window.__deployOllama.
+  deployOllama: function () {
+    window.__deployOllamaCalls = (window.__deployOllamaCalls || []).concat([arguments.length]);
+    return Promise.resolve({ ok: true, ollama: window.__deployOllama || null });
+  },
   cuBackgroundRead: function () { return Promise.resolve(window.__cubgState); },
   cuBackgroundSet: function (cfg) {
     window.__cubgCalls.set.push(JSON.stringify(cfg));
@@ -5287,11 +5408,13 @@ for (const [name, fixture] of scenarios) {
     const sandbox = { require: (m) => (m === "electron" ? electron : nodeRequire(m)),
       process: { platform: "linux", env: {}, pid: process.pid, getuid: () => process.getuid() },
       console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, Buffer, URL, AbortController,
-      fetch: () => Promise.reject(new Error("no network in this test")) };
+      fetch: (url, init) => sandbox.__fetch(String(url), init) };
+    sandbox.__fetch = () => Promise.reject(new Error("no network in this test"));
     sandbox.globalThis = sandbox;
     sandbox.__cdbDiag = () => {};
     const mctx = vm.createContext(sandbox);
     vm.runInContext(readFileSync(join(ROOT, "js/sender_guard.js"), "utf8"), mctx);
+    vm.runInContext(readFileSync(join(ROOT, "js/ollama_probe.js"), "utf8"), mctx);
     vm.runInContext(readFileSync(join(ROOT, "js/custom_models_main.js"), "utf8"), mctx);
     const ev = { sender: { getURL: () => "https://claude.ai/code", isDestroyed: () => false } };
     let bridge = null;
@@ -5320,6 +5443,18 @@ for (const [name, fixture] of scenarios) {
           "model-set through the bridge stores the model at 128k: " + JSON.stringify(pm && pm.models[0] && { alias: pm.models[0].alias, context: pm.models[0].context }));
         check(typeof rm.sharedContext === "number" && rm.routing && typeof rm.routing.ok === "boolean",
           "the answer carries sharedContext and routing for the page: " + JSON.stringify({ sharedContext: rm.sharedContext, routing: rm.routing }));
+        // Issue #377: the test's Ollama context comes back through the bridge.
+        const asked = [];
+        sandbox.__fetch = (url) => {
+          asked.push(url);
+          return Promise.resolve(new Response(JSON.stringify(/\/api\/ps$/.test(url)
+            ? { models: [{ name: "qwen3.5:4b", model: "qwen3.5:4b", size: 100, size_vram: 100, context_length: 4096 }] } : { id: "msg" }), { status: 200 }));
+        };
+        const tr = await bridge.customModelsTest("ollama");
+        check(tr && tr.ok === true && tr.ollama && tr.ollama.context === 4096 && tr.ollama.gpuPercent === 100 && tr.ollama.window === 128000 &&
+          asked.join(" ") === "http://localhost:11434/v1/messages http://localhost:11434/api/ps",
+          "provider-test through the bridge returns Ollama's context for the page: " + JSON.stringify(tr) + " " + asked.join(" "));
+        sandbox.__fetch = () => Promise.reject(new Error("no network in this test"));
       }
     }
     // A model the page sent with an explicit context that differs from the provider's.

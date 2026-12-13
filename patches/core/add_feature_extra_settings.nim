@@ -10,7 +10,7 @@
 #
 #   * ipcMain handlers: cdb-extra:themes-list / :paths / :reveal / :diag,
 #     cdb-flags:catalog / :read / :set / :unset,
-#     cdb-deploy:read / :mode / :set / :apply / :raw / :save-raw, cdb-app:relaunch.
+#     cdb-deploy:read / :mode / :set / :apply / :raw / :save-raw / :ollama, cdb-app:relaunch.
 #     cdb-themes:apply and cdb-themes:active are NOT registered here - they are
 #     owned by add_feature_theme_picker.nim and the page calls them directly.
 #   * the writer of the 1P/3P deployment mode and of the third-party configuration
@@ -76,6 +76,12 @@ import regex
 # of the Extra settings IIFE and outside its platform gate, so there is exactly
 # one definition at runtime; consumers look it up at call time and fail closed.
 const GUARD_JS = staticRead("../../js/sender_guard.js")
+# The shared Ollama context probe (globalThis.__cdbOllamaProbe, issue #377):
+# the Models page "test" (custom models, a community module) and the Deployment
+# page both ask it. Same arrangement as the guard: emitted once, ahead of the
+# IIFE and outside its platform gate; consumers look it up at call time and
+# treat a missing probe as "not Ollama".
+const PROBE_JS = staticRead("../../js/ollama_probe.js")
 const MAIN_JS = staticRead("../../js/extra_settings_main.js")
 const PAGE_JS = staticRead("../../js/extra_settings_page.js")
 const PAGE_CSS = staticRead("../../js/extra_settings_page.css")
@@ -84,7 +90,7 @@ const PAGE_CSS = staticRead("../../js/extra_settings_page.css")
 # JS string literals (escapeJson yields a quoted, fully escaped literal). The
 # placeholders are plain strings in the .js so it passes node --check unpatched.
 const EXTRA_JS =
-  GUARD_JS &
+  GUARD_JS & PROBE_JS &
   MAIN_JS.replace("\"__CDB_EX_PAGE_SRC__\"", escapeJson(PAGE_JS)).replace(
     "\"__CDB_EX_PAGE_CSS__\"", escapeJson(PAGE_CSS)
   )
@@ -101,6 +107,7 @@ const EXPECTED_PATCHES = 4 # A IIFE, B relaunch, C navigation, D VM probe
 const MARKERS = [
   "__cdb_extra_settings", "\"cdb-flags:set\"", "\"cdb-deploy:mode\"", "cdbx-navgroup",
   "globalThis.__cdbSenderGuard = Object.freeze(",
+  "globalThis.__cdbOllamaProbe = Object.freeze(",
 ]
 
 proc markersPresent(s: string): int =

@@ -1392,10 +1392,15 @@
     return why;
   }
   // 3P mode (a managed inference provider) runs on its own userData
-  // directory, Claude-3p[-<profile>].
+  // directory: upstream appends "-3p" to the profile's, so Claude-3p for the
+  // default profile and Claude-<profile>-3p for a named one - the same test
+  // the Deployment page applies (js/extra_settings_main.js). The older
+  // Claude-3p-<x> form is accepted too.
   function thirdPartyMode() {
     var d = userDir();
-    return !!d && /^Claude-3p(?:-|$)/.test(_path.basename(d));
+    if (!d) return false;
+    var b = _path.basename(d);
+    return /-3p$/.test(b) || /^Claude-3p-/.test(b);
   }
   // What keeps custom models off for every session, checked afresh at every
   // call (listing, gateway start, session spawn): the app's environment, 3P
@@ -3054,6 +3059,29 @@
     });
   });
 
+  // The window a model declares here, in tokens: what the CLI compacts at.
+  function declaredWindow(m) {
+    return m.context === "1m" || m.context === "both" ? 1000000 : (BARE_SIZES[m.context] || 1000000);
+  }
+  // After a test that succeeded on a keyless or local provider: the context
+  // Ollama really runs the tested model with (issue #377). Ollama's default
+  // is far below one Code session's request, and a test's tiny request passes
+  // regardless, so the page says it next to "answered". The test request has
+  // just loaded the model, so /api/ps lists it. Asked through the shared probe
+  // (js/ollama_probe.js, globalThis.__cdbOllamaProbe): no key, no custom
+  // header, 3 s at most; anything but Ollama's answer leaves the result as it
+  // was. A keyed remote provider is never asked.
+  function withOllamaContext(p, model, out) {
+    if (p.noKey !== true && !loopbackUrl(p.baseUrl)) return out;
+    var probe = globalThis.__cdbOllamaProbe;
+    if (!probe || typeof probe.probe !== "function") return out;
+    return Promise.resolve().then(function () { return probe.probe(p.baseUrl); }).then(function (r) {
+      var e = r ? probe.findModel(r.models, model.id) : null;
+      if (e) out.ollama = { context: e.context, gpuPercent: e.gpuPercent, window: declaredWindow(model) };
+      return out;
+    }, function () { return out; });
+  }
+
   // A minimal round trip to the provider with the stored key, so a typo in
   // the URL or the key shows here and not as a failed session. Costs the
   // provider's minimum billable request. max_tokens 16, not 1: some upstreams
@@ -3078,7 +3106,7 @@
       .then(function (res) {
         return res.text().then(function (text) {
           clearTimeout(timer);
-          if (res.ok) return { ok: true, status: res.status, model: model.id };
+          if (res.ok) return withOllamaContext(p, model, { ok: true, status: res.status, model: model.id });
           var msg = text.slice(0, 300);
           try { var j = JSON.parse(text); if (j && j.error && j.error.message) msg = j.error.message; } catch (e) {}
           return { ok: false, status: res.status, error: "HTTP " + res.status + ": " + msg };
