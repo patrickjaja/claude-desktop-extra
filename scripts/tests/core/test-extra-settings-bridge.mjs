@@ -124,6 +124,11 @@ ok(calls[1][1] === "Answer in Portuguese." && calls[2][1] === null && calls[3][1
   ok(calls.map((c) => c[0]).join(" ") === "cdb-cm:subagent-set cdb-cm:announce-set cdb-cm:model-set", "the sub-agent methods hit their fixed channels");
   ok(calls[0][1] === "" && calls[1][1] === false, "subagent-set stringifies, announce-set is true only for true");
   const m = calls[2][2];
+  calls.length = 0;
+  api.customModelsPreferRemoteControlSet(true); api.customModelsPreferRemoteControlSet("yes"); api.customModelsPreferRemoteControlSet(undefined);
+  ok(calls.length === 3 && calls.every((c) => c[0] === "cdb-cm:prefer-rc-set") &&
+     calls[0][1] === true && calls[1][1] === false && calls[2][1] === false,
+     "prefer-rc-set hits cdb-cm:prefer-rc-set and forwards true only for true");
   ok(m.agent === false && m.agentName === "12" && m.agentDescription === "" && m.agentPrompt === "p" && !("extra" in m),
      "model-set forwards the sub-agent fields as strings and a boolean, nothing else");
 }

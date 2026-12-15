@@ -134,6 +134,15 @@ a pixel region numerically for loops:
   behavior (portals, tiling, activation) needs the VMs.
 - Keep the user's hands off the window while a scripted loop runs, and say so;
   two sets of clicks produce garbage results.
+- Headless seat traps (measured 2026-12-14): the seat has no keyboard, so
+  `BrowserWindow.getFocusedWindow()` is null and native question boxes never
+  open; keep a virtual keyboard alive for the whole run and start it about 1 s
+  before each app launch (an older one holding the seat crashed the app in
+  `xkb_state_update_mask`). Focus is lost after every native box: switch
+  workspace away and back. `wtype` drops the first key of a call (`-s 300`)
+  and characters around commas: write prompts without commas. Under XWayland
+  type with `DISPLAY=:<nested> xdotool`. In-page Radix menus (the model picker)
+  do not react: set that state through the app's own files while it is stopped.
 
 ## 2. Probes inside the Electron client
 

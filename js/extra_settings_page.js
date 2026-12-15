@@ -4674,7 +4674,7 @@
   }
   var MODEL_LIMITS = [
     "Custom models run in local Code sessions on this computer only - not in Chat, SSH, WSL or Cowork sessions. To run Chat and Cowork on your own models, use third-party inference (Extra -> Deployment); it replaces the claude.ai login for this profile.",
-    "While custom models are on, Remote Control is not available in Code sessions.",
+    "A Code session has either custom models or Remote Control. Turning Remote Control on in a session on a Claude model restarts it without custom models; its background shell commands stop. A session on a custom model cannot turn it on.",
     "Programs started inside a Code session (shell commands, hooks, MCP servers) can reach the local forwarder and use these providers.",
     "Custom models that are not listed as 1M share one context size per session: the smallest one declared."
   ];
@@ -5013,6 +5013,37 @@
       anRow.appendChild(anAside);
       host.appendChild(anRow);
 
+      // A Code session has custom models or Remote Control, never both. Off
+      // (default): upstream behavior. On: the app's own "Remote Control on by
+      // default" wins for new sessions on a Claude model.
+      var rcRow = el("div", "cdbx-row");
+      var rcMain = el("div", "cdbx-row-main");
+      rcMain.appendChild(el("div", "cdbx-id", "Prefer Remote Control in new sessions"));
+      rcMain.appendChild(el("div", "cdbx-note",
+        "A Code session has either custom models or Remote Control. With this on and the app's own " +
+        "\"Remote Control on by default\" setting, new sessions on a Claude model start without custom models, " +
+        "so that Remote Control can connect. Sessions you start on a custom model keep custom models."));
+      rcRow.appendChild(rcMain);
+      var rcAside = el("div", "cdbx-row-aside");
+      var rcBox = el("button", "cdbx-switch cdbx-models-prefer-rc-box");
+      rcBox.type = "button";
+      rcBox.setAttribute("role", "switch");
+      rcBox.setAttribute("aria-checked", st.preferRemoteControl === true ? "true" : "false");
+      rcBox.setAttribute("aria-label", "prefer Remote Control in new sessions");
+      rcBox.disabled = !!st.preferRemoteControlLocked;
+      if (st.preferRemoteControlLocked) rcBox.title = "Set in claude-desktop-extra.jsonc - edit that file to change it";
+      rcBox.addEventListener("click", function () {
+        if (rcBox.disabled) return;
+        rcBox.disabled = true;
+        var want = rcBox.getAttribute("aria-checked") !== "true";
+        call("customModelsPreferRemoteControlSet", want).then(function (okd) {
+          if (okd) toast(want ? "New sessions on a Claude model start without custom models, for Remote Control" : "New sessions start with custom models");
+          else rcBox.disabled = false;
+        });
+      });
+      rcAside.appendChild(rcBox);
+      rcRow.appendChild(rcAside);
+      host.appendChild(rcRow);
 
       var files = el("div", "cdbx-note cdbx-models-files",
         "Keys are stored in " + (st.paths && st.paths.secrets) + " (0600), never in the files below. " +

@@ -3021,14 +3021,14 @@ async function modelsPanel(modelsItem) {
     ok(note.length === 1 && !/Remote Control/.test(note[0].textContent), "routing on: the forwarder note does not repeat the Remote Control sentence");
     const LIMITS = [
       "Custom models run in local Code sessions on this computer only - not in Chat, SSH, WSL or Cowork sessions. To run Chat and Cowork on your own models, use third-party inference (Extra -> Deployment); it replaces the claude.ai login for this profile.",
-      "While custom models are on, Remote Control is not available in Code sessions.",
+      "A Code session has either custom models or Remote Control. Turning Remote Control on in a session on a Claude model restarts it without custom models; its background shell commands stop. A session on a custom model cannot turn it on.",
       "Programs started inside a Code session (shell commands, hooks, MCP servers) can reach the local forwarder and use these providers.",
       "Custom models that are not listed as 1M share one context size per session: the smallest one declared."];
     window.__cmLimits = LIMITS;
     const lim = panel.querySelectorAll(".cdbx-models-limits li");
     ok(lim.length === 4 && Array.from(lim).every((li, i) => li.textContent === LIMITS[i]) &&
-       (panel.textContent.match(/Remote Control is not available/g) || []).length === 1,
-       "switch on: the limits note lists the four restrictions, Remote Control said once: " + Array.from(lim).map((x) => x.textContent).join(" | "));
+       (panel.textContent.match(/restarts it without custom models/g) || []).length === 1,
+       "switch on: the limits note lists the four restrictions, the either-or said once: " + Array.from(lim).map((x) => x.textContent).join(" | "));
     const depLink = panel.querySelector(".cdbx-models-limits li .cdbx-link");
     ok(!!depLink && depLink.textContent === "Deployment" && panel.querySelectorAll(".cdbx-models-limits li .cdbx-link").length === 1,
        "the limits note links the word Deployment (and only that) to the Deployment panel");
@@ -3109,6 +3109,22 @@ async function modelsPanel(modelsItem) {
   await sleep(40);
   ok(window.__cmWrites.indexOf("announce-set:false") >= 0, "switching it off writes false: " + JSON.stringify(window.__cmWrites));
   window.__cmWrites = [];
+  {
+    const rc = panel.querySelector("button.cdbx-models-prefer-rc-box.cdbx-switch[role=switch]");
+    ok(!!rc && rc.getAttribute("aria-checked") === "false" && !rc.disabled && !rc.title &&
+       rc.getAttribute("aria-label") === "prefer Remote Control in new sessions", "Prefer Remote Control is a switch, off by default");
+    ok(panel.querySelector("button.cdbx-models-announce-box").closest(".cdbx-row").nextElementSibling === rc.closest(".cdbx-row"), "it sits right after the announce row");
+    ok(/Prefer Remote Control in new sessions/.test(rc.closest(".cdbx-row").textContent) &&
+       rc.closest(".cdbx-row").querySelector(".cdbx-note").textContent === "A Code session has either custom models or Remote Control. With this on and the app's own \"Remote Control on by default\" setting, new sessions on a Claude model start without custom models, so that Remote Control can connect. Sessions you start on a custom model keep custom models." &&
+       /Sessions you start on a custom model keep custom models\./.test(rc.closest(".cdbx-row").textContent), "its title and note are shown");
+    rc.click();
+    ok(rc.disabled, "the switch is disabled while the call runs");
+    await sleep(40);
+    ok(window.__cmWrites.indexOf("prefer-rc-set:true") >= 0, "switching it on writes true: " + JSON.stringify(window.__cmWrites));
+    ok(((document.querySelector(".cdbx-toast") || {}).textContent || "") === "New sessions on a Claude model start without custom models, for Remote Control",
+       "the toast says what the switch guarantees: " + ((document.querySelector(".cdbx-toast") || {}).textContent || ""));
+    window.__cmWrites = [];
+  }
   ok(/handed to each session as it opens/.test(panel.querySelector(".cdbx-models-files").textContent),
      "the footer says the sub-agent settings apply to sessions opened afterwards");
   ok(cards[1].classList.contains("cdbx-models-locked") && /set in claude-desktop-extra\.jsonc/.test(cards[1].querySelector(".cdbx-id").textContent),
@@ -4387,7 +4403,7 @@ async function run() {
     window.__cmConfig = { ok: true, enabled: true, configured: true, lockedByJsonc: false, source: "default",
       surfaces: ["ccd", "code"], models: 1, webSearch: "", webSearchLocked: false,
       smallFastModel: "", smallFastModelLocked: false, searchConflict: "", subagentModel: "", subagentModelLocked: false,
-      announce: true, announceLocked: false, announceText: "", anthropicModels: [],
+      announce: true, announceLocked: false, announceText: "", preferRemoteControl: true, preferRemoteControlLocked: true, anthropicModels: [],
       presets: [
         { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/anthropic", keyHint: "sk-..." },
         { id: "opencode-go", label: "OpenCode Go", baseUrl: "https://opencode.ai/inference/go/anthropic",
@@ -4405,6 +4421,9 @@ async function run() {
       const winCard = winPanel && winPanel.querySelector(".cdbx-models-card");
       ok(!!winCard && /session header x-opencode-session/.test(winCard.querySelector(".cdbx-state").textContent),
          "Windows: Models panel renders provider cards and session header state");
+      const rcWin = winPanel && winPanel.querySelector("button.cdbx-models-prefer-rc-box[role=switch]");
+      ok(!!rcWin && rcWin.getAttribute("aria-checked") === "true" && rcWin.disabled && /claude-desktop-extra\.jsonc/.test(rcWin.title),
+         "Windows: a locked, on Prefer Remote Control switch is disabled and says where it is set");
       const addBtn = winPanel && winPanel.querySelector(".cdbx-models-add-provider");
       if (addBtn) {
         addBtn.click();
@@ -5092,6 +5111,7 @@ window.cdbExtra = {
   customModelsProviderDelete: function (id) { window.__cmWrites = (window.__cmWrites || []).concat(["provider-delete:" + id]); return Promise.resolve(window.__cmConfig); },
   customModelsModelSet: function (pid, m) { window.__cmModelPayloads = (window.__cmModelPayloads || []).concat([[pid, JSON.parse(JSON.stringify(m))]]); window.__cmWrites = (window.__cmWrites || []).concat(["model-set:" + pid + ":" + m.id + ":" + m.name + ":" + m.thinking + ":" + m.vision + ":" + m.effortDefault + ":" + m.webSearch + (m.context ? ":" + m.context : "")]); if ("agent" in m) window.__cmWrites.push("model-agent:" + pid + ":" + m.id + ":" + m.agent + ":" + m.agentName + ":" + m.agentDescription + ":" + m.agentPrompt); return Promise.resolve(window.__cmConfig); },
   customModelsSubagentSet: function (v) { window.__cmWrites = (window.__cmWrites || []).concat(["subagent-set:" + v]); return Promise.resolve(window.__cmConfig); },
+  customModelsPreferRemoteControlSet: function (v) { window.__cmRcPayloads = (window.__cmRcPayloads || []).concat([v]); window.__cmWrites = (window.__cmWrites || []).concat(["prefer-rc-set:" + v]); return Promise.resolve(window.__cmConfig); },
   customModelsAnnounceSet: function (v) { window.__cmWrites = (window.__cmWrites || []).concat(["announce-set:" + v]); return Promise.resolve(window.__cmConfig); },
   customModelsModelDelete: function (pid, mid) { window.__cmWrites = (window.__cmWrites || []).concat(["model-delete:" + pid + ":" + mid]); return Promise.resolve(window.__cmConfig); },
   customModelsTest: function (id) { window.__cmWrites = (window.__cmWrites || []).concat(["test:" + id]); return Promise.resolve(window.__cmTestReply || { ok: true, status: 200, model: "deepseek-flash" }); },
@@ -5321,7 +5341,7 @@ ${DRIVER}
   try { await run(); } catch (e) { results.push("FAIL driver threw: " + (e && e.stack || e)); }
   var pre = document.getElementById("cdb-results");
   pre.textContent = "CDB-BEGIN\\n" + results.join("\\n") + "\\nCDB-END\\nCDB-PAYLOADS " +
-    JSON.stringify({ providers: window.__cmProviderPayloads || [], models: window.__cmModelPayloads || [] });
+    JSON.stringify({ providers: window.__cmProviderPayloads || [], models: window.__cmModelPayloads || [], preferRc: window.__cmRcPayloads || [] });
   document.title = "done";
 })();
 </script>
@@ -5467,6 +5487,17 @@ for (const [name, fixture] of scenarios) {
       check(!!sm && sm.context === "both" && sm.agent && sm.agent.name === dm[1].agentName.toLowerCase(),
         "a model's context and sub-agent fields reach main through the bridge: " + JSON.stringify(sm));
     } else check(false, "the page built a deepseek provider and a \"both\" model payload");
+    // Issue #379: the "Prefer Remote Control in new sessions" switch, with the
+    // value the page itself sent, through the bridge into cdb-cm:prefer-rc-set.
+    const rc = (realPayloads.preferRc || []).filter((v) => v === true).pop();
+    check(rc === true, "the page sent true for Prefer Remote Control in new sessions: " + JSON.stringify(realPayloads.preferRc));
+    if (rc === true) {
+      const r = await bridge.customModelsPreferRemoteControlSet(rc);
+      check(stored().preferRemoteControl === true && r && r.preferRemoteControl === true && r.preferRemoteControlLocked === false,
+        "prefer-rc-set through the bridge stores preferRemoteControl: true and answers it: " + JSON.stringify(r && { preferRemoteControl: r.preferRemoteControl, locked: r.preferRemoteControlLocked, error: r.error }));
+      const off = await bridge.customModelsPreferRemoteControlSet(false);
+      check(!("preferRemoteControl" in stored()) && off && off.preferRemoteControl === false, "and false drops the key again");
+    }
     rmSync(profile, { recursive: true, force: true });
   }
   let n = 0;

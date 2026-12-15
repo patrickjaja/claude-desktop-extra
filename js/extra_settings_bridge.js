@@ -354,6 +354,11 @@
     customModelsAnnounceSet: function (value) {
       return ipcRenderer.invoke("cdb-cm:announce-set", value === true);
     },
+    // Remote Control and custom models exclude each other in one Code session;
+    // on = the app's "Remote Control on by default" wins for new sessions.
+    customModelsPreferRemoteControlSet: function (value) {
+      return ipcRenderer.invoke("cdb-cm:prefer-rc-set", value === true);
+    },
     customModelsProviderDelete: function (id) {
       return ipcRenderer.invoke("cdb-cm:provider-delete", String(id || ""));
     },

@@ -2,6 +2,15 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-15
+
+### Remote Control next to custom models (#379)
+
+- **One side per session.** Claude Code refuses Remote Control in a session that does not talk to api.anthropic.com directly, so a Code session has either custom models or Remote Control. The side is decided each time the session's Claude Code starts: a session on a custom model keeps custom models; a session started for Remote Control (from the phone or claude.ai) or whose user asked for it runs without them; every other session runs with custom models as before.
+- **Turning Remote Control on** in a running session on a Claude model restarts it without custom models (conversation kept, its background shell commands stop), then Remote Control connects; during a running turn that happens when the turn has ended, the toggle shows it as connecting until then. The transcript says so. In a session on a custom model the toggle is answered with a notice that names the model.
+- **New switch** on the Models page, **Prefer Remote Control in new sessions** (off by default, `preferRemoteControl`): with the app's own "Remote Control on by default" setting, new sessions on a Claude model start without custom models. With it off, that setting changes nothing for sessions with custom models.
+- **Clearer text.** A custom model picked in a session that runs without custom models is refused with a text that names Remote Control. The Models page limit note, [docs/custom-models.md](docs/custom-models.md#remote-control) and the troubleshooting entry describe the either/or rule.
+
 ## 2026-12-13
 
 ### Ollama context check on the Models and Deployment pages (#377)

@@ -738,13 +738,21 @@
     var announce = typeof a.announce === "boolean" ? a.announce
       : (typeof b.announce === "boolean" ? b.announce : true);
     var announceLocked = typeof a.announce === "boolean";
+    // "Prefer Remote Control in new sessions": with the app's own "Remote
+    // Control on by default" preference, a new session on a Claude model
+    // starts without custom models, so that Remote Control can connect (see
+    // routeWish). Off unless set; only `true` counts.
+    var preferRemoteControl = typeof a.preferRemoteControl === "boolean" ? a.preferRemoteControl
+      : (typeof b.preferRemoteControl === "boolean" ? b.preferRemoteControl : false);
+    var preferRemoteControlLocked = typeof a.preferRemoteControl === "boolean";
 
     return { enabled: enabled, source: source, surfaces: surfaces, providers: usable,
       allProviders: providers, configured: usable.length > 0,
       webSearch: webSearch, webSearchLocked: wsLocked,
       smallFastModel: smallFastModel, smallFastModelLocked: sfLocked, searchConflict: searchConflict,
       subagentModel: subagentModel, subagentModelLocked: samLocked,
-      announce: announce, announceLocked: announceLocked };
+      announce: announce, announceLocked: announceLocked,
+      preferRemoteControl: preferRemoteControl, preferRemoteControlLocked: preferRemoteControlLocked };
   }
   function activeConfig() {
     var c = readConfig();
@@ -1841,22 +1849,159 @@
     });
   }
 
+  // ---- route decision: routed or direct (Remote Control) ---------------------
+  // Claude Code refuses Remote Control in a process started with the
+  // forwarder's variables, and a running process cannot change sides. So at
+  // every spawn of a local Code session the side is decided once, first match
+  // wins:
+  //   0  custom models off, another gateway, not a local session: untouched
+  //   1  the starting model (or fallback, or a model variable) is a custom
+  //      model: routed - decided at E, it beats every Remote Control wish
+  //   2  a switch to Remote Control is pending for the session: direct
+  //   3  the session was started for Remote Control (phone, claude.ai): direct
+  //   4  the user asked for Remote Control in this session: direct
+  //   5  "Prefer Remote Control in new sessions" and the app's own "on by
+  //      default" preference are on, and the user did not turn it off here:
+  //      direct
+  //   6  anything else, an unreadable request included: routed (as before)
+  // Rules 2-5 are read at B (cliEnv), where the session is known; B hands the
+  // verdict to E in the marker's value ("1" = no wish, "rc<n>" = rule n), and
+  // E (spawnEnv) applies rule 1 with the query's starting model. The marker
+  // is removed at E as always: nothing new reaches the CLI or its children.
+  var WISH_TEXT = {
+    2: "switching this session to Remote Control",
+    3: "started for Remote Control",
+    4: "asked for in this session",
+    5: "Prefer Remote Control in new sessions, with the app's Remote Control default on"
+  };
+  // The start request of a Code session, handed over by sub-patch G at the
+  // start of upstream's buildStartSdkOptions(request) and taken by cliEnv()
+  // for the same session id (B runs inside it). A new session has no record
+  // yet at that point: its start choice is in request.options, a phone or
+  // claude.ai start in request.remoteControlSpawn. Bounded: a start that
+  // never reaches B is dropped with the oldest.
+  var startRequests = new Map();
+  var START_REQUESTS_MAX = 32;
+  function spawnStart(req) {
+    if (DEBUG) safeLog("debug: spawnStart() called");
+    try {
+      if (!isObj(req) || typeof req.sessionId !== "string" || !req.sessionId) return;
+      var cfg = activeConfig();
+      if (!cfg) return;
+      if (DEBUG) safeLog("debug: session start: " + req.sessionId.slice(0, 80) + " recorded for its env");
+      startRequests.delete(req.sessionId);
+      startRequests.set(req.sessionId, req);
+      while (startRequests.size > START_REQUESTS_MAX) startRequests.delete(startRequests.keys().next().value);
+    } catch (e) { safeLog("session start: " + errText(e) + " - the session is routed"); }
+  }
+  function takeStart(id) {
+    if (typeof id !== "string" || !startRequests.has(id)) return null;
+    var req = startRequests.get(id);
+    startRequests.delete(id);
+    return req;
+  }
+  // Rule 2: set by the switch to Remote Control (rc-switchover) before it
+  // restarts a routed session, cleared by it once the switch is over.
+  var switchovers = new Map();
+  function setSwitchoverPending(id, on) {
+    if (typeof id !== "string" || !id) return;
+    if (on) switchovers.set(id, true); else switchovers.delete(id);
+  }
+  function switchoverPending(id) { return typeof id === "string" && switchovers.get(id) === true; }
+  // Rule 2 is read by one spawn only: the restart it was set for.
+  function takeSwitchover(id) {
+    if (!switchoverPending(id)) return false;
+    switchovers.delete(id);
+    return true;
+  }
+  // The app's own "Remote Control on by default" preference, as saved in its
+  // claude_desktop_config.json (preferences.ccRemoteControlDefaultEnabled):
+  // true only when the user turned it on; null when unset or unreadable.
+  var APP_CONFIG_NAME = "claude_desktop_config.json";
+  function appRemoteControlDefault() {
+    var c = readFileJson(pathFor(APP_CONFIG_NAME));
+    var v = c && isObj(c.preferences) ? c.preferences.ccRemoteControlDefaultEnabled : null;
+    return typeof v === "boolean" ? v : null;
+  }
+  // Bound to a remote client, as upstream's own test reads it: a detached
+  // spawn record (detachedAt) is not.
+  function remoteControlSpawnOf(v) { return v !== undefined && v !== null && v !== false && !(isObj(v) && v.detachedAt !== undefined); }
+  // Rules 2-5 for a session id: { rule, text } or null (rule 6). Reads the
+  // start request (G) and the session's record, never writes either.
+  function routeWish(id, req, cfg) {
+    if (takeSwitchover(id)) return { rule: 2, text: WISH_TEXT[2] };
+    if (!isObj(req)) return null;
+    try {
+      // A prewarmed spare process has no session yet: it stays routed
+      // (rule 6), whatever the switch says - it may be claimed by a session
+      // on a custom model or one that chose Remote Control off.
+      if (req.hiddenPrewarm === true || (isObj(req.spare) && req.spare.mode === "prewarm")) return null;
+      var o = isObj(req.options) ? req.options : {};
+      var rec = isObj(req.existingSession) ? req.existingSession : (isObj(req.heldFirstStart) ? req.heldFirstStart : null);
+      if (remoteControlSpawnOf(req.remoteControlSpawn) || (rec && remoteControlSpawnOf(rec.remoteControlSpawn)) || o.remoteControlDescendant === true ||
+          (rec && rec.remoteControlDescendant === true)) {
+        return { rule: 3, text: WISH_TEXT[3] };
+      }
+      if (rec && rec.remoteControlOffsOnTheirWay) return null;
+      // Turned off for this session: by the user, or chosen off at the start
+      // (an answer still pending at the start is not a choice yet).
+      var off = (rec && rec.remoteControlUserEnabled === false) || (o.remoteControlAtStart === false && !o.remoteControlAsk);
+      if (off) return null;
+      if (o.remoteControlAtStart === true || (rec && (rec.remoteControlUserEnabled === true || rec.remoteControlStartChoice === true ||
+          rec.remoteControlUserRequested === true || rec.remoteControlEnabled === true))) {
+        return { rule: 4, text: WISH_TEXT[4] };
+      }
+      // Upstream does not connect scheduled tasks by default either.
+      if (cfg && cfg.preferRemoteControl === true && !o.scheduledTaskId && !(rec && rec.scheduledTaskId) && appRemoteControlDefault() === true) {
+        return { rule: 5, text: WISH_TEXT[5] };
+      }
+      return null;
+    } catch (e) {
+      safeLog("route: " + errText(e) + " - the session is routed");
+      return null;
+    }
+  }
+  function wishOfMark(v) {
+    var m = /^rc([2-5])$/.exec(typeof v === "string" ? v : "");
+    return m ? { rule: Number(m[1]), text: WISH_TEXT[m[1]] } : null;
+  }
+  // The env copies left direct for Remote Control, with the rule that did it
+  // (modelGuard's wording, the switch's check, the transcript note).
+  var directForRemoteControl = new WeakMap();
+  var REMOTE_CONTROL_REASON = "this session runs without custom models so that Remote Control can connect (Claude Code refuses Remote Control " +
+    "while custom models are in a session)";
+
   // Sub-patch B: awaited at every Code session spawn with the base env
-  // upstream builds the session env from. {} when the feature is off (the
-  // session is exactly upstream's) or when another gateway is in play; else,
-  // once a gateway start in flight has settled, only the marker. Never a
-  // variable upstream reads.
-  function cliEnv(base) {
+  // upstream builds the session env from, and the session's id. {} when the
+  // feature is off (the session is exactly upstream's) or when another
+  // gateway is in play; else, once a gateway start in flight has settled,
+  // only the marker, whose value carries the route decision's rules 2-5.
+  // Never a variable upstream reads.
+  // `mainProcess` is the session process's own spawn (upstream passes !0 there;
+  // a side chat or fork of the session builds its env with the same session
+  // id and !1): only that one reads the start request and rule 2. A side chat
+  // falls to rule 6.
+  function cliEnv(base, sessionId, mainProcess) {
+    var own = mainProcess === true;
+    var req = own ? takeStart(sessionId) : null;
+    // The session's own process starts again: a switch that waited for the
+    // old one's turn to end will not see that end any more.
+    if (own && typeof sessionId === "string" && rcDeferred.has(sessionId) && !rcDeferred.get(sessionId).fired) {
+      dropDeferred(sessionId, "its Claude Code started again");
+    }
     var cfg;
     try { cfg = activeConfig(); } catch (e) { return {}; }
     if (DEBUG) safeLog("debug: cliEnv() called, active=" + !!cfg);
     if (!cfg) return {};
     try {
       var why = foreignGateway(isObj(base) ? base : {}) || globalForeign();
-      safeLog("session env: " + (why ? "not marked for the local forwarder - " + why : "marked for the local forwarder"));
+      var wish = why || !own ? null : routeWish(sessionId, req, cfg);
+      safeLog("session env: " + (why ? "not marked for the local forwarder - " + why
+        : wish ? "marked: Remote Control is wanted for this session (rule " + wish.rule + ": " + wish.text + ")"
+        : "marked for the local forwarder"));
       if (why) { noteForeign(why); return {}; }
       var env = {};
-      env[MARK_VAR] = "1";
+      env[MARK_VAR] = wish ? "rc" + wish.rule : "1";
       return whenRouting().then(function () { return env; }, function () { return env; });
     } catch (e) {
       safeLog("cliEnv: " + errText(e) + " - session left untouched");
@@ -1946,8 +2091,9 @@
       if (offHit) { safeLog("spawn: refused, the session asked for " + offHit + " while custom models are off"); throw offRefusal(offHit); }
       return env;
     }
+    var wish = marked ? wishOfMark(env[MARK_VAR]) : null;
     if (marked) delete env[MARK_VAR];
-    var why = "", add = null, refuse = null, outcome;
+    var why = "", add = null, refuse = null, outcome, direct = false, rule1 = "";
     try {
       if (!marked) {
         why = foreignGateway(env) || settingsForeign(env.CLAUDE_CONFIG_DIR) || "custom models run only in local Code sessions on this computer";
@@ -1955,6 +2101,16 @@
       else if (!cfg) why = OFF_REASON;
       else why = foreignGateway(env) || settingsForeign(env.CLAUDE_CONFIG_DIR) || optionsForeign(opts) || globalForeign();
       if (why && marked && cfg) noteForeign(why);
+      // Route decision (see routeWish): rule 1, a custom starting model,
+      // beats B's Remote Control wish; a model that cannot be read counts as
+      // a custom one, so a custom id never starts on a direct process.
+      if (!why && wish) {
+        try { rule1 = customModelIn(opts, env); } catch (e1) { rule1 = "a model that cannot be read (" + errText(e1) + ")"; }
+        if (!rule1) {
+          direct = true;
+          why = "Remote Control is wanted for this session (rule " + wish.rule + ": " + wish.text + ")";
+        }
+      }
       if (!why && !gatewayAlive()) why = routingState(cfg).reason || "the local forwarder is not running";
       if (!why) {
         add = routedAdditions(cfg, env);
@@ -1966,12 +2122,15 @@
         Object.assign(env, add);
         routedEnvs.add(env);
         netEnv = net;
-        outcome = "routed through the local forwarder";
+        outcome = "routed through the local forwarder" + (rule1 ? " - the session starts on " + rule1 +
+          ", a custom model (rule 1); Remote Control is not available in it" : "");
       }
     } catch (e) {
       add = null;
+      direct = false;
       why = "the routing state could not be read (" + errText(e) + ")";
     }
+    if (direct) directForRemoteControl.set(env, wish ? wish.rule : 0);
     if (!add) {
       var hit = customModelInSafe(opts, env);
       if (hit) refuse = why === OFF_REASON ? offRefusal(hit) : refusal(hit, why);
@@ -1999,11 +2158,456 @@
     try {
       var cfg = activeConfig();
       why = !cfg ? OFF_REASON
+        : isObj(env) && directForRemoteControl.has(env) ? REMOTE_CONTROL_REASON
         : "this session's Claude Code was not started through the local forwarder (it started before custom models could be routed, " +
           "runs on another host, or uses another gateway)";
     } catch (e) { why = "the routing state could not be read"; }
     safeLog("model switch refused: " + hit + " - " + why);
     throw why === OFF_REASON ? offRefusal(hit) : refusal(hit, why);
+  }
+
+  // ---- switch to Remote Control (rc-switchover) ------------------------------
+  // Turning Remote Control on in a session whose Claude Code process is
+  // routed fails inside Claude Code (it refuses Remote Control there), and a
+  // running process cannot change sides. So, in upstream's own transition
+  // (sub-patch I: after the user's yes, before the request is sent), a routed
+  // session on a Claude model is restarted through upstream's restart (stop
+  // with its shells, start again with the conversation resumed) with rule 2
+  // set, so the new process is direct, and the transition then goes on. A
+  // session on a custom model gets a notice instead; a session busy with a
+  // turn is switched when that turn has ended (sub-patch J).
+  //
+  // Which passes are switched (maintainer, 2026-12-14): a user's toggle, an
+  // attach from a remote client, and a pass for a session whose record holds
+  // a wish of its own; a pass that only comes from the app's "on by default"
+  // preference only while "Prefer Remote Control in new sessions" is on.
+  // Adopt passes and anything not recognised: nothing of ours.
+  var RC_NOTICE = {
+    on: "Remote Control is on. This session was restarted without custom models: custom models and custom sub-agents are " +
+      "not available in it while Remote Control is on. Background shell commands of this session were stopped.",
+    later: "Remote Control turns on when this turn has ended. The session then restarts without custom models.",
+    custom: function (name) {
+      return "Remote Control is not available while this session uses a custom model (" + name + "). Switch the session to a " +
+        "Claude model, then turn Remote Control on again.";
+    },
+    failed: function (why) {
+      return "Remote Control could not be turned on: this session could not be restarted without custom models (" + why + "). " +
+        "Start a new session and turn Remote Control on there.";
+    }
+  };
+  // The Code session manager and upstream's restart function, handed over
+  // once by sub-patch H (the manager's constructor). The restart is called as
+  // upstream calls it: restart(manager, manager.sessions, session, reason).
+  var sessionHostRef = null;
+  function sessionHost(mgr, restart) {
+    try {
+      if (!mgr || typeof restart !== "function" || typeof mgr.stopSession !== "function" || typeof mgr.warmSession !== "function" ||
+          typeof mgr.toggleRemoteControl !== "function" || typeof mgr.canRestartForModelNow !== "function" ||
+          !mgr.sessions || typeof mgr.sessions.get !== "function") {
+        safeLog("rc: the Code session manager does not have the shape the switch to Remote Control uses - re-audit sub-patch H");
+        return;
+      }
+      sessionHostRef = { mgr: mgr, restart: restart };
+    } catch (e) { safeLog("rc: sessionHost: " + errText(e)); }
+  }
+  // routed | direct | other (not routed for another reason) | none (no
+  // process) | unknown (the process's spawn env cannot be read).
+  var warnedSide = false;
+  function processSide(q) {
+    if (!q) return "none";
+    var env;
+    try { env = q.transport && q.transport.options && q.transport.options.env; } catch (e) { env = null; }
+    if (!isObj(env)) {
+      if (!warnedSide) { warnedSide = true; safeLog("rc: a session's process does not expose its spawn env (transport.options.env) - the switch to Remote Control is left out; re-audit sub-patch I"); }
+      return "unknown";
+    }
+    if (routedEnvs.has(env)) return "routed";
+    if (directForRemoteControl.has(env)) return "direct";
+    return "other";
+  }
+  function recordWish(s) {
+    return s.remoteControlUserRequested === true || s.remoteControlStartChoice === true || s.remoteControlUserEnabled === true;
+  }
+  // The kind of a pass, from its options (upstream's handleRemoteControlCommand
+  // options) and the session's record. See the mapping above.
+  function passKind(opts, s) {
+    var o = isObj(opts) ? opts : {};
+    if (o.adopt) return "adopt";
+    if (o.attach) return "attach";
+    if (o.restore) return recordWish(s) ? "wish" : "unknown";
+    if (o.auto) return recordWish(s) ? "wish" : "default";
+    return "user";
+  }
+  function customModelName(id) {
+    var n = normId(id), name = "";
+    try {
+      readConfig().allProviders.forEach(function (p) { p.models.forEach(function (m) { if (!name && normId(m.alias) === n) name = m.name; }); });
+    } catch (e) {}
+    return name || String(id);
+  }
+  function emitNotice(lifecycle, s, text) {
+    try {
+      var deps = lifecycle && lifecycle.deps;
+      if (deps && typeof deps.emitSyntheticAssistantMessage === "function") {
+        deps.emitSyntheticAssistantMessage(s, text, s.isRunning ? { skipResult: true } : undefined);
+        return;
+      }
+      safeLog("rc: no notice channel - re-audit sub-patch I");
+    } catch (e) { safeLog("rc: notice: " + errText(e)); }
+  }
+  // The "turns on when this turn has ended" line goes where upstream puts its
+  // own Remote Control lines during a turn (emitTranscriptCaption, which its
+  // lapse notice uses at a turn's end); the assistant-message channel is the
+  // fallback.
+  function emitCaption(lifecycle, s, text) {
+    var deps = lifecycle && lifecycle.deps;
+    if (deps && typeof deps.emitTranscriptCaption === "function") {
+      try { deps.emitTranscriptCaption(s, text); return; } catch (e) { safeLog("rc: caption: " + errText(e)); }
+    }
+    emitNotice(lifecycle, s, text);
+  }
+  var rcDeferred = new Map();   // session id -> a switch waiting for its turn's end
+  var rcSwitching = new Set();  // session ids with a switchover restart in flight
+  var rcFailed = new Map();     // session id -> the process a switchover failed on
+  var rcNoted = new Set();      // session ids told this run why they run without custom models
+  var rcUndo = new Map();       // session id -> remoteControlUserEnabled before a deferred user toggle wrote it
+  var rcReplaying = new Set();  // session ids whose deferred pass is being replayed by us now
+  // How long the restart may take before the switch gives up: upstream's own
+  // bound for a Remote Control request to Claude Code (60 s). A stop plus a
+  // start with the conversation resumed is normally well inside it.
+  // CDB_CUSTOM_MODELS_RC_RESTART_MS overrides it (tests).
+  var RC_RESTART_MS = 60000;
+  function restartLimitMs() {
+    var v = Number(process.env.CDB_CUSTOM_MODELS_RC_RESTART_MS);
+    return v > 0 && v < 600000 ? v : RC_RESTART_MS;
+  }
+  var RC_NOTE_DIRECT = "This session runs without custom models so that Remote Control can connect. Custom models and custom " +
+    "sub-agents are not available in it while Remote Control is on for this session.";
+  function sid(s) { return isObj(s) && typeof s.sessionId === "string" ? s.sessionId : ""; }
+  // The user turned Remote Control off in this session (what upstream's own
+  // off path records, also when it ends before sub-patch I).
+  function userTurnedOff(s) { return s.remoteControlUserToggled === true && s.remoteControlUserEnabled === false; }
+  // Upstream's own session-update announcement, after the flag changed.
+  function announce(d) {
+    try {
+      var deps = d.lifecycle && d.lifecycle.deps;
+      if (deps && deps.sessionAnnouncer && typeof deps.sessionAnnouncer.emitSessionUpdated === "function") { deps.sessionAnnouncer.emitSessionUpdated(d.session); return; }
+      var host = sessionHostRef;
+      if (host && typeof host.mgr.emitSessionUpdated === "function") { host.mgr.emitSessionUpdated(d.session); return; }
+      safeLog("rc: no way to announce the session's state - re-audit sub-patch I");
+    } catch (e) { safeLog("rc: announce: " + errText(e)); }
+  }
+  // Takes back the "connecting" state a waiting switch set (only ours).
+  function releaseFlag(d) {
+    if (!d || !d.connecting) return;
+    d.connecting = false;
+    if (d.session.remoteControlConnecting === true) {
+      d.session.remoteControlConnecting = undefined;
+      announce(d);
+    }
+  }
+  // The one way a waiting switch ends without firing.
+  function dropDeferred(id, why) {
+    var d = rcDeferred.get(id);
+    if (!d) return false;
+    rcDeferred.delete(id);
+    releaseFlag(d);
+    if (why) safeLog("rc: " + id.slice(0, 80) + ": deferred switch cancelled - " + why);
+    return true;
+  }
+  // Sub-patch L: called first in upstream's handleRemoteControlCommand(), the
+  // entry of every Remote Control pass. An off pass for a session whose
+  // switch waits cancels it here, synchronously, before upstream's gate runs
+  // (that off ends on upstream's early path, which sub-patch I never sees).
+  // Nothing else, and nothing at all when no switch waits.
+  var rcCommand = guarded("rcCommand", function (s, opts) {
+    if (!rcDeferred.size) return;
+    var id = sid(s);
+    if (!id || !rcDeferred.has(id)) return;
+    try {
+      var off = isObj(opts) && opts.desired === false;
+      if (!rcReplaying.has(id)) safeLog("rc: Remote Control " + (off ? "off" : "pass") + " for " + id.slice(0, 80) + " while its switch waits");
+      if (off) dropDeferred(id, "turned off while it waited");
+    } catch (e) { safeLog("rc: rcCommand: " + errText(e)); }
+  });
+  // Waiting switches of sessions that are gone or archived are dropped.
+  function sweepDeferred(mgr) {
+    if (!rcDeferred.size) return;
+    rcDeferred.forEach(function (d, id) {
+      var gone = false;
+      var ended = false;
+      try {
+        gone = !!(mgr && mgr.sessions && typeof mgr.sessions.get === "function") && (mgr.sessions.get(id) !== d.session || d.session.isArchived === true);
+        ended = !gone && !d.fired && d.session.query !== d.query;
+      } catch (e) { gone = false; ended = false; }
+      if (gone) dropDeferred(id, "the session was closed");
+      else if (ended) dropDeferred(id, "its Claude Code ended or was replaced");
+    });
+  }
+  // Sub-patch I: called by upstream's applyRemoteControlTransition right
+  // before its whyUnavailable() check (after the user's yes, before the
+  // request). Returns undefined (upstream goes on, synchronously), { text }
+  // (upstream shows it and ends the pass as unavailable), { result } (the
+  // pass ends with it) or a promise of one of these (only when a restart
+  // runs). Never throws: anything unexpected is "nothing of ours".
+  function rcGate(lifecycle, s, opts, desired) {
+    var r;
+    try { r = rcGateInner(lifecycle, s, opts, desired); }
+    catch (e) { safeLog("rc: rcGate: " + errText(e) + " - left to upstream"); return undefined; }
+    if (r && typeof r.then === "function") {
+      return r.then(null, function (e) { safeLog("rc: rcGate: " + errText(e) + " - left to upstream"); return undefined; });
+    }
+    return r;
+  }
+  function rcGateInner(lifecycle, s, opts, desired) {
+    var cfg;
+    try { cfg = activeConfig(); } catch (e) { return undefined; }
+    if (DEBUG) safeLog("debug: rcGate() called, active=" + !!cfg);
+    if (!cfg) return undefined;
+    var id = sid(s);
+    if (!id) return undefined;
+    var kind = passKind(opts, s);
+    safeLog("rc: Remote Control " + (desired ? "on" : "off") + " for " + id.slice(0, 80) + " (" + kind + " pass)");
+    var host = sessionHostRef;
+    if (host) sweepDeferred(host.mgr);
+    if (!desired) {
+      dropDeferred(id, "turned off before its turn ended");
+      return undefined;
+    }
+    if (rcSwitching.has(id)) { safeLog("rc: " + id.slice(0, 80) + ": a restart for Remote Control is in flight - this pass is left to upstream"); return undefined; }
+    if (kind === "adopt" || kind === "unknown") return undefined;
+    if (kind === "default" && cfg.preferRemoteControl !== true) return undefined;
+    var side = processSide(s.query);
+    if (side !== "routed") return undefined;
+    // At most one restart per toggle: after a failed switch, only a new
+    // toggle by the user tries again.
+    if (rcFailed.get(id) === s.query && kind !== "user") return undefined;
+    var model = customId(s.model);
+    if (model) {
+      dropDeferred(id, "");
+      safeLog("rc: " + id.slice(0, 80) + ": on the custom model " + model + " - Remote Control stays off");
+      // Upstream shows a returned text only for a non-silent pass, and the
+      // app's own toggle is silent: the notice is shown here, for the passes
+      // a person started, and the pass ends as upstream's own refusal does.
+      var text = RC_NOTICE.custom(customModelName(model));
+      if (kind === "user" || kind === "attach" || (isObj(opts) && opts.sayWhyNot === true)) emitNotice(lifecycle, s, text);
+      return { result: { ok: false, error: text, reason: "unavailable" } };
+    }
+    if (!host) {
+      safeLog("rc: " + id.slice(0, 80) + ": the Code session manager was never handed over - re-audit sub-patch H");
+      emitNotice(lifecycle, s, RC_NOTICE.failed("the app's restart is not available"));
+      return { result: { ok: false, error: RC_NOTICE.failed("the app's restart is not available"), reason: "unavailable" } };
+    }
+    var canRestart = false;
+    try { canRestart = host.mgr.sessions.get(id) === s && host.mgr.canRestartForModelNow(s) === true; } catch (e) { canRestart = false; }
+    if (!canRestart) {
+      var had = rcDeferred.has(id);
+      // What upstream records for a user's toggle right after this check
+      // (in memory; upstream saves it with the session later). A toggle off
+      // before the turn ends sets it back (upstream's own off path, which
+      // ends before this hook), and that cancels the switch - for every
+      // kind, see turnEnded().
+      var userEnabledBefore = s.remoteControlUserEnabled;
+      if (kind === "user") s.remoteControlUserEnabled = true;
+      // The same pass runs again at the turn's end: a user's toggle through
+      // upstream's own toggle, an automatic pass through upstream's own
+      // auto-enable, any other kind with its own options.
+      var old = rcDeferred.get(id);
+      var d = { session: s, query: s.query, kind: kind, lifecycle: lifecycle,
+        opts: Object.assign({}, isObj(opts) ? opts : {}), offBefore: userTurnedOff(s),
+        connecting: !!(old && old.connecting && s.remoteControlConnecting === true),
+        wroteUserEnabled: kind === "user" || !!(old && old.wroteUserEnabled),
+        userEnabledBefore: old && old.wroteUserEnabled ? old.userEnabledBefore : userEnabledBefore };
+      rcDeferred.set(id, d);
+      // A switch a person (or a remote client, or the session's own wish)
+      // asked for shows upstream's own "connecting" state while it waits, so
+      // the toggle reads connecting and a click on it is an off (sub-patch L
+      // cancels then). Cleared on every way out (dropDeferred, releaseFlag).
+      if (kind !== "default" && !d.connecting && s.remoteControlConnecting !== true) {
+        s.remoteControlConnecting = true;
+        d.connecting = true;
+        announce(d);
+      }
+      safeLog("rc: " + id.slice(0, 80) + ": busy - switched to Remote Control when its turn has ended" + (had ? " (asked again: a fresh attempt)" : ""));
+      // A user's toggle while one waits is a fresh attempt and says so again.
+      if (kind === "user" || (!had && kind === "attach")) emitCaption(lifecycle, s, RC_NOTICE.later);
+      return { result: { ok: true } };
+    }
+    return switchOver(lifecycle, s, id, host, kind);
+  }
+  function switchOver(lifecycle, s, id, host, kind) {
+    var undo = rcUndo.get(id);
+    rcUndo.delete(id);
+    dropDeferred(id, "");
+    rcSwitching.add(id);
+    setSwitchoverPending(id, true);
+    var before = s.query;
+    var attempt = { timedOut: false };
+    safeLog("rc: " + id.slice(0, 80) + ": restarting its Claude Code without custom models (upstream's restart, as for a model change)");
+    var done = function () { setSwitchoverPending(id, false); rcSwitching.delete(id); };
+    var fail = function (why, detail) {
+      // A deferred user toggle wrote remoteControlUserEnabled=true; when the
+      // switch fails it is taken back (unless something changed it since),
+      // so the next start does not go direct by rule 4 with Remote Control off.
+      if (undo && s.remoteControlUserEnabled === true) s.remoteControlUserEnabled = undo.before;
+      safeLog("rc: " + id.slice(0, 80) + ": " + why + (detail ? " (" + detail + ")" : "") + " - Remote Control stays off");
+      rcFailed.set(id, s.query);
+      var text = RC_NOTICE.failed(why);
+      emitNotice(lifecycle, s, text);
+      return { result: { ok: false, error: text, reason: "unavailable" } };
+    };
+    var limit = restartLimitMs();
+    var timer = null;
+    var restarted = Promise.resolve().then(function () {
+      // As upstream's own restart request does first: a restart asked for by
+      // the user is not held back by the crash-loop guard.
+      if (kind === "user" && typeof host.mgr.rearmCrashLoopGuard === "function") host.mgr.rearmCrashLoopGuard(id);
+      return host.restart(host.mgr, host.mgr.sessions, s, "model_restart");
+    });
+    var bounded = new Promise(function (resolve) {
+      timer = setTimeout(function () { attempt.timedOut = true; resolve("timeout"); }, limit);
+      if (timer && typeof timer.unref === "function") timer.unref();
+      restarted.then(function () { resolve("done"); }, function (e) { resolve({ error: e }); });
+    });
+    restarted.then(function () {
+      if (attempt.timedOut) safeLog("rc: " + id.slice(0, 80) + ": the restart finished after the time limit - not used for Remote Control");
+    }, function () {});
+    return bounded.then(function (how) {
+      if (timer) clearTimeout(timer);
+      done();
+      if (how === "timeout") return fail("the restart did not finish within " + Math.round(limit / 1000) + " s");
+      if (how && how.error) return fail("the restart failed", errText(how.error));
+      if (host.mgr.sessions.get(id) !== s || s.isArchived) return fail("the session was closed during the restart");
+      if (!s.query || s.query === before) return fail("Claude Code did not start again");
+      var side = processSide(s.query);
+      if (side === "other") {
+        // Custom models were switched off, or another gateway appeared,
+        // during the restart: the new process is plain and can take Remote
+        // Control - upstream goes on, nothing to say.
+        rcFailed.delete(id);
+        safeLog("rc: " + id.slice(0, 80) + ": restarted without the local forwarder (custom models off or another gateway) - left to upstream");
+        return undefined;
+      }
+      if (side !== "direct") return fail(side === "routed" ? "the restarted process still uses custom models" : "the restarted process could not be checked");
+      rcFailed.delete(id);
+      rcNoted.add(id);
+      safeLog("rc: " + id.slice(0, 80) + ": restarted without custom models - Remote Control is turned on now");
+      // The notice once upstream's transition (the request) has succeeded.
+      var t = s.remoteControlTransition;
+      if (t && typeof t.then === "function") {
+        t.then(function (r) {
+          if (r && r.ok) emitNotice(lifecycle, s, RC_NOTICE.on);
+          else safeLog("rc: " + id.slice(0, 80) + ": the restarted session did not connect (" + (r && r.reason ? r.reason : "no reason given") + ")");
+        }, function () {});
+      }
+      return undefined;
+    });
+  }
+  // A session that started direct for Remote Control without the user having
+  // just toggled it here (rule 3: started from the phone or claude.ai; rule
+  // 4: its record carries the wish) says so once per app run, at its first
+  // turn's end. Not for rule 5 (the switch's caption says it), not for rule 2
+  // (the switch has its own notice).
+  function noteDirectSession(s, mgr, id) {
+    if (rcNoted.has(id)) return;
+    var env = null;
+    try { env = s.query && s.query.transport && s.query.transport.options && s.query.transport.options.env; } catch (e) { env = null; }
+    var rule = isObj(env) ? directForRemoteControl.get(env) : undefined;
+    if (rule !== 3 && rule !== 4) return;
+    rcNoted.add(id);
+    var c = mgr && mgr.sessionClearing;
+    if (!c || typeof c.emitSyntheticAssistantMessage !== "function") { safeLog("rc: no notice channel on the session manager - re-audit sub-patch H"); return; }
+    safeLog("rc: " + id.slice(0, 80) + ": runs without custom models for Remote Control (rule " + rule + ") - noted in its transcript");
+    try { c.emitSyntheticAssistantMessage(s, RC_NOTE_DIRECT, s.isRunning ? { skipResult: true } : undefined); }
+    catch (e) { safeLog("rc: note: " + errText(e)); }
+  }
+  // A waiting switch runs once the session's agent run has ended. Two events
+  // end it, in either order (measured): the session marked idle (sub-patch J,
+  // the manager's markIdleAndNotify) and the CLI's result for the turn
+  // (sub-patch K, in the stream's result path: every top-level result of the
+  // session's own query, whatever its subtype, after the turn's cycle was
+  // closed). Each one checks the waiting switch; the first that finds the
+  // session restartable runs it, through upstream's own toggle or
+  // auto-enable (no second question, no "/remote-control" line), unless
+  // anything changed meanwhile. A stopped or failed turn ends it too. A turn
+  // whose process ends without a result drops it at the session's next own
+  // spawn or at the next sweep.
+  // Each hook is an operand of upstream's own statement: anything thrown
+  // inside is logged and dropped, upstream's statement goes on.
+  function guarded(name, fn) {
+    return function () {
+      try { return fn.apply(null, arguments); }
+      catch (e) { safeLog("rc: " + name + ": " + errText(e) + " - left to upstream"); return undefined; }
+    };
+  }
+  // Sub-patch J: called first in the session manager's markIdleAndNotify().
+  var turnEnded = guarded("turnEnded", function (s, mgr) {
+    var id = sid(s);
+    if (!id) return;
+    var cfg = null;
+    try { cfg = activeConfig(); } catch (e) { cfg = null; }
+    if (cfg && !rcNoted.has(id)) {
+      Promise.resolve().then(function () { noteDirectSession(s, mgr, id); }).catch(function (e) { safeLog("rc: note: " + errText(e)); });
+    }
+    checkDeferred(s, mgr, "its turn ended");
+  });
+  // Sub-patch K: called in the stream's result path for every top-level
+  // result of the session's own query (any subtype), right before upstream's
+  // own after-turn Remote Control step.
+  var turnResult = guarded("turnResult", function (s) {
+    var id = sid(s);
+    if (!id || !rcDeferred.has(id)) return;
+    var host = sessionHostRef;
+    if (!host) { safeLog("rc: " + id.slice(0, 80) + ": the turn's result came but the Code session manager was never handed over - re-audit sub-patch H"); return; }
+    checkDeferred(s, host.mgr, "its turn's result arrived");
+  });
+  function checkDeferred(s, mgr, when) {
+    var id = sid(s);
+    if (!rcDeferred.has(id)) { sweepDeferred(mgr); return; }
+    safeLog("rc: " + id.slice(0, 80) + ": " + when + " - the deferred switch to Remote Control is checked");
+    Promise.resolve().then(function () {
+      sweepDeferred(mgr);
+      var d = rcDeferred.get(id);
+      if (!d || d.fired) return;
+      var why = "";
+      var on = null;
+      try { on = activeConfig(); } catch (e) { on = null; }
+      if (!on) why = "custom models were switched off";
+      else if (!mgr || !mgr.sessions || mgr.sessions.get(id) !== s) why = "the session is gone";
+      else if (s.isArchived) why = "the session was archived";
+      else if (userTurnedOff(s) && !d.offBefore) why = "Remote Control was turned off";
+      else if (customId(s.model)) why = "the session now uses a custom model";
+      else if (s.query !== d.query) why = "its Claude Code was restarted meanwhile";
+      else if (processSide(s.query) !== "routed") why = "its Claude Code is no longer routed";
+      else if (s.remoteControlEnabled || s.bridgeSessionUrl) why = "Remote Control is already on";
+      if (why) { dropDeferred(id, why); return; }
+      var ready = false;
+      try { ready = mgr.canRestartForModelNow(s) === true; } catch (e) { ready = false; }
+      if (!ready) { safeLog("rc: " + id.slice(0, 80) + ": still busy - waits for the turn's result or idle"); return; }
+      // One try per deferral: a pass that ends without reaching the switch
+      // (refused upstream) does not come back at the next turn's end; one
+      // that is deferred again holds a new entry, which is kept.
+      // Fired: a later end event (J or K) leaves it alone.
+      d.fired = true;
+      // Upstream's own transition sets "connecting" itself from here on.
+      releaseFlag(d);
+      if (d.wroteUserEnabled) rcUndo.set(id, { before: d.userEnabledBefore });
+      var L = d.lifecycle;
+      var again;
+      rcReplaying.add(id);
+      try {
+        if (d.kind === "user" || !L) again = mgr.toggleRemoteControl(id, true, { inThisApp: true });
+        else if (d.opts.auto && typeof L.maybeAutoEnableRemoteControl === "function") again = L.maybeAutoEnableRemoteControl(s, s.worktreePath || s.cwd, "cold_resume");
+        else if (typeof L.handleRemoteControlCommand === "function") again = L.handleRemoteControlCommand(s, d.opts);
+        else again = mgr.toggleRemoteControl(id, true, { inThisApp: true });
+      } catch (e) { rcReplaying.delete(id); throw e; }
+      return Promise.resolve(again).then(function (r) {
+        var ok2 = r === "connected" || (r && r.ok);
+        safeLog("rc: " + id.slice(0, 80) + ": deferred switch " + (ok2 ? "done" : "ended without Remote Control (" + (r && r.reason ? r.reason : typeof r === "string" ? r : "no reason") + ")"));
+      }, function (e) {
+        safeLog("rc: " + id.slice(0, 80) + ": deferred switch threw (" + errText(e) + ")");
+      }).then(function () { rcReplaying.delete(id); rcUndo.delete(id); if (rcDeferred.get(id) === d) rcDeferred.delete(id); });
+    }).catch(function (e) { safeLog("rc: turnEnded: " + errText(e)); });
   }
 
   // Sub-patch D, at the start of configureSSHSpawn(options, ...): an SSH (or
@@ -2214,6 +2818,8 @@
     out.announce = cfg.announce;
     out.announceLocked = cfg.announceLocked;
     out.announceText = cfg.enabled && cfg.configured && cfg.announce ? announceText(cfg) : "";
+    out.preferRemoteControl = cfg.preferRemoteControl === true;
+    out.preferRemoteControlLocked = cfg.preferRemoteControlLocked === true;
     out.anthropicModels = lastAnthropicModels.slice();
     out.paths = { json: pathFor(JSON_NAME), jsonc: pathFor(JSONC_NAME), secrets: secretsPath() };
     out.presets = PRESETS;
@@ -2760,6 +3366,20 @@
     return detail(readConfig());
   });
 
+  // "Prefer Remote Control in new sessions" (routeWish, rule 5). Off is the
+  // default, so off drops the key.
+  _ipc.handle("cdb-cm:prefer-rc-set", function (ev, value) {
+    if (!okSender(ev)) return { ok: false, error: "rejected: unrecognized sender" };
+    if (typeof value !== "boolean") return { ok: false, error: "preferRemoteControl must be a boolean" };
+    var cfg = readConfig();
+    if (cfg.preferRemoteControlLocked) return { ok: false, error: "preferRemoteControl is set in " + JSONC_NAME + " - edit that file to change it" };
+    var w = writeJson(function (cur) {
+      if (value) cur.preferRemoteControl = true; else delete cur.preferRemoteControl;
+    });
+    if (!w.ok) return w;
+    return detail(readConfig());
+  });
+
   function setHeaderCI(headers, name, val) {
     var lower = name.toLowerCase();
     Object.keys(headers).forEach(function (k) { if (k.toLowerCase() === lower) delete headers[k]; });
@@ -3120,7 +3740,9 @@
   globalThis.__cdbCustomModels = { cliEnv: cliEnv, spawnEnv: spawnEnv, enrichBootstrap: enrichBootstrap, readConfig: readConfig,
     selectionOutcome: selectionOutcome, rememberServerState: rememberServerState, listedIds: listedIds, syncRoutes: syncRoutes,
     agents: agents, appendSystemPrompt: appendSystemPrompt, remoteSpawn: remoteSpawn, modelGuard: modelGuard,
-    routingState: routingState, whenRouting: whenRouting, stopGateway: stopGateway, normId: normId, loopbackUrl: loopbackUrl };
+    routingState: routingState, whenRouting: whenRouting, stopGateway: stopGateway, normId: normId, loopbackUrl: loopbackUrl,
+    spawnStart: spawnStart, setSwitchoverPending: setSwitchoverPending, switchoverPending: switchoverPending,
+    sessionHost: sessionHost, rcGate: rcGate, turnEnded: turnEnded, turnResult: turnResult, rcCommand: rcCommand };
 
   // The files edited by hand (the .jsonc, a key file's secrets.json) are not
   // written through the panel: watch them so the gateway's routes follow

@@ -2967,5 +2967,300 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   rmSync(dir, { recursive: true, force: true });
 }
 
+// --- route decision: routed or direct (Remote Control), issue #379 -----------
+// Claude Code refuses Remote Control in a routed process. Sub-patch G hands
+// the session's start request to spawnStart(), B hands cliEnv() the session
+// id, cliEnv() puts the Remote Control verdict (rules 2-5) into the marker's
+// value, and E applies it with the starting model (rule 1 first).
+{
+  const ROUTE_CFG = PROVIDERS.replace('"providers"', '"smallFastModel": "deepseek-flash",\n    "subagentModel": "deepseek-flash",\n    "providers"');
+  const mk = (opts) => {
+    const dir = mkdtempSync(join(TMP, "cdb-cm-route-"));
+    writeFileSync(join(dir, "claude-desktop-extra.jsonc"), ROUTE_CFG);
+    if (!opts || opts.on !== false) switchOn(dir);
+    return dir;
+  };
+  const setJson = (dir, patch) => {
+    const p = join(dir, "claude-desktop-extra.json");
+    const cur = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : {};
+    cur.customModels = Object.assign({}, cur.customModels, patch);
+    writeFileSync(p, JSON.stringify(cur, null, 2) + "\n");
+  };
+  const appDefault = (dir, v) => writeFileSync(join(dir, "claude_desktop_config.json"),
+    JSON.stringify(v === undefined ? { preferences: {} } : { preferences: { ccRemoteControlDefaultEnabled: v } }));
+  let n = 0;
+  // Missing on a module without the route decision: a FAIL, never a crash.
+  const call = (api, fn, ...a) => (typeof api[fn] === "function" ? api[fn](...a) : undefined);
+  const ipc = (h, ch) => h[ch] || (async () => ({ ok: false, error: ch + " is not registered" }));
+  // One spawn of session `id`: G (spawnStart), B (cliEnv with the id), E (spawnEnv).
+  async function spawnAs(api, req, opts, base) {
+    const id = "local_route_" + (++n);
+    base = Object.assign({ PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://api.anthropic.com", NO_PROXY: "corp" }, base);
+    if (req) call(api, "spawnStart", Object.assign({ sessionId: id }, req));
+    const b = await api.cliEnv(base, id, true);
+    const env = api.spawnEnv(Object.assign({}, base, b), opts || { model: "claude-opus-5" });
+    return { id, mark: b.CDB_CUSTOM_MODELS_SESSION, env };
+  }
+  // "Direct": none of the forwarder's three variables, no NO_PROXY addition,
+  // no model slot, no context size, no sub-agent type, no system-prompt line,
+  // no marker - exactly an unrouted session.
+  const noForwarder = (env) => !("ANTHROPIC_UNIX_SOCKET" in env) && !("_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL" in env) &&
+    (env.ANTHROPIC_BASE_URL === undefined || env.ANTHROPIC_BASE_URL === "https://api.anthropic.com");
+  const directState = (api, env) => noForwarder(env) && !SLOT_VARS.some((k) => k in env) &&
+    env.NO_PROXY === "corp" && !("no_proxy" in env) && !hasOurs(env) &&
+    api.agents(undefined, { options: { env } }) === undefined && api.appendSystemPrompt("theirs", { options: { env } }) === "theirs";
+  const routedState = (api, env, sandbox) => routedTo(env, sandbox) && !hasOurs(env) && /^claude-deepseek-flash/.test(env.CLAUDE_CODE_SUBAGENT_MODEL || "") &&
+    !!api.agents(undefined, { options: { env } })["deepseek-flash"];
+  const lineFor = (diag, rule, text) => diag.includes("[custom-models] spawn: not routed - Remote Control is wanted for this session (rule " + rule + ": " + text + ")");
+
+  // Rows 3 and 4 (and 6) with the switch "Prefer Remote Control in new sessions" off.
+  {
+    const dir = mk();
+    appDefault(dir, true);
+    const { api, sandbox, diag } = load(dir);
+    let r = await spawnAs(api, { options: {} });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 6: no Remote Control wish - routed as before, marker value 1");
+    r = await spawnAs(api, { options: {}, remoteControlSpawn: { ccrSessionId: "cse_1" } });
+    ok(r.mark === "rc3" && directState(api, r.env), "rule 3: a session started for Remote Control (phone, claude.ai) is direct, marker value rc3");
+    ok(lineFor(diag, 3, "started for Remote Control"), "rule 3: one spawn line names the rule");
+    r = await spawnAs(api, { options: {}, existingSession: { remoteControlSpawn: { ccrSessionId: "cse_2" } } });
+    ok(r.mark === "rc3" && directState(api, r.env), "rule 3: also from the session's record");
+    r = await spawnAs(api, { options: { remoteControlDescendant: true } });
+    ok(r.mark === "rc3" && directState(api, r.env), "rule 3: also for a descendant of a Remote Control session");
+    r = await spawnAs(api, { options: { remoteControlAtStart: true } });
+    ok(r.mark === "rc4" && directState(api, r.env) && lineFor(diag, 4, "asked for in this session"), "rule 4: Remote Control chosen at the start - direct, the line names rule 4");
+    for (const f of ["remoteControlUserEnabled", "remoteControlStartChoice", "remoteControlUserRequested", "remoteControlEnabled"]) {
+      r = await spawnAs(api, { options: {}, existingSession: { [f]: true } });
+      ok(r.mark === "rc4" && directState(api, r.env), "rule 4: the record's " + f + " - direct");
+    }
+    r = await spawnAs(api, { options: {}, heldFirstStart: { remoteControlStartChoice: true } });
+    ok(r.mark === "rc4" && directState(api, r.env), "rule 4: a held first start's record counts too");
+    r = await spawnAs(api, { options: {}, existingSession: { remoteControlUserEnabled: false, remoteControlEnabled: true } });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "turned off by the user in this session: routed");
+    r = await spawnAs(api, { options: {}, existingSession: { remoteControlUserEnabled: true, remoteControlOffsOnTheirWay: 1 } });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "a turn-off on its way: routed");
+    r = await spawnAs(api, { options: {} });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 5 needs the switch: off, so the app's own default alone routes the session");
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Rule 5: both values of the switch, and the app's own preference.
+  {
+    const dir = mk();
+    setJson(dir, { preferRemoteControl: true });
+    const { api, sandbox, diag } = load(dir);
+    appDefault(dir, true);
+    let r = await spawnAs(api, { options: {} });
+    ok(r.mark === "rc5" && directState(api, r.env) && lineFor(diag, 5, "Prefer Remote Control in new sessions, with the app's Remote Control default on"),
+       "rule 5: switch on and the app's default on - a new session on a Claude model is direct");
+    r = await spawnAs(api, { options: {}, existingSession: { remoteControlUserEnabled: false } });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 5: not when the user turned it off in this session");
+    r = await spawnAs(api, { options: { remoteControlAtStart: false } });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 5: not when it was chosen off at the start");
+    r = await spawnAs(api, { options: { remoteControlAtStart: false, remoteControlAsk: "ask-1" } });
+    ok(r.mark === "rc5" && directState(api, r.env), "rule 5: an answer still pending at the start is not a choice: the default applies");
+    r = await spawnAs(api, { options: { scheduledTaskId: "t1" } });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 5: not for a scheduled task (upstream does not connect those by default)");
+    appDefault(dir, false);
+    r = await spawnAs(api, { options: {} });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 5: the app's default off - routed");
+    appDefault(dir, undefined);
+    r = await spawnAs(api, { options: {} });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 5: the app's default never set - routed");
+    writeFileSync(join(dir, "claude_desktop_config.json"), "{ not json");
+    r = await spawnAs(api, { options: {} });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 5: the app's settings unreadable - routed (rule 6)");
+    rmSync(join(dir, "claude_desktop_config.json"));
+    r = await spawnAs(api, { options: {} });
+    ok(r.mark === "1" && routedState(api, r.env, sandbox), "rule 5: no app settings file - routed");
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Rule 1 beats every Remote Control wish; rule 2 (switchover pending).
+  {
+    const dir = mk();
+    setJson(dir, { preferRemoteControl: true });
+    appDefault(dir, true);
+    const { api, sandbox, diag } = load(dir);
+    const wishes = [{ remoteControlSpawn: { ccrSessionId: "c" }, options: {} }, { options: { remoteControlAtStart: true } },
+      { options: {}, existingSession: { remoteControlUserEnabled: true } }, { options: {} }];
+    for (const w of wishes) {
+      const r = await spawnAs(api, w, { model: "claude-deepseek-flash" });
+      ok(/^rc[345]$/.test(r.mark) && routedState(api, r.env, sandbox), "rule 1: a custom starting model is routed whatever the wish (" + r.mark + ")");
+    }
+    ok(diag.some((l) => l === "[custom-models] spawn: routed through the local forwarder - the session starts on claude-deepseek-flash, a custom model (rule 1); Remote Control is not available in it"),
+       "rule 1: the spawn line names the rule");
+    let r = await spawnAs(api, { options: {} }, { model: "claude-opus-5", fallbackModel: "claude-deepseek-pro" });
+    ok(routedState(api, r.env, sandbox), "rule 1: a custom fallback model counts");
+    r = await spawnAs(api, { options: {} }, { model: "claude-opus-5" }, { ANTHROPIC_MODEL: "claude-deepseek-flash" });
+    ok(routedState(api, r.env, sandbox), "rule 1: a model variable naming a custom model counts");
+    // Rule 2: set by the switchover, read by the next spawn of that session.
+    const id = "local_switch";
+    ok(call(api, "switchoverPending", id) === false, "rule 2: nothing pending by default");
+    call(api, "setSwitchoverPending", id, true);
+    ok(call(api, "switchoverPending", id) === true, "rule 2: the flag reads back");
+    appDefault(dir, false);
+    let b = await api.cliEnv({ PATH: "/usr/bin" }, id, true);
+    let env = api.spawnEnv(Object.assign({ PATH: "/usr/bin", NO_PROXY: "corp" }, b), { model: "claude-opus-5" });
+    ok(b.CDB_CUSTOM_MODELS_SESSION === "rc2" && directState(api, env) && lineFor(diag, 2, "switching this session to Remote Control"),
+       "rule 2: a pending switchover makes the restarted process direct, even without a start request");
+    ok(call(api, "switchoverPending", id) === false && (await api.cliEnv({ PATH: "/usr/bin" }, id, true)).CDB_CUSTOM_MODELS_SESSION === "1",
+       "rule 2 is read by one spawn only: the next spawn of that session is routed again");
+    call(api, "setSwitchoverPending", id, true);
+    b = await api.cliEnv({ PATH: "/usr/bin" }, id, true);
+    env = api.spawnEnv(Object.assign({ PATH: "/usr/bin" }, b), { model: "claude-deepseek-flash" });
+    ok(routedTo(env, sandbox), "rule 2 loses to rule 1: the session on a custom model stays routed");
+    call(api, "setSwitchoverPending", id, false);
+    b = await api.cliEnv({ PATH: "/usr/bin" }, id, true);
+    ok(b.CDB_CUSTOM_MODELS_SESSION === "1" && call(api, "switchoverPending", id) === false, "rule 2: cleared, the session is routed again");
+    // The start request is read once, by the spawn it belongs to.
+    appDefault(dir, true);
+    call(api, "spawnStart", { sessionId: "local_once", options: { remoteControlAtStart: true } });
+    ok((await api.cliEnv({}, "local_once", true)).CDB_CUSTOM_MODELS_SESSION === "rc4" && (await api.cliEnv({}, "local_once", true)).CDB_CUSTOM_MODELS_SESSION === "1",
+       "a start request is taken by the first env build of its session (a fork or side chat of it is not handed it again)");
+    ok((await api.cliEnv({})).CDB_CUSTOM_MODELS_SESSION === "1" && (await api.cliEnv({}, "local_unknown", true)).CDB_CUSTOM_MODELS_SESSION === "1",
+       "no session id, or no start request for it: rule 6 (routed)");
+    for (let i = 0; i < 40; i++) call(api, "spawnStart", { sessionId: "local_cap_" + i, options: { remoteControlAtStart: true } });
+    ok((await api.cliEnv({}, "local_cap_0", true)).CDB_CUSTOM_MODELS_SESSION === "1" && (await api.cliEnv({}, "local_cap_39", true)).CDB_CUSTOM_MODELS_SESSION === "rc4",
+       "start requests that never reach B are bounded: the oldest are dropped");
+    // A side chat or fork builds its env with the parent's id and !1: it
+    // neither reads the parent's start request nor rule 2.
+    call(api, "spawnStart", { sessionId: "local_parent", options: { remoteControlAtStart: true } });
+    call(api, "setSwitchoverPending", "local_parent", true);
+    ok((await api.cliEnv({}, "local_parent", false)).CDB_CUSTOM_MODELS_SESSION === "1" &&
+       call(api, "switchoverPending", "local_parent") === true &&
+       (await api.cliEnv({}, "local_parent", true)).CDB_CUSTOM_MODELS_SESSION === "rc2",
+       "a side chat (own-spawn flag false) falls to rule 6 and leaves the parent's start request and rule 2 to the parent's own spawn");
+    call(api, "spawnStart", { sessionId: "local_parent2", options: { remoteControlAtStart: true } });
+    ok((await api.cliEnv({}, "local_parent2", false)).CDB_CUSTOM_MODELS_SESSION === "1" &&
+       (await api.cliEnv({}, "local_parent2", true)).CDB_CUSTOM_MODELS_SESSION === "rc4", "and the parent's own spawn still reads its start request");
+    // A prewarmed spare stays routed (rule 6), whatever the switch says.
+    call(api, "spawnStart", { sessionId: "local_spare1", hiddenPrewarm: true, options: {} });
+    call(api, "spawnStart", { sessionId: "local_spare2", spare: { mode: "prewarm" }, options: {} });
+    ok((await api.cliEnv({}, "local_spare1", true)).CDB_CUSTOM_MODELS_SESSION === "1" && (await api.cliEnv({}, "local_spare2", true)).CDB_CUSTOM_MODELS_SESSION === "1",
+       "rule 5 does not reach a prewarmed spare (hiddenPrewarm, spare.mode prewarm): rule 6");
+    // A resumed scheduled-task session never goes direct by rule 5.
+    call(api, "spawnStart", { sessionId: "local_sched", options: {}, existingSession: { scheduledTaskId: "t9" } });
+    ok((await api.cliEnv({}, "local_sched", true)).CDB_CUSTOM_MODELS_SESSION === "1", "rule 5: not for a session whose record is a scheduled task's");
+    // A detached spawn record is not bound to a remote client (upstream's t.Er).
+    r = await spawnAs(api, { options: {}, existingSession: { remoteControlSpawn: { ccrSessionId: "cse_old", detachedAt: 1 } } });
+    ok(r.mark !== "rc3", "rule 3: a detached remote-control spawn record does not count: " + r.mark);
+    // An unreadable request or record: rule 6, with a line.
+    const bad = { sessionId: "local_bad", options: {} };
+    Object.defineProperty(bad, "existingSession", { enumerable: true, get() { throw new Error("record gone"); } });
+    call(api, "spawnStart", bad);
+    const badB = await api.cliEnv({ PATH: "/usr/bin" }, "local_bad", true);
+    const badEnv = api.spawnEnv(Object.assign({ PATH: "/usr/bin" }, badB), { model: "claude-opus-5" });
+    ok(badB.CDB_CUSTOM_MODELS_SESSION === "1" && routedState(api, badEnv, sandbox) && diag.includes("[custom-models] route: record gone - the session is routed"),
+       "an unreadable record: routed (rule 6), one line says why");
+    let threw = false;
+    try { call(api, "spawnStart", null); call(api, "spawnStart", { options: {} }); call(api, "spawnStart", { sessionId: 5 }); } catch (e) { threw = true; }
+    ok(!threw && typeof api.spawnStart === "function", "a malformed start request is ignored without a throw");
+    // Another gateway in play (rule 0): untouched, even with a wish.
+    r = await spawnAs(api, { options: { remoteControlAtStart: true } }, { model: "claude-opus-5" }, { ANTHROPIC_BASE_URL: "https://gw.corp.example" });
+    ok(r.mark === undefined && r.env.ANTHROPIC_BASE_URL === "https://gw.corp.example" && !hasOurs(r.env), "rule 0: another gateway - nothing of ours, wish or not");
+    // A custom model picked later in a direct session: refused, naming Remote Control.
+    r = await spawnAs(api, { options: { remoteControlAtStart: true } });
+    let msg = "";
+    try { api.modelGuard("claude-deepseek-flash", { options: { env: r.env } }); } catch (e) { msg = e.message; }
+    ok(/cannot run in this session: this session runs without custom models so that Remote Control can connect/.test(msg) && /Start a new session/.test(msg),
+       "modelGuard: a custom model in a session left direct for Remote Control is refused, naming Remote Control and the way out: " + msg);
+    ok(diag.some((l) => /model switch refused: claude-deepseek-flash - this session runs without custom models so that Remote Control/.test(l)), "and logged");
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Custom models off: nothing of ours, wish or not.
+  {
+    const dir = mk({ on: false });
+    setJson(dir, { preferRemoteControl: true });
+    appDefault(dir, true);
+    const { api, diag } = load(dir);
+    const r = await spawnAs(api, { options: { remoteControlAtStart: true }, remoteControlSpawn: { ccrSessionId: "c" } });
+    ok(r.mark === undefined && r.env.NO_PROXY === "corp" && noForwarder(r.env) && !SLOT_VARS.some((k) => k in r.env) && !hasOurs(r.env),
+       "Custom models off: no marker, no variable, whatever the session wants");
+    ok(!diag.some((l) => /session start:|Remote Control is wanted/.test(l)), "and no line of the route decision");
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // win32 downstream (TCP forwarder): the direct state has no NO_PROXY addition either.
+  {
+    const dir = mk();
+    const { api, sandbox } = load(dir, {}, { platform: "win32" });
+    let r = await spawnAs(api, { options: {} });
+    ok(routedTo(r.env, sandbox) && /127\.0\.0\.1/.test(r.env.NO_PROXY), "win32: a routed session gets the loopback NO_PROXY addition");
+    r = await spawnAs(api, { options: { remoteControlAtStart: true } });
+    ok(r.mark === "rc4" && directState(api, r.env), "win32: a session that wants Remote Control is direct, without that addition");
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // The switch through the panel: cdb-cm:prefer-rc-set, like announce-set.
+  {
+    const dir = mk();
+    const { h } = load(dir);
+    let d = await h["cdb-cm:config-read"](okSenderEv);
+    ok(d.preferRemoteControl === false && d.preferRemoteControlLocked === false, "detail(): the switch is off and unlocked by default");
+    let r = await ipc(h, "cdb-cm:prefer-rc-set")(sender("https://evil.example/"), true);
+    ok(r.ok === false && /unrecognized sender/.test(r.error), "prefer-rc-set refuses a foreign sender");
+    r = await ipc(h, "cdb-cm:prefer-rc-set")(okSenderEv, "yes");
+    ok(r.ok === false && /must be a boolean/.test(r.error), "prefer-rc-set wants a boolean");
+    r = await ipc(h, "cdb-cm:prefer-rc-set")(okSenderEv, true);
+    ok(r.ok === true && r.preferRemoteControl === true && JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels.preferRemoteControl === true,
+       "on: written to the .json, reported by detail()");
+    r = await ipc(h, "cdb-cm:prefer-rc-set")(okSenderEv, false);
+    ok(r.ok === true && r.preferRemoteControl === false && !("preferRemoteControl" in JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels),
+       "off is the default, so the key is dropped");
+    writeFileSync(join(dir, "claude-desktop-extra.jsonc"), ROUTE_CFG.replace('"providers"', '"preferRemoteControl": true,\n    "providers"'));
+    d = await h["cdb-cm:config-read"](okSenderEv);
+    ok(d.preferRemoteControl === true && d.preferRemoteControlLocked === true, "set in the .jsonc: on and locked");
+    r = await ipc(h, "cdb-cm:prefer-rc-set")(okSenderEv, false);
+    ok(r.ok === false && /claude-desktop-extra\.jsonc/.test(r.error), "and the panel cannot change it");
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// --- rc-switchover: the module's side (the upstream-driven rows are in
+// test-custom-models-patch.mjs, on the patched chunk) ------------------------
+{
+  const call = (api, fn, ...a) => (typeof api[fn] === "function" ? api[fn](...a) : "missing");
+  const life = (notes) => ({ deps: { emitSyntheticAssistantMessage: (_s, t) => notes.push(t) } });
+  {
+    const dir = mkdtempSync(join(TMP, "cdb-cm-rc-"));
+    writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+    const { api, diag } = load(dir);
+    const notes = [];
+    const s = { sessionId: "local_rc_off", model: "claude-opus-5", query: { transport: { options: { env: {} } } } };
+    ok(call(api, "rcGate", life(notes), s, {}, true) === undefined && notes.length === 0 && !diag.some((l) => /\brc:/.test(l)),
+       "rcGate: Custom models off - nothing of ours, no line");
+    ok(call(api, "turnEnded", s, {}) === undefined && !diag.some((l) => /\brc:/.test(l)), "turnEnded: nothing waits - silent");
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    const dir = mkdtempSync(join(TMP, "cdb-cm-rc-"));
+    writeFileSync(join(dir, "claude-desktop-extra.jsonc"), PROVIDERS);
+    switchOn(dir);
+    const { api, diag } = load(dir);
+    const notes = [];
+    const unread = { sessionId: "local_rc_unread", model: "claude-opus-5", query: { close() {} } };
+    ok(call(api, "rcGate", life(notes), unread, {}, true) === undefined && notes.length === 0 &&
+       diag.filter((l) => /does not expose its spawn env/.test(l)).length === 1, "rcGate: a process whose spawn env cannot be read - left to upstream, one line");
+    ok(call(api, "rcGate", life(notes), { sessionId: "x", query: null }, {}, true) === undefined, "rcGate: no process - left to upstream");
+    ok(call(api, "rcGate", life(notes), unread, { auto: true }, false) === undefined && diag.some((l) => /rc: Remote Control off for local_rc_unread \(default pass\)/.test(l)),
+       "rcGate: turning off is upstream's alone, with one line naming the pass");
+    // Anything unexpected in the gate is "nothing of ours", never a rejected upstream transition.
+    const throwingOpts = {};
+    Object.defineProperty(throwingOpts, "adopt", { get() { throw new Error("options exploded"); } });
+    let gateResult = "threw";
+    try { gateResult = call(api, "rcGate", life(notes), unread, throwingOpts, true); } catch (e) { gateResult = "threw"; }
+    ok(gateResult === undefined && diag.some((l) => /rc: rcGate: options exploded - left to upstream/.test(l)), "rcGate: a throw inside is left to upstream with one line");
+    // The start request is recorded silently (a line only with debug).
+    call(api, "spawnStart", { sessionId: "local_rc_quiet", options: {} });
+    ok(!diag.some((l) => /session start:/.test(l)), "spawnStart: no per-spawn line without debug");
+    call(api, "sessionHost", { sessions: new Map() }, function () {});
+    ok(diag.some((l) => /does not have the shape the switch to Remote Control uses - re-audit sub-patch H/.test(l)),
+       "sessionHost: a manager without the methods the switch uses is refused with a line");
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

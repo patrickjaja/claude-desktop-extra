@@ -135,7 +135,7 @@ Small models "think" before they answer by default, and that costs most of the t
 
 - **Local Code sessions only.** Not SSH, WSL, Cowork or Dispatch sessions, and not in 3P mode.
 - **A claude.ai login is needed**, because the Claude models stay on your subscription.
-- **While custom models are on, Remote Control is not available in Code sessions.** Claude Code refuses Remote Control for any session that does not talk to api.anthropic.com directly.
+- **A Code session has either custom models or Remote Control.** Claude Code refuses Remote Control for any session that does not talk to api.anthropic.com directly. Turning Remote Control on in a session on a Claude model restarts it without custom models; a session on a custom model cannot turn it on. See [Remote Control](../custom-models.md#remote-control).
 - **A model must support tool calling**, and its quality at it decides how well Claude Code works. Small models make more mistakes with tools than the Claude models do.
 - **If another gateway is configured** (a base URL or a `CLAUDE_CODE_USE_*` variable in the environment or in `~/.claude/settings.json`, a managed provider, 3P mode), custom models are not listed. The Models page names the reason and how to remove it.
 - **One 128k model sets the size for the others.** All custom models that are not listed as 1M share one declared size per session: the smallest one among your enabled models. An Ollama model at 128k therefore puts every other custom model that is not listed as 1M on 128k in every session, so list larger hosted models as 1M if you use them next to a local model. See [Context window](../custom-models.md#context-window).

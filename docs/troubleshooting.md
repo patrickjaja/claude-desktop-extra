@@ -207,13 +207,35 @@ In the app the error shows a short headline ("Something went wrong" / "Try sendi
 
 A different message applies to a session that is routed: if it asks for a model that was removed, or after custom models were switched off, the forwarder answers "<id> is no longer configured (removed, or custom models turned off in Settings > Extra) - pick another model", and `logs/custom-models.log` has a `refused:` line. The app shows the headline "Invalid request" / "The request couldn't be completed. If it happens again, rewind to an earlier message or start a new session.", with "400 claude-desktop-extra custom models: <id> is no longer configured ..." in the details, and the picker of that open session shows "Unsupported model". Check that the switch is on and the model is still ticked on its provider card, or pick another model. If the app has lost its list of removed models the answer reads "<id> is neither a configured custom model nor a Claude model (the app lost its list of removed models) - pick another model".
 
-## Remote Control is not available in Code sessions
+## Remote Control does not turn on while Custom models is on
 
-Symptom: Remote Control cannot be started in a Code session, or is missing.
+A Code session has either custom models or Remote Control, because Claude Code refuses Remote Control in a session that does not talk to api.anthropic.com directly. The app restarts a session on a Claude model without custom models when you turn Remote Control on, so most sessions need nothing from you (see [Remote Control](custom-models.md#remote-control)). A session that starts without custom models for Remote Control says so once in its transcript ("This session runs without custom models so that Remote Control can connect. ..."). What remains:
 
-Cause: while **Custom models** is on, every local Code session talks to the app's local forwarder instead of api.anthropic.com, and Claude Code refuses Remote Control for any session that does not talk to api.anthropic.com directly. The Models page lists it under the switch: "While custom models are on, Remote Control is not available in Code sessions."
+**The session runs on a custom model.**
 
-Fix: turn the **Custom models** switch off (the Remote Control toggle is still shown in a routed session but does not work there), then start a new session (sessions that are already open keep the forwarder until they are closed).
+Symptom: turning Remote Control on shows a notice in the session: "Remote Control is not available while this session uses a custom model (<model>). Switch the session to a Claude model, then turn Remote Control on again."
+
+Cause: a session that is on a custom model stays with custom models; it cannot be restarted without them.
+
+Fix: switch the session to a Claude model, then turn Remote Control on. Or start the session on a Claude model.
+
+**The toggle is used during a running turn.**
+
+Symptom: a caption in the session says "Remote Control turns on when this turn has ended. The session then restarts without custom models." and Remote Control is not connected yet.
+
+Cause: the session can only be restarted when it is idle.
+
+Fix: wait for the turn to end; the restart and the connection follow by themselves. While it waits, the toggle shows Remote Control as connecting (dimmed, with a spinner) and cannot be clicked to cancel; turn Remote Control off after it connected. An "off" that reaches the app another way (organization policy, sign-out, a remote client) cancels it at once, and typing `/remote-control` again is a fresh attempt. When the restart finished, the session says "Remote Control is on. This session was restarted without custom models ...". Its background shell commands were stopped by the restart.
+
+**A switch that never happens, or a restart that fails.**
+
+Symptom: the toggle keeps showing connecting after the notice "Remote Control turns on when this turn has ended" and `logs/claude-patches.log` shows `rc: <id>: still busy - waits for the turn's result or idle`; or the session says "Remote Control could not be turned on: this session could not be restarted without custom models (<reason>). Start a new session and turn Remote Control on there."
+
+Cause: the switch is checked at every result of the session's turn, whatever its outcome (finished, stopped or failed). What remains is a turn that produces no result at all while its process stays (the state then clears at that session's next turn or start, or when you type `/remote-control` in it, which switches at once), a restart that takes longer than 60 s (the log has `the restart did not finish within 60 s`, and later `the restart finished after the time limit - not used for Remote Control`), and a failed restart. After a failed or timed-out restart the wish is taken back and the session keeps custom models.
+
+Fix: type `/remote-control` for a fresh attempt once the session is idle (the log says `(asked again: a fresh attempt)`), or start a new session and turn Remote Control on there.
+
+To have new sessions start without custom models when Remote Control is wanted by default, turn on **Prefer Remote Control in new sessions** (Settings -> Extra -> Models) together with the app's own "Remote Control on by default" setting. To use Remote Control everywhere, turn the **Custom models** switch off.
 
 ## A local model answers about missing functions
 
