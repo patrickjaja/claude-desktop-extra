@@ -12,11 +12,14 @@
 #       function NAME(arg){return WIN=arg,TAG(WIN.webContents,X.MAIN_WINDOW),...}
 #     (up to v5.11492.5: `function NAME(arg){return WIN=new
 #     ELECTRON.BrowserWindow(arg),...}`).
-#   - Since v4.16336.0 the main window's OS title is static: it is built with
-#     `title:<fn>()` (which returns "Claude"), a helper preventDefaults its
-#     page-title-updated, and the conversation title goes to the in-app title
-#     bar (dispatchUpdateTitleBar), not to win.setTitle. (v2.19675.1 to
-#     v4.4212.0 called win.setTitle(composed) on navigation instead.)
+#   - Since v4.16336.0 a helper preventDefaults the main window's
+#     page-title-updated and the window is built with `title:<fn>()` (which
+#     returns "Claude"). Up to v19.9903.1 the OS title stayed "Claude"; since
+#     v19.28495.1 the helper is called from a title wrapper
+#       function W(e,t){H(e),<on navigation: setTitle "Claude">,...}
+#     and the renderer's reportWindowTitleName IPC sets "<name> \u2014 Claude"
+#     through win.setTitle. (v2.19675.1 to v4.4212.0 called
+#     win.setTitle(composed) on navigation instead.)
 #   - We inject a tiny comma-expression right after the factory's
 #     `return WIN=arg,` that, when CLAUDE_PROFILE is set, wraps THIS window's
 #     setTitle so every title (ours or upstream's) ends with " (PROFILE)"
@@ -80,17 +83,26 @@ const POPOUT_HOOK =
 const PREVENT_HELPER =
   re2"""function ([\w$]+)\(([\w$]+)\)\{([\w$]+)\.on\(["`]page-title-updated["`],\(?([\w$]+)\)?=>\{?([\w$]+)\.preventDefault\(\)\}?\)\)\}"""
 
-# How far after the main-window construction the helper call may sit
-# (1.7 KB in v4.16336.0, 2.7 KB in v6.28899.2).
+# Since v19.28495.1 the helper is reached through a title wrapper whose first
+# statement calls it on its first parameter:
+#   function UUl(e,t){QWn(e),mp(t,(()=>HUl(e,""))),...}   called UUl(WIN,view)
+# Groups: 0 = wrapper, 1 = its first param, 2 = callee, 3 = argument (1 == 3,
+# 2 is a PREVENT_HELPER).
+const PREVENT_WRAPPER =
+  re2"""function ([\w$]+)\(([\w$]+)(?:,[\w$]+)*\)\{([\w$]+)\(([\w$]+)\)[,;}]"""
+
+# How far after the main-window construction the helper (or wrapper) call may
+# sit (1.7 KB in v4.16336.0, 2.7 KB in v6.28899.2, 3.3 KB in v19.28495.1).
 const PREVENT_CALL_WINDOW = 12000
 
 proc isIdentChar(c: char): bool =
   c in {'a' .. 'z', 'A' .. 'Z', '0' .. '9', '_', '$'}
 
-proc hasCall(s, callee, arg: string, a, b: int): bool =
+proc hasCall(s, callee, arg: string, a, b: int, more = false): bool =
   ## `callee(arg)` as a standalone call (no identifier or `.` right before
-  ## the callee) somewhere in s[a ..< b].
-  let needle = callee & "(" & arg & ")"
+  ## the callee) somewhere in s[a ..< b]; with `more`, `callee(arg,` (arg is
+  ## the first of several arguments).
+  let needle = callee & "(" & arg & (if more: "," else: ")")
   var i = s.find(needle, a)
   while i >= 0 and i < b:
     if i == 0 or not (isIdentChar(s[i - 1]) or s[i - 1] == '.'):
@@ -116,16 +128,29 @@ proc countMainWindowTitleLocks(s, factory: string): int =
       helpers.add s[m.group(0)]
   if helpers.len == 0:
     return 0
+  # v19.28495.1: wrappers that call a helper on their first parameter first.
+  var wrappers: seq[string]
+  for m in s.findAll(PREVENT_WRAPPER):
+    if s[m.group(1)] == s[m.group(3)] and s[m.group(2)] in helpers:
+      wrappers.add s[m.group(0)]
   for m in s.findAll(CTOR_PATTERN):
     if s[m.group(2)] != factory or s[m.group(1)] != s[m.group(4)]:
       continue
     let win = s[m.group(0)]
     let a = m.boundaries.b
     let b = min(s.len, a + PREVENT_CALL_WINDOW)
+    var locked = false
     for h in helpers:
       if s.hasCall(h, win, a, b):
-        inc result
+        locked = true
         break
+    if not locked:
+      for w in wrappers:
+        if s.hasCall(w, win, a, b) or s.hasCall(w, win, a, b, more = true):
+          locked = true
+          break
+    if locked:
+      inc result
 
 # The factory (v6.28899.2):
 #   function BEe(e){return oo=e,Ar(oo.webContents,kr.MAIN_WINDOW),SEe(oo),oo}

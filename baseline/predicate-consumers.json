@@ -130,9 +130,9 @@
     {
       "predicate": "isWaylandSession",
       "anchor": "legacyQuickEntryEnabled",
-      "consumers": 1,
+      "consumers": 2,
       "verdict": "intentional",
-      "reason": "Quick Entry registration waits for main-window focus on Wayland (portal shortcuts need a focused window). Documented; our --toggle path does not depend on it."
+      "reason": "Quick Entry registration waits for main-window focus on Wayland (portal shortcuts need a focused window). Documented; our --toggle path does not depend on it. v19.28495.1 adds a second consumer in the same ready handler: `<desktop>?.includes(\"Cinnamon\")&&!<isWaylandSession>()` suppresses the system-context-menu event on Cinnamon X11 windows (upstream Linux UX fix, not a Wayland or Computer Use gate)."
     },
     {
       "predicate": "isWaylandSession",
@@ -527,6 +527,52 @@
       "consumers": 1,
       "verdict": "intentional",
       "reason": "Artifact Apps post-install confirmation dialog (new in v18.19841.1, via Na): on GNOME shows an interim 'It opens in a moment' notice during the longer 6 s .desktop settle wait instead of a post-open dialog."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "anchor": "computerUseGrantGoesOnlyOnItsCard",
+      "scope": "statement",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "New in v19.28495.1: doAppsStayHere() = computerUseGrantGoesOnlyOnItsCard || flag 3371831021 || isWaylandSession(). Under a Wayland session Computer Use app and screen grants are answered only on this computer's card, never on another device (askElsewhere appsOnlyHere, cardsReachDevices). A consent gate: kept as upstream ships it (never weakened by an update)."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "[local-exec-consent] prompt timed out",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.28495.1: the local-exec consent window under ozone Wayland is shown after its page loads instead of on ready-to-show, and is hidden and re-shown when its parent regains focus (Wayland keeps no stacking for child windows). Linux window UX by upstream, not a Computer Use gate."
+    },
+    {
+      "predicate": "desktopEnvironment",
+      "anchor": "[local-exec-consent] consent window shown",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.28495.1: with the same Wayland path on a desktop classified 'other' (sway, Hyprland, ...), a full-screen parent leaves full screen so the consent window is visible. Linux window UX by upstream."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "Keep on Top",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "New Window menu in v19.28495.1: 'Keep on Top' and 'Bring All to This Display' are hidden under ozone Wayland, where Electron can neither keep a window on top nor place it on a display."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "not offered here, or the window is not in front",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "New in v19.28495.1 ([shell-screen], copperLarkI): claude.ai screen sharing offers its screen/window picker only when A5n() = https page && ... && !isOzoneWayland(). Under native Wayland the request is declined; X11/XWayland get the picker. A Wayland picker needs a portal (PipeWire) implementation, not a gate flip; reported to the maintainer."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "^copperLarkI:[\\w$]+\\(\\)\\?",
+      "scope": "statement",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "intentional",
+      "reason": "Capability registry entry for the same screen share picker (copperLarkI:A5n()?supported:unavailable), truthful: the picker is not offered under native Wayland."
     }
   ],
   "coveredSites": [
@@ -621,8 +667,8 @@
       "token": "WAYLAND_DISPLAY",
       "anchor": "KDE_SESSION_VERSION",
       "scope": "function",
-      "count": 2,
-      "reason": "Ours: fix_builtin_mcp_browser_env appends its EXTRA_VARS list (DISPLAY, WAYLAND_DISPLAY, ... KDE_SESSION_VERSION) to upstream's env pass-through list in the main and device-tools chunks. This first entry's left context is upstream's list, so the both-sided ours check cannot claim it; names only, no test."
+      "count": 1,
+      "reason": "Ours: fix_builtin_mcp_browser_env appends its EXTRA_VARS list (DISPLAY, WAYLAND_DISPLAY, ... KDE_SESSION_VERSION) to upstream's env pass-through list in the shared MCP SDK chunk (one copy since v19.28495.1; the device-tools chunk's second copy was deduplicated into it). This first entry's left context is upstream's list, so the both-sided ours check cannot claim it; names only, no test."
     },
     {
       "token": "XDG_SESSION_TYPE",
@@ -649,8 +695,8 @@
       "token": "XDG_CURRENT_DESKTOP",
       "anchor": "GNOME_DESKTOP_SESSION_ID",
       "scope": "function",
-      "count": 2,
-      "reason": "Desktop session detector (new in v19.9903.0): checks XDG_CURRENT_DESKTOP / DESKTOP_SESSION / GNOME_DESKTOP_SESSION_ID / KDE_FULL_SESSION in index.pre.js (--password-store=gnome-libsecret auto-selection) and the main bundle ([safeStorage] insecure-storage notice); not a Wayland or Computer Use gate."
+      "count": 1,
+      "reason": "Desktop session detector (new in v19.9903.0): checks XDG_CURRENT_DESKTOP / DESKTOP_SESSION / GNOME_DESKTOP_SESSION_ID / KDE_FULL_SESSION in index.pre.js (--password-store=gnome-libsecret auto-selection); the main bundle's copy ([safeStorage] notice for sessions with no known desktop) was removed in v19.28495.1; not a Wayland or Computer Use gate."
     }
   ]
 }

@@ -96,7 +96,9 @@ proc apply*(input: string): string =
     patchesApplied += 1
 
   # ── 2. No-op requestUserAttention on Linux ────────────────────────────────
-  if "requestUserAttention(){if(process.platform===\"linux\")return!1;" in result:
+  if result.contains(
+    re2"""requestUserAttention\([\w$]*\)\{if\(process\.platform==="linux"\)return!1;"""
+  ):
     echo "  [INFO] requestUserAttention already guarded"
     applied.add("rua-guard(skip)")
     patchesApplied += 1
@@ -107,8 +109,13 @@ proc apply*(input: string): string =
     # the frame was flashed, so an optional `return ` is accepted in front of
     # the focus check. The injected guard returns `!1` in both shapes: for the
     # old void body the value is simply ignored.
+    # v19.28495.1 gave the method a parameter (`{id, sessionId}`: a session
+    # shown in its own floating window flashes that window instead of the main
+    # one) and turned the head into `if(<focus check>||<pref off>)return!1;`.
+    # The guard still sits in front of everything, so on Linux neither window
+    # is flashed and no floating flash is recorded.
     let ruaPattern =
-      re2"(requestUserAttention\(\)\{)((?:return )?(?:var [\w$]+;)?this\.isAppFocusedAndVisible\(\)\|\|)"
+      re2"(requestUserAttention\([\w$]*\)\{)((?:return |if\()?(?:var [\w$]+;)?this\.isAppFocusedAndVisible\(\)\|\|)"
     var ruaCount = 0
     result = result.replace(
       ruaPattern,

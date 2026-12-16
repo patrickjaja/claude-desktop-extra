@@ -134,9 +134,14 @@ function section(title) {
 // must not match), and the one call site inside the features object.
 const POPOUT_FN =
   'function pvi(){return gV()?{status:"unsupported",reason:"Pop-out title bar overlay is not available under Wayland",unsupportedCode:"unsupported_session"}:{status:"supported"}}';
+// The "Second Claude window" (sub-patch 4), upstream shape since v19.28495.1
+// (index.chunk-ow_CSYsi.js `openOwnPageWindow`), returning its options.
+const OWN_PAGE_SITE =
+  'function __cdbOwnPageOptions(){let i={x:0,y:0,width:1000,height:760},a=!1;return{title:t.cbn().formatMessage({defaultMessage:"Second Claude window",id:"HnLVG2xmOo"}),x:i.x,y:i.y,width:i.width,height:i.height,show:!a,titleBarStyle:"hidden",titleBarOverlay:t.NCt(),backgroundColor:t.WTt(),webPreferences:{sandbox:!0}}}';
 const POPOUT_SITE = `${POPOUT_FN}
 function __cdbSchemaMap(){return {popoutZoom:ws(),popoutTitleBarOverlay:ws(),filePreviewNativeViewRouting:ws()}}
 function __cdbFixtureFeatures(){return {popoutZoom:IG,popoutTitleBarOverlay:pvi(),filePreviewNativeViewRouting:IG}}
+${OWN_PAGE_SITE}
 `;
 function fixture(overlaySlot) {
   return `"use strict";
@@ -153,6 +158,7 @@ ${POPOUT_SITE}`;
 const WINDOW_BG = "#WINDOW-BG";
 const BLENDED = (x) => "#BLENDED(" + x + ")";
 const UPSTREAM_OVERLAY_SENTINEL = { __upstreamOverlayValue: true };
+const OWN_OVERLAY = { __popoutOverlayStyle: true };
 
 // Each mode is requested over TWO surfaces and the patch reads both:
 //
@@ -198,6 +204,8 @@ function evalFixture(src, { platform, env, dark = true, nativeTb, noWinCtl, wayl
     gV: () => !!waylandSession,
     A_: "SCHEMA",
     IG: { status: "supported" },
+    // sub-patch 4: the second window's helpers
+    t: { cbn: () => ({ formatMessage: (m) => m.defaultMessage }), NCt: () => OWN_OVERLAY, WTt: () => WINDOW_BG },
   };
   // Assigned conditionally so "no reader" means the property does not exist,
   // not that it exists holding undefined - the patch's guard is a truthiness
@@ -206,13 +214,14 @@ function evalFixture(src, { platform, env, dark = true, nativeTb, noWinCtl, wayl
   if (noWinCtl !== undefined) sandbox.__cdbNoWinCtl = noWinCtl;
   if (transpFramed !== undefined) sandbox.__cdbWinTransPopoutFramed = transpFramed;
   vm.runInNewContext(
-    src + "\n;globalThis.__OPTS=__cdbFixtureOptions;globalThis.__OVERLAY=a0n;globalThis.__FEATURES=__cdbFixtureFeatures;",
+    src + "\n;globalThis.__OPTS=__cdbFixtureOptions;globalThis.__OVERLAY=a0n;globalThis.__FEATURES=__cdbFixtureFeatures;globalThis.__OWNP=typeof __cdbOwnPageOptions===\"function\"?__cdbOwnPageOptions:null;",
     vm.createContext(sandbox)
   );
   return {
     opts: sandbox.__OPTS(),
     overlayMain: sandbox.__OVERLAY("main", 1),
     features: sandbox.__FEATURES(),
+    ownPage: sandbox.__OWNP ? sandbox.__OWNP() : null,
   };
 }
 
@@ -1619,6 +1628,109 @@ try {
     const half = runPatchExpectingFailure(scratch, "index-half.js",
       p.patched.replace("/*__CDB_POPOUT_FRAME__*/", ""));
     check("already-patched without the pop-out gate fails loudly", half.status !== 0 && /pop-out title bar gate/.test(half.out), true);
+  }
+
+  // ---------------------------------------------------------------- [18] v19.28495.1
+  // v19.28495.1 rewrote the overlay helper: a third parameter carries the
+  // pop-out's scrim tint (reportPopoutTitleBarTint) and blends it through the
+  // same function as the main window's scrim, and the plain color may be the
+  // page blended with the sidebar tint (`kli&&Kli()`, caption buttons over the
+  // sidebar). Verbatim upstream shape (index.chunk, `u.` renamed to the
+  // sandbox's `EL.`). Both scrim blends are gated in Linux integrated mode; the
+  // sidebar blend is upstream's plain color and stays.
+  section("[18] v19.28495.1 overlay helper: both scrim blends gated, sidebar color kept");
+  {
+    const V19_HELPER =
+      'function eui(e,t,n){let r=e==="main"&&Eli,i=e==="main"&&Fli,a=Math.max(Yli,Math.round((r?Jli:e==="main"?e9r:t9r)*t)),o=EL.nativeTheme.shouldUseDarkColors,s=e==="main"&&ac!==void 0?o:Mli(),c=s===o?e==="main"&&ac===void 0&&kli&&Kli()||C9r()||VP():RP[s?"dark":"light"],l=r?s?"#efefef":"#0b0b0b":i?qli(c):n?Gli(c,n):c;return s?{color:l,symbolColor:r?"#000":"#c2c2c2",height:a}:{color:l,symbolColor:r?"#fff":"#383838",height:a}}';
+    const src = fixture("!0").replace(/function a0n\(e,t\)\{[^\n]*\n/, V19_HELPER + "\n");
+    check("the v19.28495.1 fixture replaced the old helper", src.includes("function eui(") && !src.includes("function a0n("), true);
+    const p = runPatch(scratch, "index-v19.js", src);
+    check(
+      "the patch applies to the v19.28495.1 helper",
+      /\[OK\] overlay color skips the alpha blend in Linux integrated mode: 1/.test(p.out) && !/\[FAIL\]/.test(p.out),
+      true
+    );
+    execFileSync("node", ["--check", p.file]);
+    check("the patched v19.28495.1 fixture passes node --check", true, true);
+    check("two gates: the main window's scrim and the pop-out's tint", countOf(p.patched, '&&i?qli(c):!(process.platform==="linux"'), 1);
+    check("the pop-out tint branch is gated", /\)&&n\?Gli\(c,n\):c;return /.test(p.patched), true);
+    const TINT = (x) => "#TINT(" + x + ")";
+    const evalV19 = (platform, env, { sidebar = false } = {}) => {
+      const sb = {
+        process: { platform, env },
+        EL: { nativeTheme: { shouldUseDarkColors: true } },
+        Eli: false, Fli: true, Yli: 24, Jli: 44, e9r: 36, t9r: 30,
+        ac: undefined, Mli: () => true, kli: sidebar, Kli: () => "#SIDEBAR-BLEND",
+        C9r: () => WINDOW_BG, VP: () => "#THEME", RP: { dark: "#R-DARK", light: "#R-LIGHT" },
+        qli: BLENDED, Gli: (c) => TINT(c),
+        require: () => ({ nativeTheme: { shouldUseDarkColors: true } }),
+      };
+      vm.runInNewContext(p.patched + "\n;globalThis.__EUI=eui;", vm.createContext(sb));
+      return {
+        main: sb.__EUI("main", 1, null).color,
+        popout: sb.__EUI("popout", 1, { red: 0, green: 0, blue: 0, alpha: 0.4 }).color,
+        popoutNoTint: sb.__EUI("popout", 1, null).color,
+      };
+    };
+    const integ = evalV19("linux", {});
+    check("integrated: main window with the scrim keeps the plain background", integ.main, WINDOW_BG);
+    check("integrated: pop-out with a tint keeps the plain background", integ.popout, WINDOW_BG);
+    check("integrated: pop-out without a tint keeps the plain background", integ.popoutNoTint, WINDOW_BG);
+    check("integrated: the sidebar color under the buttons is upstream's", evalV19("linux", {}, { sidebar: true }).main, "#SIDEBAR-BLEND");
+    const native = evalV19("linux", { CLAUDE_NATIVE_TITLEBAR: "1" });
+    check("native: upstream's scrim blend", native.main, BLENDED(WINDOW_BG));
+    check("native: upstream's pop-out tint", native.popout, TINT(WINDOW_BG));
+    const bare = evalV19("linux", { CLAUDE_NO_WINDOW_CONTROLS: "1" });
+    check("bare: upstream's scrim blend and pop-out tint", JSON.stringify([bare.main, bare.popout]), JSON.stringify([BLENDED(WINDOW_BG), TINT(WINDOW_BG)]));
+    const win = evalV19("win32", {});
+    check("win32: upstream's scrim blend and pop-out tint", JSON.stringify([win.main, win.popout, win.popoutNoTint]), JSON.stringify([BLENDED(WINDOW_BG), TINT(WINDOW_BG), WINDOW_BG]));
+    const again = execFileSync(PATCH_BIN, [p.file], { encoding: "utf8" });
+    check("second run on the v19.28495.1 shape is idempotent", /\[INFO\] already patched/.test(again) && readFileSync(p.file, "utf8") === p.patched, true);
+    const gate = p.patched.match(/:(!\(process\.platform==="linux"[^;]*?\)&&)n\?Gli\(c,n\)/);
+    check("found the tint gate to strip", !!gate, true);
+    const half = runPatchExpectingFailure(scratch, "index-v19-half.js",
+      p.patched.replace(gate[1] + "n?Gli(c,n)", "n?Gli(c,n)"));
+    check("already patched with the pop-out tint ungated fails loudly", half.status !== 0 && /overlay-color gate \(patch 2\) is missing/.test(half.out), true);
+    const odd = runPatchExpectingFailure(scratch, "index-v19-odd.js", src.replace("n?Gli(c,n):c;", "n?Gli(c,t):c;"));
+    check("a tint blend of another argument fails the patch", odd.status !== 0 && /captured locals disagree/.test(odd.out), true);
+  }
+
+  // ------------------------------------- [19] the second Claude window (sub-patch 4)
+  // v19.28495.1 builds the own-page window with titleBarStyle:"hidden" and the
+  // pop-out overlay style on every platform. Native mode (and a transparent
+  // main window, like the pop-outs) gives it the window manager's frame, bare
+  // mode drops the buttons; integrated mode and other platforms keep
+  // upstream's options untouched.
+  section("[19] the second Claude window follows the title bar mode");
+  {
+    const p = runPatch(scratch, "index-ownpage.js", fixture("!0"));
+    check("sub-patch 4 reports its match", /\[OK\] second Claude window follows/.test(p.out), true);
+    check("exactly one second-window gate", countOf(p.patched, "__CDB_OWNPAGE_FRAME__"), 1);
+    execFileSync("node", ["--check", p.file]);
+    check("the patched fixture passes node --check", true, true);
+    const own = (platform, o = {}) => evalFixture(p.patched, { platform, env: {}, ...o }).ownPage;
+    const pick = (v) => JSON.stringify([v.titleBarStyle, v.titleBarOverlay === OWN_OVERLAY ? "UPSTREAM" : v.titleBarOverlay]);
+    check("integrated (readers absent) -> upstream's hidden bar + overlay", pick(own("linux")), JSON.stringify(["hidden", "UPSTREAM"]));
+    check("integrated (readers false) -> upstream's hidden bar + overlay",
+      pick(own("linux", { nativeTb: READER(false), noWinCtl: READER(false) })), JSON.stringify(["hidden", "UPSTREAM"]));
+    check("native via reader -> framed, no overlay", pick(own("linux", { nativeTb: READER(true) })), JSON.stringify(["default", false]));
+    check("native via env -> framed, no overlay", pick(own("linux", { env: { CLAUDE_NATIVE_TITLEBAR: "1" } })), JSON.stringify(["default", false]));
+    check("bare -> frameless, no overlay", pick(own("linux", { noWinCtl: READER(true) })), JSON.stringify(["hidden", false]));
+    check("native wins over bare", pick(own("linux", { nativeTb: READER(true), noWinCtl: READER(true) })), JSON.stringify(["default", false]));
+    check("transparent main window -> framed, no overlay", pick(own("linux", { transpFramed: () => true })), JSON.stringify(["default", false]));
+    check("a throwing transparency reader -> upstream's options", pick(own("linux", { transpFramed: () => { throw new Error("x"); } })), JSON.stringify(["hidden", "UPSTREAM"]));
+    check("win32 with every mode requested -> upstream's options",
+      pick(own("win32", { nativeTb: READER(true), noWinCtl: READER(true), transpFramed: () => true })), JSON.stringify(["hidden", "UPSTREAM"]));
+    const again = execFileSync(PATCH_BIN, [p.file], { encoding: "utf8" });
+    check("second run is idempotent", /\[INFO\] already patched/.test(again) && readFileSync(p.file, "utf8") === p.patched, true);
+    const strip = p.patched.replace(/titleBarStyle:\/\*__CDB_OWNPAGE_FRAME__\*\/[^]*?\?!1:(t\.NCt\(\)),/, 'titleBarStyle:"hidden",titleBarOverlay:$1,');
+    check("stripping the gate restores upstream's site", strip.includes('titleBarStyle:"hidden",titleBarOverlay:t.NCt(),'), true);
+    const half = runPatchExpectingFailure(scratch, "index-ownpage-half.js", strip);
+    check("already patched without the second-window gate fails loudly", half.status !== 0 && /second-window frame gate \(patch 4\) is missing/.test(half.out), true);
+    const none = runPatchExpectingFailure(scratch, "index-ownpage-none.js", fixture("!0").replace("Second Claude window", "Another window"));
+    check("a bundle without the second window fails the patch", none.status !== 0 && /second window title: 0 matches/.test(none.out), true);
+    const moved = runPatchExpectingFailure(scratch, "index-ownpage-moved.js", fixture("!0").replace('titleBarStyle:"hidden",titleBarOverlay:t.NCt(),', 'titleBarOverlay:t.NCt(),'));
+    check("a second window without the hidden-bar pair fails the patch", moved.status !== 0 && /pair not found after its title/.test(moved.out), true);
   }
 
   console.log("");
