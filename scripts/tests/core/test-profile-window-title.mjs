@@ -127,6 +127,19 @@ const untagged = runPatch("untagged.js", FIXTURE.replace("KR.MAIN_WINDOW", "KR.Q
 check("a factory that does not tag the MAIN_WINDOW is not the factory", untagged.status !== 0, true);
 const oldShape = runPatch("oldshape.js", FIXTURE.replace("return WIN=o,", "return WIN=new E.BrowserWindow(o),").replace("(e=>MK(new E.BrowserWindow(e)))({", "MK({"));
 check("the pre-v6 factory shape fails loud (re-audit)", oldShape.status !== 0, true);
+// v19.28495.1: the helper is called from a title wrapper whose first
+// statement locks the window; the renderer then sets "<name> \u2014 Claude"
+// through win.setTitle.
+const FIXTURE_V19 = FIXTURE.replace("PH(w);return w}", "TW(w,{});return w}") +
+  'function TW(e,t){PH(e),t.x=1;let n=0;e.once&&n}\n';
+const v19 = runPatch("v19.js", FIXTURE_V19);
+check("v19.28495.1 title wrapper shape applies", [v19.status, /\[OK\] upstream locks the main-window title \(1 match\)/.test(v19.out)], [0, true]);
+const v19again = spawnSync(BIN, [v19.file], { encoding: "utf8" });
+check("v19.28495.1 shape: second run is idempotent", [v19again.status, /already applied/.test(v19again.stdout)], [0, true]);
+const noLock = runPatch("nolock.js", FIXTURE_V19.replace("function TW(e,t){PH(e),", "function TW(e,t){t.y=0,"));
+check("a wrapper that does not lock the window first fails loudly", [noLock.status !== 0, /title lock not found/.test(noLock.out)], [true, true]);
+const otherArg = runPatch("otherarg.js", FIXTURE_V19.replace("function TW(e,t){PH(e),", "function TW(e,t){PH(t),"));
+check("a wrapper that locks a different argument fails loudly", otherArg.status !== 0, true);
 const patched = p.text;
 
 // ---- [2] main window / no profile ---------------------------------------------
@@ -139,6 +152,12 @@ section("[2] main window suffixed once; no profile = no listener");
   check("main window not doubled", r.main.t, "Claude (work)");
   r.main.setTitle("Chat");
   check("main window later setTitle", r.main.t, "Chat (work)");
+}
+{
+  const r = boot(v19.text, { profile: "work" });
+  check("v19.28495.1 shape: main window title", r.main.t, "Claude (work)");
+  r.main.setTitle("My chat \u2014 Claude");
+  check("v19.28495.1 shape: upstream's named title keeps the suffix", r.main.t, "My chat \u2014 Claude (work)");
 }
 {
   const r = boot(patched, {});
