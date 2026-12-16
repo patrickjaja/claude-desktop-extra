@@ -132,6 +132,14 @@ expect_eq "classify exit 124 -> time_cap" "$(bash "$S" classify "$FX/stream-time
 expect_eq "classify 124 beats success record" "$(bash "$S" classify "$FX/stream-success.jsonl" 124)" "time_cap"
 expect_eq "classify no result record -> error" "$(bash "$S" classify "$FX/stream-timeout.jsonl" 1)" "error"
 expect_eq "classify missing file -> error" "$(bash "$S" classify "$TMP/nonexistent.jsonl" 1)" "error"
+expect_eq "classify success record with nonzero exit -> error" "$(bash "$S" classify "$FX/stream-success.jsonl" 1)" "error"
+cat >"$TMP/stream-spend-limit-trailing.jsonl" <<'EOF'
+{"type":"system","subtype":"init","session_id":"s1"}
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your individual spend limit · ask your admin to raise it at https://claude.ai/admin-settings/usage · your Fable limit resets Dec 21, 5am (UTC). Switch to another model to continue."}
+{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""}
+EOF
+expect_eq "classify spend limit + trailing empty success (exit 1) -> usage_limit" "$(bash "$S" classify "$TMP/stream-spend-limit-trailing.jsonl" 1)" "usage_limit"
+expect_eq "classify spend limit + trailing empty success (exit 0) -> usage_limit" "$(bash "$S" classify "$TMP/stream-spend-limit-trailing.jsonl" 0)" "usage_limit"
 
 ##### prepare-bundle #####
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
