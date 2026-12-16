@@ -97,7 +97,7 @@ proc apply*(input: string): string =
 
   # ── 2. No-op requestUserAttention on Linux ────────────────────────────────
   if result.contains(
-    re2"requestUserAttention\([\w$]*\)\{if\(process\.platform===\"linux\"\)return!1;"
+    re2"""requestUserAttention\([\w$]*\)\{if\(process\.platform==="linux"\)return!1;"""
   ):
     echo "  [INFO] requestUserAttention already guarded"
     applied.add("rua-guard(skip)")
