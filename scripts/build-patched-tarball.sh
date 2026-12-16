@@ -21,6 +21,7 @@
 #
 # Environment:
 #   SKIP_SMOKE_TEST=1        Skip the Electron smoke test (default in local wrappers).
+#   SKIP_TARBALL=1           Skip tar + gzip packaging after all build, patch, census and smoke checks pass.
 #   KWIN_PORTAL_BRIDGE_BIN   Path to a pre-built kwin-portal-bridge to bundle.
 #   X11_BRIDGE_BIN           Path to a pre-built x11-bridge (static musl) to bundle.
 #   WLROOTS_BRIDGE_BIN       Path to a pre-built wlroots-bridge (static musl) to bundle.
@@ -977,6 +978,16 @@ elif command -v xvfb-run &>/dev/null; then
     fi
 else
     log_warn "Skipping smoke test (install xorg-server-xvfb to enable)"
+fi
+
+if [ "${SKIP_TARBALL:-0}" = "1" ]; then
+    rm -rf "$WORK_DIR"
+    echo ""
+    log_info "Build complete (SKIP_TARBALL=1 - skipped tar/gzip packaging)!"
+    echo "  Version:  $VERSION"
+    echo "  Arch:     $DEB_ARCH"
+    echo "  Electron: ${ELECTRON_VERSION:-unknown}"
+    exit 0
 fi
 
 # Create the tarball. amd64 → no suffix; arm64 → -aarch64 (matches PKGBUILD/Nix/release naming).

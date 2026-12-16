@@ -82,8 +82,17 @@ if [ "$ENFORCE_COUNT" = true ] && [ ${#SUITES[@]} -ne "$EXPECTED_TEST_HARNESSES"
 fi
 
 # ---------------------------------------------------------------- run
+JOBS="${FEATURE_TEST_JOBS:-$(nproc 2>/dev/null || echo 4)}"
+if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[ERROR] FEATURE_TEST_JOBS must be a positive integer (got '$JOBS')" >&2
+    exit 2
+fi
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
 echo "==================================================="
-echo "Feature test harnesses (${#SUITES[@]} suite(s): ${CATEGORIES[*]})"
+echo "Feature test harnesses (${#SUITES[@]} suite(s): ${CATEGORIES[*]}, jobs=$JOBS)"
 echo "==================================================="
 
 PASSED=0
@@ -91,17 +100,39 @@ FAILED=0
 SKIPPED=0
 FAILED_NAMES=()
 
-for suite in "${SUITES[@]}"; do
+active=0
+for i in "${!SUITES[@]}"; do
+    suite="${SUITES[$i]}"
+    (
+        # Hard per-harness wall clock. A harness that wedges (the DOM suites drive a
+        # headless browser, which can hang in an environment the author never saw)
+        # must fail THIS suite, not stall the whole job: without this a single stuck
+        # harness burned a 6h GitHub workflow timeout instead of reporting a failure.
+        # Generous on purpose - the slowest suite here runs well under a minute.
+        out=$(timeout --kill-after=30s "${FEATURE_TEST_TIMEOUT:-600}" node "$suite" 2>&1) && rc=0 || rc=$?
+        printf '%s\n' "$out" > "$WORK_DIR/$i.out"
+        printf '%s\n' "$rc" > "$WORK_DIR/$i.rc"
+    ) &
+    active=$((active + 1))
+    if [ "$active" -ge "$JOBS" ]; then
+        wait -n 2>/dev/null || true
+        active=$((active - 1))
+    fi
+done
+wait
+
+for i in "${!SUITES[@]}"; do
+    suite="${SUITES[$i]}"
     rel="${suite#"$SCRIPT_DIR"/}"
+    rc=1
+    if [ -f "$WORK_DIR/$i.rc" ]; then
+        rc=$(<"$WORK_DIR/$i.rc")
+    fi
     echo ""
     echo "--- $rel"
-    # Hard per-harness wall clock. A harness that wedges (the DOM suites drive a
-    # headless browser, which can hang in an environment the author never saw)
-    # must fail THIS suite, not stall the whole job: without this a single stuck
-    # harness burned a 6h GitHub workflow timeout instead of reporting a failure.
-    # Generous on purpose - the slowest suite here runs well under a minute.
-    out=$(timeout --kill-after=30s "${FEATURE_TEST_TIMEOUT:-600}" node "$suite" 2>&1) && rc=0 || rc=$?
-    echo "$out" | sed 's/^/    /'
+    if [ -f "$WORK_DIR/$i.out" ]; then
+        sed 's/^/    /' "$WORK_DIR/$i.out"
+    fi
     case $rc in
         0)
             echo "  PASS  $rel"

@@ -160,7 +160,7 @@ jobs:
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed \
             git sudo curl \
-            python nodejs npm imagemagick shellcheck nim nimble binutils tar zstd xz gnupg asar \
+            python nodejs npm imagemagick shellcheck nim nimble binutils tar pigz zstd xz gnupg asar \
             github-cli jq sway grim wtype xorg-xwayland xorg-server-xvfb \
             gtk3 nss alsa-lib libnotify libxss mesa libxkbcommon at-spi2-core \
             libpipewire xdg-utils chromium \
@@ -195,6 +195,7 @@ jobs:
           # XDG runtime dir for the headless sway session (test-native skill).
           uid=$(id -u builder)
           install -d -m 700 -o builder -g builder "/run/user/${uid}"
+          install -d -o builder -g builder "$GITHUB_WORKSPACE/.nim-cache"
           {
             echo "CI_DIR=$GITHUB_WORKSPACE/_ci"
             echo "WORK_DIR=$GITHUB_WORKSPACE/work"
@@ -204,6 +205,7 @@ jobs:
             # Curated copy of RESULT_DIR that is scanned and uploaded.
             echo "OUT_DIR=$GITHUB_WORKSPACE/auto-update-result"
             echo "BUILDER_XDG_RUNTIME_DIR=/run/user/${uid}"
+            echo "NIM_CACHE_DIR=$GITHUB_WORKSPACE/.nim-cache"
             # Computer Use repositories (clones) and their base commits.
             echo "BRIDGES_DIR=$GITHUB_WORKSPACE/bridges"
             echo "BRIDGE_BASES=$GITHUB_WORKSPACE/bridge-bases.tsv"
@@ -212,9 +214,30 @@ jobs:
             git config --system --add safe.directory "$GITHUB_WORKSPACE/bridges/$name"
           done < <(grep -Ev '^[[:space:]]*(#|$)' "$GITHUB_WORKSPACE/_ci/.github/auto-update-bridges.txt")
 
+      - name: Cache Nim patches and nimble packages
+        uses: actions/cache@v6
+        with:
+          path: .nim-cache
+          key: auto-update-nim-v1-${{ hashFiles('work/patches/**/*.nim', 'work/patches/Makefile', 'work/js/**') }}
+          restore-keys: |
+            auto-update-nim-v1-
+
       - name: Install Nim regex package (as builder)
         run: |
-          sudo -u builder -H -- bash -c 'set -euo pipefail; nimble install -y regex'
+          chown -R builder:builder "$NIM_CACHE_DIR"
+          sudo -u builder -H --preserve-env=NIM_CACHE_DIR -- bash -s <<'BUILDER'
+          set -euo pipefail
+          nim_ver=$(nim --version | head -n1)
+          if [ -d "$NIM_CACHE_DIR/nimble" ] && [ -f "$NIM_CACHE_DIR/nim-version.txt" ] \
+            && [ "$(<"$NIM_CACHE_DIR/nim-version.txt")" = "$nim_ver" ]; then
+            rm -rf "$HOME/.nimble"
+            cp -a "$NIM_CACHE_DIR/nimble" "$HOME/.nimble"
+          fi
+          nimble path regex >/dev/null 2>&1 || nimble install -y regex
+          rm -rf "$NIM_CACHE_DIR/nimble"
+          cp -a "$HOME/.nimble" "$NIM_CACHE_DIR/nimble"
+          printf '%s\n' "$nim_ver" > "$NIM_CACHE_DIR/nim-version.txt"
+          BUILDER
 
       - name: Install Claude Code CLI 2.1.345 (as builder)
         run: |
@@ -421,6 +444,12 @@ jobs:
             echo "RESUME=${resume}"
           } >> "$GITHUB_ENV"
 
+      - name: Restore cached Nim patch binaries
+        if: inputs.mode == 'update'
+        run: |
+          sudo -u builder -H --preserve-env=CI_DIR,WORK_DIR,NIM_CACHE_DIR -- \
+            python3 -I "$CI_DIR/.github/scripts/auto-update-nim-cache.py" restore "$NIM_CACHE_DIR" "$WORK_DIR"
+
       - name: Download the failed run's log
         if: inputs.mode == 'update' && inputs.failed_run_id != ''
         env:
@@ -461,6 +490,7 @@ jobs:
           CLAUDE_CODE_SUBAGENT_MODEL: sonnet
           CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0'
           DISABLE_AUTOUPDATER: '1'
+          CLAUDE_ALLOW_PIGZ: '1'
           GIT_AUTHOR_NAME: patrickjaja
           GIT_AUTHOR_EMAIL: 9498720+patrickjaja@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
@@ -473,7 +503,7 @@ jobs:
           # Explicit allow-list: nothing else from this step's environment
           # reaches the builder session. The token is never echoed.
           sudo -u builder -H \
-            --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN,CDB_UPDATE_UNATTENDED,CDB_UPDATE_VERSION,CDB_UPDATE_ISSUE,CDB_UPDATE_FAILED_LOG,CDB_UPDATE_RESUME,CDB_UPDATE_RUN_URL,CDB_UPDATE_REPORT,CDB_BRIDGES_DIR,CARGO_NET_GIT_FETCH_WITH_CLI,CLAUDE_CODE_SUBAGENT_MODEL,CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS,DISABLE_AUTOUPDATER,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL,XDG_RUNTIME_DIR,CI_DIR,WORK_DIR,STREAM,MODEL,RESULT_DIR \
+            --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN,CDB_UPDATE_UNATTENDED,CDB_UPDATE_VERSION,CDB_UPDATE_ISSUE,CDB_UPDATE_FAILED_LOG,CDB_UPDATE_RESUME,CDB_UPDATE_RUN_URL,CDB_UPDATE_REPORT,CDB_BRIDGES_DIR,CARGO_NET_GIT_FETCH_WITH_CLI,CLAUDE_CODE_SUBAGENT_MODEL,CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS,DISABLE_AUTOUPDATER,CLAUDE_ALLOW_PIGZ,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL,XDG_RUNTIME_DIR,CI_DIR,WORK_DIR,STREAM,MODEL,RESULT_DIR \
             -- bash -s <<'BUILDER' || rc=$?
           set -uo pipefail
           export PATH="$HOME/.local/bin:$PATH"
@@ -601,6 +631,12 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             echo "::warning::Verification is RED (exit ${rc}); see verify.json and logs/ in the artifact"
           fi
+
+      - name: Save Nim patch binaries to cache
+        if: always() && inputs.mode == 'update' && steps.branch.outcome == 'success'
+        run: |
+          sudo -u builder -H --preserve-env=CI_DIR,WORK_DIR,NIM_CACHE_DIR -- \
+            python3 -I "$CI_DIR/.github/scripts/auto-update-nim-cache.py" save "$NIM_CACHE_DIR" "$WORK_DIR" || true
 
       - name: Prepare bundle
         if: always() && inputs.mode == 'update' && steps.branch.outcome == 'success'

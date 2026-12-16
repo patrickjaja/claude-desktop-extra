@@ -183,7 +183,7 @@ build_gate() {
     cd "$ROOT"
     make -C patches -j"$(nproc)" || { echo "[auto-update-verify] patch compile failed" >&2; touch "$WORK/make-failed"; return 1; }
     rm -rf "$BUILD_OUT"
-    SKIP_SMOKE_TEST=1 scripts/build-patched-tarball.sh "$DEB" "$BUILD_OUT" 1
+    SKIP_SMOKE_TEST=1 SKIP_TARBALL=1 scripts/build-patched-tarball.sh "$DEB" "$BUILD_OUT" 1
 }
 run_gate build build_gate
 
