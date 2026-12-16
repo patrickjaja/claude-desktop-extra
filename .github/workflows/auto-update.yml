@@ -32,6 +32,11 @@ on:
           - update
           - smoke
         default: update
+      model:
+        description: 'Orchestrator model override (empty = claude-fable-5-2, with automatic fallback to opus)'
+        required: false
+        type: string
+        default: ''
 
 # Every job states its own token permissions.
 permissions: {}
@@ -126,6 +131,7 @@ jobs:
       FAILED_RUN_ID: ${{ inputs.failed_run_id }}
       BASE_REF: ${{ inputs.base_ref }}
       MODE: ${{ inputs.mode }}
+      MODEL_INPUT: ${{ inputs.model }}
       REPO: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -136,6 +142,8 @@ jobs:
           [[ "$FAILED_RUN_ID" =~ ^[0-9]*$ ]] || { echo "::error::input 'failed_run_id' must be empty or a number"; exit 1; }
           [[ -z "$BASE_REF" || "$BASE_REF" =~ ^[0-9a-f]{7,40}$ ]] || { echo "::error::input 'base_ref' must be empty or a hex commit SHA (7-40 chars)"; exit 1; }
           case "$MODE" in update|smoke) ;; *) echo "::error::input 'mode' must be update or smoke"; exit 1 ;; esac
+          [[ -z "$MODEL_INPUT" || "$MODEL_INPUT" =~ ^[a-z0-9._-]+$ ]] || { echo "::error::input 'model' must be empty or match [a-z0-9._-]+"; exit 1; }
+          echo "MODEL=${MODEL_INPUT:-claude-fable-5-2}" >> "$GITHUB_ENV"
 
       # ----------------------------------------------------------------
       # Toolchain. git comes first so actions/checkout makes real clones
@@ -258,13 +266,13 @@ jobs:
         run: |
           rc=0
           out=$(sudo -u builder -H \
-                --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,DISABLE_AUTOUPDATER,CI_DIR \
+                --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,DISABLE_AUTOUPDATER,CI_DIR,MODEL \
                 -- bash -s <<'BUILDER'
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           cd "$HOME"
           claude -p 'Run the shell command "echo smoke-ok" with the Bash tool, then reply with exactly the word OK.' \
-            --model claude-fable-5-2 \
+            --model "$MODEL" \
             --permission-mode auto \
             --settings "$CI_DIR/.github/claude/auto-update.settings.json" \
             --output-format json < /dev/null
@@ -315,13 +323,13 @@ jobs:
           [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no recorded base for cu-abort-watch (did the clone step fail?)"; exit 1; }
           rc=0
           out=$(sudo -u builder -H \
-                --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,DISABLE_AUTOUPDATER,CI_DIR,WORK_DIR,CDB_BRIDGES_DIR,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL \
+                --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,DISABLE_AUTOUPDATER,CI_DIR,WORK_DIR,CDB_BRIDGES_DIR,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL,MODEL \
                 -- bash -s <<'BUILDER'
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           cd "$WORK_DIR"
           claude -p "This is a pipeline smoke check, not an update; change nothing else. In the git repository $CDB_BRIDGES_DIR/cu-abort-watch: create the file SMOKE.txt whose content is the output of 'git rev-parse HEAD' run in that repository, then commit only that file with the commit message 'smoke: add-dir write check'. Do not push. Then reply with exactly the word OK." \
-            --model claude-fable-5-2 \
+            --model "$MODEL" \
             --permission-mode auto \
             --add-dir "$CDB_BRIDGES_DIR" \
             --settings "$CI_DIR/.github/claude/auto-update.settings.json" \
@@ -465,34 +473,59 @@ jobs:
           # Explicit allow-list: nothing else from this step's environment
           # reaches the builder session. The token is never echoed.
           sudo -u builder -H \
-            --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN,CDB_UPDATE_UNATTENDED,CDB_UPDATE_VERSION,CDB_UPDATE_ISSUE,CDB_UPDATE_FAILED_LOG,CDB_UPDATE_RESUME,CDB_UPDATE_RUN_URL,CDB_UPDATE_REPORT,CDB_BRIDGES_DIR,CARGO_NET_GIT_FETCH_WITH_CLI,CLAUDE_CODE_SUBAGENT_MODEL,CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS,DISABLE_AUTOUPDATER,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL,XDG_RUNTIME_DIR,CI_DIR,WORK_DIR,STREAM \
+            --preserve-env=CLAUDE_CODE_OAUTH_TOKEN,GH_TOKEN,CDB_UPDATE_UNATTENDED,CDB_UPDATE_VERSION,CDB_UPDATE_ISSUE,CDB_UPDATE_FAILED_LOG,CDB_UPDATE_RESUME,CDB_UPDATE_RUN_URL,CDB_UPDATE_REPORT,CDB_BRIDGES_DIR,CARGO_NET_GIT_FETCH_WITH_CLI,CLAUDE_CODE_SUBAGENT_MODEL,CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS,DISABLE_AUTOUPDATER,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,GIT_COMMITTER_NAME,GIT_COMMITTER_EMAIL,XDG_RUNTIME_DIR,CI_DIR,WORK_DIR,STREAM,MODEL,RESULT_DIR \
             -- bash -s <<'BUILDER' || rc=$?
           set -uo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           cd "$WORK_DIR"
           : > "$STREAM"
-          timeout -k 60 15600 claude -p "/update ${CDB_UPDATE_VERSION}" \
-            --model claude-fable-5-2 \
-            --permission-mode auto \
-            --add-dir "$CDB_BRIDGES_DIR" \
-            --settings "$CI_DIR/.github/claude/auto-update.settings.json" \
-            --output-format stream-json --verbose < /dev/null > "$STREAM" &
-          cpid=$!
-          # Live view: follow the stream until claude exits; non-JSON lines
-          # are skipped (fromjson?).
-          tail -n +1 -F --pid="$cpid" "$STREAM" 2>/dev/null \
-            | jq --unbuffered -R -r '
-                fromjson? | objects |
-                if .type == "assistant" then
-                  (.message.content[]? |
-                    if .type == "text" then "[claude] " + ((.text // "") | gsub("\\s+"; " ") | .[0:400])
-                    elif .type == "tool_use" then "[tool] " + (.name // "?")
-                    else empty end)
-                elif .type == "result" then
-                  "[result] " + (.subtype // "?") + " is_error=" + ((.is_error // false) | tostring)
-                else empty end' || true
+          run_claude() {
+            local m="$1" t="$2" prompt="$3" cpid crc=0
+            shift 3
+            timeout -k 60 "$t" claude -p "$prompt" \
+              --model "$m" \
+              "$@" \
+              --permission-mode auto \
+              --add-dir "$CDB_BRIDGES_DIR" \
+              --settings "$CI_DIR/.github/claude/auto-update.settings.json" \
+              --output-format stream-json --verbose < /dev/null > "$STREAM" &
+            cpid=$!
+            # Live view: follow the stream until claude exits; non-JSON lines
+            # are skipped (fromjson?).
+            tail -n +1 -F --pid="$cpid" "$STREAM" 2>/dev/null \
+              | jq --unbuffered -R -r '
+                  fromjson? | objects |
+                  if .type == "assistant" then
+                    (.message.content[]? |
+                      if .type == "text" then "[claude] " + ((.text // "") | gsub("\\s+"; " ") | .[0:400])
+                      elif .type == "tool_use" then "[tool] " + (.name // "?")
+                      else empty end)
+                  elif .type == "result" then
+                    "[result] " + (.subtype // "?") + " is_error=" + ((.is_error // false) | tostring)
+                  else empty end' || true
+            wait "$cpid" || crc=$?
+            return "$crc"
+          }
+          start_ts=$(date +%s)
+          extra_args=()
+          if [ "$MODEL" != "opus" ]; then
+            extra_args+=(--fallback-model opus)
+          fi
           crc=0
-          wait "$cpid" || crc=$?
+          run_claude "$MODEL" 15600 "/update ${CDB_UPDATE_VERSION}" "${extra_args[@]}" || crc=$?
+          if [ "$crc" -ne 0 ] && [ "$crc" -ne 124 ] && [ "$MODEL" != "opus" ] \
+            && grep -qiE 'switch to another model to continue|spend limit|fable limit' "$STREAM"; then
+            elapsed=$(( $(date +%s) - start_ts ))
+            rem=$(( 15600 - elapsed ))
+            if [ "$rem" -ge 1800 ]; then
+              mkdir -p "$RESULT_DIR/logs"
+              cp "$STREAM" "$RESULT_DIR/logs/claude-stream-attempt1.jsonl"
+              : > "$STREAM"
+              echo "::warning::Model ${MODEL} hit its model limit; continuing on opus (${rem}s remaining)"
+              crc=0
+              run_claude opus "$rem" "The previous orchestrator model (${MODEL}) hit its model limit mid-run; you are continuing on opus in the same workspace. Inspect git status, git diff, and ${CDB_UPDATE_REPORT}, fix any half-finished or broken edits, and complete /update ${CDB_UPDATE_VERSION}." || crc=$?
+            fi
+          fi
           exit "$crc"
           BUILDER
           echo "CLAUDE_EXIT=${rc}" >> "$GITHUB_ENV"
@@ -726,6 +759,7 @@ jobs:
       FAILED_RUN_ID: ${{ inputs.failed_run_id }}
       BASE_REF: ${{ inputs.base_ref }}
       MODE: ${{ inputs.mode }}
+      MODEL_INPUT: ${{ inputs.model }}
       REPO: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
