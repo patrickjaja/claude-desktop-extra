@@ -15,14 +15,16 @@
 #      original, then reconcile the grace ledger in `finally`.
 #   C  !n.c(d))return;  (the non-terminal return) -> report the answer to the
 #      helper, so a positive OPEN answer clears a pending grace.
-#   D  the reopenSeen short return, right before `if(s){if(!this.takesShare(` ->
+#   D  the reopenSeen short return, right before `if(s){if(!this.takesShare(`
+#      (v19.28495.1: `if(!h){if(!this.takesShare(`, readsGitHub is gone) ->
 #      the terminal gate for a confirmed MERGED/CLOSED verdict (`!_`, where `_`
 #      is upstream's unconfirmed-close binding). During a grace upstream's takesShare slot,
 #      waitsOnRememberedClose / waitsOnUnrecordedPr (GitHub reads) and
 #      inspectSessionWorktree (git) are skipped; after expiry all of them run.
 #      It sits inside upstream's `if(!s){` block (so the PR rule, never
-#      inactivity) after that block's own `let s` (readsGitHub), so it does
-#      not test `s`. Being after upstream's reopenSeen return, a stale CLOSED
+#      inactivity) after that block's own `let s` (readsGitHub; on v19.28495.1
+#      upstream tests the not-held flag `!h` there instead), so it does not
+#      test either. Being after upstream's reopenSeen return, a stale CLOSED
 #      binding of a just-reopened PR returns before it and cannot restart a
 #      cancelled grace.
 #   E  `if(t.length>1){this.prCheckedAt.set(..);return}if(d=` -> skip
@@ -125,7 +127,7 @@ proc apply*(input: string): string =
     ".sessionId),"
 
   # What C, D, E and G sit in front of; asserted on the patched result too.
-  let gateTail = re2"if\([\w$]+\)\{if\(!this\.takesShare\("
+  let gateTail = re2"if\(!?[\w$]+\)\{if\(!this\.takesShare\("
   let shortcutTail = re2"if\(([\w$]+)=([\w$]+)\.length>0&&"
   let lateTail =
     re2"let [\w$]+=await [\w$]+\.(?:(?:assessRemoval|inspectSessionWorktree)\(|[\w$]+\([\w$]+\.[\w$]+,\[[\w$]+\],\{timeoutMs:[\w$]+,classifyDirt:!0\}\))"
@@ -173,10 +175,13 @@ proc apply*(input: string): string =
       s[m.boundaries].replace("return;", "{" & observe & "}"),
   )
   inc patchesApplied
-  # D: terminal gate before upstream's pre-archive GitHub/git work
+  # D: terminal gate before upstream's pre-archive GitHub/git work.
+  # v19.28495.1 dropped readsGitHub: `let i=this.reopenSeen.get(a.sessionId);
+  # if(!h&&i?.bindings===k(d)&&o-i.at<s)return;if(!h){if(!this.takesShare(`
+  # (up to v19.9903.1 `if(i&&c?.bindings===...)return;if(i){if(!this.takesShare(`).
   result = once(
     result,
-    re2"if\(([\w$]+)&&([\w$]+)\?\.bindings===[\w$]+\([\w$]+\)&&[\w$]+-[\w$]+\.at<[\w$]+\)return;if\([\w$]+\)\{if\(!this\.takesShare\(",
+    re2"if\((!?[\w$]+)&&([\w$]+)\?\.bindings===[\w$]+\([\w$]+\)&&[\w$]+-[\w$]+\.at<[\w$]+\)return;if\(!?[\w$]+\)\{if\(!this\.takesShare\(",
     proc(m: RegexMatch2, s: string): string =
       let text = s[m.boundaries]
       let cut = text.find(")return;") + ")return;".len

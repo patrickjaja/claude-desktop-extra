@@ -138,7 +138,7 @@ fs.accessSync(binary, fs.constants.X_OK);
 // locals, the lookup, the comma-expression terminal check, the block-scoped
 // `let s` (readsGitHub), the reopenSeen return, the takesShare/GitHub block and
 // the worktree inspection. Dollar identifiers exercise the minifier contract.
-const fixture = `const e$={drt:()=>true},n$={s:s=>s==='merged'||s==='closed'},i$={inspectSessionWorktree:async()=>null},o$=36e5,E$=b=>JSON.stringify(b);
+const fixtureOld = `const e$={drt:()=>true},n$={s:s=>s==='merged'||s==='closed'},i$={inspectSessionWorktree:async()=>null},o$=36e5,E$=b=>JSON.stringify(b);
 class Engine {
 constructor(manager){this.sessionManager=manager;this.calls=[];this.reopenSeen=new Map;this.prCheckedAt=new Map;this.noPrAnswer=new Map;this.sweeping=!1;this.reads=!0}
 answered(){}
@@ -154,6 +154,14 @@ async waitsOnUnrecordedPr(){return!1}
 async lookupPrState(){this.calls.push('lookup');return this.state}
 async checkAndArchive(r$,a$,s$,c$){let l$=s$?"inactive":"pr";try{let u$=this.ownPrBindings(r$.prs),d$=null,m$=!1,g$=!1,_$;if(!s$){let t$=u$.filter(e=>!n$.s(e.state.toLowerCase()));if(t$.length>1){this.prCheckedAt.set(r$.sessionId,a$);return}if(d$=u$.length>0&&t$.length===0?u$[u$.length-1]?.state?.toLowerCase()??null:null,n$.s(d$)||(d$=await this.lookupPrState(r$,a$),d$==="unconfirmed_close"&&(_$=u$[0],d$="closed")),!n$.s(d$))return;let h$=this.holdReason(r$,l$);let s$=!g$&&this.readsGitHub(r$,u$,_$),c$=this.reopenSeen.get(r$.sessionId);if(s$&&c$?.bindings===E$(u$)&&a$-c$.at<o$)return;if(s$){if(!this.takesShare(r$.sessionId))return;let e=await this.waitsOnRememberedClose(r$,u$,a$,_$);if(await this.waitsOnUnrecordedPr(r$,a$)||e)return;this.noPrAnswer.delete(r$.sessionId)}}let v$=await i$.inspectSessionWorktree(null,r$);this.calls.push('inspect');if(l$==="pr"&&(this.sessionManager.sessionAutoArchiveOnPrClose(r$.sessionId)??e$.drt("ccAutoArchiveOnPrClose")===!0)===!1)return;this.calls.push('archive')}catch(e){throw e}}
 }globalThis.Engine=Engine;`;
+// v19.28495.1: readsGitHub is gone; the reopenSeen return and the GitHub block
+// test the not-held flag (`m$` here) directly.
+const fixtureNew = fixtureOld.replace(
+  'let s$=!g$&&this.readsGitHub(r$,u$,_$),c$=this.reopenSeen.get(r$.sessionId);if(s$&&c$?.bindings===E$(u$)&&a$-c$.at<o$)return;if(s$){',
+  () => 'let c$=this.reopenSeen.get(r$.sessionId);if(!m$&&c$?.bindings===E$(u$)&&a$-c$.at<o$)return;if(!m$){');
+assert.notEqual(fixtureNew, fixtureOld, "v19.28495.1 fixture derived");
+for (const [shape, fixture] of [["v19.9903.1", fixtureOld], ["v19.28495.1", fixtureNew]]) {
+console.log("fixture shape " + shape);
 await test("compiled patch applies, preserves syntax, exact idempotence and fails closed on changed anchors", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdb-grace-patch-")), file = path.join(dir, "fixture.js");
   try {
@@ -228,6 +236,7 @@ await test("injected: confirmed reopen cancels the old clock and a stale CLOSED 
   context.process.platform = "win32"; assert.equal(await check(), "share,remembered,inspect,archive");
   const zero = patchedEngine(0); assert.equal(await zero.check(), "share,remembered,inspect,archive", "immediate is upstream");
 });
+}
 
 await test("settings IPC: default, persistence, jsonc lock, validation and untouched unrelated preferences", async () => {
   const extra = path.join(ROOT, "patches/core/add_feature_extra_settings"); fs.accessSync(extra, fs.constants.X_OK);
