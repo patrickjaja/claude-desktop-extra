@@ -123,6 +123,9 @@ const TRANSP_FRAMED =
 # Sub-patch 1a's marker (the builder's titleBarStyle), unique to this patch.
 const TBSTYLE_MARKER = "/*__CDB_NATIVE_TBSTYLE__*/"
 
+# Sub-patch 4's marker (the "Second Claude window"), unique to this patch.
+const OWNPAGE_MARKER = "/*__CDB_OWNPAGE_FRAME__*/"
+
 proc matchBrace(s: string, open: int): int =
   ## Index of the `}` closing the `{` at `open`, skipping string and template
   ## literals (no `${` nesting needed for an options literal); -1 if none.
@@ -157,6 +160,26 @@ proc capture(s: string, pat: Regex2, name: string): string =
     raise newException(ValueError, &"fix_native_frame: {name}: {hits}/1 matches")
   cap
 
+proc overlayRe(gate: string): Regex2 =
+  ## The helper's color chain; `gate` (escaped) is "" for the pristine shape
+  ## and the escaped OVERLAY_GATE for the patched one.
+  ## Groups: 0 = head, 1 = plain var, 2 = color var, 3 = scrim branch,
+  ## 4 = scrim blend arg, 5 = tint var, 6/7 = tint blend args, 8 = tail,
+  ## 9 = else var, 10 = `{color:` var.
+  re2(
+    r"""(([\w$]+)=[\w$]+===[\w$]+\?(?:[\w$]+===["`]main["`]&&[\w$]+===void 0&&[\w$]+&&[\w$]+\(\)\|\|)?[\w$]+\(\)\|\|[\w$]+\(\):[\w$]+\[[\w$]+\?["`]dark["`]:["`]light["`]\],([\w$]+)=[\w$]+\?[\w$]+\?["`]#[0-9a-fA-F]+["`]:["`]#[0-9a-fA-F]+["`]:)""" &
+      gate & r"""([\w$]+\?[\w$]+\(([\w$]+)\):)(?:""" & gate &
+      r"""([\w$]+)\?[\w$]+\(([\w$]+),([\w$]+)\):)?(([\w$]+);return [\w$]+\?\{color:([\w$]+),)"""
+  )
+
+proc overlayOk(s: string, m: RegexMatch2): bool =
+  let bg = s[m.group(1)]
+  if s[m.group(4)] != bg or s[m.group(9)] != bg or s[m.group(10)] != s[m.group(2)]:
+    return false
+  if m.group(5).a >= 0 and (s[m.group(6)] != bg or s[m.group(7)] != s[m.group(5)]):
+    return false
+  true
+
 proc apply*(input: string): string =
   # Assert OUR OWN injected end-state, not merely that the pre-patch shape is
   # gone: a bundle carrying only an older injection must fall through and fail
@@ -170,9 +193,16 @@ proc apply*(input: string): string =
   # overlay, upstream's own titlebar, and a GREEN build. Never key idempotency
   # off a token another patch can emit.
   if "__CDB_NATIVE_FRAME__" in input:
-    if OVERLAY_GATE notin input:
+    # Patch 2's end state: the helper's color chain with every scrim blend
+    # gated (one, or two since v19.28495.1).
+    var gated = 0
+    for m in input.findAll(overlayRe(escapeRe(OVERLAY_GATE))):
+      if input.overlayOk(m):
+        inc gated
+    if gated != 1:
       raise newException(
-        ValueError, "marker present but the overlay-color gate (patch 2) is missing"
+        ValueError,
+        &"marker present but the overlay-color gate (patch 2) is missing ({gated}/1)",
       )
     if POPOUT_MARKER notin input:
       raise newException(
@@ -183,10 +213,19 @@ proc apply*(input: string): string =
         ValueError,
         "marker present but the builder's titleBarStyle gate (patch 1a) is missing",
       )
-    if TRANSP_FRAMED notin input:
+    # The pop-out gate's full condition, not TRANSP_FRAMED alone: patch 4
+    # emits that reader too, so a bare substring test would pass on a pop-out
+    # gate that lacks it.
+    if POPOUT_MARKER & "popoutTitleBarOverlay:(" & LINUX & "&&(" & NATIVE_ON & "||" &
+        BARE_ON & "||" & TRANSP_FRAMED & "))?" notin input:
       raise newException(
         ValueError,
         "pop-out gate present without the transparent-window frame condition - re-audit",
+      )
+    if input.count(OWNPAGE_MARKER) != 1:
+      raise newException(
+        ValueError,
+        "marker present but the second-window frame gate (patch 4) is missing",
       )
     echo "  [INFO] already patched"
     return input
@@ -352,19 +391,37 @@ proc apply*(input: string): string =
   # parses as `(!(...)&&r)?QZi(s):s`. Only existing locals are used, so it does
   # not matter which code-split chunk the helper lives in.
   #
-  # nim-regex has no backreferences: the three `o` captures (declarator, blend
-  # argument, else branch) and the `s` captures (declarator, `{color:s`) are
-  # compared here instead.
+  # v19.28495.1 changed two things (helper `eui(e,t,n)`, third parameter = the
+  # pop-out's tint the renderer reports over `reportPopoutTitleBarTint`):
+  #   c=s===o?e==="main"&&ac===void 0&&kli&&Kli()||C9r()||VP():RP[s?"dark":"light"],
+  #   l=r?s?"#efefef":"#0b0b0b":i?qli(c):n?Gli(c,n):c;return s?{color:l,...
+  # - the plain color may first be the page color blended with the sidebar
+  #   tint when the caption buttons sit over the sidebar (`kli&&Kli()`). That is
+  #   upstream's choice of the PLAIN background under the buttons, not a scrim,
+  #   and stays untouched;
+  # - a second scrim blend, `n?Gli(c,n)`, tints a pop-out's bar while a modal
+  #   is open in it - the pop-out twin of the main window's `i?qli(c)` (both go
+  #   through the same blend function). Both are gated, so in Linux integrated
+  #   mode every bar keeps the plain background:
+  #   `!(G)&&i?qli(c):!(G)&&n?Gli(c,n):c`.
+  #
+  # nim-regex has no backreferences: the plain-color captures (declarator,
+  # blend arguments, else branch), the tint captures and the `{color:` captures
+  # are compared here instead.
   n = 0
   var mismatch = ""
   result = result.replace(
-    re2"""(([\w$]+)=[\w$]+===[\w$]+\?[\w$]+\(\)\|\|[\w$]+\(\):[\w$]+\[[\w$]+\?["`]dark["`]:["`]light["`]\],([\w$]+)=[\w$]+\?[\w$]+\?["`]#[0-9a-fA-F]+["`]:["`]#[0-9a-fA-F]+["`]:)([\w$]+\?[\w$]+\(([\w$]+)\):([\w$]+);return [\w$]+\?\{color:([\w$]+),)""",
+    overlayRe(""),
     proc(m: RegexMatch2, s: string): string =
       inc n
-      let bg = s[m.group(1)]
-      if s[m.group(4)] != bg or s[m.group(5)] != bg or s[m.group(6)] != s[m.group(2)]:
+      if not s.overlayOk(m):
         mismatch = s[m.boundaries]
-      s[m.group(0)] & OVERLAY_GATE & s[m.group(3)],
+      let tint =
+        if m.group(5).a >= 0:
+          OVERLAY_GATE & s[m.group(5)] & s[m.group(5).b + 1 ..< m.group(8).a]
+        else:
+          ""
+      s[m.group(0)] & OVERLAY_GATE & s[m.group(3)] & tint & s[m.group(8)],
   )
   if mismatch.len > 0:
     raise newException(
@@ -437,6 +494,43 @@ proc apply*(input: string): string =
     if POPOUT_MARKER notin result:
       raise newException(ValueError, "pop-out title bar gate not injected")
     echo &"  [OK] pop-out windows follow the native and bare title bar modes: {calls}"
+
+  # Patch 4: the "Second Claude window" (`openOwnPageWindow`, opened from the
+  # Window menu / new-window shortcut). Up to v19.9903.1 it was a plain framed
+  # BrowserWindow; v19.28495.1 builds it with `titleBarStyle:"hidden",
+  # titleBarOverlay:<popout overlay style>()` on every platform, so in the
+  # native and bare modes (and next to a transparent main window, like the
+  # pop-outs) it would still carry the integrated overlay. It follows the
+  # modes here: native or transparent-framed -> the window manager's frame,
+  # bare -> frameless without buttons. Integrated mode (the default) and every
+  # other platform keep upstream's options untouched.
+  block:
+    let titleRe = re2"""defaultMessage:["`]Second Claude window["`]"""
+    let titles = result.findAll(titleRe)
+    if titles.len != 1:
+      raise newException(
+        ValueError, &"second window title: {titles.len} matches, expected 1 - re-audit"
+      )
+    let at = titles[0].boundaries.b + 1
+    let optRe =
+      re2"""titleBarStyle:(["`])hidden["`],titleBarOverlay:([\w$]+(?:\.[\w$]+)?\(\)),"""
+    var m: RegexMatch2
+    if not result.find(optRe, m, at) or m.boundaries.a - at > 300:
+      raise newException(
+        ValueError,
+        "second window: titleBarStyle/titleBarOverlay pair not found after its title - re-audit",
+      )
+    let q = result[m.group(0)]
+    let overlayCall = result[m.group(1)]
+    let repl =
+      "titleBarStyle:" & OWNPAGE_MARKER & "(" & LINUX & "&&(" & NATIVE_ON & "||" &
+      TRANSP_FRAMED & "))?" & q & "default" & q & ":" & q & "hidden" & q &
+      ",titleBarOverlay:(" & LINUX & "&&(" & NATIVE_ON & "||" & BARE_ON & "||" &
+      TRANSP_FRAMED & "))?!1:" & overlayCall & ","
+    result = result[0 ..< m.boundaries.a] & repl & result[m.boundaries.b + 1 .. ^1]
+    if result.count(OWNPAGE_MARKER) != 1:
+      raise newException(ValueError, "second window frame gate not injected")
+    echo "  [OK] second Claude window follows the native and bare title bar modes"
 
 when isMainModule:
   if paramCount() != 1:
