@@ -120,11 +120,13 @@ try {
   // calls it with !0 for the session's own spawn and !1 for a side chat.
   ok(/cliEnv\(([\w$]+)\.sessionEnv,([\w$]+),([\w$]+)\)/.test(bSlice) &&
      new RegExp("^async function [\\w$]+\\([\\w$]+,[\\w$]+,[\\w$]+," + (/cliEnv\([\w$]+\.sessionEnv,[\w$]+,([\w$]+)\)/.exec(bSlice) || [])[1] + "[,)]").test(bSlice) &&
-     count(first.text, "this.deps.buildSessionEnv(n,c,!0,") === 1 && /[^.\w$]this\.buildSessionEnv\([\w$]+,[\w$]+,!1,/.test(first.text),
+     (first.text.match(/this\.deps\.buildSessionEnv\([\w$]+,[\w$]+,!0,/g) || []).length === 1 && /[^.\w$]this\.buildSessionEnv\([\w$]+,[\w$]+,!1,/.test(first.text),
      "B: cliEnv() also gets the body's third parameter, the own-spawn flag (!0 from the session's spawn, !1 from a side chat)");
   // H, I and J do not depend on minifier names: other names still apply.
   {
-    const renamed = staged.split(".ghn.info(").join(".zqx.info(").replace("startSession:(...e)=>this.startSession(...e),warmSession:", "startSession:(...q)=>this.startSession(...q),warmSession:");
+    // The logger of the restart's log line (t.ghn up to v19.9903.1, t.LCn in v19.28495.1).
+    const logger = (/\.([\w$]+)\.info\(`\[CCD\] Restarting session/.exec(staged) || [])[1] || "ghn";
+    const renamed = staged.split("." + logger + ".info(").join(".zqx.info(").replace("startSession:(...e)=>this.startSession(...e),warmSession:", "startSession:(...q)=>this.startSession(...q),warmSession:");
     const rr = patch(renamed);
     ok(renamed !== staged && rr.status === 0 && /\[OK\] custom models: sessionHost\(\) hands over/.test(rr.out),
        "H: applies with other minifier names (logger, arrow parameter) (exit " + rr.status + ")");
@@ -132,7 +134,10 @@ try {
   // G: the start request reaches the module first in buildStartSdkOptions, and
   // its reads are where the route decision expects them.
   {
-    ok(count(staged, "async buildStartSdkOptions(") === 1 && count(staged, "buildStartSdkOptions") === 10,
+    // 10 mentions up to v19.9903.1; v19.28495.1 adds a deps forwarder
+    // (buildStartSdkOptions:(...e)=>this.buildStartSdkOptions(...e)) and the
+    // warm path calls this.deps.buildStartSdkOptions(..) through it: 12.
+    ok(count(staged, "async buildStartSdkOptions(") === 1 && [10, 12].includes(count(staged, "buildStartSdkOptions")),
        "census: exactly one buildStartSdkOptions definition in the pristine extract (" + count(staged, "buildStartSdkOptions") + " mentions)");
     const g = /async buildStartSdkOptions\(([\w$]+)\)\{\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.spawnStart\)\|\|function\(\)\{\}\)\(\1\);let\{sessionId:[\w$]+,options:([\w$]+),existingSession:[\w$]+,/.exec(first.text);
     ok(!!g && count(first.text, "globalThis.__cdbCustomModels.spawnStart)") === 1,
@@ -173,7 +178,7 @@ try {
   }
   // E: the copy the variables enter is made in query() from options.env and
   // handed to the transport alone.
-  const e = /([\w$]+)=\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.spawnEnv\)\|\|function\(x\)\{return x\}\)\(([\w$]+)\?\{\.\.\.\2\}:\{\.\.\.process\.env\},([\w$]+)\);\1\.CLAUDE_CODE_ENTRYPOINT\|\|="sdk-ts"/.exec(first.text);
+  const e = /([\w$]+)=\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.spawnEnv\)\|\|function\(x\)\{return x\}\)\(([\w$]+)\?\{\.\.\.\2\}:\{\.\.\.process\.env\},([\w$]+)\)(?:,[\w$]+=[^;{}]*)?;\1\.CLAUDE_CODE_ENTRYPOINT\|\|="sdk-ts"/.exec(first.text);
   ok(!!e && count(first.text, "globalThis.__cdbCustomModels.spawnEnv") === 1, "E: spawnEnv() wraps exactly one fresh copy ({...options.env}) in query()");
   if (e) {
     // The second argument is query()'s own options parameter (model, fallbackModel).
@@ -213,7 +218,8 @@ try {
 
   // --- rejects -----------------------------------------------------------------
   const broken = {
-    "SDK env copy reshaped": staged.replace(/([\w$]+)=([\w$]+)\?\{\.\.\.\2\}:\{\.\.\.process\.env\};/, "$1=$2??{...process.env};"),
+    // v19.28495.1: the copy is followed by `,at=k?.CLAUDE_CODE_ENTRYPOINT===..` in the same `let`.
+    "SDK env copy reshaped": staged.replace(/([\w$]+)=([\w$]+)\?\{\.\.\.\2\}:\{\.\.\.process\.env\}([,;])/, "$1=$2??{...process.env}$3"),
     "transport no longer built from the copy": staged.replace(/(new [\w$]+\(\{abortController:[^;]*?[,{])env:([\w$]+)([,}])/, "$1env:{...$2}$3"),
     // env:I only in a LATER object, not in the transport's own argument.
     // env:I nested one level down (not an entry of the transport's argument).
@@ -249,7 +255,7 @@ try {
   {
     const sdk = out.findIndex((p) => p.text.includes("globalThis.__cdbCustomModels.spawnEnv"));
     const pristineSdk = originals[sdk];
-    const m = /([\w$]+)=([\w$]+)\?\{\.\.\.\2\}:\{\.\.\.process\.env\};\1\.CLAUDE_CODE_ENTRYPOINT\|\|="sdk-ts",\1\.CLAUDE_AGENT_SDK_VERSION\|\|="[^"]*"/.exec(pristineSdk);
+    const m = /([\w$]+)=([\w$]+)\?\{\.\.\.\2\}:\{\.\.\.process\.env\}(?:,[\w$]+=[^;{}]*)?;\1\.CLAUDE_CODE_ENTRYPOINT\|\|="sdk-ts",\1\.CLAUDE_AGENT_SDK_VERSION\|\|="[^"]*"/.exec(pristineSdk);
     const extra = first.text + "\n;function zz(A){var I;" + (m ? m[0] : "MISSING") + ";}\n";
     const r = patch(extra);
     ok(!!m && r.status !== 0 && r.text === extra && /unpatched SDK env copies left/.test(r.out),
@@ -261,7 +267,7 @@ try {
       "C (an unrouted initialize field)": first.text + "\n;var qq={appendSystemPrompt:this.initConfig?.appendSystemPrompt};\n",
       "D (a configureSSHSpawn without the call)": first.text + "\n;class Qq{async configureSSHSpawn(e){return 1}}\n",
       // E: the idempotent branch checks that spawnEnv() gets query()'s own options.
-      "E (spawnEnv handed another options object)": first.text.replace(/(\{\.\.\.process\.env\}),([\w$]+)\);/, "$1,zzOpts);")
+      "E (spawnEnv handed another options object)": first.text.replace(/(\{\.\.\.process\.env\}),([\w$]+)\)([,;])/, "$1,zzOpts)$3")
     };
     for (const [name, text] of Object.entries(leftovers)) {
       const rr = patch(text);
@@ -301,6 +307,41 @@ try {
     const LIFECYCLE = ["async applyRemoteControlTransition(", "async gateAndRunRemoteControlTransition(", "async handleRemoteControlCommand(",
       "async toggleRemoteControl(e,t,n){let r=this.deps.getSession(e)", "async maybeAutoEnableRemoteControl(", "raiseOwedLapseNotice(e){"];
     const restartName = (/async function ([\w$]+)\(e,n,r,i\)\{let\{sessionId:a\}=r;if\(r\.query&&/.exec(patchedChunk ? patchedChunk.text : "") || [])[1];
+    // Upstream's helpers whose answer steers the path, found by shape in the
+    // chunk: role -> the name the code calls (v19.9903.1: t.chn, t.a5, t.U8t,
+    // t.iit, K.Tr, oP, xM, Ft.*, Di.r, Di.E, t.e7t, CM, VM, t.Orn, t.Prn).
+    const answerNames = {};
+    if (patchedChunk) {
+      // Searched in the code the rig runs only (the lifecycle methods, the
+      // manager's markIdleAndNotify and the restart), not the whole chunk.
+      const T = [...LIFECYCLE, "markIdleAndNotify(e){", restartName ? "async function " + restartName + "(" : "\u0000"]
+        .map((h) => method(patchedChunk.text, h) || "").join("\n");
+      const N = "([\\w$]+(?:\\.[\\w$]+)?)";
+      const shapes = [
+        [["connectedNow", "timedCall"], "performance\\.now\\(\\)\\+[\\w$]+,[\\w$]+=\\(\\)=>[\\w$]+&&!" + N + "\\(\\)\\?[\\w$]+\\([\\w$]+,[\\w$]+,[\\w$]+\\):" + N + "\\("],
+        [["sleep"], "await Promise\\.race\\(\\[[\\w$]+," + N + "\\(100\\)\\]\\)"],
+        [["checkToggle"], "try\\{" + N + "\\(\"remote_control_toggle\"\\)"],
+        [["coverage"], "if\\(" + N + "\\([\\w$]+\\(e\\)\\)!==\"covered\"\\)"],
+        [["lapseCaptions"], "\\)\\?" + N + "\\[[\\w$]+\\]:void 0;if\\([\\w$]+\\)return [\\w$]+\\|\\|this\\.deps\\.emitTranscriptCaption"],
+        [["stopLines"], "let [\\w$]+=" + N + "\\[[\\w$]+\\?\"retry\":\"process_stopped\"\\]"],
+        [["ban"], "await " + N + "\\.thisComputersRemoteControlBan\\(\\)"],
+        [["sessionUrl"], "let [\\w$]+=" + N + "\\([\\w$]+\\?\\.session_url\\);if\\(!"],
+        [["bridgeProcess"], "[\\w$]+&&[\\w$]+\\?" + N + "\\(e\\):void 0;[\\w$]+&&e\\.remoteControlProcess"],
+        [["signedIn"], "e\\.remoteControlAwaitsSignIn!==void 0&&" + N + "\\(\\)&&"],
+        [["sessionLive"], "this\\.deps\\.getSession\\(e\\.sessionId\\)!==e\\)\\|\\|!" + N + "\\(e\\)\\)return\"not_run\""],
+        [["explicitStart", "userReconnect", "autoResolver"], "await\\([\\w$]+\\?" + N + "\\(\\):[\\w$]+\\?" + N + "\\(\\):" + N + "\\(e,[\\w$]+\\)\\)\\.catch"],
+        [["errRow", "errText"], "let [\\w$]+=" + N + "\\(" + N + "\\([\\w$]+ instanceof Error\\?"]
+      ];
+      for (const [roles, rx] of shapes) {
+        const m = new RegExp(rx).exec(T);
+        roles.forEach((role, k) => { answerNames[role] = m ? m[k + 1] : "missing:" + role; });
+      }
+      answerNames.ban += ".thisComputersRemoteControlBan";
+    }
+    const missingAnswers = Object.values(answerNames).filter((n) => /^missing:/.test(n));
+    ok(patchedChunk && missingAnswers.length === 0, "rc: every upstream helper the rig answers is found by shape: " + JSON.stringify(answerNames));
+    // The lifecycle's "unavailable" answer helper (yP up to v19.9903.1, DN in v19.28495.1).
+    const unavailName = (/function ([\w$]+)\(e\)\{return\{ok:!1,error:e,reason:"unavailable",/.exec(patchedChunk ? patchedChunk.text : "") || [])[1];
     // A function of the module, or one that answers "missing" (HEAD has none).
     const fnOf = (api, name) => (api && typeof api[name] === "function" ? api[name] : () => "missing");
     const KEYWORDS = new Set(("break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof " +
@@ -312,12 +353,15 @@ try {
       const m = LIFECYCLE.map((h) => method(chunkText, h));
       const idle = method(chunkText, "markIdleAndNotify(e){");
       const sg = restartName && method(chunkText, "async function " + restartName + "(");
-      const yP = method(chunkText, "function yP(");
+      const yP = unavailName && method(chunkText, "function " + unavailName + "(");
       if (m.some((x) => !x) || !idle || !sg || !yP) return null;
       const all = m.join("\n") + idle + sg + yP;
       const ids = new Set();
-      for (const t of all.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""').matchAll(/(?<![\w$.])(?<!\?\.)[A-Za-z_$][\w$]*/g)) {
-        if (!KEYWORDS.has(t[0]) && !(t[0] in globalThis) && t[0] !== "yP" && t[0] !== restartName) ids.add(t[0]);
+      // Words inside string literals are stubbed too (harmless): stripping
+      // quotes is not safe once an apostrophe sits in a template literal
+      // (v19.28495.1: `this session's account`), it swallowed real names.
+      for (const t of all.matchAll(/(?<![\w$.])(?<!\?\.)[A-Za-z_$][\w$]*/g)) {
+        if (!KEYWORDS.has(t[0]) && !(t[0] in globalThis) && t[0] !== unavailName && t[0] !== restartName) ids.add(t[0]);
       }
       const src = "(function(stub){" + [...ids].map((n) => "var " + n + "=stub(" + JSON.stringify(n) + ");").join("") +
         sg + yP + "class Lifecycle{constructor(deps){this.deps=deps}" + m.join("") + "}" +
@@ -333,14 +377,18 @@ try {
     // A stub: callable, every property another stub, recorded when called.
     // Upstream's helpers whose answer steers the path get one here.
     function stubFactory(calls) {
-      const ANSWERS = {
-        "t.chn": (p) => p, "t.a5": () => true, "t.U8t": () => new Promise((r) => setTimeout(r, 2)), "t.iit": () => undefined,
-        "K.Tr": () => "covered", "oP": {}, "xM": {}, "Ft.thisComputersRemoteControlBan": () => Promise.resolve("none"),
-        "Di.r": (u) => u, "Di.E": () => undefined, "t.e7t": () => true, "CM": () => true,
-        "VM": () => Promise.resolve({ enable: true, source: "explicit_pref" }),
-        "Ft.resolveRemoteControlExplicitStart": () => Promise.resolve({ enable: true, source: "user_intent" }),
-        "Ft.resolveRemoteControlUserReconnect": () => Promise.resolve({ enable: true, source: "user_intent" }), "t.Orn": (m) => m, "t.Prn": (m) => m
+      // Upstream's helpers by role; their minified names are read from the
+      // chunk (answerNames), so the rig follows a re-minify.
+      const ROLE = {
+        timedCall: (p) => p, connectedNow: () => true, sleep: () => new Promise((r) => setTimeout(r, 2)), checkToggle: () => undefined,
+        coverage: () => "covered", lapseCaptions: {}, stopLines: {}, ban: () => Promise.resolve("none"),
+        sessionUrl: (u) => u, bridgeProcess: () => undefined, signedIn: () => true, sessionLive: () => true,
+        autoResolver: () => Promise.resolve({ enable: true, source: "explicit_pref" }),
+        explicitStart: () => Promise.resolve({ enable: true, source: "user_intent" }),
+        userReconnect: () => Promise.resolve({ enable: true, source: "user_intent" }), errText: (m) => m, errRow: (m) => m
       };
+      const ANSWERS = {};
+      for (const [role, name] of Object.entries(answerNames)) ANSWERS[name] = ROLE[role];
       const make = (path) => {
         if (path in ANSWERS && typeof ANSWERS[path] !== "function") return ANSWERS[path];
         const fn = function () {};
@@ -769,7 +817,7 @@ try {
       await r.pass({ auto: true, autoSource: "explicit_pref" });
       const before = r.calls.length;
       await r.turnEnd();
-      ok(r.calls.slice(before).includes("VM") && r.log.restarts === 1 && direct(r.s.query),
+      ok(r.calls.slice(before).includes(answerNames.autoResolver) && r.log.restarts === 1 && direct(r.s.query),
          "rc round1 #12: the replay goes through maybeAutoEnableRemoteControl (its resolver ran) and switches");
     }
     // 13. A waiting switch of a session archived meanwhile is dropped at any turn's end.
@@ -928,7 +976,7 @@ try {
       r.mgr.markIdleAndNotify(r.s);
       r.lifecycle && r.s && (await r.result());
       await settle();
-      ok(r.calls.slice(before).filter((c) => c === "VM").length === 1 && r.log.restarts === 1 && r.log.rearms === 0,
+      ok(r.calls.slice(before).filter((c) => c === answerNames.autoResolver).length === 1 && r.log.restarts === 1 && r.log.rearms === 0,
          "rc #19: idle and result together replay the automatic pass once (no crash-loop re-arm for an automatic pass)");
     }
     // 20. A deferred user toggle whose restart times out takes its write back.
