@@ -38,6 +38,15 @@
 #   correct for every one of them: it only ADDS standard session vars that a
 #   terminal-launched process already has, and never touches the win32 branch
 #   of qli or the other utilityProcess.fork sites (which pass {...process.env}).
+#
+# Sites: up to v19.9903.1 the bundle carried two copies of the MCP SDK's
+# getDefaultEnvironment allowlist (the main SDK chunk, and a second vendored
+# copy with a shorter win32 list in the device-tools chunk, used by the
+# `xcrun lldb-dap` adapter launcher). v19.28495.1 deduplicated them: the
+# launcher's env helper now calls the shared one through the namespace
+# (`{...t.VJ(),...}` -> `bLo`), `startsWith("()")` filters drop from 2 to 1,
+# so exactly ONE site remains and widening it covers both consumers.
+const EXPECTED_SITES = 1
 
 import std/[os, strutils]
 import regex
@@ -66,18 +75,19 @@ proc apply*(input: string): string =
   # does NOT count as patched, or KDE stays broken.
   # The marker is the full widened tail right after upstream's USER entry, so
   # an older, shorter list does not count, and neither does the same var name
-  # appearing anywhere else in the bundle. Two sites are wanted (the allowlist
-  # is emitted twice); anything else is a FAIL, not "already patched".
+  # appearing anywhere else in the bundle. EXPECTED_SITES sites are wanted;
+  # anything else is a FAIL, not "already patched".
   let doneCount =
     input.count("\"USER\"" & EXTRA_VARS & "]") + input.count(
       "`USER`" & EXTRA_VARS & "]"
     )
-  if doneCount == 2:
-    echo "  [OK] built-in MCP browser env: already patched (2 sites)"
+  if doneCount == EXPECTED_SITES:
+    echo "  [OK] built-in MCP browser env: already patched (" & $EXPECTED_SITES &
+      " site(s))"
     return input
   if doneCount != 0:
     echo "  [FAIL] built-in MCP browser env: widened list at " & $doneCount &
-      " sites, expected 2"
+      " sites, expected " & $EXPECTED_SITES
     quit(1)
 
   # Match the Linux branch of the env allowlist array. The env-var names are
@@ -97,10 +107,11 @@ proc apply*(input: string): string =
     ,
   )
 
-  if count != 2:
+  if count != EXPECTED_SITES:
     if "\"HOME\",\"LOGNAME\"" in input or "`HOME`,`LOGNAME`" in input:
-      echo "  [INFO] Found env allowlist but pattern didn't match twice (structure changed?)"
-    echo "  [FAIL] built-in MCP browser env: " & $count & " matches, expected 2"
+      echo "  [INFO] Found env allowlist but pattern didn't match the expected site count (structure changed?)"
+    echo "  [FAIL] built-in MCP browser env: " & $count & " matches, expected " &
+      $EXPECTED_SITES
     quit(1)
 
   echo "  [OK] built-in MCP browser env: widened allowlist (" & $count & " match(es))"

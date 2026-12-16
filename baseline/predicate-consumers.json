@@ -621,8 +621,8 @@
       "token": "WAYLAND_DISPLAY",
       "anchor": "KDE_SESSION_VERSION",
       "scope": "function",
-      "count": 2,
-      "reason": "Ours: fix_builtin_mcp_browser_env appends its EXTRA_VARS list (DISPLAY, WAYLAND_DISPLAY, ... KDE_SESSION_VERSION) to upstream's env pass-through list in the main and device-tools chunks. This first entry's left context is upstream's list, so the both-sided ours check cannot claim it; names only, no test."
+      "count": 1,
+      "reason": "Ours: fix_builtin_mcp_browser_env appends its EXTRA_VARS list (DISPLAY, WAYLAND_DISPLAY, ... KDE_SESSION_VERSION) to upstream's env pass-through list in the shared MCP SDK chunk (one copy since v19.28495.1; the device-tools chunk's second copy was deduplicated into it). This first entry's left context is upstream's list, so the both-sided ours check cannot claim it; names only, no test."
     },
     {
       "token": "XDG_SESSION_TYPE",
