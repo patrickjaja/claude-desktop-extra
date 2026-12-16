@@ -2,6 +2,16 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-16
+
+### Upstream v19.28495.1
+
+- **Patches re-fitted** for the new build: `fix_dock_bounce` (the attention request now takes a session and can flash a floating window), `fix_native_frame` (the title bar overlay color gained a pop-out tint; both blends stay off in the integrated title bar), `fix_profile_window_title` (upstream locks the title through a wrapper), the session-start always-allow dialog (the permission broker was split into collaborator classes), auto-archive grace, custom models (Agent SDK 0.3.347 env copy) and the built-in MCP browser env (one allowlist copy left in the bundle).
+- **Second Claude window.** The window that the new Window menu and the new-window shortcut open now has upstream's hidden title bar with drawn buttons. With the native title bar or the no-window-controls mode (or a transparent main window) it follows that mode like the pop-outs do.
+- **Removed `fix_focus_follows_mouse_raise`.** Upstream now moves focus into the window's view without activating the window, which is what the patch did for focus-follows-mouse desktops (anthropics/claude-code#75905; read from the code, still to be confirmed on KWin). 37 Linux patches remain.
+- **Extra -> Deployment** lists the six new managed-settings keys: `artifactsClaudeWebSearchEnabled`, `duetEnabled`, `earlySessionStart`, `inferenceBedrockHelperOutput`, `inferenceBedrockWebSearchEnabled` and `windowTitleNamesEnabled`.
+- **Limited on native Wayland (upstream's choice):** claude.ai screen sharing (`copperLarkI`) offers no screen picker there, and the Window menu hides Keep on Top and Bring All to This Display. Computer Use app and screen grants are answered only on this computer under Wayland, not from another device.
+
 ## 2026-12-15
 
 ### Remote Control next to custom models (#379)
