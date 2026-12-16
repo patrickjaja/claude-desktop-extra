@@ -231,9 +231,13 @@ if (tool) {
     "that context maps the session's checkCuLock / checkCuExclusiveLock / acquireCuLock (absent -> no lock; acquire refused only under the HIPAA gate, which the block refuses earlier)");
   // v6.28899.2 copies the host session's fields by a key list instead of an
   // object literal: `var Ha="sessionCwd.model....checkCuLock.checkCuExclusiveLock.acquireCuLock....isAborted...".split(".");function Ua(e){return Object.fromEntries(Ha.map((t=>[t,e[t]])))}`.
-  const PICK_RE = /=["`]([\w.]+)["`]\.split\(["`]\.["`]\);function [\w$]+\(([\w$]+)\)\{return Object\.fromEntries\([\w$]+\.map\(\(?\(?([\w$]+)\)?=>\[\3,\2\[\3\]\]\)?\)\)\}/;
-  const pickPart = PICK_RE.test(tool.body) ? tool : partOf(P, (b) => PICK_RE.test(b));
-  const pick = pickPart ? PICK_RE.exec(pickPart.body) : null;
+  // v19.28495.1 has a second key-list picker (`"sessionId.processName.cliSessionId...".split(".")`,
+  // another chunk, sorted first): take the picker whose function is spread into
+  // the internal MCP session (`return{...Va(n),sessionId:e,sessionType:...}`).
+  const PICK_RE = /=["`]([\w.]+)["`]\.split\(["`]\.["`]\);function ([\w$]+)\(([\w$]+)\)\{return Object\.fromEntries\([\w$]+\.map\(\(?\(?([\w$]+)\)?=>\[\4,\3\[\4\]\]\)?\)\)\}/g;
+  const pickIn = (b) => [...b.matchAll(PICK_RE)].find((m) => new RegExp("\\{\\.\\.\\." + esc(m[2]) + "\\([\\w$]+\\),sessionId:[\\w$]+,sessionType:").test(b));
+  const pickPart = pickIn(tool.body) ? tool : partOf(P, (b) => !!pickIn(b));
+  const pick = pickPart ? pickIn(pickPart.body) : null;
   const picked = new Set(pick ? pick[1].split(".") : []);
   ok(countRe(tool.body, /checkCuLock:([\w$]+)\.checkCuLock,checkCuExclusiveLock:\1\.checkCuExclusiveLock,acquireCuLock:\1\.acquireCuLock,/) === 1 ||
     ["checkCuLock", "checkCuExclusiveLock", "acquireCuLock"].every((k) => picked.has(k)), "the internal MCP session hands the host session's lock functions through");
@@ -243,10 +247,70 @@ ok(upHeld !== undefined && upHeld === (OUR_HELD && JSON.parse(OUR_HELD)), "the b
 // The Code tab (local_ ids) and local Cowork lock functions, and their releases.
 const CODE_LOCK_RE = /checkCuLock:\(\)=>([\w$]+)\.([\w$]+)\.check\(([\w$]+)\),checkCuExclusiveLock:\(\)=>\(\{holder:\1\.\2\.currentHolder,isSelf:\1\.\2\.currentHolder===\3\}\),acquireCuLock:\(\)=>\1\.\2\.acquire\(\3\),/;
 const COWORK_LOCK_RE = /checkCuLock:\(\)=>([\w$]+)\.([\w$]+)\.check\(([\w$]+)\),checkCuExclusiveLock:\(\)=>\(\{holder:\1\.\2\.currentHolder,isSelf:\1\.\2\.currentHolder===\3\}\),acquireCuLock:\(\)=>\{if\(!\1\.\2\.acquire\(\3\)\)return;let ([\w$]+)=([\w$]+)\.getActiveSession\(\3\);\4&&\(\4\.cuLockAcquiredAt=Date\.now\(\)\),\1\.([\w$]+)\("cu_lock_acquired",\{session_id:\3,session_type:"cowork"\}\)\},/;
-const codePart = partOf(P, (b) => /releaseTurnScopedState\([\w$]+\)\{/.test(b) && CODE_LOCK_RE.test(b));
-const coworkPart = partOf(P, (b) => COWORK_LOCK_RE.test(b));
+// v19.28495.1 moved the callbacks both sessions share (display, hidden apps,
+// clipboard, checkCuLock / checkCuExclusiveLock, app locks) into one exported
+// helper, `function on(e,n,r){return{getCuLastScreenshotDims:...,checkCuLock:()=>t.s9t.check(e),
+// checkCuExclusiveLock:()=>({holder:t.s9t.currentHolder,isSelf:t.s9t.currentHolder===e}),checkCuAppLock:...}}`
+// (exports.L), that each session spreads before its own acquire:
+//   Code tab:     `...X.L(e,(()=>this.deps.sessions().get(e)),(e=>this.deps.emit("cuSelectedDisplayChanged",e))),acquireCuLock:()=>t.s9t.acquire(e),`
+//   local Cowork: `...U.L(e,(()=>r.getActiveSession(e)),(e=>r.emit("cuSelectedDisplayChanged",e))),acquireCuLock:()=>{if(!t.s9t.acquire(e))return;...}`
+// Pinned: the helper (lock pair on its id argument, no acquire of its own), its
+// export, both spreads (module var = the helper's chunk, same id, own acquire on
+// the same lock export) and that the lock export is upstream's lock instance.
+const SHARED_LOCK_RE = /checkCuLock:\(\)=>([\w$]+)\.([\w$]+)\.check\(([\w$]+)\),checkCuExclusiveLock:\(\)=>\(\{holder:\1\.\2\.currentHolder,isSelf:\1\.\2\.currentHolder===\3\}\),(?!acquireCuLock)/;
+const requireOf = (body, v) => (new RegExp("(?:^|[^\\w$.])" + esc(v) + "=require\\([\"`]\\./([^\"`]+)[\"`]\\)").exec(body) || [])[1];
+const exportKeyOf = (body, fn) => (new RegExp("(?:^|[^\\w$.])exports\\.([\\w$]+)=" + esc(fn) + "(?=[,;\\s}]|$)").exec(body) || new RegExp("Object\\.defineProperty\\(exports,[\"`]([\\w$]+)[\"`],\\{enumerable:!0,get:function\\(\\)\\{return " + esc(fn) + "\\}\\}\\)").exec(body) || [])[1];
+let shared = null;
+for (let i = 0; i < P.bodies.length && !shared; i++) {
+  const b = P.bodies[i], m = SHARED_LOCK_RE.exec(b);
+  if (!m) continue;
+  const at = b.lastIndexOf("function ", m.index);
+  const hm = /^function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+)\)\{return\{/.exec(b.slice(at));
+  const src = hm && fnSrc(b, hm[1]);
+  if (!hm || !src || at + src.length < m.index || hm[2] !== m[3]) continue;
+  shared = { name: P.names[i], body: b, fn: hm[1], src, ns: m[1], lock: m[2], key: exportKeyOf(b, hm[1]) };
+}
+let codePart = null, coworkPart = null, cm = null, wm = null, cmNew = null, wmNew = null;
+if (shared) {
+  ok(!/acquireCuLock/.test(shared.src) && !!shared.key, "v19.28495.1 shape: the sessions' shared CU helper maps checkCuLock / checkCuExclusiveLock on upstream's lock (no acquire of its own), exported", shared.fn + " in " + shared.name + " as exports." + shared.key);
+  const K = esc(shared.key || "\u0000");
+  const CODE_SITE_RE = new RegExp("\\.\\.\\.([\\w$]+)\\." + K + "\\(([\\w$]+),\\(\\(\\)=>this\\.(?:deps\\.sessions\\(\\)|sessions)\\.get\\(\\2\\)\\),(\\(([\\w$]+)=>this\\.(?:deps\\.)?emit\\([\"`]cuSelectedDisplayChanged[\"`],\\4\\)\\))\\),(acquireCuLock:\\(\\)=>([\\w$]+)\\.([\\w$]+)\\.acquire\\(\\2\\)),");
+  const COWORK_SITE_RE = new RegExp("\\.\\.\\.([\\w$]+)\\." + K + "\\(([\\w$]+),\\(\\(\\)=>([\\w$]+)\\.getActiveSession\\(\\2\\)\\),\\(([\\w$]+)=>\\3\\.emit\\([\"`]cuSelectedDisplayChanged[\"`],\\4\\)\\)\\),(acquireCuLock:\\(\\)=>\\{if\\(!([\\w$]+)\\.([\\w$]+)\\.acquire\\(\\2\\)\\)return;let ([\\w$]+)=\\3\\.getActiveSession\\(\\2\\);\\8&&\\(\\8\\.cuLockAcquiredAt=Date\\.now\\(\\)\\),\\6\\.([\\w$]+)\\(\"cu_lock_acquired\",\\{session_id:\\2,session_type:\"cowork\"\\}\\)\\}),");
+  // The spread's module var is the helper's chunk; its own acquire is on the same lock export.
+  const siteOk = (b, m, nsAt, lockAt) => !!m && requireOf(b, m[1]) === shared.name && m[lockAt] === shared.lock && requireOf(b, m[nsAt]) === requireOf(shared.body, shared.ns);
+  codePart = partOf(P, (b) => /releaseTurnScopedState\([\w$]+\)\{/.test(b) && siteOk(b, CODE_SITE_RE.exec(b), 6, 7));
+  coworkPart = partOf(P, (b) => siteOk(b, COWORK_SITE_RE.exec(b), 6, 7));
+  cmNew = codePart && CODE_SITE_RE.exec(codePart.body);
+  wmNew = coworkPart && COWORK_SITE_RE.exec(coworkPart.body);
+  // The lock export both name is upstream's lock instance (the class 4b / 4b.2 patch).
+  const lockChunk = requireOf(shared.body, shared.ns);
+  const lockBody = lockChunk && P.bodies[P.names.indexOf(lockChunk)];
+  const chAt = lockBody ? lockBody.indexOf("get currentHolder(){return this.exclusiveHolder}") : -1;
+  const inst = chAt >= 0 && /([\w$]+)$/.exec(lockBody.slice(Math.max(0, lockBody.lastIndexOf("=new class extends ", chAt) - 40), lockBody.lastIndexOf("=new class extends ", chAt)));
+  ok(!!inst && exportKeyOf(lockBody, inst[1]) === shared.lock, "  its lock export is upstream's lock instance", lockChunk + ": exports." + shared.lock + " = " + (inst && inst[1]));
+} else {
+  codePart = partOf(P, (b) => /releaseTurnScopedState\([\w$]+\)\{/.test(b) && CODE_LOCK_RE.test(b));
+  coworkPart = partOf(P, (b) => COWORK_LOCK_RE.test(b));
+  cm = codePart && CODE_LOCK_RE.exec(codePart.body);
+  wm = coworkPart && COWORK_LOCK_RE.exec(coworkPart.body);
+}
 ok(!!codePart, "the Code tab's session: checkCuLock / checkCuExclusiveLock / acquireCuLock on upstream's lock", codePart && codePart.name);
 ok(!!coworkPart, "local Cowork's session: the same, acquire records cu_lock_acquired", coworkPart && coworkPart.name);
+// The sessions' lock functions on a given lock (upstream's own source, either shape).
+function codeLockFns(lock, id, getRec, emit) {
+  if (cm) { const m = {}; m[cm[1]] = partial({ [cm[2]]: lock }); m[cm[3]] = id; return evalIn(m, "({" + cm[0].slice(0, -1) + "})"); }
+  const hm = {}; hm[shared.ns] = partial({ [shared.lock]: lock });
+  const base = evalIn(hm, "(" + shared.src + ")")(id, getRec || (() => undefined), emit || (() => {}));
+  const am = {}; am[cmNew[6]] = partial({ [cmNew[7]]: lock }); am[cmNew[2]] = id;
+  return { checkCuLock: base.checkCuLock, checkCuExclusiveLock: base.checkCuExclusiveLock, ...evalIn(am, "({" + cmNew[5] + "})") };
+}
+function coworkLockFns(lock, id, rec, telem) {
+  if (wm) { const m = {}; m[wm[1]] = partial({ [wm[2]]: lock, [wm[6]]: telem }); m[wm[3]] = id; m[wm[5]] = { getActiveSession: () => rec }; return evalIn(m, "({" + wm[0].slice(0, -1) + "})"); }
+  const hm = {}; hm[shared.ns] = partial({ [shared.lock]: lock });
+  const base = evalIn(hm, "(" + shared.src + ")")(id, () => rec, () => {});
+  const am = {}; am[wmNew[6]] = partial({ [wmNew[7]]: lock, [wmNew[9]]: telem }); am[wmNew[2]] = id; am[wmNew[3]] = { getActiveSession: () => rec };
+  return { checkCuLock: base.checkCuLock, checkCuExclusiveLock: base.checkCuExclusiveLock, ...evalIn(am, "({" + wmNew[5] + "})") };
+}
 // v6.28899.2: the first call became a free function (`Xh(e),`).
 // v18.35363.2: releaseTurnScopedState(e) delegates to a module-level helper (`gbe(e)`).
 const RTS_RE = /releaseTurnScopedState\(([\w$]+)\)\{(?:this\.markTrackerStaleIfNoAdvance\(\1\)|[\w$]+\(\1\)),([\w$]+)\.([\w$]+)\.release\(\1\.sessionId\),/;
@@ -270,7 +334,27 @@ const rtsInfo = codePart ? resolveRts(codePart.body) : null;
 ok(!!rtsInfo, "Code tab: releaseTurnScopedState releases the lock first");
 ok(!!codePart && /markNotRunning\(([\w$]+)\)\{let [\w$]+=\1\.isRunning(?:,[^;]*)?;\1\.isRunning=!1,[^}]*this\.releaseTurnScopedState\(\1\)/.test(codePart.body), "Code tab: markNotRunning (every turn end: result, interrupt, process end, stop) calls it");
 ok(!!codePart && /async stopSession\(([\w$]+),[\w$]+="user",[\w$]+\)\{[\s\S]{0,300}?this\.teardownSession\(\1,/.test(codePart.body), "Code tab: stopSession tears the session down");
-ok(!!coworkPart && /\.[\w$]+\.release\(([\w$]+)\.sessionId\),(?:[\w$.]+\(\1\.sessionId\),)?this\.permissionRouter\.denyPendingPermissionsForSession\(\1\.sessionId,"Turn ended","turn_completed"\)/.test(coworkPart.body), "local Cowork: turn completion releases the lock");
+// v19.28495.1: the release moved out of finishTurnCleanup (which kept only
+// `Ue.F(e.sessionId),this.permissionRouter.denyPendingPermissionsForSession(...)`)
+// into one helper, `function gc(e,n,r="idle"){let{sessionId:i,cuLockAcquiredAt:a}=e,o=t.s9t.currentHolder===i;
+// t.s9t.release(i),o&&(n.emit("event",{type:"cu_lock_released",sessionId:i}),...)}`, called from
+// exactly the two places that released before: the turn result
+// (`this.tokenObserver.onResult(e),U.ot(n),gc(n,this.delegate)`, ahead of finishTurnCleanup as
+// before) and the lifecycle transition leaving running for idle / stopping / archived
+// (`let o=r==="idle"||r==="stopping"||r==="archived"...if(o&&(gc(n,this,...)`).
+const CW_REL_RE = /function ([\w$]+)\(([\w$]+),([\w$]+),[\w$]+="idle"\)\{let\{sessionId:([\w$]+),cuLockAcquiredAt:[\w$]+\}=\2,([\w$]+)=([\w$]+)\.([\w$]+)\.currentHolder===\4;\6\.\7\.release\(\4\),\5&&\(\3\.emit\(["`]event["`],\{type:["`]cu_lock_released["`],sessionId:\4\}\)/;
+let cwRel = null;
+if (coworkPart && /\.[\w$]+\.release\(([\w$]+)\.sessionId\),(?:[\w$.]+\(\1\.sessionId\),)?this\.permissionRouter\.denyPendingPermissionsForSession\(\1\.sessionId,"Turn ended","turn_completed"\)/.test(coworkPart.body)) {
+  ok(true, "local Cowork: turn completion releases the lock");
+} else if (coworkPart && wmNew && CW_REL_RE.test(coworkPart.body)) {
+  const rm = CW_REL_RE.exec(coworkPart.body), G = esc(rm[1]);
+  const calls = countRe(coworkPart.body, new RegExp("(?<![\\w$.])" + G + "\\(")) - 1;
+  const onResult = new RegExp("\\.onResult\\(([\\w$]+)\\),(?:[\\w$]+\\.[\\w$]+\\(([\\w$]+)\\),)?" + G + "\\(([\\w$]+),this\\.delegate\\)").test(coworkPart.body);
+  const leaving = new RegExp("let ([\\w$]+)=([\\w$]+)===[\"`]idle[\"`]\\|\\|\\2===[\"`]stopping[\"`]\\|\\|\\2===[\"`]archived[\"`][,;][\\s\\S]{0,2000}?if\\(\\1&&\\(" + G + "\\(([\\w$]+),this,").test(coworkPart.body);
+  ok(rm[7] === wmNew[7] && requireOf(coworkPart.body, rm[6]) === requireOf(coworkPart.body, wmNew[6]) && calls === 2 && onResult && leaving,
+    "local Cowork: turn completion releases the lock (v19.28495.1: one release helper on the same lock, called from the turn result and from leaving running, 2 calls)", rm[1] + " x" + calls);
+  cwRel = { src: fnSrc(coworkPart.body, rm[1]), ns: rm[6], lock: rm[7] };
+} else ok(false, "local Cowork: turn completion releases the lock");
 // The Escape stop handler upstream passes to its Escape and Stop sharing aborts.
 // v6.28899.2 notes the stop time first (`Dya(e),`). v18.19841.1 passes `(e,t)=>{...}` and `{interruptedBy:t}`.
 const STOP_RE = /let ([\w$]+)=((?:\([\w$]+,[\w$]+\)|[\w$]+)=>\{)(?:[\w$]+\([\w$]+\),)?([\w$]+)\(\)\?\.stopSession\([\w$]+\),([\w$]+)\(\)\?\.stopSession\([\w$]+(?:,[^)]*)?\),([\w$]+)\([\w$]+,"esc"\);/;
@@ -420,20 +504,15 @@ function world(opts = {}) {
   tmap[toolName] = toolObj; // the batch re-enters it by its own name
   const state = () => ({ altToolModeCalls: { run: async (a, b) => ({ result: await b(), answeredByAltToolMode: false }) } });
   // Upstream's own Code-tab / Cowork session lock functions.
-  const cm = CODE_LOCK_RE.exec(codePart.body), wm = COWORK_LOCK_RE.exec(coworkPart.body);
-  const codeLockSrc = "({" + cm[0].slice(0, -1) + "})";
-  const coworkLockSrc = "({" + wm[0].slice(0, -1) + "})";
   const telem = [];
   function codeSession(id, extra = {}) {
-    const m = {}; m[cm[1]] = partial({ [cm[2]]: lock }); m[cm[3]] = id;
-    const s = Object.assign({ sessionId: id, sessionType: "ccd", isAborted: () => !!s.aborted }, evalIn(m, codeLockSrc), extra);
+    const s = Object.assign({ sessionId: id, sessionType: "ccd", isAborted: () => !!s.aborted }, codeLockFns(lock, id), extra);
     codeSessions.set(id, s);
     return s;
   }
   function coworkSession(id) {
     const rec = {};
-    const m = {}; m[wm[1]] = partial({ [wm[2]]: lock, [wm[6]]: (n, d) => telem.push([n, d]) }); m[wm[3]] = id; m[wm[5]] = { getActiveSession: () => rec };
-    return Object.assign({ sessionId: id, sessionType: "cowork", record: rec, isAborted: () => false }, evalIn(m, coworkLockSrc));
+    return Object.assign({ sessionId: id, sessionType: "cowork", record: rec, isAborted: () => false }, coworkLockFns(lock, id, rec, (n, d) => telem.push([n, d])));
   }
   // Upstream's Code-tab turn end on that session.
   const rmap = {}; rmap[rtsNs] = partial({ [rtsLock]: lock });
@@ -484,6 +563,14 @@ for (const on of [false, true]) {
   const r = await w.call(s, "screenshot", {});
   ok(!r.isError && w.lock.currentHolder === "local_cw1" && w.events.join() === "local_cw1", "local Cowork: screenshot takes the lock through Cowork's own acquire", J(w.events));
   ok(w.telem.some((t) => t[0] === "cu_lock_acquired" && t[1].session_id === "local_cw1") && typeof s.record.cuLockAcquiredAt === "number", "  with upstream's cu_lock_acquired record and acquire time");
+  if (cwRel) {
+    // v19.28495.1: upstream's own Cowork release helper (turn result / leaving running).
+    const rm = {}; rm[cwRel.ns] = partial({ [cwRel.lock]: w.lock });
+    const emitted = [];
+    evalIn(rm, "(" + cwRel.src + ")")(Object.assign(s.record, { sessionId: "local_cw1" }), { emit: (n, d) => emitted.push([n, d]) });
+    ok(w.lock.currentHolder === undefined && w.events.length === 2 && w.events[1] === undefined && w.hook.length === 2 && w.hook[1][0] === false && emitted.some((e) => e[1] && e[1].type === "cu_lock_released"),
+      "  Cowork's turn-end release helper drops it: unlock, 4b.2 __setLockHeld(false), cu_lock_released", J(w.events) + " " + J(w.hook));
+  }
 }
 
 // ── [2] exempt tools and a read-only batch ─────────────────────────────────
@@ -786,9 +873,15 @@ ok(J(clickTools) === J(["double_click", "left_click", "middle_click", "right_cli
 // the dispatcher-state reads, and isAborted also follows the call's abort signal
 // when one is handed in (`isAborted:v?()=>r.isAborted?.()===!0||v.aborted:r.isAborted`).
 // v18.35363.2 adds `stopCount:...` and makes `isUnattended` an arrow (`()=>e.isUnattendedSession?.()===!0&&...`).
-const adapterPart = partOf(P, (b) => /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0\|\|([\w$]+)\.timeLimitPassed,(?:stopCount:[^,]+,)?isUnattended:(?:\1\.isUnattendedSession|\(\)=>\1\.isUnattendedSession\?\.\(\)===!0[^,]*),(?:onAppCapture:[\w$]+=>\{\},)?getPointerActionsBackToBack:\(\)=>\2\.anyRunning[,}]/.test(b));
+// v19.28495.1 exempts a session whose agent acts after its turn (a GrowthBook-gated
+// upstream feature: `isAborted:()=>e.isAborted?.()===!0&&e.agentActsAfterTurn?.(Te())!==!0||s.timeLimitPassed`).
+// Our block keeps the stricter rule (session.isAborted() || timeLimitPassed): an
+// after-turn call is refused / its glide aborted, never acted on (see the INFO line).
+const ADAPTER_AFTER_TURN = /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0&&\1\.agentActsAfterTurn\?\.\([\w$]+\(\)\)!==!0\|\|/;
+const adapterPart = partOf(P, (b) => /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0(?:&&\1\.agentActsAfterTurn\?\.\([\w$]+\(\)\)!==!0)?\|\|([\w$]+)\.timeLimitPassed,(?:stopCount:[^,]+,)?isUnattended:(?:\1\.isUnattendedSession|\(\)=>\1\.isUnattendedSession\?\.\(\)===!0[^,]*),(?:onAppCapture:[\w$]+=>\{\},)?getPointerActionsBackToBack:\(\)=>\2\.anyRunning[,}]/.test(b));
 // v6.28899.2: the adapter takes the whole state and destructures it (`function ht(e,r){let{altToolModeCalls:a}=r,...`).
 ok(!!adapterPart && (/[\w$]+\([\w$]+,[\w$]+\.altToolModeCalls\)/.test(adapterPart.body) || /function [\w$]+\([\w$]+,([\w$]+)\)\{let\{altToolModeCalls:[\w$]+\}=\1[,;]/.test(adapterPart.body)), "  its state: isAborted = session.isAborted() || altToolModeCalls.timeLimitPassed, isUnattended = session.isUnattendedSession, back to back = altToolModeCalls.anyRunning", adapterPart && adapterPart.name);
+if (adapterPart && ADAPTER_AFTER_TURN.test(adapterPart.body)) console.log("  INFO upstream (v19.28495.1+) does not count a session as aborted while its agent acts after the turn (agentActsAfterTurn, flag-gated); our block stays stricter and treats it as aborted");
 ok(!!travelPart && /isAborted:(?:[\w$]+\?\(\)=>[\w$]+\.isAborted\?\.\(\)===!0\|\|[\w$]+\.aborted:)?([\w$]+)\.isAborted,[^{}]{0,200}?isUnattended:\1\.isUnattended\?\.\(\),[^{}]{0,200}?pointerActionsBackToBack:\1\.getPointerActionsBackToBack\?\.\(\)/.test(travelPart.body), "  read once per tool call into the dispatcher's state");
 // Upstream reports the display: a screenshot on another display than the
 // selected one, and switch_display (auto = undefined).
@@ -805,11 +898,27 @@ if (codePart && SESS_DISP_RE.test(codePart.body)) {
   sessDispSrc = "({" + codePart.body.slice(m.index, end) + "})";
   sessDispId = m[1];
 }
-ok(!!sessDispSrc && /onCuSelectedDisplayUpdated:[\s\S]*emit\("cuSelectedDisplayChanged"[\s\S]*onCuDisplayPinned:/.test(sessDispSrc), "the Code tab's session: getCuSelectedDisplayId / onCuSelectedDisplayUpdated / onCuDisplayPinned emit cuSelectedDisplayChanged");
+// v19.28495.1: the callbacks sit in the sessions' shared helper (`getCuSelectedDisplayId:()=>n()?.cuSelectedDisplayId,
+// onCuSelectedDisplayUpdated:t=>{...r({sessionId:e,displayId:t})}`), whose emitter the Code tab hands in as
+// `(e=>this.deps.emit("cuSelectedDisplayChanged",e))`; the helper is run with that emitter.
+const SHARED_DISP_RE = /getCuSelectedDisplayId:\(\)=>([\w$]+)\(\)\?\.cuSelectedDisplayId,onCuSelectedDisplayUpdated:[\w$]+=>\{[^{}]*\(\{sessionId:([\w$]+),displayId:[\w$]+\}\)\)\},getCuDisplayPinnedByModel:[^,]*,onCuDisplayPinned:/;
+const DISP_KEYS = ["getCuSelectedDisplayId", "onCuSelectedDisplayUpdated", "getCuDisplayPinnedByModel", "onCuDisplayPinned"];
+const sharedDisp = !sessDispSrc && shared && cmNew && SHARED_DISP_RE.exec(shared.src);
+ok((!!sessDispSrc && /onCuSelectedDisplayUpdated:[\s\S]*emit\("cuSelectedDisplayChanged"[\s\S]*onCuDisplayPinned:/.test(sessDispSrc)) ||
+  (!!sharedDisp && sharedDisp[2] === new RegExp("^function [\\w$]+\\(([\\w$]+),").exec(shared.src)[1]),
+  "the Code tab's session: getCuSelectedDisplayId / onCuSelectedDisplayUpdated / onCuDisplayPinned emit cuSelectedDisplayChanged", sharedDisp ? "shared helper, emitter " + cmNew[3] : undefined);
 function displaySession(w, id, rec, extra = {}) {
   const emitted = [];
-  const mgr = { sessions: new Map([[id, rec]]), emit: (n, d) => emitted.push([n, d]) };
-  const fns = new Function(sessDispId, "return function(){return " + sessDispSrc + "}")(id).call(mgr);
+  let fns;
+  if (sessDispSrc) {
+    const mgr = { sessions: new Map([[id, rec]]), emit: (n, d) => emitted.push([n, d]) };
+    fns = new Function(sessDispId, "return function(){return " + sessDispSrc + "}")(id).call(mgr);
+  } else {
+    const ctx = { sessions: new Map([[id, rec]]), deps: { sessions: () => new Map([[id, rec]]), emit: (n, d) => emitted.push([n, d]) }, emit: (n, d) => emitted.push([n, d]) };
+    const emit = new Function("return function(){return " + cmNew[3] + "}")().call(ctx);
+    const all = evalIn({}, "(" + shared.src + ")")(id, () => rec, emit);
+    fns = Object.fromEntries(DISP_KEYS.map((k) => [k, all[k]]));
+  }
   const s = w.codeSession(id, Object.assign({}, fns, extra));
   return { s, emitted, rec };
 }
