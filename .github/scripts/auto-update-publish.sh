@@ -225,17 +225,30 @@ cmd_should_dispatch() {
 }
 
 cmd_classify() {
-  local file="${1:?stream file}" code="${2:?exit code}" last=""
+  local file="${1:?stream file}" code="${2:?exit code}" res_lines="" last="" has_err=""
+  local limit_re='usage limit|spend limit|rate[ _-]?limit|limit reached|hit your ([a-z ]* )?limit|too many requests'
+  local auth_re='authentication|unauthori[sz]ed|invalid[a-z _-]*(token|api key)|oauth token|\b401\b'
   if [ "$code" = "124" ]; then echo time_cap; return; fi
   if [ -f "$file" ]; then
-    last="$(jq -cR 'fromjson? | select(type == "object" and .type == "result")' "$file" 2>/dev/null | tail -n 1 || true)"
-    if [ -n "$last" ] && [ "$(jq -r '(.subtype == "success") and ((.is_error // false) == false)' <<<"$last")" = "true" ]; then
+    res_lines="$(jq -cR 'fromjson? | select(type == "object" and .type == "result")' "$file" 2>/dev/null || true)"
+    last="$(tail -n 1 <<<"$res_lines")"
+    if [ -n "$res_lines" ]; then
+      has_err="$(jq -c 'select((.is_error // false) == true)' <<<"$res_lines" 2>/dev/null | head -n 1 || true)"
+    fi
+    if [ "$code" = "0" ] && [ -n "$last" ] && [ -z "$has_err" ] \
+      && [ "$(jq -r '(.subtype == "success") and ((.is_error // false) == false)' <<<"$last")" = "true" ]; then
       echo success; return
     fi
-    if grep -qiE 'usage limit|rate[ _-]?limit|limit reached|hit your limit|too many requests' "$file"; then
+    if [ -n "$res_lines" ] && grep -qiE "$limit_re" <<<"$res_lines"; then
       echo usage_limit; return
     fi
-    if grep -qiE 'authentication|unauthori[sz]ed|invalid[a-z _-]*(token|api key)|oauth token|\b401\b' "$file"; then
+    if [ -n "$res_lines" ] && grep -qiE "$auth_re" <<<"$res_lines"; then
+      echo auth; return
+    fi
+    if grep -qiE "$limit_re" "$file"; then
+      echo usage_limit; return
+    fi
+    if grep -qiE "$auth_re" "$file"; then
       echo auth; return
     fi
   fi
