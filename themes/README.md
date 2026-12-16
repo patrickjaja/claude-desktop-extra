@@ -43,7 +43,8 @@ does not exist yet, the picker creates it with a short commented template.
 | <kbd>Esc</kbd> | close |
 
 The **Claude default** card at the top reverts to Claude's own palette: it removes
-the injected CSS from every window and saves an empty `activeTheme`.
+the injected theme CSS from every window and saves an empty `activeTheme` (standalone
+options such as a pinned backdrop, frosted input, or top-level `customCss` still apply).
 
 **Every part of a theme switches instantly** - surfaces, text, accents, borders, status
 colors, the `chatFont` override, any `customCss`, and the **spinner shape**: the loading
@@ -497,14 +498,25 @@ fc-list : family | grep -i "fira"    # search for a specific font
 
 ## Custom CSS (raw rules)
 
-`customCss` lets a theme inject raw CSS rules (beyond `--` variables) into the windows
+`customCss` lets you inject raw CSS rules (beyond `--` variables) into the windows
 the theme system styles. It accepts a single string or an array of strings (arrays are
-joined with newlines), at the **top level** (applies under whatever theme is active)
-and/or **inside a theme object** (applies only when that theme is active). Both are
-injected **after** the variable declarations and the built-in element overrides;
-per-theme `customCss` is appended after the global one, so it wins.
+joined with newlines), at the **top level** (applies under whatever theme is active, and
+also **standalone when no theme is active** - `"activeTheme": ""` or omitted - without
+injecting theme variable or element overrides) and/or **inside a theme object** (applies
+only when that theme is active). When a theme is active, both are injected **after** the
+variable declarations and the built-in element overrides; per-theme `customCss` is appended
+after the global one, so it wins.
 
 ```jsonc
+// Example 1: standalone customCss with Claude's stock look (no active theme)
+{
+  "activeTheme": "",
+  "customCss": ".epitaxy-root .epitaxy-summary-card-control-text { display: none !important; }"
+}
+```
+
+```jsonc
+// Example 2: global + per-theme customCss alongside an active theme
 {
   "activeTheme": "nord",
   "customCss": ".some-renderer-element{ /* raw rule */ }",

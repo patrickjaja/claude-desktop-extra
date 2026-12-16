@@ -4,6 +4,11 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-16
 
+### Standalone customCss without an active theme (#380)
+
+- **Top-level `customCss` now applies without an active theme.** Setting `customCss` (string or array of strings) in `claude-desktop-extra.jsonc` / `.json` with `"activeTheme": ""` or omitted injects those raw CSS rules across app windows without applying theme token or element overrides, and updates live via `themeWatch` / `--reload-theme` and when reverting to Claude default.
+- **Verified Code tab selector.** Live inspection in the Code tab confirmed `.epitaxy-root .epitaxy-summary-card-control-text { display: none !important; }` hides the "Edited N files" summary card cleanly with no leftover borders or spacing.
+
 ### Upstream v19.28495.1
 
 - **Patches re-fitted** for the new build: `fix_dock_bounce` (the attention request now takes a session and can flash a floating window), `fix_native_frame` (the title bar overlay color gained a pop-out tint; both blends stay off in the integrated title bar), `fix_profile_window_title` (upstream locks the title through a wrapper), the session-start always-allow dialog (the permission broker was split into collaborator classes), auto-archive grace, custom models (Agent SDK 0.3.347 env copy) and the built-in MCP browser env (one allowlist copy left in the bundle).

@@ -453,5 +453,37 @@ await runSuite(async () => {
     r.lines(paneLines);
   }
 
+  r.section("standalone customCss without activeTheme: hides target element in real Chromium while keeping stock look");
+  {
+    const RULE = ".epitaxy-root .epitaxy-summary-card-control-text { display: none !important; }";
+    const { themes: api, appEvents: events } = installEngine({ config: { activeTheme: "", themeWatch: false, customCss: RULE } });
+    const view = mkWc();
+    events["web-contents-created"]({}, view); view.fire("dom-ready");
+    await settle();
+    const standaloneSheet = view.sheet();
+    r.ok(api.active() === null && standaloneSheet === RULE, "standalone customCss sheet contains only user rule");
+    const stockPage = join(out, "standalone-custom-css.html");
+    writeFileSync(stockPage, String.raw`<!doctype html><html><head><style>
+      .dframe-root{--bg-100:0 0% 98%;background:rgb(250, 250, 249)}
+      .epitaxy-summary-card-control-text{display:flex}
+      </style><style>${standaloneSheet}</style></head><body>
+      <div class="dframe-root" id="root">
+        <div class="epitaxy-root">
+          <div id="edited-card" class="epitaxy-summary-card-control-text">Edited 2 files</div>
+          <div id="reply-text">Here is the change.</div>
+        </div>
+      </div><pre id="probe"></pre><script>
+      var lines=[];function ok(c,s){lines.push((c?'PASS ':'FAIL ')+s)};
+      ok(getComputedStyle(document.getElementById('edited-card')).display==='none','target card is hidden by standalone customCss');
+      ok(getComputedStyle(document.getElementById('reply-text')).display==='block','reply text remains visible');
+      ok(getComputedStyle(document.getElementById('root')).backgroundColor==='rgb(250, 250, 249)','stock background is untouched');
+      document.getElementById('probe').textContent=lines.join('\n');</script></body></html>`);
+    const standaloneLines = readProbe(dumpDom(chromium, stockPage), "probe");
+    if (!standaloneLines || standaloneLines.length !== 3 || standaloneLines.some(line => !/^(PASS|FAIL) /.test(line))) {
+      throw new Error("standalone-custom-css fixture did not execute all checks");
+    }
+    r.lines(standaloneLines);
+  }
+
   r.done();
 });

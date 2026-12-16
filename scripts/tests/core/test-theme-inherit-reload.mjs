@@ -654,5 +654,111 @@ await runSuite(async () => {
     r.ok(threw === 1 && near(sh4.win.bg.slice(-1)[0], want(G, "light").color), "no overlay (native/bare): the throw is swallowed, the window background is still painted", JSON.stringify({ threw, bg: sh4.win.bg }));
   }
 
+  // ------------------------------------------------------------------ [10] standalone customCss (no active theme)
+  r.section("[10] top-level customCss applies without an active theme (startup, reload, apply(\"\"), array, whitespace)");
+  {
+    const RULE = ".epitaxy-root .epitaxy-summary-card-control-text { display: none !important; }";
+    const SHELL = "file:///usr/lib/claude-desktop/resources/app.asar/.vite/renderer/main_window/index.html";
+
+    // Startup with activeTheme: "" and string customCss (no theme tokens or element overrides).
+    const e1 = installEngine({ config: { activeTheme: "", themeWatch: false, customCss: RULE } });
+    const wc1 = attach(e1.appEvents);
+    const sh1 = mkWc(SHELL);
+    sh1.win.ov = [];
+    sh1.win.setTitleBarOverlay = (o) => { sh1.win.ov.push(o); };
+    e1.appEvents["web-contents-created"]({}, sh1); sh1.fire("dom-ready");
+    await settle();
+    r.ok(e1.themes.active() === null && wc1.css.length === 1 && wc1.sheet() === RULE,
+       "activeTheme \"\" + customCss injects ONLY customCss", JSON.stringify({ active: e1.themes.active(), sheet: wc1.sheet() }));
+    r.ok(!/:root,\[data-mode=light\]/.test(wc1.sheet()) && !/\.dframe-sidebar/.test(wc1.sheet()) && !/cdbSpin/.test(wc1.sheet()),
+       "no theme tokens, element overrides, or spinner keyframes are injected");
+    r.ok(e1.diag.some((m) => m.indexOf("[CustomThemes] customCss appended (") === 0),
+       "customCss length is logged");
+    r.ok(sh1.win.ov.length === 0, "shell titlebar overlay is untouched without an active theme");
+
+    // Third-party URL must not receive standalone customCss; popout child from claude.ai must receive it.
+    const ext = mkWc("https://example.com/docs");
+    e1.appEvents["web-contents-created"]({}, ext); ext.fire("dom-ready");
+    const pop = mkWc("about:blank", { opener: { parent: null, url: "https://claude.ai/code" } });
+    e1.appEvents["web-contents-created"]({}, pop); pop.fire("dom-ready");
+    await settle();
+    r.ok(ext.css.length === 0, "third-party page does not receive standalone customCss");
+    r.ok(pop.css.length === 1 && pop.sheet() === RULE, "pop-out window from claude.ai receives standalone customCss");
+
+    // Startup with activeTheme omitted, array customCss, and JSONC comments.
+    const e2 = installEngine({
+      files: {
+        "claude-desktop-extra.jsonc": '// comment\n{\n  "themeWatch": false,\n  "customCss": [\n    "/* hide edited files */",\n    ".a { display: none !important; }"\n  ]\n}\n',
+      },
+    });
+    const wc2 = attach(e2.appEvents);
+    await settle();
+    r.ok(e2.themes.active() === null && wc2.css.length === 1 && wc2.sheet() === "/* hide edited files */\n.a { display: none !important; }",
+       "activeTheme omitted + array customCss joins lines with newline", JSON.stringify(wc2.sheet()));
+
+    // Whitespace-only / empty customCss is a no-op.
+    for (const emptyVal of ["", "   \n\t ", [], ["", "  "]]) {
+      const ee = installEngine({ config: { activeTheme: "", themeWatch: false, customCss: emptyVal } });
+      const wce = attach(ee.appEvents);
+      await settle();
+      r.ok(wce.css.length === 0, `whitespace/empty customCss (${JSON.stringify(emptyVal)}) injects nothing`);
+    }
+
+    // Live reload(): add -> no-op -> update -> remove.
+    const e3 = installEngine({ config: { activeTheme: "", themeWatch: false } });
+    const wc3 = attach(e3.appEvents);
+    await settle();
+    r.ok(wc3.css.length === 0, "reload baseline: stock with no customCss injects nothing");
+    writeCfg(e3.userData, { activeTheme: "", themeWatch: false, customCss: RULE });
+    const r1 = e3.themes.reload("add customCss");
+    await settle();
+    r.ok(r1.ok === true && r1.changed === true && wc3.sheet() === RULE,
+       "reload() applies newly added customCss without restart", JSON.stringify(r1));
+    const r2 = e3.themes.reload("unchanged");
+    r.ok(r2.ok === true && r2.changed === false, "reload() with identical customCss is a no-op", JSON.stringify(r2));
+    const RULE2 = ".epitaxy-root .epitaxy-summary-card-control-text { opacity: 0.2 !important; }";
+    writeCfg(e3.userData, { activeTheme: "", themeWatch: false, customCss: RULE2 });
+    const r3 = e3.themes.reload("update customCss");
+    await settle();
+    r.ok(r3.ok === true && r3.changed === true && wc3.removedKeys.length === 1 && wc3.sheet() === RULE2,
+       "reload() swaps old customCss key for updated rule");
+    writeCfg(e3.userData, { activeTheme: "", themeWatch: false, customCss: "" });
+    const r4 = e3.themes.reload("clear customCss");
+    await settle();
+    r.ok(r4.ok === true && r4.changed === true && wc3.removedKeys.length === 2 && wc3.css.length === 2,
+       "clearing customCss removes the injected sheet and inserts nothing new");
+
+    // Theme switch -> apply("") revert keeps top-level customCss while dropping theme tokens and per-theme customCss.
+    const e4 = installEngine({
+      config: {
+        activeTheme: "mine",
+        themeWatch: false,
+        customCss: RULE,
+        themes: {
+          mine: {
+            light: { "--bg-000": "0 0% 99%" },
+            dark: { "--bg-000": "0 0% 5%" },
+            customCss: ".per-theme-only { color: red !important; }",
+          },
+        },
+      },
+    });
+    const wc4 = attach(e4.appEvents);
+    await settle();
+    r.ok(wc4.sheet().includes(RULE) && wc4.sheet().includes(".per-theme-only") && wc4.sheet().includes(".dframe-sidebar"),
+       "active theme includes both top-level and per-theme customCss plus theme overrides");
+    const rev = e4.themes.apply("");
+    await settle();
+    r.ok(rev.ok === true && e4.themes.active() === null && wc4.sheet() === RULE,
+       "apply(\"\") reverts theme tokens and per-theme customCss while keeping top-level customCss", JSON.stringify({ rev, sheet: wc4.sheet() }));
+
+    // Combined with transparentChatComposer and activeTheme: "".
+    const e5 = installEngine({ config: { activeTheme: "", themeWatch: false, transparentChatComposer: true, customCss: RULE } });
+    const wc5 = attach(e5.appEvents);
+    await settle();
+    r.ok(wc5.sheet().includes("transcript-bottom-backing-start") && wc5.sheet().endsWith("\n" + RULE),
+       "standalone customCss appends cleanly after transparentChatComposer CSS");
+  }
+
   r.done();
 });

@@ -182,7 +182,7 @@ The whole desktop setup this was tested with (matugen config, GTK color template
 
 ## Reference
 
-- [themes/README.md](../themes/README.md) - JSON schema, `extends`, reloading, token reference, spinners, `chatFont`, `customCss`, contrast tips.
+- [themes/README.md](../themes/README.md) - JSON schema, `extends`, reloading, token reference, spinners, `chatFont`, `customCss` (including standalone top-level rules without an active theme), contrast tips.
 - [themes/PALETTES.md](../themes/PALETTES.md) - 120 generated palette swatch cards (141 bundled palettes total with the 21 Scenes palettes).
 - [contrib/matugen/README.md](../contrib/matugen/README.md) - the four matugen templates, the mode script and their setup.
 - [feature-flags.md](feature-flags.md) - the Extra → Anthropic Features panel next to the theme list.
