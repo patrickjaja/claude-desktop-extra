@@ -14,6 +14,15 @@
 # the broker's chunk and calls the `t` namespace (its `require("./index.chunk-
 # ...")`); every export it calls must be defined in THAT chunk, so a moved
 # export fails the build instead of throwing at run time.
+#
+# v19.28495.1 split upstream's broker into collaborator classes: the card path
+# (`handleToolPermission`) lives on the prompter, while `firstUseSidePlace`,
+# `forceAskVerdict`, `internalNameProvenanceVerdict` and the
+# `allowedOnCardJustNow` set live on sibling objects the prompter has no
+# reference to. A second edit in the broker's constructor hands those four
+# objects to the prompter as `__cdbSessionStartDeps`; every class and field is
+# resolved from the bundle (the class defining the method, the constructor
+# field holding `new <class>(`), never assumed.
 import std/[os, strutils]
 import regex
 
@@ -55,6 +64,25 @@ proc partNamed(input, name: string): Part =
   (name, a, e)
 
 const IdentChars = {'a' .. 'z', 'A' .. 'Z', '0' .. '9', '_', '$', '.'}
+
+proc classOf(src: string, at: int, label: string): string =
+  ## Name of the `X=class{constructor(` that encloses offset `at` in `src`: the
+  ## nearest class head before it, with no other class head in between.
+  var name = ""
+  var start = -1
+  for m in src.findAll(re2"""(?:^|[^\w$.])([\w$]+)=class\{constructor\("""):
+    if m.boundaries.a >= at:
+      break
+    name = src[m.group(0)]
+    start = m.boundaries.b
+  if start == -1:
+    raise newException(ValueError, "session-start: no class encloses " & label)
+  let between = src[start ..< at]
+  if "class{" in between or "class extends" in between:
+    raise newException(
+      ValueError, "session-start: " & label & " is not a method of the class " & name
+    )
+  name
 
 iterator iterExports(part: string): tuple[exportName, localName: string] =
   ## Yield `(exportName, localName)` for both `Object.defineProperty(exports,"K",...)`
@@ -208,6 +236,7 @@ proc apply*(input: string): string =
       "session-start: the MAIN_WINDOW variable must be exported once from " & apiChunk &
         " (" & $mainExports & ")",
     )
+  var depClasses: seq[string]
   for meth in [
     "firstUseSidePlace(", "forceAskVerdict(", "internalNameProvenanceVerdict("
   ]:
@@ -216,6 +245,65 @@ proc apply*(input: string): string =
         ValueError,
         "session-start: broker method " & meth & ") not found once in " & brokerPart.name,
       )
+    var at = broker.find("}async " & meth)
+    if at == -1:
+      at = broker.find("}" & meth)
+    depClasses.add classOf(broker, at, meth & ")")
+  # The set upstream's outer canUseTool reads to tell an answer given on the card.
+  if broker.count("this.allowedOnCardJustNow=new WeakSet") != 1:
+    raise newException(
+      ValueError,
+      "session-start: allowedOnCardJustNow set not created once in the broker",
+    )
+  depClasses.add classOf(
+    broker, broker.find("this.allowedOnCardJustNow=new WeakSet"), "allowedOnCardJustNow"
+  )
+  # The class whose constructor directly precedes the card path's header.
+  let headerAt = h.boundaries.a - brokerPart.a
+  let prompterCls = classOf(broker, headerAt, "handleToolPermission")
+  if not broker[max(0, headerAt - 4000) ..< headerAt].contains(
+    re2"""=class\{constructor\([\w$,]*\)\{[^{}]*\}$"""
+  ):
+    raise newException(
+      ValueError,
+      "session-start: handleToolPermission is not the first method of " & prompterCls,
+    )
+  # The broker's constructor: `this.<field>=new <class>(...)` once per class,
+  # all in one comma expression, the four collaborators before the prompter.
+  proc fieldOf(cls: string): tuple[field: string, a, b: int] =
+    let hits = broker.findAll(
+      re2("""this\.([\w$]+)=new """ & escapeRe(cls) & """\(([^()]*)\)""")
+    )
+    if hits.len != 1:
+      raise newException(
+        ValueError,
+        "session-start: the broker must construct " & cls & " once (" & $hits.len & ")",
+      )
+    (broker[hits[0].group(0)], hits[0].boundaries.a, hits[0].boundaries.b)
+
+  let prompterField = fieldOf(prompterCls)
+  var depFields: seq[string]
+  var firstDep = prompterField.a
+  for cls in depClasses:
+    let f = fieldOf(cls)
+    if f.a >= prompterField.a:
+      raise newException(
+        ValueError, "session-start: " & cls & " is constructed after the prompter"
+      )
+    firstDep = min(firstDep, f.a)
+    depFields.add f.field
+  let ctorSpan = broker[firstDep .. prompterField.b]
+  if ';' in ctorSpan or '{' in ctorSpan or '}' in ctorSpan:
+    raise newException(
+      ValueError,
+      "session-start: the collaborators and the prompter are not built in one constructor expression",
+    )
+  let prompterAssign = broker[prompterField.a .. prompterField.b]
+  let wiring =
+    prompterAssign & ",this." & prompterField.field &
+    ".__cdbSessionStartDeps={starts:this." & depFields[0] & ",forceAsk:this." &
+    depFields[1] & ",lookups:this." & depFields[2] & ",answers:this." & depFields[3] &
+    "}"
   # Resolve the bundle's own permission-rule matcher, not a second wildcard parser.
   # Since v6.28899.2 a sibling with the same head matches MCP server instance
   # suffixes (`t.slice(0,r).replace(/(_\d+)+$/,"")`); the plain matcher is the
@@ -259,18 +347,30 @@ proc apply*(input: string): string =
       ValueError,
       "session-start: native start gate is not in the broker's chunk " & brokerPart.name,
     )
+  # The card sink. v19.28495.1: after every pre-card answer and refusal the
+  # prompter builds the card and raises it,
+  # `let O=mf(s,n),k=this.refusalWhereNobodyAnswers(b,E,O);if(k)return k;let A=this.cardOfAsk(b,r,x,C);return this.raiseCard(b,A,{signal:a,...`
+  # (up to v19.9903.1 inline: `let F=(0,Q.randomUUID)(),I=t.Ut(),oe=ES(s?.toolUseID),...`).
   let anchors = input.findAll(
-    re2"let ([\w$]+)=\(0,([\w$]+)\.randomUUID\)\(\),(?:[\w$]+=(?:[\w$]+\.)?[\w$]+\(\),)?([\w$]+)=([\w$]+)\(([\w$]+)\?\.toolUseID\),"
+    re2"let ([\w$]+)=this\.cardOfAsk\(([\w$]+),([\w$]+),[\w$]+,[\w$]+\);return this\.raiseCard\(([\w$]+),([\w$]+),\{signal:([\w$]+),"
   )
   var hits = 0
   var anchor = ""
+  var anchorAt = -1
   for a in anchors:
-    if input[a.group(4)] == options and a.boundaries.a > h.boundaries.a and
-        a.boundaries.b < brokerPart.b:
+    if input[a.group(2)] == data and input[a.group(5)] == signal and
+        input[a.group(3)] == input[a.group(1)] and input[a.group(4)] == input[
+        a.group(0)
+    ] and a.boundaries.a > h.boundaries.a and a.boundaries.b < brokerPart.b:
       inc hits
       anchor = input[a.boundaries]
+      anchorAt = a.boundaries.a
   if hits != 1:
     raise newException(ValueError, "session-start native card sink must match once")
+  if broker.count(prompterAssign) != 1:
+    raise newException(
+      ValueError, "session-start: prompter construction not found once for the wiring"
+    )
   let o = options
   proc keep(cond, token: string): string =
     ## One refusal: when `cond` holds, log the fixed token once and keep the card.
@@ -286,8 +386,11 @@ proc apply*(input: string): string =
     "__cdbStartTok=__cdbV=>typeof __cdbV===\"string\"&&/^[A-Za-z][\\w-]{0,39}$/.test(__cdbV)?__cdbV:typeof __cdbV;" &
     # Other tools reach this sink too: silent, never logged.
     "if(" & tool & "!==\"mcp__ccd_session__start_session\")return false;" &
-    "let __cdbStartPlace=await this.firstUseSidePlace(" & sid & "," & tool & "," & data &
-    ");" &
+    # The constructor wiring (sub-patch B) is asserted at build time; a prompter
+    # built anywhere else has none and keeps the card.
+    keep("__cdbStartDeps===undefined", tok("wiring")) &
+    "let __cdbStartPlace=await __cdbStartDeps.starts.firstUseSidePlace(" & sid & "," &
+    tool & "," & data & ");" &
     # __cdbStartPlaceAsk: the ask is only the first-use folder sentence. The CLI folds several
     # PreToolUse ask results into one (last wins), so a hook ask may arrive here and is answered
     # in the native dialog; the person is still asked. User ask rules and managed policy keep the card.
@@ -334,7 +437,8 @@ proc apply*(input: string): string =
       tok("unattended"),
     ) &
     keep(
-      "this.internalNameProvenanceVerdict(" & sid & "," & tool & ")!==undefined",
+      "__cdbStartDeps.lookups.internalNameProvenanceVerdict(" & sid & "," & tool &
+        ")!==undefined",
       tok("provenance"),
     ) &
     keep(
@@ -346,8 +450,8 @@ proc apply*(input: string): string =
     keep(
       "__cdbStartPlace!==undefined&&!__cdbStartPlaceAsk&&!__cdbStartPlaceOrdinary",
       tok("firstUsePlace"),
-    ) & "let __cdbStartVerdict=await this.forceAskVerdict(" & tool & "," & data & "," &
-    sid & ");" &
+    ) & "let __cdbStartVerdict=await __cdbStartDeps.forceAsk.forceAskVerdict(" & tool &
+    "," & data & "," & sid & ");" &
     keep(
       "!(__cdbStartVerdict.cause===\"ordinary\"||__cdbStartVerdict.standDown===\"bypass\")",
       "\"forceAsk:\"+__cdbStartTok(__cdbStartVerdict.cause??__cdbStartVerdict.standDown)",
@@ -377,20 +481,47 @@ proc apply*(input: string): string =
     ) & "return true}"
   let injected =
     marker &
-    "if(process.platform===\"linux\"&&globalThis.__cdbSessionStartDialogEnabled?.()===true){let __cdbStartResult=await (" &
+    "if(process.platform===\"linux\"&&globalThis.__cdbSessionStartDialogEnabled?.()===true){let __cdbStartDeps=this.__cdbSessionStartDeps,__cdbStartResult=await (" &
     helper & ")(" & data & "," & signal & "," & eligibility & ",{session:" & session &
     ",sessionId:" & sid & ",mainWindow:()=>" & api & "." & mainExport &
-    ",place:()=>this.firstUseSidePlace(" & sid & "," & tool & "," & data &
-    "),onApproved:__cdbResult=>this.allowedOnCardJustNow.add(__cdbResult)});if(__cdbStartResult!==undefined)return __cdbStartResult}"
+    ",place:()=>__cdbStartDeps.starts.firstUseSidePlace(" & sid & "," & tool & "," & data &
+    "),onApproved:__cdbResult=>__cdbStartDeps.answers.allowedOnCardJustNow.add(__cdbResult)});if(__cdbStartResult!==undefined)return __cdbStartResult}"
+  # The hook sits after upstream's last pre-card refusal, right before the card.
+  proc guarded(text: string): bool =
+    var m: RegexMatch2
+    text.find(
+      re2"[,\s]([\w$]+)=this\.refusalWhereNobodyAnswers\([\w$]+,[\w$]+,[\w$]+\);if\(([\w$]+)\)return ([\w$]+);$",
+      m,
+    ) and text[m.group(0)] == text[m.group(1)] and text[m.group(0)] == text[m.group(2)]
+
   if marker in input:
-    if input.count(injected & anchor) != 1:
+    if input.count(injected & anchor) != 1 or input.count(wiring) != 1 or
+        not guarded(
+          input[max(0, anchorAt - injected.len - 200) ..< anchorAt - injected.len]
+        ):
       raise newException(ValueError, "session-start end state differs; re-audit")
-    echo "  [OK] session-start always-allow dialog hook already present (idempotent)"
+    echo "  [OK] session-start always-allow dialog hook and broker wiring already present (idempotent)"
     return input
-  result = input.replace(anchor, injected & anchor)
-  if result.count(injected & anchor) != 1:
+  if not guarded(input[max(0, anchorAt - 200) ..< anchorAt]):
+    raise newException(
+      ValueError,
+      "session-start: the card sink does not follow refusalWhereNobodyAnswers' guard",
+    )
+  if input.count(wiring) != 0:
+    raise newException(ValueError, "session-start: wiring present without the hook")
+  # Wiring first (positional), then the hook (by content).
+  let assignAt = brokerPart.a + prompterField.a
+  if input[assignAt ..< assignAt + prompterAssign.len] != prompterAssign:
+    raise newException(ValueError, "session-start: prompter construction moved")
+  result = input[0 ..< assignAt] & wiring & input[assignAt + prompterAssign.len .. ^1]
+  if result.count(anchor) != 1:
+    raise newException(ValueError, "session-start: card sink not unique in the bundle")
+  result = result.replace(anchor, injected & anchor)
+  if result.count(injected & anchor) != 1 or result.count(wiring) != 1:
     raise newException(ValueError, "session-start consent injection failed")
   echo "  [OK] session-start always-allow dialog hook injected (main-window parent, project-scoped grants)"
+  echo "  [OK] session-start broker wiring injected (" & prompterCls & " gets " &
+    depClasses.join(",") & ")"
 
 when isMainModule:
   if paramCount() != 1:

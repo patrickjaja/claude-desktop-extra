@@ -345,14 +345,20 @@ try {
   const patch = process.env.CDB_SESSION_START_PATCH || path.join(root, "patches/community/add_feature_session_start_always_allow");
   if (!fs.existsSync(patch)) throw Error("Compile patches first: missing " + patch);
   const fixture = path.join(dir, "broker.js");
-  const brokerPart = `const t=require("./index.chunk-api.js");class Broker {
-    async handleToolPermission(e,r,i,a,o,s){let c=this.config.getSession(e),l=s?.nameTrustWithheld===!0;
+  // v19.28495.1 shape: the card path lives on a prompter class; the place,
+  // force-ask, provenance and on-card set live on collaborator classes the
+  // broker's constructor builds before the prompter.
+  const brokerPart = `const t=require("./index.chunk-api.js");
+  var Starts=class{constructor(e){this.config=e}async firstUseSidePlace(e,r,i){if(!(r!==""||t.qn(e,(e=>this.config.getSession(e)))))try{return}catch(e){return}}};
+  var ForceAsk=class{constructor(e){this.config=e}async forceAskVerdict(e,r,i){return{cause:"ordinary"}}};
+  var Lookups=class{constructor(e){this.config=e}internalNameProvenanceVerdict(e,n){return}};
+  var Answers=class{constructor(e){this.config=e,this.allowedOnCardJustNow=new WeakSet}};
+  var Prompter=class{constructor(e,n){this.config=e,this.lookups=n}async handleToolPermission(e,r,i,a,o,s){let c=this.config.getSession(e),l=s?.nameTrustWithheld===!0;
       let f=s?.viaHostCliLauncher===!0||t.TF(c);
       if(s?.forcedDenial)return {behavior:"deny"};
-      let j=(0,G.randomUUID)(),M=J(s?.toolUseID),N=a?.length;
-      this.fallbacks++;return {behavior:"native",input:i};
-    }async firstUseSidePlace(e,r,i){if(!(r!==""||t.qn(e,(e=>this.config.getSession(e)))))try{return}catch(e){return}}async forceAskVerdict(e,r,i){return{cause:"ordinary"}}internalNameProvenanceVerdict(e,n){return}
-  };globalThis.Broker=Broker;
+      let O=a?.length,k=this.refusalWhereNobodyAnswers(e,r,O);if(k)return k;let A=this.cardOfAsk(s,i,a,O);return this.raiseCard(s,A,{signal:o,keeps:!1})
+    }refusalWhereNobodyAnswers(e,r,i){return}cardOfAsk(e,r){return{input:r}}raiseCard(e,r){this.fallbacks++;return {behavior:"native",input:r.input}}};
+  var Broker=class{constructor(e){this.config=e,this.lookups=new Lookups(e),this.forceAsk=new ForceAsk(e),this.starts=new Starts(e),this.answers=new Answers(e),this.prompter=new Prompter(e,this.lookups),this.questions=1}};globalThis.Broker=Broker;
   function hostPolicyReferences(c,r,e,a,ge){if(a!=="ordinary")return t.hm(e)?"org_requires_approval":0;return ge??=t._K(c?.query,r).then((e=>{let n=e;return t.jJ("desktop_ccd_own_ask_rules_read",{covers:n})}))}
   function nativeStartGate(e,r,i,a,o,c){if(!startTools.has(e)||t.qn(i,a))return!1;let l=a(i);return policy.continued(l)||remote(l,e,r)||count(l,o,c)>=10}`;
   const apiPart = `function apiTF(e){return!1}async function apiK(e,t){return flags.ownAsk}function apiHm(e){return flags.ask}function apiQn(e,t){return flags.unattended}
@@ -390,13 +396,14 @@ try {
   });
   vm.runInContext(patched, context);
   const mainWindow = context.makeMain({});
-  const broker = new context.Broker();
+  const broker = new context.Broker().prompter;
+  const deps = broker.__cdbSessionStartDeps;
+  assert.ok(deps && deps.starts && deps.forceAsk && deps.lookups && deps.answers, "constructor wiring hands the collaborators to the prompter");
   let listing = { state: { managedOnly: false, rules: [] } };
   const session = { ...parent(), permissionMode: "default", sideSessionStartsSinceUserMessage: 0,
     query: { listPermissionRules: async () => listing } };
   broker.config = { getSession: () => session, laptopMcpToolAsksEveryCall: () => false };
   broker.fallbacks = 0;
-  broker.allowedOnCardJustNow = new WeakSet();
   const call = (options = {}, tool = START, data = input) => broker.handleToolPermission("session", tool, data, [], undefined, options);
   await test("compiled: switch off -> upstream card, on -> dialog parented to Xmt", async () => {
     ipc(P.handlers, "cdb-session-start:set", false);
@@ -447,22 +454,22 @@ try {
     session.permissionMode = "plan"; assert.equal((await call()).behavior, "native"); session.permissionMode = "default";
   });
   await test("compiled: destination consent, count guard, provenance and force-ask verdicts stay separate", async () => {
-    broker.firstUseSidePlace = async () => ({ sentence: "New destination" }); assert.equal((await call()).behavior, "native"); delete broker.firstUseSidePlace;
+    deps.starts.firstUseSidePlace = async () => ({ sentence: "New destination" }); assert.equal((await call()).behavior, "native"); delete deps.starts.firstUseSidePlace;
     session.sideSessionStartsSinceUserMessage = 10; assert.equal((await call()).behavior, "native"); session.sideSessionStartsSinceUserMessage = 0;
-    broker.internalNameProvenanceVerdict = () => ({ decision: "ask" }); assert.equal((await call()).behavior, "native"); delete broker.internalNameProvenanceVerdict;
-    broker.forceAskVerdict = async () => ({ cause: "org_settings_unavailable" }); assert.equal((await call()).behavior, "native"); delete broker.forceAskVerdict;
+    deps.lookups.internalNameProvenanceVerdict = () => ({ decision: "ask" }); assert.equal((await call()).behavior, "native"); delete deps.lookups.internalNameProvenanceVerdict;
+    deps.forceAsk.forceAskVerdict = async () => ({ cause: "org_settings_unavailable" }); assert.equal((await call()).behavior, "native"); delete deps.forceAsk.forceAskVerdict;
   });
   await test("compiled: ordinary first-use ask for an explicit local folder reaches the dialog", async () => {
     const place = { key: "place-a", sentence: "Claude wants to start a session in a new folder." };
     const data = { ...input, cwd: destinationA, use_worktree: false };
-    broker.firstUseSidePlace = async () => place;
+    deps.starts.firstUseSidePlace = async () => place;
     choice = 1; diag.length = 0;
     const before = dialogCalls.length;
     const res = await call({ toolUseID: "t1" }, START, data);
     assert.equal(res.behavior, "allow"); assert.equal(dialogCalls.length, before + 1);
     assert.ok(dialogCalls.at(-1).options.detail.includes(place.sentence), "place sentence shown");
     assert.ok(dialogCalls.at(-1).options.detail.includes("Destination directory: " + destinationA));
-    assert.equal(broker.allowedOnCardJustNow.has(res), true, "a real answer stamps upstream's on-card set");
+    assert.equal(deps.answers.allowedOnCardJustNow.has(res), true, "a real answer stamps upstream's on-card set");
     assert.deepEqual(kept(), []);
     // A stored tuple grant never skips the dialog while the place is first-use.
     const tuple = JSON.stringify([KEY, destinationA]);
@@ -470,10 +477,10 @@ try {
     choice = 0;
     assert.equal((await call({}, START, data)).behavior, "deny"); assert.equal(dialogCalls.length, before + 2);
     // Once the place is known (no first-use sentence), the grant skips it.
-    broker.firstUseSidePlace = async () => undefined;
+    deps.starts.firstUseSidePlace = async () => undefined;
     assert.equal((await call({}, START, data)).behavior, "allow"); assert.equal(dialogCalls.length, before + 2);
     // Without an explicit cwd, a first-use place still keeps the card.
-    broker.firstUseSidePlace = async () => place;
+    deps.starts.firstUseSidePlace = async () => place;
     assert.equal((await call({}, START, input)).behavior, "native"); assert.deepEqual(kept(), ["firstUsePlace"]);
     // A reason other than the place sentence or the verified rule reason keeps the card.
     assert.equal((await call({ decisionReason: "Some other reason" }, START, data)).behavior, "native"); assert.deepEqual(kept(), ["firstUsePlace"]);
@@ -483,7 +490,7 @@ try {
     // The exact first-use sentence from a hook ask stays admitted.
     choice = 1;
     assert.equal((await call({ decisionReasonType: "hook", decisionReason: place.sentence, handedToPerson: true }, START, data)).behavior, "allow");
-    delete broker.firstUseSidePlace; P.store.forget(); diag.length = 0;
+    delete deps.starts.firstUseSidePlace; P.store.forget(); diag.length = 0;
   });
   await test("compiled: each refused ask logs exactly one card-kept line with its token", async () => {
     choice = 1; diag.length = 0;
@@ -512,12 +519,13 @@ try {
       [() => { flags.ownAsk = true; }, () => { flags.ownAsk = false; }, "ownAskRules"],
       [() => { session.permissionMode = "plan"; }, () => { session.permissionMode = "default"; }, "planMode"],
       [() => { session.sideSessionStartsSinceUserMessage = 10; }, () => { session.sideSessionStartsSinceUserMessage = 0; }, "startGate"],
-      [() => { broker.internalNameProvenanceVerdict = () => ({ decision: "ask" }); }, () => { delete broker.internalNameProvenanceVerdict; }, "provenance"],
-      [() => { broker.forceAskVerdict = async () => ({ standDown: "classifier" }); }, () => { delete broker.forceAskVerdict; }, "forceAsk:classifier"],
+      [() => { deps.lookups.internalNameProvenanceVerdict = () => ({ decision: "ask" }); }, () => { delete deps.lookups.internalNameProvenanceVerdict; }, "provenance"],
+      [() => { deps.forceAsk.forceAskVerdict = async () => ({ standDown: "classifier" }); }, () => { delete deps.forceAsk.forceAskVerdict; }, "forceAsk:classifier"],
       [() => { listing.state.managedOnly = true; }, () => { listing.state.managedOnly = false; }, "rules:listing"],
       [() => { listing.state.rules = [{ rule: START, behavior: "deny", source: "userSettings" }]; }, () => { listing.state.rules = []; }, "rules:deny"],
       [() => { broker.config.laptopMcpToolAsksEveryCall = () => true; }, () => { broker.config.laptopMcpToolAsksEveryCall = () => false; }, "laptopAsksEveryCall"],
-      [() => { mainWindow.visible = false; }, () => { mainWindow.visible = true; }, "window"]
+      [() => { mainWindow.visible = false; }, () => { mainWindow.visible = true; }, "window"],
+      [() => { broker.__cdbSessionStartDeps = undefined; }, () => { broker.__cdbSessionStartDeps = deps; }, "wiring"]
     ];
     for (const [on, off, token] of env) {
       on();
@@ -568,7 +576,12 @@ try {
   await test("compiled: partial injections, missing anchors and layout changes fail loud", () => {
     const broken = [
       ["partial injection", patched.replace("Start another session?", "partial injection")],
-      ["no card sink", original.replace("let j=(0,G.randomUUID)()", "let j=1")],
+      ["no card sink", original.replace("let A=this.cardOfAsk(", "let A=this.cardOfAsk2(")],
+      ["card sink not behind the last refusal", original.replace("if(k)return k;", "")],
+      ["collaborator not built by the broker", original.replace("this.starts=new Starts(e),", "")],
+      ["prompter built before a collaborator", original.replace("this.answers=new Answers(e),this.prompter=new Prompter(e,this.lookups)", "this.prompter=new Prompter(e,this.lookups),this.answers=new Answers(e)")],
+      ["collaborators built in another statement", original.replace("this.starts=new Starts(e),", "this.starts=new Starts(e);")],
+      ["on-card set missing", original.replace("this.allowedOnCardJustNow=new WeakSet", "this.allowedOnCard=new WeakSet")],
       ["duplicate", original + original],
       ["no split markers", brokerPart + apiPart],
       ["namespace from another chunk", original.replace('require("./index.chunk-api.js")', 'require("./index.chunk-other.js")')],
@@ -618,7 +631,7 @@ try {
 
     // Splice the patched method, the start gate and the rule matcher. Every
     // minified name is recovered from the release, not assumed.
-    const method = brokerSrc.match(/async handleToolPermission\([\w$]+(?:,[\w$]+){5}\)\{let [\w$]+=this\.config\.getSession\([^]*?\}(?=respondToToolPermission\()/)?.[0];
+    const method = brokerSrc.match(/async handleToolPermission\([\w$]+(?:,[\w$]+){5}\)\{let [\w$]+=this\.config\.getSession\([^]*?\}(?=respondToToolPermission\(|offersOfAsk\()/)?.[0];
     assert.ok(method && method.includes("/*__CDB_SESSION_START_PERMISSION__*/"), "real patched broker method found");
     // Namespace export names are re-minified per release: resolve each from
     // the same upstream call site the patch uses.
@@ -627,14 +640,21 @@ try {
     const hmName = site(/if\([\w$]+!=="ordinary"\)return [\w$]+\.([\w$]+)\([\w$]+\)\?"org_requires_approval":/);
     const kName = site(/\?\?=[\w$]+\.([\w$]+)\([\w$]+\?\.query,[\w$]+\)\.then\(\([\w$]+=>\{[^{}]{0,100}"desktop_ccd_own_ask_rules_read",/);
     const qnName = site(/\}async firstUseSidePlace\([\w$]+,[\w$]+,[\w$]+\)\{if\(!\([^{}]*?\|\|[\w$]+\.([\w$]+)\([\w$]+,\([\w$]+=>this\.config\.getSession\(/);
-    const planNs = method.match(/permissionMode!==[\w$]+\.([\w$]+)\.Plan/)[1];
-    const uuidNs = method.match(/=\(0,([\w$]+)\.randomUUID\)\(\)/)[1];
+    // v19.28495.1: plan-mode and card-id code moved out of the method (optional).
+    const planNs = method.match(/permissionMode!==[\w$]+\.([\w$]+)\.Plan/)?.[1];
+    const uuidNs = method.match(/=\(0,([\w$]+)\.randomUUID\)\(\)/)?.[1];
     // `if(a=<filter>(c,r,a),i=<identity>(i),h!==void 0&&a?.length&&this.askFirstSessionApprovals...`:
     // the input sanitizer and (5.11492+) the suggestion filter both pass their argument through here.
     // 6.28899.2: `a=ks(c,r,a),i=Bs(i);let x=...;if(h!==void 0&&a?.length&&(x||this.askFirstSessionApprovals...`.
     const preAsk = method.match(/(?:([\w$]+)=([\w$]+)\([\w$]+,[\w$]+,\1\),)?([\w$]+)=([\w$]+)\(\3\)[,;][^{}]{0,200}?[\w$]+(?:!==void 0)?&&[\w$]+\?\.length&&\(?(?:[\w$]+\|\|)?this\.askFirstSessionApprovals/);
-    assert.ok(preAsk, "real pre-ask sanitizer site found");
-    const identity = preAsk[4], suggestionFilter = preAsk[2];
+    // v19.28495.1: `x=this.offersOfAsk(b,r,i);i=x.suggestions,r=lp(r,QE);let S=o?.connectorRuleSaved===!0&&...`.
+    const preAskSplit = method.match(/,([\w$]+)=([\w$]+)\(\1,[\w$]+\);let [\w$]+=[\w$]+\?\.connectorRuleSaved===!0/);
+    assert.ok(preAsk || preAskSplit, "real pre-ask sanitizer site found");
+    const identity = preAsk ? preAsk[4] : preAskSplit[2], suggestionFilter = preAsk?.[2];
+    // The broker's constructor hands the prompter its collaborators (sub-patch B).
+    const wiring = brokerSrc.match(/\.__cdbSessionStartDeps=\{starts:this\.[\w$]+,forceAsk:this\.[\w$]+,lookups:this\.[\w$]+,answers:this\.[\w$]+\}/g);
+    assert.equal(wiring?.length, 1, "real broker constructor wires the prompter once");
+    assert.ok(method.includes("__cdbStartDeps=this.__cdbSessionStartDeps"), "the hook reads the wiring");
     const gate = brokerSrc.match(/function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(!([\w$]+)\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|(?:[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)\|\|)?[\w$]+\([\w$]+,[\w$]+,[\w$]+\)(?:\+[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)>10|>=10)\}/);
     assert.ok(gate && method.includes(gate[1] + "("), "real start gate found and called by the hook");
     const apiChunk = brokerSrc.match(new RegExp(`(?:^|[^\\w$.])${api.replace(/\$/g, "\\$")}=require\\("\\./(index[\\w.-]*\\.js)"\\)`))[1];
@@ -659,11 +679,11 @@ try {
     const realWin = new FakeWin();
     let mainWin = realWin;
     const nsOverrides = { [tfName]: () => false, [hmName]: () => false, [qnName]: () => false, [kName]: async () => false,
-      [planNs]: { Plan: "plan", Auto: "auto", Bypass: "bypassPermissions" } };
+      ...(planNs ? { [planNs]: { Plan: "plan", Auto: "auto", Bypass: "bypassPermissions" } } : {}) };
     Object.defineProperty(nsOverrides, mainExport, { get: () => mainWin });
     const passthrough = new Set(["Promise", "Object", "Array", "JSON", "Date", "Error", "TypeError", "Set", "Map", "WeakMap", "String", "Number",
       "Boolean", "Symbol", "Math", "RegExp", "undefined", "NaN", "Infinity", "globalThis", "process", "require", "isFinite", "parseInt", "Reflect"]);
-    const explicit = { [api]: soft(nsOverrides), [uuidNs]: { randomUUID: () => "req-" + Math.random() }, [identity]: x => x, ...(suggestionFilter ? { [suggestionFilter]: (_s, _t, x) => x } : {}),
+    const explicit = { [api]: soft(nsOverrides), ...(uuidNs ? { [uuidNs]: { randomUUID: () => "req-" + Math.random() } } : {}), [identity]: x => x, ...(suggestionFilter ? { [suggestionFilter]: (_s, _t, x) => x } : {}),
       [gate[2]]: new Set([START]), setTimeout: () => ({ unref() {} }), clearTimeout() {} };
     const scope = new Proxy({}, {
       has: (t, k) => typeof k !== "symbol" && !passthrough.has(k),
@@ -687,8 +707,18 @@ try {
       allowedOnCardJustNow: new WeakSet(),
       async forceAskVerdict() { return { cause: "ordinary" }; },
       async firstUseSidePlace() { return undefined; },
-      internalNameProvenanceVerdict() { return undefined; }
+      internalNameProvenanceVerdict() { return undefined; },
+      // v19.28495.1: the card is built and raised by sibling methods; the
+      // pre-card offers are computed by one more.
+      offersOfAsk(_b, _input, suggestions) { return { suggestions }; },
+      cardOfAsk(b, input) { return { toolName: b.toolName, input }; },
+      async raiseCard(b, card) {
+        cards.push({ toolName: card.toolName });
+        return { behavior: "card" };
+      }
     });
+    // The wired collaborators are the stubbed target (tests swap its methods).
+    target.__cdbSessionStartDeps = { starts: target, forceAsk: target, lookups: target, answers: target };
     const brokerThis = soft(target);
     target.config = soft({
       getSession: () => realSession,
