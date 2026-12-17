@@ -97,3 +97,4 @@ The first message comes from the prompt template in the settings row. Placeholde
 | `[cdb-jira] anchor:content` | The sidebar edge was not found; the page covers the whole view and shows a close button; Ctrl+Shift+J also closes it. |
 | `[cdb-jira] hook:native-view missing` / `hook:session-manager missing` | An upstream anchor moved; Send to agent or the artifact close rule is unavailable until the patch is refit. |
 | `[cdb-jira] navigate: no dispatcher` | The app could not open the new session; the notice names it instead. |
+| `[cdb-jira] view: page load failed <code> <desc>` | The Jira page did not load, so its view was removed again. `-20 ERR_BLOCKED_BY_CLIENT` means a request filter cancelled it: the page loads in its own session (`cdb-jira-tracker`) because upstream's default-session allowlist blocks `file://` pages once its `uiSchemesLatched` latch is set. |
