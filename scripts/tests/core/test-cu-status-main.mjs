@@ -1648,6 +1648,15 @@ section("Cowork (Linux): win32 refusals");
   ]);
   ok(sessOuts.every((c) => J(c) === J({ ok: false, error: "the Sessions sidebar row is Linux only" })),
      "Sessions sidebar row channels answer Linux only on win32", J(sessOuts));
+  const sysOuts = await Promise.all([
+    w.call("cdb-system-info:read"),
+    w.call("cdb-system-info:set", true),
+    w.call("cdb-system-info:unit-read"),
+    w.call("cdb-system-info:unit-set", "C"),
+    w.call("cdb-system-info:sample", "~"),
+  ]);
+  ok(sysOuts.every((c) => J(c) === J({ ok: false, error: "System info in the side panel is Linux only" })),
+     "System info channels answer Linux only on win32", J(sysOuts));
 }
 
 server.close();

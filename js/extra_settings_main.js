@@ -4125,6 +4125,56 @@
       if (typeof globalThis.__cdbSidebarSessionsRefresh === "function") globalThis.__cdbSidebarSessionsRefresh();
       return { ok: true, pinned: pinned, path: res.path };
     },
+    // System section in the Code side panel (patches/community/add_feature_system_info.nim).
+    // The set handlers save and ask the main half to re-run the page script in
+    // open windows; sample is the page's poll, answered by that main half.
+    "cdb-system-info:read": function () {
+      var p = __cdbEx_paths();
+      var jsonc = __cdbEx_readFileKey(p.jsonc, "systemInfo");
+      var json = __cdbEx_readFileKey(p.json, "systemInfo");
+      return { ok: true, enabled: (jsonc === undefined ? json : jsonc) === true,
+        lockedByJsonc: jsonc !== undefined ? true : null };
+    },
+    "cdb-system-info:set": function (enabled) {
+      if (typeof enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+      if (__cdbEx_readFileKey(__cdbEx_paths().jsonc, "systemInfo") !== undefined) {
+        return { ok: false, lockedByJsonc: true, error: "systemInfo is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (enabled) cfg.systemInfo = true;
+        else delete cfg.systemInfo;
+      });
+      if (!res.ok) return res;
+      if (typeof globalThis.__cdbSystemInfoRefresh === "function") globalThis.__cdbSystemInfoRefresh();
+      return { ok: true, enabled: enabled, path: res.path };
+    },
+    "cdb-system-info:unit-read": function () {
+      var p = __cdbEx_paths();
+      var jsonc = __cdbEx_readFileKey(p.jsonc, "systemInfoTempUnit");
+      var json = __cdbEx_readFileKey(p.json, "systemInfoTempUnit");
+      return { ok: true, unit: (jsonc === undefined ? json : jsonc) === "C" ? "C" : "F",
+        lockedByJsonc: jsonc !== undefined ? true : null };
+    },
+    "cdb-system-info:unit-set": function (unit) {
+      if (unit !== "F" && unit !== "C") return { ok: false, error: "unit must be \"F\" or \"C\"" };
+      if (__cdbEx_readFileKey(__cdbEx_paths().jsonc, "systemInfoTempUnit") !== undefined) {
+        return { ok: false, lockedByJsonc: true, error: "systemInfoTempUnit is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (unit === "C") cfg.systemInfoTempUnit = "C";
+        else delete cfg.systemInfoTempUnit;
+      });
+      if (!res.ok) return res;
+      if (typeof globalThis.__cdbSystemInfoRefresh === "function") globalThis.__cdbSystemInfoRefresh();
+      return { ok: true, unit: unit, path: res.path };
+    },
+    "cdb-system-info:sample": function (folder) {
+      if (folder !== undefined && (typeof folder !== "string" || folder.length > 4096 || folder.indexOf("\0") >= 0)) {
+        return { ok: false, error: "folder must be a path of at most 4096 characters" };
+      }
+      if (typeof globalThis.__cdbSystemInfoSample !== "function") return { ok: false, error: "System info is not installed" };
+      return globalThis.__cdbSystemInfoSample(folder || "");
+    },
     "cdb-alert-icons:read": function () {
       var p = __cdbEx_paths();
       var jsonc = __cdbEx_readFileKey(p.jsonc, "githubAlertIcons");
@@ -5065,6 +5115,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "GitHub alert callouts are Linux only" }; };
       } else if (ch.indexOf("cdb-sidebar-sessions:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "the Sessions sidebar row is Linux only" }; };
+      } else if (ch.indexOf("cdb-system-info:") === 0) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "System info in the side panel is Linux only" }; };
       }
     });
   }

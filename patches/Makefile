@@ -199,6 +199,10 @@ community/add_feature_sidebar_sessions: \
   ../js/sidebar_sessions_page.js \
   ../js/sidebar_sessions.css
 
+community/add_feature_system_info: \
+  ../js/system_info_main.js \
+  ../js/system_info_page.js
+
 community/add_feature_custom_shortcuts: \
   ../js/custom_shortcuts_main.js \
   ../js/custom_shortcuts_page.js

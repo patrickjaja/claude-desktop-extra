@@ -169,6 +169,14 @@ api.sidebarSessionsPinnedRead(); api.sidebarSessionsPinnedSet("yes"); api.sideba
 ok(JSON.stringify(calls) === '[["cdb-sidebar-sessions:read"],["cdb-sidebar-sessions:set",false],["cdb-sidebar-sessions:set",true],["cdb-sidebar-sessions:pinned-read"],["cdb-sidebar-sessions:pinned-set",false],["cdb-sidebar-sessions:pinned-set",true]]',
    "Sessions sidebar row uses fixed channels and boolean arguments");
 calls.length = 0;
+api.systemInfoRead(); api.systemInfoSet("yes"); api.systemInfoSet(true);
+api.systemInfoUnitRead(); api.systemInfoUnitSet("K"); api.systemInfoUnitSet("C");
+api.systemInfoSample({ path: "/" }); api.systemInfoSample("x".repeat(5000));
+ok(JSON.stringify(calls) === JSON.stringify([["cdb-system-info:read"], ["cdb-system-info:set", false], ["cdb-system-info:set", true],
+  ["cdb-system-info:unit-read"], ["cdb-system-info:unit-set", "F"], ["cdb-system-info:unit-set", "C"],
+  ["cdb-system-info:sample", ""], ["cdb-system-info:sample", "x".repeat(4097)]]),
+   "System info uses fixed channels; unit is F or C; the folder is a string cut past the main side's limit");
+calls.length = 0;
 api.githubAlertIconsRead(); api.githubAlertIconsSet("yes"); api.githubAlertIconsSet(true);
 ok(JSON.stringify(calls) === '[["cdb-alert-icons:read"],["cdb-alert-icons:set",false],["cdb-alert-icons:set",true]]',
    "Alert icons use fixed channels and boolean arguments");
