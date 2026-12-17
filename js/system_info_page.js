@@ -5,10 +5,10 @@
  * enabled:false removes everything an earlier run added.
  *
  * The panel is remote claude.ai code. Anchors (baseline/SYSTEM_INFO_ANCHORS.md):
- * section titles in section[data-rail-section] header buttons, the card
- * wrappers [data-rail-card] (Changes = "pullRequests"), the Environment folder
- * row (span[aria-label] parent + span.truncate name). A missed anchor logs one
- * "[cdb-system-info] anchor:<key>" warning and leaves the panel alone.
+ * the card wrappers [data-rail-card] (environment, pullRequests = Changes,
+ * connectors), with the section titles as a fallback, and the Environment
+ * folder row (span[aria-label] parent + span.truncate name). A missed anchor
+ * logs one "[cdb-system-info] anchor:<key>" warning and leaves the panel alone.
  *
  * ASCII only: the patch embeds this file as a string.
  */
@@ -49,7 +49,7 @@
   var more = store(KEY_MORE);
   var data = null;
   var wrap = null, refs = null;
-  var timer = null, inflight = false, observer = null, pending = null, lastEnsure = 0;
+  var timer = null, inflight = 0, observer = null, pending = null, lastEnsure = 0, buildFailedAt = 0;
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -70,23 +70,27 @@
     }
     return null;
   }
+  // By card id first (the same in every UI language), then by English title.
+  function railSection(card, title) {
+    return document.querySelector('[data-rail-card="' + card + '"] section[data-rail-section]') || titledSection(title);
+  }
   function cardOf(section) {
     return section ? (section.closest("[data-rail-card]") || section.parentElement) : null;
   }
 
-  // The card our section follows: Changes ("pullRequests", hidden by upstream
-  // when there is no repository), else Environment.
+  // The card our section follows: Changes ("pullRequests"), else Environment
+  // when upstream hides Changes (no repository) or it is gone.
   function anchor() {
-    var env = titledSection("Environment");
+    var env = railSection("environment", "Environment");
     if (!env) return null;
     var changes = document.querySelector('[data-rail-card="pullRequests"]') || cardOf(titledSection("Changes"));
-    if (changes) return changes;
-    warn("anchor:changes", "no Changes card; the System section follows Environment");
+    if (changes && getComputedStyle(changes).display !== "none") return changes;
+    if (!changes) warn("anchor:changes", "no Changes card; the System section follows Environment");
     return cardOf(env);
   }
 
   function folder() {
-    var env = titledSection("Environment");
+    var env = railSection("environment", "Environment");
     var label = env && env.querySelector('button span[aria-label^="~"], button span[aria-label^="/"]');
     if (!label) { warn("anchor:folder", "no folder row in Environment; disk use is for the home folder"); return ""; }
     var btn = label.closest("button");
@@ -107,15 +111,14 @@
   function model(s) {
     return String(s || "").replace(/\((R|TM|C)\)/gi, "").replace(/\bCPU\b/g, "").replace(/\s+/g, " ").trim();
   }
-  function paint(fill, pct, neutralOpacity) {
-    fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
-    fill.classList.toggle("text-danger", pct >= 95);
-    fill.style.color = pct >= 85 && pct < 95 ? AMBER : "";
-    fill.style.opacity = pct >= 85 ? "1" : String(neutralOpacity);
-  }
   function level(node, pct) {
     node.classList.toggle("text-danger", pct >= 95);
     node.style.color = pct >= 85 && pct < 95 ? AMBER : "";
+  }
+  function paint(fill, pct) {
+    fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+    level(fill, pct);
+    fill.style.opacity = pct >= 85 ? "1" : ".75";
   }
 
   // --- building ------------------------------------------------------------------
@@ -199,8 +202,12 @@
   }
 
   function build() {
-    var template = titledSection("Connectors") || titledSection("Environment");
-    var h = template && template.firstElementChild ? header(template) : null;
+    var templates = [railSection("connectors", "Connectors"), railSection("environment", "Environment")];
+    var template = null, h = null;
+    for (var t = 0; t < templates.length && !h; t++) {
+      template = templates[t];
+      h = template && template.firstElementChild ? header(template) : null;
+    }
     if (!h) { warn("anchor:header", "no section header to copy; the System section is not shown"); return null; }
     var moreTemplate = null;
     var buttons = document.querySelectorAll("section[data-rail-section] button");
@@ -209,7 +216,8 @@
       if (t === "Show more" || t === "Show less") { moreTemplate = buttons[i]; break; }
     }
 
-    var card = el("div", (cardOf(template) && cardOf(template).className) || "relative flex-col contents");
+    var cardClass = ((cardOf(template) && cardOf(template).className) || "relative flex-col contents").replace(/(^|\s)hidden(?=\s|$)/g, " ").trim();
+    var card = el("div", cardClass);
     card.setAttribute("data-rail-card", CARD);
     card.setAttribute("data-cdb-system-info", "");
     var section = el("section", template.className.replace(/(^|\s)pb-sm(?=\s|$)/g, " ").replace(/\s+/g, " ").trim());
@@ -289,11 +297,11 @@
 
     var memPct = Math.round(100 * d.mem.used / d.mem.total);
     r.cpu.detail.textContent = "load " + d.cpu.load[0].toFixed(2);
-    r.cpu.pct.textContent = d.cpu.pct + "%"; level(r.cpu.pct, d.cpu.pct); paint(r.cpu.fill, d.cpu.pct, 0.75);
+    r.cpu.pct.textContent = d.cpu.pct + "%"; level(r.cpu.pct, d.cpu.pct); paint(r.cpu.fill, d.cpu.pct);
     r.mem.detail.textContent = gib(d.mem.used) + " / " + gib(d.mem.total) + " GiB";
-    r.mem.pct.textContent = memPct + "%"; level(r.mem.pct, memPct); paint(r.mem.fill, memPct, 0.75);
+    r.mem.pct.textContent = memPct + "%"; level(r.mem.pct, memPct); paint(r.mem.fill, memPct);
     r.disk.detail.textContent = dk ? gib(dk.free) + " GiB free" : "";
-    r.disk.pct.textContent = dk ? dk.pct + "%" : DASH; level(r.disk.pct, dk ? dk.pct : 0); paint(r.disk.fill, dk ? dk.pct : 0, 0.75);
+    r.disk.pct.textContent = dk ? dk.pct + "%" : DASH; level(r.disk.pct, dk ? dk.pct : 0); paint(r.disk.fill, dk ? dk.pct : 0);
 
     if (!more) return;
     var per = d.cpu.perCore || [];
@@ -307,8 +315,7 @@
     per.forEach(function (p, i) {
       var f = r.cores.children[i].firstChild;
       f.style.height = Math.max(p, 5) + "%";
-      f.classList.toggle("text-danger", p >= 95);
-      f.style.color = p >= 85 && p < 95 ? AMBER : "";
+      level(f, p);
     });
     r.cpuModel.textContent = d.cpu.threads + " threads" + (model(d.cpu.model) ? DOT + model(d.cpu.model) : "");
     r.cpuLoad.textContent = "Load average " + d.cpu.load.map(function (v) { return v.toFixed(2); }).join(DOT);
@@ -320,26 +327,30 @@
     if (hasSwap) {
       var swapPct = Math.round(100 * d.mem.swapUsed / d.mem.swapTotal);
       r.swapVal.textContent = gib(d.mem.swapUsed) + " / " + gib(d.mem.swapTotal) + " GiB" + DOT + swapPct + "%";
-      paint(r.swapBar.fill, swapPct, 0.75);
+      paint(r.swapBar.fill, swapPct);
     }
     r.diskSize.textContent = dk ? gib(dk.used) + " GiB used" + DOT + gib(dk.total) + " GiB size" : "Disk did not answer in time";
   }
 
   // --- data ------------------------------------------------------------------------
+  // inflight = start time of the poll still waiting; one that never answers
+  // stops blocking new polls after 8 s.
   function tick() {
-    if (!wrap || !wrap.isConnected || inflight || document.visibilityState !== "visible") return;
+    if (!wrap || !wrap.isConnected || document.visibilityState !== "visible") return;
+    if (inflight && Date.now() - inflight < 8000) return;
+    if (inflight) warn("sample", "a poll did not answer in 8 s");
     var api = window.cdbExtra;
     if (!api || typeof api.systemInfoSample !== "function") { warn("bridge", "window.cdbExtra.systemInfoSample is missing"); return; }
-    inflight = true;
+    var mine = inflight = Date.now();
     var p;
-    try { p = api.systemInfoSample(folder()); } catch (e) { inflight = false; return; }
+    try { p = api.systemInfoSample(folder()); } catch (e) { inflight = 0; return; }
     Promise.resolve(p).then(function (res) {
-      inflight = false;
+      if (inflight === mine) inflight = 0;
       if (!res || res.ok !== true) { warn("sample", (res && res.error) || "no answer"); return; }
       data = res;
       render();
     }, function (err) {
-      inflight = false;
+      if (inflight === mine) inflight = 0;
       warn("sample", String((err && err.message) || err));
     });
   }
@@ -355,7 +366,13 @@
     var a = anchor();
     if (!a || !a.parentNode) return;
     if (wrap && wrap.isConnected && wrap.previousElementSibling === a) return;
-    if (!wrap) { wrap = build(); if (!wrap) return; render(); }
+    if (!wrap) {
+      // A failed build (no header to copy) is retried at most every 5 s.
+      if (Date.now() - buildFailedAt < 5000) return;
+      wrap = build();
+      if (!wrap) { buildFailedAt = Date.now(); return; }
+      render();
+    }
     a.parentNode.insertBefore(wrap, a.nextSibling);
     tick();
   }

@@ -4210,17 +4210,18 @@
       select.disabled = false;
       select.addEventListener("change", function () {
         var next = select.value === "C" ? "C" : "F";
-        select.disabled = true;
-        api.systemInfoUnitSet(next).then(function (r) {
-          select.disabled = false;
-          if (failed(r)) { select.value = next === "C" ? "F" : "C"; toast("Could not change the temperature unit: " + reason(r), true); return; }
-          state.textContent = describe(next);
-          toast(next === "C" ? "Temperature in Celsius" : "Temperature in Fahrenheit");
-        }, function (err) {
+        function fail(msg) {
           select.disabled = false;
           select.value = next === "C" ? "F" : "C";
-          toast("Could not change the temperature unit: " + (err && err.message ? err.message : String(err)), true);
-        });
+          toast("Could not change the temperature unit: " + msg, true);
+        }
+        select.disabled = true;
+        api.systemInfoUnitSet(next).then(function (r) {
+          if (failed(r)) { fail(reason(r)); return; }
+          select.disabled = false;
+          state.textContent = describe(next);
+          toast(next === "C" ? "Temperature in Celsius" : "Temperature in Fahrenheit");
+        }, function (err) { fail(err && err.message ? err.message : String(err)); });
       });
     }, function (err) { state.textContent = "Unavailable: " + (err && err.message ? err.message : String(err)); });
     return row;

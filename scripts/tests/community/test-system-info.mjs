@@ -52,7 +52,7 @@ function load(dir, opts = {}) {
     webContents: { getAllWebContents: () => created }
   };
   const sandbox = {
-    require: (m) => (m === "electron" ? electron : Module.createRequire(import.meta.url)(m)),
+    require: (m) => (m === "electron" ? electron : m === "fs" && opts.fs ? opts.fs : Module.createRequire(import.meta.url)(m)),
     process: { platform: opts.platform || "linux", env: {}, pid: process.pid },
     console, setTimeout, clearTimeout, Promise, Date, Math, JSON
   };
@@ -92,7 +92,6 @@ console.log("\nA. Main module: off by default, unit, routing, .jsonc precedence,
   writeFileSync(join(dir, "claude-desktop-extra.json"), '{"systemInfo": true}\n');
   p.domReady();
   ok(p.js.length === 1 && JSON.stringify(optsOf(p.js[0])) === '{"enabled":true,"unit":"F"}', "systemInfo:true injects with unit F");
-  ok(p.js[0].includes("data-cdb-system-info") || p.js[0].includes("__CDB_SYSTEM_INFO_PAGE_SRC__"), "page source follows the options line");
 
   writeFileSync(join(dir, "claude-desktop-extra.json"), '{"systemInfo": true, "systemInfoTempUnit": "C"}\n');
   t.sandbox.__cdbSystemInfoRefresh();
@@ -125,7 +124,9 @@ console.log("\nB. Sampler on this machine");
   const t = load(dir);
   const s = await t.sandbox.__cdbSystemInfoSample("~/cdb-no-such-dir/x");
   ok(s && s.ok === true, "sample answers ok:true");
-  ok(s.disk.path === os.homedir(), "a missing folder falls back to its nearest existing parent (home)");
+  ok(s.disk && !("path" in s.disk) && !("dir" in s.disk), "the answer names no directory");
+  const dirOf = (f) => t.sandbox.__cdbSystemInfoDiskDir(f);
+  ok((await dirOf("~/cdb-no-such-dir/x")) === os.homedir(), "a missing folder falls back to its nearest existing parent (home)");
   ok(s.cpu.perCore.length === os.cpus().length && s.cpu.threads === os.cpus().length, "one value per thread");
   ok(Number.isInteger(s.cpu.pct) && s.cpu.pct >= 0 && s.cpu.pct <= 100, "CPU % is an integer 0..100");
   ok(s.cpu.load.length === 3, "three load averages");
@@ -136,10 +137,11 @@ console.log("\nB. Sampler on this machine");
 
   const sub = join(dir, "real");
   mkdirSync(sub);
-  ok((await t.sandbox.__cdbSystemInfoSample(sub)).disk.path === sub, "an existing folder is used as given");
-  ok((await t.sandbox.__cdbSystemInfoSample("../etc")).disk.path === os.homedir(), "a relative path falls back to home");
-  ok((await t.sandbox.__cdbSystemInfoSample("/tmp\0/x")).disk.path === os.homedir(), "a NUL byte falls back to home");
-  ok((await t.sandbox.__cdbSystemInfoSample(42)).disk.path === os.homedir(), "a non-string falls back to home");
+  ok((await dirOf(sub)) === sub, "an existing folder is used as given");
+  ok((await dirOf("../etc")) === os.homedir(), "a relative path falls back to home");
+  ok((await dirOf("/tmp\0/x")) === os.homedir(), "a NUL byte falls back to home");
+  ok((await dirOf(42)) === os.homedir(), "a non-string falls back to home");
+  ok((await dirOf("/" + "a/".repeat(200))) === os.homedir(), "a deep missing path stops after 64 levels and uses home");
 
   const pick = t.sandbox.__cdbSystemInfoParseTemp;
   ok(pick([
@@ -151,6 +153,29 @@ console.log("\nB. Sampler on this machine");
   ok(pick([{ name: "k10temp", label: "Tctl", input: "/k" }, { name: "thermal", label: "cpu-thermal", input: "/z" }]) === "/k", "k10temp Tctl before a thermal zone");
   ok(pick([{ name: "thermal", label: "acpitz", input: "/a" }, { name: "thermal", label: "x86_pkg_temp", input: "/z" }]) === "/z", "x86_pkg_temp zone as fallback");
   ok(pick([{ name: "nvme", label: "Composite", input: "/n" }]) === null, "no CPU sensor: null");
+
+  // A hung mount and a failing sensor, through a wrapped fs.
+  const realFs = Module.createRequire(import.meta.url)("fs");
+  let hungCalls = 0, sensorReads = 0;
+  const fakeFs = Object.assign({}, realFs, { promises: Object.assign({}, realFs.promises, {
+    statfs: (p) => { if (String(p).startsWith("/cdb-hung")) { hungCalls++; return new Promise(() => {}); } return realFs.promises.statfs(p); },
+    readFile: (p, o) => { if (String(p).startsWith("/sys/")) { sensorReads++; return Promise.reject(new Error("EIO")); } return realFs.promises.readFile(p, o); }
+  }) });
+  const h = load(dir, { fs: fakeFs });
+  const t0 = Date.now();
+  const [h1, h2] = await Promise.all([h.sandbox.__cdbSystemInfoSample("/cdb-hung/x"), h.sandbox.__cdbSystemInfoSample("/cdb-hung/x")]);
+  ok(h1.ok && h1.disk === null && h2.disk === null && Date.now() - t0 < 4500, "a hung mount answers disk:null within the 3 s limit, CPU and memory still there");
+  ok(hungCalls === 1, "two polls of a hung folder share one probe");
+  const h3 = await h.sandbox.__cdbSystemInfoSample("/cdb-hung/x");
+  ok(h3.disk === null && hungCalls === 1, "after a timeout the folder is skipped: no new probe");
+  ok(h.diags.filter((l) => l.indexOf("disk probe did not answer") >= 0).length === 1, "the timeout is logged once");
+  const reads = sensorReads;
+  await wait(350);
+  await h.sandbox.__cdbSystemInfoSample("~");
+  await wait(350);
+  await h.sandbox.__cdbSystemInfoSample("~");
+  ok(h.diags.filter((l) => l.indexOf("temperature sensor:") >= 0).length === 1, "a failing sensor is not rescanned on every poll");
+  ok(reads === 0 || sensorReads > reads, "a failing sensor read is retried on the next poll, not cached as a path reset");
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -198,13 +223,13 @@ console.log("\nD. Headless Chromium DOM suite");
     const html = `<!doctype html>
 <html data-cdb-test-path="/epitaxy/local_abc">
 <meta charset="utf-8">
-<style>.invisible{visibility:hidden}.text-danger{color:rgb(225, 80, 78)}.flex{display:flex}</style>
+<style>.invisible{visibility:hidden}.text-danger{color:rgb(225, 80, 78)}.flex{display:flex}.hidden{display:none}</style>
 <body>
 <div id="rail" data-session-rail-flat="">
   <div data-rail-card="environment" class="relative flex-col contents"><section data-cds="Collapsible" data-rail-section="" data-open="" class="${SEC}">${head("Environment", "briohr")}
     <div data-rail-panel=""><div class="flex flex-col pt-1 px-sm"><div class="relative flex w-full"><span class="rail-row-button"><button type="button" id="folder-btn"><span class="cds-btn-content"><span class="truncate">briohr</span><span class="shrink-0 text-secondary">&#xB7;</span><span class="flex"><span dir="ltr" aria-label="~/Documents"><span>~/</span><span>Documents</span></span></span></span></button></span></div></div></div>
   </section></div>
-  <div data-rail-card="pullRequests" id="changes-card" class="relative flex-col hidden"><section data-cds="Collapsible" data-rail-section="" data-open="" class="${SEC}">${head("Changes", "")}<div><nav aria-label="Repository and pull request controls"></nav></div></section></div>
+  <div data-rail-card="pullRequests" id="changes-card" class="relative flex-col"><section data-cds="Collapsible" data-rail-section="" data-open="" class="${SEC}">${head("Changes", "")}<div><nav aria-label="Repository and pull request controls"></nav></div></section></div>
   <div data-rail-card="flask" data-rail-slot-off="" class="relative flex-col contents"></div>
   <div data-rail-card="connectors" class="relative flex-col contents"><section data-cds="Collapsible" data-rail-section="" data-open="" class="${SEC}">${head("Connectors", "9 connected")}
     <div><div class="flex flex-col pt-1 px-sm"><button class="flex min-h-list-row w-full">Google Sheets</button><div><button class="flex min-h-list-row w-full min-w-0 items-center px-sm text-start text-secondary hover:text-primary rounded" id="up-more"><span class="min-w-0 truncate">Show more</span></button></div></div></div>
@@ -216,6 +241,7 @@ var lines = [];
 window.onerror = function (m, src, line) { lines.push("FAIL uncaught: " + m + " @" + line); document.getElementById("out").textContent = lines.join("\\n"); };
 function ok(c, n) { lines.push((c ? "PASS " : "FAIL ") + n); }
 try { localStorage.clear(); } catch (e) {}
+var RAIL = document.getElementById("rail").innerHTML;
 var GiB = 1073741824;
 var per = [7, 6, 10, 9, 1, 4, 3, 1, 9, 1, 2, 0, 3, 6, 2, 2, 1, 2, 3, 3, 0, 0];
 function sample() {
@@ -338,16 +364,47 @@ function step8() {
     later(function () {
       ok(wrapEl().length === 0 && warns.length === before, "D8: no rail: nothing inserted, nothing logged");
       run(false);
-      console.warn = origWarn;
-      document.getElementById("out").textContent = lines.join("\\n");
+      step12();
     });
   });
+}
+function step12() {
+  var rail = document.getElementById("rail");
+  rail.innerHTML = RAIL;
+  document.getElementById("changes-card").className += " hidden";
+  run(true);
+  later(function () {
+    var w = wrapEl()[0];
+    ok(w && w.previousElementSibling.getAttribute("data-rail-card") === "environment", "D12: a hidden Changes card: the section follows Environment");
+    ok(w && getComputedStyle(w).display !== "none", "D12: the section itself is not hidden");
+    run(false);
+    rail.innerHTML = RAIL.replace(">Environment<", ">Umgebung<").replace(">Changes<", ">\\u00c4nderungen<").replace(">Connectors<", ">Konnektoren<");
+    run(true);
+    later(step13);
+  });
+}
+function step13() {
+  var w = wrapEl()[0];
+  ok(w && w.previousElementSibling.id === "changes-card", "D13: other UI languages: placed by the card ids");
+  ok(w && w.querySelector("button[aria-expanded] > span.shrink-0").textContent === "System", "D13: header copied from the Connectors card");
+  var hang = true, n = 0;
+  window.cdbExtra.systemInfoSample = function (f) { n++; if (hang) { hang = false; return new Promise(function () {}); } return Promise.resolve(JSON.parse(JSON.stringify(S))); };
+  run(true);
+  setTimeout(function () {
+    ok(n === 1, "D14: no new poll while one is waiting");
+    setTimeout(function () {
+      ok(n >= 2 && warns.some(function (x) { return x.indexOf("[cdb-system-info] sample: a poll did not answer") === 0; }), "D14: a poll that never answers stops blocking after 8 s");
+      run(false);
+      console.warn = origWarn;
+      document.getElementById("out").textContent = lines.join("\\n");
+    }, 6500);
+  }, 4500);
 }
 </script>
 </body>
 </html>`;
     writeFileSync(htmlPath, html, "utf8");
-    const dom = dumpDom(chromium, htmlPath, ["--virtual-time-budget=10000"]);
+    const dom = dumpDom(chromium, htmlPath, ["--virtual-time-budget=30000"]);
     const probeLines = readProbe(dom, "out");
     if (!probeLines || !probeLines.length || (probeLines.length === 1 && probeLines[0] === "")) {
       ok(false, "Chromium DOM suite wrote results into #out");

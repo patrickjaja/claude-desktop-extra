@@ -4169,11 +4169,11 @@
       return { ok: true, unit: unit, path: res.path };
     },
     "cdb-system-info:sample": function (folder) {
-      if (folder !== undefined && (typeof folder !== "string" || folder.length > 4096 || folder.indexOf("\0") >= 0)) {
-        return { ok: false, error: "folder must be a path of at most 4096 characters" };
-      }
       if (typeof globalThis.__cdbSystemInfoSample !== "function") return { ok: false, error: "System info is not installed" };
-      return globalThis.__cdbSystemInfoSample(folder || "");
+      // Anything but a plain path string means the home folder (checked again
+      // in js/system_info_main.js); CPU and memory are still answered.
+      var ok = typeof folder === "string" && folder.length <= 4096 && folder.indexOf("\0") < 0;
+      return globalThis.__cdbSystemInfoSample(ok ? folder : "");
     },
     "cdb-alert-icons:read": function () {
       var p = __cdbEx_paths();

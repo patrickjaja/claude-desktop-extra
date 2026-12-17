@@ -10,7 +10,9 @@
  * (cdb-system-info:sample in js/extra_settings_main.js calls
  * globalThis.__cdbSystemInfoSample): CPU use from os.cpus() deltas, memory from
  * os.freemem() (MemAvailable on Linux) and /proc/meminfo, disk from
- * fs.statfsSync() of the session folder, CPU temperature from /sys/class/hwmon.
+ * fs.promises.statfs() of the session folder, CPU temperature from
+ * /sys/class/hwmon. Disk and sensor reads are asynchronous, one at a time, and
+ * time-limited, so a hung network mount never blocks the main process.
  *
  * Switch: systemInfo in claude-desktop-extra.json / .jsonc (the .jsonc wins),
  * off by default. Unit: systemInfoTempUnit "C", else Fahrenheit. Both are read
@@ -85,23 +87,31 @@
     return out;
   }
 
-  function readKey(file, key) {
+  function readCfg(file) {
     var raw;
-    try { raw = _fs.readFileSync(file, "utf8"); } catch (e) { return undefined; }
+    try { raw = _fs.readFileSync(file, "utf8"); } catch (e) { return {}; }
     try {
       var cfg = JSON.parse(stripJsonc(raw) || "{}");
-      if (cfg && typeof cfg === "object" && !Array.isArray(cfg)) return cfg[key];
+      if (cfg && typeof cfg === "object" && !Array.isArray(cfg)) return cfg;
     } catch (e2) {}
-    return undefined;
+    return {};
   }
 
+  var cached = null, cachedAt = 0;
   function settings() {
     try { (globalThis.__cdbCfgMigrate || function () {})(); } catch (e) {}
     var ud;
     try { ud = _electron.app.getPath("userData"); } catch (e) { return { enabled: false, unit: "F" }; }
-    var jc = _path.join(ud, "claude-desktop-extra.jsonc"), js = _path.join(ud, "claude-desktop-extra.json");
-    function pick(key) { var v = readKey(jc, key); return v === undefined ? readKey(js, key) : v; }
-    return { enabled: pick("systemInfo") === true, unit: pick("systemInfoTempUnit") === "C" ? "C" : "F" };
+    var jc = readCfg(_path.join(ud, "claude-desktop-extra.jsonc")), js = readCfg(_path.join(ud, "claude-desktop-extra.json"));
+    function pick(key) { return jc[key] === undefined ? js[key] : jc[key]; }
+    cached = { enabled: pick("systemInfo") === true, unit: pick("systemInfoTempUnit") === "C" ? "C" : "F" };
+    cachedAt = Date.now();
+    return cached;
+  }
+  // The sampler's gate, polled every 2 s per window: the files are read at most
+  // once a second (a refresh after a settings change reads them at once).
+  function settingsCached() {
+    return cached && Date.now() - cachedAt < 1000 ? cached : settings();
   }
 
   function injectHost(rawUrl) {
@@ -190,58 +200,88 @@
     return out;
   }
 
+  // A stuck syscall keeps its libuv worker until it returns, and the pool has
+  // four. So every probe below runs once at a time (callers share its promise)
+  // and is waited for only up to a limit.
+  var TIMEOUT = {};
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function limited(promise, ms) {
+    var timer;
+    var cut = new Promise(function (r) { timer = setTimeout(function () { r(TIMEOUT); }, ms); });
+    return Promise.race([promise, cut]).then(function (v) { clearTimeout(timer); return v; });
+  }
+
   var tempPath; // undefined = not scanned yet, null = no sensor
+  var tempRun = null, tempValue = null;
   function readTempC() {
     if (tempPath === undefined) {
       tempPath = parseTemp(scanTemp());
       log("temperature sensor: " + (tempPath || "none"));
     }
     if (!tempPath) return Promise.resolve(null);
-    var at = tempPath;
-    return _fsp.readFile(at, "utf8").then(function (raw) {
-      var milli = parseInt(raw, 10);
-      if (!isFinite(milli)) { tempPath = undefined; return null; }
-      return Math.round(milli / 100) / 10;
-    }, function () { tempPath = undefined; return null; });
+    if (!tempRun) {
+      tempRun = _fsp.readFile(tempPath, "utf8").then(function (raw) {
+        var milli = parseInt(raw, 10);
+        tempValue = isFinite(milli) ? Math.round(milli / 100) / 10 : null;
+      }, function () { tempValue = null; }).then(function () { tempRun = null; });
+    }
+    return limited(tempRun, 2000).then(function (v) { return v === TIMEOUT ? null : tempValue; });
   }
 
   function meminfo() {
-    var out = {};
-    readText("/proc/meminfo").split("\n").forEach(function (line) {
-      var m = /^(\w+):\s+(\d+)\s*kB/.exec(line);
-      if (m) out[m[1]] = Number(m[2]) * 1024;
-    });
-    return out;
+    return _fsp.readFile("/proc/meminfo", "utf8").then(function (raw) {
+      var out = {};
+      raw.split("\n").forEach(function (line) {
+        var m = /^(\w+):\s+(\d+)\s*kB/.exec(line);
+        if (m) out[m[1]] = Number(m[2]) * 1024;
+      });
+      return out;
+    }, function () { return {}; });
   }
 
   // The panel's folder text ("~/Documents/briohr") is remote input: anything
-  // that is not an existing directory falls back to its nearest existing
-  // parent, then to the home directory.
-  // Async with a time limit: a folder on a hung network mount must never block
-  // the main process (the rule js/extra_settings_main.js keeps); the disk part
-  // is null then.
-  function resolveFolder(raw) {
+  // that is not a valid absolute path means the home folder.
+  function startPath(raw) {
     var home = _os.homedir();
     var p = typeof raw === "string" && raw.length <= 4096 && raw.indexOf("\0") < 0 ? raw.trim() : "";
     if (p === "~" || p.indexOf("~/") === 0) p = home + p.slice(1);
     if (!p || !_path.isAbsolute(p)) p = home;
-    function up(dir) {
-      return _fsp.stat(dir).then(function (st) { return st.isDirectory() ? dir : Promise.reject(); }).catch(function () {
-        var parent = _path.dirname(dir);
-        return parent === dir ? home : up(parent);
-      });
-    }
-    return up(_path.resolve(p));
+    return _path.resolve(p);
   }
 
+  // statfs of the nearest existing parent (at most 64 levels up), else of home.
+  function statfsUp(dir, depth) {
+    return _fsp.statfs(dir).then(function (s) { return { s: s, dir: dir }; }, function () {
+      var parent = _path.dirname(dir), home = _os.homedir();
+      if (parent !== dir && depth < 64) return statfsUp(parent, depth + 1);
+      return dir === home ? Promise.reject(new Error("no file system")) : statfsUp(home, 64);
+    });
+  }
+
+  var diskRuns = {}; // start path -> the probe still running for it
+  var diskBlocked = {}; // start path -> time until which it is skipped after a timeout
   function disk(folder) {
-    var work = resolveFolder(folder).then(function (p) {
-      return _fsp.statfs(p).then(function (s) {
-        var total = s.blocks * s.bsize, used = (s.blocks - s.bfree) * s.bsize, free = s.bavail * s.bsize;
-        return { path: p, total: total, used: used, free: free, pct: used + free > 0 ? Math.round(100 * used / (used + free)) : 0 };
-      });
-    }).catch(function () { return null; });
-    return Promise.race([work, wait(3000).then(function () { return null; })]);
+    var p = startPath(folder);
+    if (diskBlocked[p] > Date.now()) return Promise.resolve(null);
+    if (!diskRuns[p]) {
+      // At most two probes in flight, whatever paths a page sends.
+      if (Object.keys(diskRuns).length >= 2) return Promise.resolve(null);
+      diskRuns[p] = statfsUp(p, 0).then(function (r) {
+        var s = r.s, total = s.blocks * s.bsize, used = (s.blocks - s.bfree) * s.bsize, free = s.bavail * s.bsize;
+        return { total: total, used: used, free: free, pct: used + free > 0 ? Math.round(100 * used / (used + free)) : 0, dir: r.dir };
+      }, function () { return null; }).then(function (v) { delete diskRuns[p]; return v; });
+    }
+    return limited(diskRuns[p], 3000).then(function (v) {
+      if (v === TIMEOUT) {
+        if (!(diskBlocked[p] > Date.now())) {
+          if (Object.keys(diskBlocked).length > 50) diskBlocked = {};
+          diskBlocked[p] = Date.now() + 300000;
+          log("disk probe did not answer in 3 s; that folder is skipped for 5 minutes");
+        }
+        return null;
+      }
+      return v;
+    });
   }
 
   function busy(t) { return t.user + t.nice + t.sys + t.irq; }
@@ -250,17 +290,26 @@
     return all > 0 ? Math.max(0, Math.min(100, Math.round(100 * work / all))) : 0;
   }
 
-  var lastCpus = null, lastAt = 0, lastCpu = null;
-  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-
+  // One CPU measurement at a time, shared by every caller; reused for 300 ms.
+  // A baseline older than 5 s (window hidden, suspend) is replaced by a fresh
+  // 250 ms one, so the bar never shows the average of a long gap.
+  var lastCpus = null, lastAt = 0, lastCpu = null, cpuAt = 0, cpuRun = null;
   function cpuPart() {
-    var now = Date.now();
-    if (lastCpu && now - lastAt < 300) return Promise.resolve(lastCpu);
-    var first = lastCpus ? Promise.resolve(lastCpus) : wait(0).then(function () {
+    if (lastCpu && Date.now() - cpuAt < 300) return Promise.resolve(lastCpu);
+    if (!cpuRun) {
+      cpuRun = measureCpu().then(function (v) { cpuRun = null; return v; }, function (e) { cpuRun = null; throw e; });
+    }
+    return cpuRun;
+  }
+  function measureCpu() {
+    var base;
+    if (!lastCpus || Date.now() - lastAt > 5000) {
       var c = _os.cpus();
-      return wait(250).then(function () { return c; });
-    });
-    return first.then(function (prev) {
+      base = wait(250).then(function () { return c; });
+    } else {
+      base = Promise.resolve(lastCpus);
+    }
+    return base.then(function (prev) {
       var cur = _os.cpus();
       var per = cur.map(function (c, i) { return prev[i] ? pct(prev[i].times, c.times) : 0; });
       var tot = { user: 0, nice: 0, sys: 0, irq: 0, idle: 0 }, ptot = { user: 0, nice: 0, sys: 0, irq: 0, idle: 0 };
@@ -278,15 +327,16 @@
           threads: cur.length,
           tempC: tempC
         };
+        cpuAt = Date.now();
         return lastCpu;
       });
     });
   }
 
   function sample(folder) {
-    return Promise.all([cpuPart(), disk(folder)]).then(function (parts) {
-      var cpu = parts[0];
-      var total = _os.totalmem(), available = _os.freemem(), mi = meminfo();
+    return Promise.all([cpuPart(), disk(folder), meminfo()]).then(function (parts) {
+      var cpu = parts[0], d = parts[1], mi = parts[2];
+      var total = _os.totalmem(), available = _os.freemem();
       var swapTotal = mi.SwapTotal || 0;
       return {
         ok: true,
@@ -296,14 +346,20 @@
           cache: (mi.Buffers || 0) + (mi.Cached || 0) + (mi.SReclaimable || 0),
           swapTotal: swapTotal, swapUsed: swapTotal - (mi.SwapFree || 0)
         },
-        disk: parts[1]
+        // No path in the answer: the page never needs it, and it would tell a
+        // page which directories exist.
+        disk: d ? { total: d.total, used: d.used, free: d.free, pct: d.pct } : null
       };
     });
   }
 
+  // Test hooks (scripts/tests/community/test-system-info.mjs).
   globalThis.__cdbSystemInfoParseTemp = parseTemp;
+  globalThis.__cdbSystemInfoDiskDir = function (folder) {
+    return disk(folder).then(function (d) { return d && d.dir; });
+  };
   globalThis.__cdbSystemInfoSample = function (folder) {
-    if (!settings().enabled) return Promise.resolve({ ok: false, error: "System info is off" });
+    if (!settingsCached().enabled) return Promise.resolve({ ok: false, error: "System info is off" });
     try {
       return sample(folder).catch(function (e) { return { ok: false, error: String((e && e.message) || e) }; });
     } catch (e) {
