@@ -55,7 +55,7 @@
     function pageSession() {
       if (!sessionReady) {
         var ses = deps.electron.session.fromPartition(PARTITION);
-        ses.setPermissionRequestHandler(function (wc, permission, done) { done(permission === "fullscreen"); });
+        ses.setPermissionRequestHandler(function (wc, permission, done) { done(false); });
         ses.setPermissionCheckHandler(function () { return false; });
         ses.on("will-download", function (e) { e.preventDefault(); });
         sessionReady = true;

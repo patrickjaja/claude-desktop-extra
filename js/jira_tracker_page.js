@@ -762,7 +762,7 @@
     var kind = inlineKind(meta);
     if (!kind) return fileChip(key, meta);
     var n = el(kind === "image" ? "img" : "video", kind === "image" ? "media-img loading" : "media-video");
-    if (kind === "image") { n.alt = meta.filename; } else { n.controls = true; n.preload = "metadata"; }
+    if (kind === "image") { n.alt = meta.filename; } else { n.controls = true; n.preload = "metadata"; n.setAttribute("controlslist", "nofullscreen nodownload"); }
     n.classList.add("lb-item");
     n.__cdbMeta = meta; n.__cdbKey = key;
     n.tabIndex = 0;

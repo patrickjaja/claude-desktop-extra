@@ -1229,7 +1229,7 @@ try {
     assert.equal(w.win.contentView.children.at(-1), v, "added above the claude.ai view");
     assert.ok(v.webContents.focused > 0);
   });
-  await test("view: own in-memory session that refuses permissions but fullscreen, a failed load removes the view, zoom re-synced after load", async () => {
+  await test("view: own in-memory session that refuses every permission, a failed load removes the view, zoom re-synced after load", async () => {
     const dir = path.join(temp, "w-view-session");
     const w = world(dir);
     await on(w);
@@ -1257,7 +1257,7 @@ try {
     assert.equal(v2.webContents.destroyed, false, "a failed subframe load leaves the page");
     let fs1 = null;
     ses.permRequest(v2.webContents, "fullscreen", (ok) => { fs1 = ok; });
-    assert.equal(fs1, true, "fullscreen (the video controls) is the one permission granted");
+    assert.equal(fs1, false, "fullscreen is refused too: a child view in fullscreen takes the whole window, which stays fullscreen after the page closes");
     v2.webContents.zoom = 1; w.claude.zoom = 1.2;
     v2.webContents.emit("did-finish-load");
     await new Promise((r) => setTimeout(r, 5));
