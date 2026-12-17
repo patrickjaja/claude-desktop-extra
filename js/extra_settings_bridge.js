@@ -75,6 +75,21 @@
     sidebarSessionsPinnedSet: function (pinned) {
       return ipcRenderer.invoke("cdb-sidebar-sessions:pinned-set", pinned === true);
     },
+    systemInfoRead: function () {
+      return ipcRenderer.invoke("cdb-system-info:read");
+    },
+    systemInfoSet: function (enabled) {
+      return ipcRenderer.invoke("cdb-system-info:set", enabled === true);
+    },
+    systemInfoUnitRead: function () {
+      return ipcRenderer.invoke("cdb-system-info:unit-read");
+    },
+    systemInfoUnitSet: function (unit) {
+      return ipcRenderer.invoke("cdb-system-info:unit-set", unit === "C" ? "C" : "F");
+    },
+    systemInfoSample: function (folder) {
+      return ipcRenderer.invoke("cdb-system-info:sample", typeof folder === "string" ? folder.slice(0, 4097) : "");
+    },
     githubAlertIconsRead: function () {
       return ipcRenderer.invoke("cdb-alert-icons:read");
     },

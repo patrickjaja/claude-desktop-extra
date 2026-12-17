@@ -1952,13 +1952,43 @@
   }
 
   // A handler marked by __cdbEx_withSender gets the (already checked) event as
-  // its only argument instead of the page's arguments.
+  // its first argument, followed by the page's arguments.
   function __cdbEx_withSender(fn) { fn.__cdbExWithSender = true; return fn; }
+  // True only when the window showing `sender` is known to be hidden or
+  // minimized. A WebContentsView has no BrowserWindow of its own, so fall back
+  // to the window whose view tree holds it; anything unknown is "not hidden".
+  function __cdbEx_senderHidden(sender) {
+    try {
+      var E = _electron;
+      var win = null;
+      if (E.BrowserWindow && typeof E.BrowserWindow.fromWebContents === "function") win = E.BrowserWindow.fromWebContents(sender);
+      if (!win) {
+        var holds = function (v, depth) {
+          if (!v || depth > 8) return false;
+          if (v.webContents === sender) return true;
+          var kids = v.children;
+          if (!kids || typeof kids.length !== "number") return false;
+          for (var i = 0; i < kids.length; i++) if (holds(kids[i], depth + 1)) return true;
+          return false;
+        };
+        var lists = [E.BaseWindow, E.BrowserWindow];
+        for (var l = 0; l < lists.length && !win; l++) {
+          var all = lists[l] && typeof lists[l].getAllWindows === "function" ? lists[l].getAllWindows() : [];
+          for (var w = 0; w < all.length; w++) if (holds(all[w].contentView, 0)) { win = all[w]; break; }
+        }
+      }
+      if (!win || (typeof win.isDestroyed === "function" && win.isDestroyed())) return false;
+      if (typeof win.isVisible === "function" && !win.isVisible()) return true;
+      if (typeof win.isMinimized === "function" && win.isMinimized()) return true;
+    } catch (e) {}
+    return false;
+  }
+
   function __cdbEx_guard(fn) {
     return function (ev) {
       if (!__cdbEx_okSender(ev)) return { ok: false, error: "rejected: unrecognized sender" };
       try {
-        if (fn.__cdbExWithSender === true) return fn(ev);
+        if (fn.__cdbExWithSender === true) return fn.apply(null, arguments);
         return fn.apply(null, Array.prototype.slice.call(arguments, 1));
       } catch (e) {
         return { ok: false, error: (e && e.message) || String(e) };
@@ -4125,6 +4155,60 @@
       if (typeof globalThis.__cdbSidebarSessionsRefresh === "function") globalThis.__cdbSidebarSessionsRefresh();
       return { ok: true, pinned: pinned, path: res.path };
     },
+    // System section in the Code side panel (patches/community/add_feature_system_info.nim).
+    // The set handlers save and ask the main half to re-run the page script in
+    // open windows; sample is the page's poll, answered by that main half.
+    "cdb-system-info:read": function () {
+      var p = __cdbEx_paths();
+      var jsonc = __cdbEx_readFileKey(p.jsonc, "systemInfo");
+      var json = __cdbEx_readFileKey(p.json, "systemInfo");
+      return { ok: true, enabled: (jsonc === undefined ? json : jsonc) === true,
+        lockedByJsonc: jsonc !== undefined ? true : null };
+    },
+    "cdb-system-info:set": function (enabled) {
+      if (typeof enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+      if (__cdbEx_readFileKey(__cdbEx_paths().jsonc, "systemInfo") !== undefined) {
+        return { ok: false, lockedByJsonc: true, error: "systemInfo is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (enabled) cfg.systemInfo = true;
+        else delete cfg.systemInfo;
+      });
+      if (!res.ok) return res;
+      if (typeof globalThis.__cdbSystemInfoRefresh === "function") globalThis.__cdbSystemInfoRefresh();
+      return { ok: true, enabled: enabled, path: res.path };
+    },
+    "cdb-system-info:unit-read": function () {
+      var p = __cdbEx_paths();
+      var jsonc = __cdbEx_readFileKey(p.jsonc, "systemInfoTempUnit");
+      var json = __cdbEx_readFileKey(p.json, "systemInfoTempUnit");
+      return { ok: true, unit: (jsonc === undefined ? json : jsonc) === "C" ? "C" : "F",
+        lockedByJsonc: jsonc !== undefined ? true : null };
+    },
+    "cdb-system-info:unit-set": function (unit) {
+      if (unit !== "F" && unit !== "C") return { ok: false, error: "unit must be \"F\" or \"C\"" };
+      if (__cdbEx_readFileKey(__cdbEx_paths().jsonc, "systemInfoTempUnit") !== undefined) {
+        return { ok: false, lockedByJsonc: true, error: "systemInfoTempUnit is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (unit === "C") cfg.systemInfoTempUnit = "C";
+        else delete cfg.systemInfoTempUnit;
+      });
+      if (!res.ok) return res;
+      if (typeof globalThis.__cdbSystemInfoRefresh === "function") globalThis.__cdbSystemInfoRefresh();
+      return { ok: true, unit: unit, path: res.path };
+    },
+    "cdb-system-info:sample": __cdbEx_withSender(function (ev, folder) {
+      if (typeof globalThis.__cdbSystemInfoSample !== "function") return { ok: false, error: "System info is not installed" };
+      // Pop-out windows run with backgroundThrottling off, so the page cannot
+      // tell it is minimized or hidden; answer here without sampling. Fails
+      // open (samples) when the window cannot be found.
+      if (__cdbEx_senderHidden(ev && ev.sender)) return { ok: false, error: "window hidden" };
+      // Anything but a plain path string means the home folder (checked again
+      // in js/system_info_main.js); CPU and memory are still answered.
+      var ok = typeof folder === "string" && folder.length <= 4096 && folder.indexOf("\0") < 0;
+      return globalThis.__cdbSystemInfoSample(ok ? folder : "");
+    }),
     "cdb-alert-icons:read": function () {
       var p = __cdbEx_paths();
       var jsonc = __cdbEx_readFileKey(p.jsonc, "githubAlertIcons");
@@ -5065,6 +5149,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "GitHub alert callouts are Linux only" }; };
       } else if (ch.indexOf("cdb-sidebar-sessions:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "the Sessions sidebar row is Linux only" }; };
+      } else if (ch.indexOf("cdb-system-info:") === 0) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "System info in the side panel is Linux only" }; };
       }
     });
   }

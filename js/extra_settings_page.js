@@ -4195,6 +4195,68 @@
     });
   }
 
+  // System section in the Code side panel, with its temperature unit. Main
+  // side: cdb-system-info:* in js/extra_settings_main.js; the page script in
+  // js/system_info_page.js reads both on every page load, so they apply live.
+  function renderSystemInfoRow(panel) {
+    var row = renderToggleRow(panel, {
+      title: "System info in the side panel",
+      note: "Add a System section with CPU, memory and disk use under Changes in a local Code session's side panel. " +
+        "Show more adds use per thread, load, CPU temperature, swap and disk size. Applies live.",
+      keywords: "system cpu memory ram disk storage space usage load temperature swap monitor side panel rail",
+      ariaLabel: "System info in the side panel",
+      read: "systemInfoRead", write: "systemInfoSet",
+      hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
+      isOn: function (r) { return r.enabled === true; },
+      writeArg: function (on) { return on; },
+      describe: function (on) { return on ? "on - System section in the side panel" : "off - upstream side panel"; },
+      lockFile: "claude-desktop-extra.jsonc",
+      errorPrefix: "Could not change System info: ",
+      toast: function (on) { return on ? "System section added to the side panel" : "System section removed"; }
+    });
+    if (!row || typeof api.systemInfoUnitRead !== "function" || typeof api.systemInfoUnitSet !== "function") return row;
+
+    var node = el("div", "cdbx-row"), main = el("div", "cdbx-row-main"), aside = el("div", "cdbx-row-aside");
+    main.appendChild(el("div", "cdbx-id", "Temperature unit"));
+    main.appendChild(el("div", "cdbx-note", "Unit of the CPU temperature in the System section's details. Applies live."));
+    var state = el("div", "cdbx-state", "Loading...");
+    main.appendChild(state);
+    var select = el("select", "cdbx-select");
+    select.setAttribute("aria-label", "Temperature unit");
+    [["F", "Fahrenheit (\u00b0F)"], ["C", "Celsius (\u00b0C)"]].forEach(function (pair) {
+      var option = el("option", "", pair[1]); option.value = pair[0]; select.appendChild(option);
+    });
+    select.disabled = true;
+    aside.appendChild(select);
+    node.appendChild(main); node.appendChild(aside);
+    row.host.appendChild(node);
+
+    function describe(unit) { return unit === "C" ? "Celsius" : "Fahrenheit (default)"; }
+    api.systemInfoUnitRead().then(function (res) {
+      if (failed(res)) { state.textContent = "Unavailable: " + reason(res); return; }
+      select.value = res.unit === "C" ? "C" : "F";
+      if (res.lockedByJsonc) { state.textContent = describe(select.value) + " - set in claude-desktop-extra.jsonc"; return; }
+      state.textContent = describe(select.value);
+      select.disabled = false;
+      select.addEventListener("change", function () {
+        var next = select.value === "C" ? "C" : "F";
+        function fail(msg) {
+          select.disabled = false;
+          select.value = next === "C" ? "F" : "C";
+          toast("Could not change the temperature unit: " + msg, true);
+        }
+        select.disabled = true;
+        api.systemInfoUnitSet(next).then(function (r) {
+          if (failed(r)) { fail(reason(r)); return; }
+          select.disabled = false;
+          state.textContent = describe(next);
+          toast(next === "C" ? "Temperature in Celsius" : "Temperature in Fahrenheit");
+        }, function (err) { fail(err && err.message ? err.message : String(err)); });
+      });
+    }, function (err) { state.textContent = "Unavailable: " + (err && err.message ? err.message : String(err)); });
+    return row;
+  }
+
   function renderGithubAlertsRow(panel) {
     return renderToggleRow(panel, {
       section: "Chat appearance",
@@ -4430,6 +4492,7 @@
   var FEATURE_GROUPS = [
     { title: "Code", sub: "Code tab: panels, files, diffs and sessions", items: [
       renderSidebarSessionsRow,
+      renderSystemInfoRow,
       renderPanelTabsRow,
       renderFilesQuickOpenRow,
       renderDiffViewsRow,
@@ -7500,6 +7563,10 @@
     // Community Features - Code
     { kind: "features", title: "Sessions in the sidebar", rowTitle: "Sessions in the sidebar",
       keywords: "sessions archived archive list view all history sidebar nav chat recents" },
+    { kind: "features", title: "System info in the side panel", rowTitle: "System info in the side panel",
+      keywords: "system cpu memory ram disk storage space usage load temperature swap monitor side panel rail" },
+    { kind: "features", title: "Temperature unit", rowTitle: "Temperature unit",
+      keywords: "temperature unit fahrenheit celsius degrees cpu system info" },
     { kind: "features", title: "Panel tabs", rowTitle: "Panel tabs",
       keywords: "layout split divider resize background live preview side by side code tab" },
     { kind: "features", title: "Files quick open", rowTitle: "Files quick open",

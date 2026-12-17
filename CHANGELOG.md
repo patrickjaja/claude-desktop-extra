@@ -10,6 +10,11 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **The Jira page and the theme picker load again.** Once upstream's `uiSchemesLatched` security latch is set (a GrowthBook gate the app saves in its config), its default-session request filter cancels `file://` pages (`ERR_BLOCKED_BY_CLIENT`). The Jira view stayed blank and transparent over the content area and took its clicks (likely what looked like Settings crashing), and Ctrl+Shift+T opened an empty window. Both pages now load in their own in-memory session that refuses permission requests and downloads (the Jira page's video controls offer no fullscreen or download button; the page's own Download stays). A failed Jira page load is logged and removes the view.
 - **Jira page videos open in the zoom view again.** A video in a description or comment showed the browser's own controls, which took the click, so the zoom view never opened. It now shows a play icon, and a click opens the zoom view, where it plays.
 
+### System info in the side panel (thanks @dels07, #386)
+
+- Added [`add_feature_system_info.nim`](patches/community/add_feature_system_info.nim): a **System** section after **Changes** in a local Code session's side panel shows CPU, memory and disk use as bars. **Show more** adds use per thread, load, CPU temperature (°F by default; °C in the **Temperature unit** row), swap and disk size. It refreshes every 2 s while the window is visible. Settings -> Extra -> Community Features -> Code -> **System info in the side panel** (off by default, applies live); the `.jsonc` keys `systemInfo` and `systemInfoTempUnit` lock it. Guide: [docs/system-info.md](docs/system-info.md).
+- The System section is removed (and stops polling) when upstream unmounts its anchor, no sample is taken for a hidden or minimized window (pop-outs keep the page "visible"), and drag-state classes are no longer copied from the Connectors card; idle cores no longer read 100% when the kernel counts their idle time as iowait.
+
 ## 2026-12-16
 
 ### Standalone customCss without an active theme (#380)

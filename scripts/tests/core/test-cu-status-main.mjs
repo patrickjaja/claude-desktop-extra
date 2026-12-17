@@ -284,7 +284,7 @@ function load({ platform, trusted = true, known = true, sticky = true, pkexec = 
     if (!handlers[ch]) return { ok: false, error: "no handler for " + ch, missing: true };
     return await handlers[ch](ev, ...args);
   };
-  const callAs = async (sender, ch) => handlers[ch](sender);
+  const callAs = async (sender, ch, ...args) => handlers[ch](sender, ...args);
   return { call, callAs, handlers };
 }
 
@@ -1204,6 +1204,69 @@ section("ask before Computer Use controls an app: switch and screenshot facts");
   ok(r.ok === false && /Linux only/.test(r.error), "win32: cdb-cu-ask answers Linux only", J(r));
 }
 
+section("System info in the side panel: switch, unit and sample on Linux");
+{
+  const J1 = join(userData, "claude-desktop-extra.json");
+  const JC = join(userData, "claude-desktop-extra.jsonc");
+  const saved = [J1, JC].map((f) => (existsSync(f) ? readFileSync(f, "utf8") : null));
+  rmSync(J1, { force: true }); rmSync(JC, { force: true });
+  let refreshes = 0;
+  const sampled = [];
+  globalThis.__cdbSystemInfoRefresh = () => { refreshes++; };
+  let r = await m.call("cdb-system-info:read");
+  ok(r.ok === true && r.enabled === false && r.lockedByJsonc === null, "off by default", J(r));
+  r = await m.call("cdb-system-info:set", "yes");
+  ok(r.ok === false && /boolean/.test(r.error), "a non-boolean is refused", J(r));
+  r = await m.call("cdb-system-info:set", true);
+  ok(r.ok === true && JSON.parse(readFileSync(J1, "utf8")).systemInfo === true && refreshes === 1, "on writes systemInfo: true and refreshes open pages", J(r));
+  r = await m.call("cdb-system-info:unit-read");
+  ok(r.ok === true && r.unit === "F", "the unit is Fahrenheit by default", J(r));
+  r = await m.call("cdb-system-info:unit-set", "K");
+  ok(r.ok === false && refreshes === 1, "a unit other than F or C is refused", J(r));
+  r = await m.call("cdb-system-info:unit-set", "C");
+  ok(r.ok === true && JSON.parse(readFileSync(J1, "utf8")).systemInfoTempUnit === "C" && refreshes === 2, "Celsius is saved and refreshes", J(r));
+  r = await m.call("cdb-system-info:unit-set", "F");
+  ok(r.ok === true && !("systemInfoTempUnit" in JSON.parse(readFileSync(J1, "utf8"))), "Fahrenheit removes the key again", J(r));
+  writeFileSync(JC, '{ "systemInfo": false, "systemInfoTempUnit": "C" }');
+  r = await m.call("cdb-system-info:read");
+  ok(r.enabled === false && r.lockedByJsonc === true, "a .jsonc value wins and locks the switch", J(r));
+  r = await m.call("cdb-system-info:set", true);
+  ok(r.ok === false && r.lockedByJsonc === true, "and the switch cannot override it", J(r));
+  r = await m.call("cdb-system-info:unit-set", "F");
+  ok(r.ok === false && r.lockedByJsonc === true, "nor the unit", J(r));
+  rmSync(JC, { force: true });
+  delete globalThis.__cdbSystemInfoSample;
+  r = await m.call("cdb-system-info:sample", "~");
+  ok(r.ok === false && /not installed/.test(r.error), "sample without the community module: not installed", J(r));
+  globalThis.__cdbSystemInfoSample = (f) => { sampled.push(f); return Promise.resolve({ ok: true }); };
+  await m.call("cdb-system-info:sample", "~/Documents/x");
+  await m.call("cdb-system-info:sample", { path: "/" });
+  await m.call("cdb-system-info:sample", "x".repeat(4097));
+  await m.call("cdb-system-info:sample", "/a\0b");
+  ok(J(sampled) === J(["~/Documents/x", "", "", ""]), "the folder is passed through; anything else becomes the home folder", J(sampled));
+  r = await m.callAs({ sender: { isDestroyed: () => false, getURL: () => "https://evil.example/" }, senderFrame: { parent: null } }, "cdb-system-info:sample", "~");
+  ok(r.ok === false && /unrecognized sender/.test(r.error) && sampled.length === 4, "a foreign origin is refused before the sampler", J(r));
+  const mkEv = (isFake) => ({ sender: { isFake, isDestroyed: () => false, getURL: () => "https://claude.ai/code" }, senderFrame: { parent: null } });
+  const prevWin = { ...FAKE_WIN };
+  for (const k of Object.keys(FAKE_WIN)) delete FAKE_WIN[k];
+  Object.assign(FAKE_WIN, { isDestroyed: () => false, isVisible: () => false, isMinimized: () => false });
+  r = await m.callAs(mkEv(true), "cdb-system-info:sample", "~");
+  ok(r.ok === false && r.error === "window hidden" && sampled.length === 4, "a hidden window is answered without sampling", J(r));
+  FAKE_WIN.isVisible = () => true; FAKE_WIN.isMinimized = () => true;
+  r = await m.callAs(mkEv(true), "cdb-system-info:sample", "~");
+  ok(r.ok === false && r.error === "window hidden" && sampled.length === 4, "a minimized window is answered without sampling", J(r));
+  FAKE_WIN.isMinimized = () => false;
+  r = await m.callAs(mkEv(true), "cdb-system-info:sample", "~/v");
+  ok(r.ok === true && sampled.length === 5 && sampled[4] === "~/v", "a visible window is sampled", J(r));
+  r = await m.callAs(mkEv(false), "cdb-system-info:sample", "~");
+  ok(r.ok === true && sampled.length === 6, "a window that cannot be found fails open and is sampled", J(r));
+  for (const k of Object.keys(FAKE_WIN)) delete FAKE_WIN[k];
+  Object.assign(FAKE_WIN, prevWin);
+  delete globalThis.__cdbSystemInfoSample;
+  delete globalThis.__cdbSystemInfoRefresh;
+  [J1, JC].forEach((f, i) => { if (saved[i] === null) rmSync(f, { force: true }); else writeFileSync(f, saved[i]); });
+}
+
 section("Computer Use: show the glow (switch, reader, status fact)");
 {
   const J1 = join(userData, "claude-desktop-extra.json");
@@ -1648,6 +1711,15 @@ section("Cowork (Linux): win32 refusals");
   ]);
   ok(sessOuts.every((c) => J(c) === J({ ok: false, error: "the Sessions sidebar row is Linux only" })),
      "Sessions sidebar row channels answer Linux only on win32", J(sessOuts));
+  const sysOuts = await Promise.all([
+    w.call("cdb-system-info:read"),
+    w.call("cdb-system-info:set", true),
+    w.call("cdb-system-info:unit-read"),
+    w.call("cdb-system-info:unit-set", "C"),
+    w.call("cdb-system-info:sample", "~"),
+  ]);
+  ok(sysOuts.every((c) => J(c) === J({ ok: false, error: "System info in the side panel is Linux only" })),
+     "System info channels answer Linux only on win32", J(sysOuts));
 }
 
 server.close();
