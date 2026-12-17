@@ -169,6 +169,10 @@ console.log("\nB. Sampler on this machine");
   const h3 = await h.sandbox.__cdbSystemInfoSample("/cdb-hung/x");
   ok(h3.disk === null && hungCalls === 1, "after a timeout the folder is skipped: no new probe");
   ok(h.diags.filter((l) => l.indexOf("disk probe did not answer") >= 0).length === 1, "the timeout is logged once");
+  await h.sandbox.__cdbSystemInfoSample("/cdb-hung/y");
+  const capped = await h.sandbox.__cdbSystemInfoSample("~");
+  ok(capped.disk === null && hungCalls === 2, "two stuck probes: no third probe starts, healthy folders show no disk");
+  ok(h.diags.filter((l) => l.indexOf("two disk probes are still waiting") >= 0).length === 1, "the cap is logged once");
   const reads = sensorReads;
   await wait(350);
   await h.sandbox.__cdbSystemInfoSample("~");
@@ -393,7 +397,7 @@ function step13() {
   setTimeout(function () {
     ok(n === 1, "D14: no new poll while one is waiting");
     setTimeout(function () {
-      ok(n >= 2 && warns.some(function (x) { return x.indexOf("[cdb-system-info] sample: a poll did not answer") === 0; }), "D14: a poll that never answers stops blocking after 8 s");
+      ok(n >= 2 && warns.some(function (x) { return x.indexOf("[cdb-system-info] stalled: a poll did not answer") === 0; }), "D14: a poll that never answers stops blocking after 8 s");
       run(false);
       console.warn = origWarn;
       document.getElementById("out").textContent = lines.join("\\n");

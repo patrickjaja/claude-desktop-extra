@@ -45,5 +45,5 @@ Disk, temperature and `/proc/meminfo` reads are asynchronous. Each probe runs on
 
 ## Logs
 
-- `claude-patches.log`: `[system-info] installed (main); systemInfo=<bool> unit=<F|C>`, `[system-info] refresh: ...`, `[system-info] temperature sensor: <path|none>`, `[system-info] disk probe did not answer in 3 s; that folder is skipped for 5 minutes`.
+- `claude-patches.log`: `[system-info] installed (main); systemInfo=<bool> unit=<F|C>`, `[system-info] refresh: ...`, `[system-info] temperature sensor: <path|none>`, `[system-info] disk probe did not answer in 3 s; that folder is skipped for 5 minutes`, and `[system-info] two disk probes are still waiting on their file systems; ...` (at most two probes wait on dead mounts; until one returns, or the app restarts, no folder shows disk use).
 - `claude.ai-web.log`: `[cdb-system-info] anchor:<key>: ...` once per missed anchor, `[cdb-system-info] sample: ...` when a sample fails.

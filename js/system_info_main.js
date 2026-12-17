@@ -260,16 +260,28 @@
 
   var diskRuns = {}; // start path -> the probe still running for it
   var diskBlocked = {}; // start path -> time until which it is skipped after a timeout
+  var capLogged = false;
   function disk(folder) {
     var p = startPath(folder);
     if (diskBlocked[p] > Date.now()) return Promise.resolve(null);
     if (!diskRuns[p]) {
-      // At most two probes in flight, whatever paths a page sends.
-      if (Object.keys(diskRuns).length >= 2) return Promise.resolve(null);
+      // At most two probes in flight, whatever paths a page sends. Two probes
+      // stuck on dead mounts leave every folder without disk use until they
+      // return (or the app restarts); that is the price of keeping the pool.
+      if (Object.keys(diskRuns).length >= 2) {
+        if (!capLogged) { capLogged = true; log("two disk probes are still waiting on their file systems; disk use is not shown until they return"); }
+        return Promise.resolve(null);
+      }
       diskRuns[p] = statfsUp(p, 0).then(function (r) {
         var s = r.s, total = s.blocks * s.bsize, used = (s.blocks - s.bfree) * s.bsize, free = s.bavail * s.bsize;
         return { total: total, used: used, free: free, pct: used + free > 0 ? Math.round(100 * used / (used + free)) : 0, dir: r.dir };
-      }, function () { return null; }).then(function (v) { delete diskRuns[p]; return v; });
+      }, function () { return null; }).then(function (v) {
+        // A slow mount that does answer is probed again at once.
+        delete diskRuns[p];
+        delete diskBlocked[p];
+        capLogged = false;
+        return v;
+      });
     }
     return limited(diskRuns[p], 3000).then(function (v) {
       if (v === TIMEOUT) {

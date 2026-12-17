@@ -338,7 +338,7 @@
   function tick() {
     if (!wrap || !wrap.isConnected || document.visibilityState !== "visible") return;
     if (inflight && Date.now() - inflight < 8000) return;
-    if (inflight) warn("sample", "a poll did not answer in 8 s");
+    if (inflight) warn("stalled", "a poll did not answer in 8 s");
     var api = window.cdbExtra;
     if (!api || typeof api.systemInfoSample !== "function") { warn("bridge", "window.cdbExtra.systemInfoSample is missing"); return; }
     var mine = inflight = Date.now();
