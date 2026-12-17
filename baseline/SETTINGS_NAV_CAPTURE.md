@@ -32,7 +32,7 @@ without a Claude Desktop release. It is the ground truth for:
    activate and given back on deactivate; the class diff is computed button-vs-button at runtime.
 6. **One group ("Example Org") is a header followed by a bare `<a>`**, with no `<ul>` at all. Tolerate it,
    and keep it out of the selected-look diff - its class shape differs from a settings row's.
-7. **The content pane is the dialog's second flex child**, and its **first** child is the header row
+7. **Up to v2.9939.4: the content pane is the dialog's second flex child**, and its **first** child is the header row
    carrying the close button. Only the scrolling body is taken over, so that button survives. **Where
    the scroller sits has changed:** in v1.24012.9 it is a direct child of the pane; in v2.9939.4 it is
    `div.contents` > flex column > scroller (see "Content pane, v2.9939.4" below). It is therefore found
@@ -43,8 +43,9 @@ without a Claude Desktop release. It is the ground truth for:
    (`row-start-2`), the header row `[data-testid=settings-top-row]` (`col-span-full row-start-1`,
    with the Close button) and a second `div.contents` holding a hidden `<span>` and the pane
    `[data-perf-region=settings_panel]` > `div.contents` > flex column > scroller. A
-   `display: contents` box measures 0x0, so `area()` sums its children; otherwise the header row
-   is the biggest sibling of the nav and gets taken over. Fixture: `real-grid` in
+   `display: contents` box measures 0x0, so `area()` sums its children (otherwise the header row
+   is the biggest sibling of the nav and gets taken over), and `boxed()` steps down through such
+   wrappers to the pane before the scroller search. Fixtures: `real-grid` and `real-deepgrid` (one more wrapper) in
    `scripts/tests/core/test-extra-settings-dom.mjs`.
 
 ## What to re-check when it drifts

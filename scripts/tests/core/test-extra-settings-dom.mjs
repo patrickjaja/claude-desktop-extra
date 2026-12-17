@@ -112,7 +112,9 @@ function group(header, items) {
 // item, and the content pane sits under a `display: contents` wrapper whose box
 // measures 0x0 - so the header row looked like the biggest sibling of the nav.
 function dialog(navInner, nested) {
-  if (nested === "grid") {
+  if (nested === "grid" || nested === "deepgrid") {
+    const body = `<div id="panebody" class="panebody">upstream settings sections</div>`;
+    const col = nested === "deepgrid" ? `<div class="wrapcol"><div class="wrapcol">${body}</div></div>` : `<div class="wrapcol">${body}</div>`;
     return `
 <div role="dialog" tabindex="-1" data-cds="Dialog" class="dialog dialog-grid" aria-labelledby="ttl">
   <div class="contents">
@@ -127,7 +129,7 @@ function dialog(navInner, nested) {
     <div class="contents"><span style="display: none"></span>
       <div id="pane" class="pane grid-pane">
         <div class="subhead"></div>
-        <div class="contents"><div class="wrapcol"><div id="panebody" class="panebody">upstream settings sections</div></div></div>
+        <div class="contents">${col}</div>
       </div>
     </div>
   </div>
@@ -4417,8 +4419,8 @@ async function assertPanelMounts(item) {
 async function run() {
   // "<kind>-nested" / "<kind>-grid" is the same scenario on the nested or grid
   // pane shape (see dialog()).
-  const nested = /-(nested|grid)$/.test(window.__fixture);
-  const kind = window.__fixture.replace(/-(nested|grid)$/, "");
+  const nested = /-(nested|grid|deepgrid)$/.test(window.__fixture);
+  const kind = window.__fixture.replace(/-(nested|grid|deepgrid)$/, "");
   const real = kind.indexOf("real") === 0;
   const items = ourItems();
   const box = navbox();
@@ -5396,6 +5398,7 @@ const scenarios = [
   ["real-nested", FIXTURE_REAL(true, false, true)],
   ["real-classonly-nested", FIXTURE_REAL(false, false, true)],
   ["real-grid", FIXTURE_REAL(true, false, "grid")],
+  ["real-deepgrid", FIXTURE_REAL(true, false, "deepgrid")],
   ["es-testid", FIXTURE_ES(true)],
   ["es-labels", FIXTURE_ES(false)],
   ["no-headers", FIXTURE_NO_HEADERS],
