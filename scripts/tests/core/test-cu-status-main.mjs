@@ -284,7 +284,7 @@ function load({ platform, trusted = true, known = true, sticky = true, pkexec = 
     if (!handlers[ch]) return { ok: false, error: "no handler for " + ch, missing: true };
     return await handlers[ch](ev, ...args);
   };
-  const callAs = async (sender, ch) => handlers[ch](sender);
+  const callAs = async (sender, ch, ...args) => handlers[ch](sender, ...args);
   return { call, callAs, handlers };
 }
 
@@ -1246,6 +1246,22 @@ section("System info in the side panel: switch, unit and sample on Linux");
   ok(J(sampled) === J(["~/Documents/x", "", "", ""]), "the folder is passed through; anything else becomes the home folder", J(sampled));
   r = await m.callAs({ sender: { isDestroyed: () => false, getURL: () => "https://evil.example/" }, senderFrame: { parent: null } }, "cdb-system-info:sample", "~");
   ok(r.ok === false && /unrecognized sender/.test(r.error) && sampled.length === 4, "a foreign origin is refused before the sampler", J(r));
+  const mkEv = (isFake) => ({ sender: { isFake, isDestroyed: () => false, getURL: () => "https://claude.ai/code" }, senderFrame: { parent: null } });
+  const prevWin = { ...FAKE_WIN };
+  for (const k of Object.keys(FAKE_WIN)) delete FAKE_WIN[k];
+  Object.assign(FAKE_WIN, { isDestroyed: () => false, isVisible: () => false, isMinimized: () => false });
+  r = await m.callAs(mkEv(true), "cdb-system-info:sample", "~");
+  ok(r.ok === false && r.error === "window hidden" && sampled.length === 4, "a hidden window is answered without sampling", J(r));
+  FAKE_WIN.isVisible = () => true; FAKE_WIN.isMinimized = () => true;
+  r = await m.callAs(mkEv(true), "cdb-system-info:sample", "~");
+  ok(r.ok === false && r.error === "window hidden" && sampled.length === 4, "a minimized window is answered without sampling", J(r));
+  FAKE_WIN.isMinimized = () => false;
+  r = await m.callAs(mkEv(true), "cdb-system-info:sample", "~/v");
+  ok(r.ok === true && sampled.length === 5 && sampled[4] === "~/v", "a visible window is sampled", J(r));
+  r = await m.callAs(mkEv(false), "cdb-system-info:sample", "~");
+  ok(r.ok === true && sampled.length === 6, "a window that cannot be found fails open and is sampled", J(r));
+  for (const k of Object.keys(FAKE_WIN)) delete FAKE_WIN[k];
+  Object.assign(FAKE_WIN, prevWin);
   delete globalThis.__cdbSystemInfoSample;
   delete globalThis.__cdbSystemInfoRefresh;
   [J1, JC].forEach((f, i) => { if (saved[i] === null) rmSync(f, { force: true }); else writeFileSync(f, saved[i]); });

@@ -22,8 +22,8 @@ All in the main process (`js/system_info_main.js`), answered to the page through
 
 | Value | Source |
 |---|---|
-| CPU % | Busy share of `os.cpus()` time between two samples (the first sample waits 250 ms). Not the load average. |
-| Load, model, threads | `os.loadavg()`, `os.cpus()` |
+| CPU % | Busy share of the per-CPU times in `/proc/stat` between two samples (idle includes iowait, like top; `os.cpus()` is the fallback) (the first sample waits 250 ms). Not the load average. |
+| Load, model, threads | `os.loadavg()`, `os.cpus()` (threads = its length) |
 | Temperature | `/sys/class/hwmon`: coretemp `Package id 0`, else k10temp / zenpower `Tctl` / `Tdie`, else the thermal zone `x86_pkg_temp`, `cpu-thermal` or `soc-thermal` |
 | Memory used | `os.totalmem() - os.freemem()`; on Linux `os.freemem()` is `MemAvailable`, so cache is not counted as used |
 | Cache, swap | `/proc/meminfo` (`Buffers + Cached + SReclaimable`, `SwapTotal - SwapFree`) |

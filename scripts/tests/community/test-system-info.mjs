@@ -154,6 +154,18 @@ console.log("\nB. Sampler on this machine");
   ok(pick([{ name: "thermal", label: "acpitz", input: "/a" }, { name: "thermal", label: "x86_pkg_temp", input: "/z" }]) === "/z", "x86_pkg_temp zone as fallback");
   ok(pick([{ name: "nvme", label: "Composite", input: "/n" }]) === null, "no CPU sensor: null");
 
+  // CPU times from /proc/stat: idle + iowait is idle, cores keyed by number.
+  const parseStat = t.sandbox.__cdbSystemInfoParseStat;
+  const busyOf = (x) => x.user + x.nice + x.sys + x.irq, pctOf = (a, b) => { const i = b.idle - a.idle, w = busyOf(b) - busyOf(a); return i + w > 0 ? Math.round(100 * w / (i + w)) : 0; };
+  const s1 = parseStat("cpu  1 1 1 1 1 1 1 1\ncpu0 100 0 50 1000 0 5 5 0 0 0\ncpu1 100 0 50 1000 0 5 5 0 0 0\nintr 1\n");
+  const s2 = parseStat("cpu  9 9 9 9 9 9 9 9\ncpu0 110 0 55 1100 0 5 5 0 0 0\ncpu1 100 0 50 1000 500 5 5 0 0 0\nintr 2\n");
+  ok(s1.length === 2 && s1[0].n === 0 && s1[0].times.idle === 1000 && s1[0].times.irq === 10 && s1[0].times.sys === 50, "parseStat: skips the aggregate line, maps columns");
+  ok(pctOf(s1[0].times, s2[0].times) === 13, "a busy core reads its real share");
+  ok(pctOf(s1[1].times, s2[1].times) === 0, "idle flat while iowait grows reads 0%, not 100%");
+  const g = parseStat("cpu0 1 0 1 1\ncpu2 2 0 2 2 4\ncpu10 3\n");
+  ok(g.map((e) => e.n).join() === "0,2,10" && g[1].times.idle === 6 && g[2].times.idle === 0 && g[2].times.user === 3, "gaps keep their own numbers, short lines count missing columns as 0");
+  ok(parseStat("cpu  1 2 3 4\nintr 5\n").length === 0 && parseStat("").length === 0 && parseStat(null).length === 0, "no cpuN lines: empty (caller falls back to os.cpus())");
+
   // A hung mount and a failing sensor, through a wrapped fs.
   const realFs = Module.createRequire(import.meta.url)("fs");
   let hungCalls = 0, sensorReads = 0;
@@ -399,16 +411,41 @@ function step13() {
     setTimeout(function () {
       ok(n >= 2 && warns.some(function (x) { return x.indexOf("[cdb-system-info] stalled: a poll did not answer") === 0; }), "D14: a poll that never answers stops blocking after 8 s");
       run(false);
-      console.warn = origWarn;
-      document.getElementById("out").textContent = lines.join("\\n");
+      step15();
     }, 6500);
   }, 4500);
+}
+function step15() {
+  var rail = document.getElementById("rail");
+  rail.innerHTML = RAIL;
+  var n15 = 0;
+  window.cdbExtra.systemInfoSample = function () { n15++; return Promise.resolve(JSON.parse(JSON.stringify(S))); };
+  run(true);
+  later(function () {
+    ok(wrapEl().length === 1, "D15: section shown before the anchor goes away");
+    q('[data-rail-card="environment"]').remove();
+    document.getElementById("changes-card").remove();
+    later(function () {
+      ok(wrapEl().length === 0, "D15: the anchor unmounted but the rail kept: the section is removed");
+      var n = n15;
+      setTimeout(function () {
+        ok(n15 === n, "D15: no sample call after the anchor went away (2.3 s)");
+        rail.innerHTML = RAIL;
+        later(function () {
+          ok(wrapEl().length === 1, "D15: the section returns when the anchor is back");
+          run(false);
+          console.warn = origWarn;
+          document.getElementById("out").textContent = lines.join("\\n");
+        });
+      }, 2300);
+    });
+  });
 }
 </script>
 </body>
 </html>`;
     writeFileSync(htmlPath, html, "utf8");
-    const dom = dumpDom(chromium, htmlPath, ["--virtual-time-budget=30000"]);
+    const dom = dumpDom(chromium, htmlPath, ["--virtual-time-budget=45000"]);
     const probeLines = readProbe(dom, "out");
     if (!probeLines || !probeLines.length || (probeLines.length === 1 && probeLines[0] === "")) {
       ok(false, "Chromium DOM suite wrote results into #out");

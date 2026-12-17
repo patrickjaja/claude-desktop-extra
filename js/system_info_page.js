@@ -216,7 +216,7 @@
       if (t === "Show more" || t === "Show less") { moreTemplate = buttons[i]; break; }
     }
 
-    var cardClass = ((cardOf(template) && cardOf(template).className) || "relative flex-col contents").replace(/(^|\s)hidden(?=\s|$)/g, " ").trim();
+    var cardClass = ((cardOf(template) && cardOf(template).className) || "relative flex-col contents").replace(/(^|\s)(hidden|bg-page|outline-fill-accent)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
     var card = el("div", cardClass);
     card.setAttribute("data-rail-card", CARD);
     card.setAttribute("data-cdb-system-info", "");
@@ -346,7 +346,7 @@
     try { p = api.systemInfoSample(folder()); } catch (e) { inflight = 0; return; }
     Promise.resolve(p).then(function (res) {
       if (inflight === mine) inflight = 0;
-      if (!res || res.ok !== true) { warn("sample", (res && res.error) || "no answer"); return; }
+      if (!res || res.ok !== true) { if (!res || res.error !== "window hidden") warn("sample", (res && res.error) || "no answer"); return; }
       data = res;
       render();
     }, function (err) {
@@ -364,7 +364,7 @@
     lastEnsure = Date.now();
     if (!routeOk()) { remove(); return; }
     var a = anchor();
-    if (!a || !a.parentNode) return;
+    if (!a || !a.parentNode) { remove(); return; }
     if (wrap && wrap.isConnected && wrap.previousElementSibling === a) return;
     if (!wrap) {
       // A failed build (no header to copy) is retried at most every 5 s.

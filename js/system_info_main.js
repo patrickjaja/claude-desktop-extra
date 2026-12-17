@@ -313,20 +313,52 @@
     }
     return cpuRun;
   }
+  // Per-CPU times. libuv's os.cpus() leaves out iowait, and some kernels count
+  // the idle time of idle cores as iowait, so those cores read 100% busy.
+  // /proc/stat gives idle + iowait as idle, like top and htop. Cores are keyed
+  // by their number (offline CPUs leave gaps). Fallback: os.cpus() times.
+  function parseStat(text) {
+    var out = [];
+    String(text || "").split("\n").forEach(function (line) {
+      var m = /^cpu(\d+)\s+(.*)$/.exec(line);
+      if (!m) return;
+      var f = m[2].trim().split(/\s+/).map(function (v) { return Number(v) || 0; });
+      out.push({
+        n: Number(m[1]),
+        times: { user: f[0] || 0, nice: f[1] || 0, sys: f[2] || 0, irq: (f[5] || 0) + (f[6] || 0) + (f[7] || 0), idle: (f[3] || 0) + (f[4] || 0) }
+      });
+    });
+    out.sort(function (a, b) { return a.n - b.n; });
+    return out;
+  }
+  function readTimes(cpus) {
+    if (process.platform === "linux") {
+      try {
+        var r = parseStat(_fs.readFileSync("/proc/stat", "utf8"));
+        if (r.length) return r;
+      } catch (e) { /* fall back */ }
+    }
+    return cpus.map(function (c, i) { return { n: i, times: c.times }; });
+  }
+  // threads comes from os.cpus().length, model from os.cpus()[0].
+  function snapshot() { var c = _os.cpus(); return { cpus: c, times: readTimes(c) }; }
+
   function measureCpu() {
     var base;
     if (!lastCpus || Date.now() - lastAt > 5000) {
-      var c = _os.cpus();
+      var c = snapshot();
       base = wait(250).then(function () { return c; });
     } else {
       base = Promise.resolve(lastCpus);
     }
     return base.then(function (prev) {
-      var cur = _os.cpus();
-      var per = cur.map(function (c, i) { return prev[i] ? pct(prev[i].times, c.times) : 0; });
+      var cur = snapshot();
+      var before = {};
+      prev.times.forEach(function (e) { before[e.n] = e.times; });
+      var per = cur.times.map(function (e) { return before[e.n] ? pct(before[e.n], e.times) : 0; });
       var tot = { user: 0, nice: 0, sys: 0, irq: 0, idle: 0 }, ptot = { user: 0, nice: 0, sys: 0, irq: 0, idle: 0 };
-      cur.forEach(function (c, i) {
-        Object.keys(tot).forEach(function (k) { tot[k] += c.times[k]; if (prev[i]) ptot[k] += prev[i].times[k]; });
+      cur.times.forEach(function (e) {
+        Object.keys(tot).forEach(function (k) { tot[k] += e.times[k]; if (before[e.n]) ptot[k] += before[e.n][k]; });
       });
       lastCpus = cur;
       lastAt = Date.now();
@@ -335,8 +367,8 @@
           pct: pct(ptot, tot),
           perCore: per,
           load: _os.loadavg().map(function (v) { return Math.round(v * 100) / 100; }),
-          model: String((cur[0] && cur[0].model) || "").trim(),
-          threads: cur.length,
+          model: String((cur.cpus[0] && cur.cpus[0].model) || "").trim(),
+          threads: cur.cpus.length,
           tempC: tempC
         };
         cpuAt = Date.now();
@@ -367,6 +399,7 @@
 
   // Test hooks (scripts/tests/community/test-system-info.mjs).
   globalThis.__cdbSystemInfoParseTemp = parseTemp;
+  globalThis.__cdbSystemInfoParseStat = parseStat;
   globalThis.__cdbSystemInfoDiskDir = function (folder) {
     return disk(folder).then(function (d) { return d && d.dir; });
   };
