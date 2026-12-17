@@ -721,8 +721,12 @@ try {
       setBounds(b) { this.bounds = b; } getBounds() { return this.bounds; } setVisible(v) { this.visible = v; } setBackgroundColor(c) { this.backgroundColor = c; }
     }
     const kids = (list) => ({ children: list, addChildView(v) { const i = list.indexOf(v); if (i >= 0) list.splice(i, 1); list.push(v); }, removeChildView(v) { const i = list.indexOf(v); if (i >= 0) list.splice(i, 1); } });
+    const sessions = {};
+    const session = { fromPartition: (name) => (sessions[name] ||= { name, permRequest: null, permCheck: null, events: {},
+      setPermissionRequestHandler(f) { this.permRequest = f; }, setPermissionCheckHandler(f) { this.permCheck = f; },
+      on(n, f) { (this.events[n] ||= []).push(f); return this; } }) };
     const electron = {
-      app, WebContentsView, safeStorage: keyring(), dialog: {}, Notification: { isSupported: () => false },
+      app, WebContentsView, session, safeStorage: keyring(), dialog: {}, Notification: { isSupported: () => false },
       shell: { openExternal: async (u) => { shellOpened.push(u); }, showItemInFolder: (p) => { shellOpened.push("folder:" + p); } },
       ipcMain: { handle: (ch, f) => { handlers[ch] = f; }, removeHandler: (ch) => { delete handlers[ch]; } },
       webContents: { getAllWebContents: () => all.filter((w) => !w.destroyed) },
@@ -749,7 +753,7 @@ try {
     windows.push(win, { webContents: popout, contentView: kids([]), isDestroyed: () => false });
     const ev = (sender, parent = null) => ({ sender, senderFrame: { parent } });
     const call = async (ch, sender, ...a) => plain(await handlers[ch](ev(sender), ...a));
-    return { ctx, handlers, call, ev, claude, claudeView, popout, win, views, shellOpened, fetches, bodies, emitApp, all, wc, dir };
+    return { ctx, handlers, call, ev, claude, claudeView, popout, win, views, sessions, shellOpened, fetches, bodies, emitApp, all, wc, dir };
   }
   const RECT = { x: 260, y: 0, width: 940, height: 800 };
   const on = (w) => w.call("cdb-jira-pref:set", w.claude, { enabled: true });
@@ -1207,7 +1211,20 @@ try {
     await on(w);
     assert.equal((await w.call("cdb-jira:open", w.claude, RECT)).ok, true);
     const v = w.views[0];
-    assert.deepEqual(plain(v.opts.webPreferences), { preload: path.join(dir, "cdb-jira-tracker/preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, spellcheck: false });
+    assert.deepEqual(plain(v.opts.webPreferences), { preload: path.join(dir, "cdb-jira-tracker/preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, spellcheck: false,
+      partition: "cdb-jira-tracker" }, "own in-memory partition: upstream's default-session filter cancels file:// page loads (v19.28495.1)");
+    const ses = w.sessions["cdb-jira-tracker"];
+    assert.ok(ses, "the partition session is set up");
+    let granted = null;
+    ses.permRequest(v.webContents, "clipboard-read", (ok) => { granted = ok; });
+    assert.equal(granted, false, "permission requests are denied");
+    assert.equal(ses.permCheck(v.webContents, "notifications"), false, "permission checks are denied");
+    let dl = 0;
+    (ses.events["will-download"] || []).forEach((f) => f({ preventDefault: () => dl++ }));
+    assert.equal(dl, 1, "downloads are refused");
+    const diags = []; w.ctx.__cdbDiag = (m) => diags.push(m);
+    v.webContents.emit("did-fail-load", {}, -20, "ERR_BLOCKED_BY_CLIENT", "file:///x/tracker.html", true);
+    assert.ok(diags.some((m) => m.includes("view: page load failed -20 ERR_BLOCKED_BY_CLIENT")), "a failed load is logged: " + JSON.stringify(diags));
     assert.equal(v.webContents.loaded, path.join(dir, "cdb-jira-tracker/tracker.html"));
     const html = fs.readFileSync(v.webContents.loaded, "utf8");
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
