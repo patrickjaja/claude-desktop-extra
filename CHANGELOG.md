@@ -4,6 +4,12 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-17
 
+### Settings dialog, Jira page and theme picker on v19.28495.1 (thanks @dels07, #385)
+
+- **Extra settings pages render inside the dialog again.** claude.ai's Settings dialog is now a CSS grid whose content pane sits in a `display: contents` wrapper that measures 0x0, so Extra took over the header row (with the Close button) instead of the pane: the nav disappeared and upstream's settings showed as a narrow column. A `display: contents` box now counts as the size of what it renders.
+- **The Jira page and the theme picker load again.** Once upstream's `uiSchemesLatched` security latch is set (a GrowthBook gate the app saves in its config), its default-session request filter cancels `file://` pages (`ERR_BLOCKED_BY_CLIENT`). The Jira view stayed blank and transparent over the content area and took its clicks (likely what looked like Settings crashing), and Ctrl+Shift+T opened an empty window. Both pages now load in their own in-memory session that refuses permission requests and downloads (the Jira page's video controls offer no fullscreen or download button; the page's own Download stays). A failed Jira page load is logged and removes the view.
+- **Jira page videos open in the zoom view again.** A video in a description or comment showed the browser's own controls, which took the click, so the zoom view never opened. It now shows a play icon, and a click opens the zoom view, where it plays.
+
 ### System info in the side panel
 
 - Added [`add_feature_system_info.nim`](patches/community/add_feature_system_info.nim): a **System** section after **Changes** in a local Code session's side panel shows CPU, memory and disk use as bars. **Show more** adds use per thread, load, CPU temperature (°F by default; °C in the **Temperature unit** row), swap and disk size. It refreshes every 2 s while the window is visible. Settings -> Extra -> Community Features -> Code -> **System info in the side panel** (off by default, applies live); the `.jsonc` keys `systemInfo` and `systemInfoTempUnit` lock it. Guide: [docs/system-info.md](docs/system-info.md).

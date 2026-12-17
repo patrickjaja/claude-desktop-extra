@@ -93,7 +93,8 @@ EOF
 - Sidebar edge: around the row model, the first of `[data-testid="sidebar"]`, `nav`, `.df-hub-rail`, `.dframe-nav-scroll`.
 - Main window's claude.ai view (`mainView()` in js/jira_tracker_main.js): a child `WebContentsView` of a `BrowserWindow` contentView whose webContents is not the window's own, whose URL passes the shared sender guard's origin allowlist and is not the 3P setup page. The structural rule excludes popouts (no claude.ai child view, see the probe log below) and a window's own webContents; it does not exclude artifact popups, which only the origin allowlist keeps out. The 3P setup window is excluded by its URL.
 - Page warning keys (claude.ai-web.log and claude-patches.log): `[cdb-jira] anchor:sidebar`, `[cdb-jira] anchor:row-text`, `[cdb-jira] anchor:content`, `[cdb-jira] row:error`.
-- Main warning keys (claude-patches.log): `[cdb-jira] hook:native-view missing`, `[cdb-jira] hook:session-manager missing`, `[cdb-jira] navigate: no dispatcher`, `[cdb-jira] send: session manager missing`.
+- Main warning keys (claude-patches.log): `[cdb-jira] hook:native-view missing`, `[cdb-jira] hook:session-manager missing`, `[cdb-jira] navigate: no dispatcher`, `[cdb-jira] send: session manager missing`, `[cdb-jira] view: page load failed <code> <desc>`.
+- Page session (checked live on v19.28495.1, 2026-12-17): the page must not load in the default session. With `uiSchemesLatched: true` in `claude_desktop_config.json` (a saved GrowthBook latch, non-3P only), the default session's `onBeforeRequest` main-frame allowlist cancels `file://` with `ERR_BLOCKED_BY_CLIENT`. `js/jira_tracker_view.js` uses the in-memory partition `cdb-jira-tracker`; the theme picker uses `cdb-theme-picker` for the same reason. Check: `grep -ao 'uiSchemesLatched' tmp/app.asar.contents/.vite/build/index*.js`.
 
 ## Live measurements
 

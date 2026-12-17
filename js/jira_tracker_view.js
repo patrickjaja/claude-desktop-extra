@@ -49,6 +49,19 @@
       }
       return { html: html, preload: preload };
     }
+    // Not the default session: once upstream's uiSchemesLatched latch is set, its main-frame
+    // allowlist there cancels file:// loads (ERR_BLOCKED_BY_CLIENT). In-memory: the page stores nothing.
+    var PARTITION = "cdb-jira-tracker", sessionReady = false;
+    function pageSession() {
+      if (!sessionReady) {
+        var ses = deps.electron.session.fromPartition(PARTITION);
+        ses.setPermissionRequestHandler(function (wc, permission, done) { done(false); });
+        ses.setPermissionCheckHandler(function () { return false; });
+        ses.on("will-download", function (e) { e.preventDefault(); });
+        sessionReady = true;
+      }
+      return PARTITION;
+    }
     function harden(wc) {
       wc.on("will-navigate", function (e) { e.preventDefault(); });
       wc.on("will-redirect", function (e) { e.preventDefault(); });
@@ -60,6 +73,12 @@
       });
       wc.on("zoom-changed", function () { setTimeout(syncZoom, 0); });
       wc.on("render-process-gone", function () { log("view: page process gone"); destroy(); });
+      wc.on("did-fail-load", function (e, code, desc, url, mainFrame) {
+        if (mainFrame === false || code === -3) return;
+        log("view: page load failed " + code + " " + desc);
+        destroy();
+      });
+      wc.on("did-finish-load", syncZoom);
       wc.on("focus", function () { if (deps.onFocus) deps.onFocus(wc); });
     }
     function syncZoom() {
@@ -152,10 +171,10 @@
         var a;
         try { a = assets(); } catch (e) { log("view: cannot write the page"); return { ok: false, error: "The Jira page could not be written to the profile folder." }; }
         view = new deps.electron.WebContentsView({ webPreferences: { preload: a.preload, sandbox: true, contextIsolation: true, nodeIntegration: false,
-          webviewTag: false, spellcheck: false } });
+          webviewTag: false, spellcheck: false, partition: pageSession() } });
         try { if (typeof view.setBackgroundColor === "function") view.setBackgroundColor("#00000000"); } catch (e) {}
         harden(view.webContents);
-        view.webContents.loadFile(a.html);
+        Promise.resolve(view.webContents.loadFile(a.html)).catch(function () {});
       }
       h.win.contentView.addChildView(view);
       watch(h);
