@@ -1,0 +1,24 @@
+# System info in the side panel: anchors
+
+Feature: [docs/system-info.md](../docs/system-info.md). Patch: [`add_feature_system_info.nim`](../patches/community/add_feature_system_info.nim). Page script: [`js/system_info_page.js`](../js/system_info_page.js).
+
+The patch's only build-time anchor is the bundle's `"use strict";` prologue (falls back to the head). Everything below is remote claude.ai code, re-checked at run time and logged once per page as `[cdb-system-info] <key>`.
+
+**Last checked:** 2026-12-17 against v19.28495.1, live in the 1P claude.ai view through the eval hook. Class names are utility classes and may change.
+
+| Anchor | v19.28495.1 evidence | Used as | Warning key |
+|---|---|---|---|
+| Section title | `section[data-rail-section]` > header `button[aria-expanded]` > `span.shrink-0` with the text `Environment`, `Changes`, `Connectors`, `Outputs` | `titledSection(title)` | - |
+| Card wrappers | `[data-rail-card]` around each section: `environment`, `pullRequests` (Changes, class `hidden` unless it holds the repository nav), `flask`, `connectors`, `outputs`, `servers`, `backgroundTasks` (empty slots carry `data-rail-slot-off`) | insert after `pullRequests`; our card is `data-rail-card="cdb-system-info"` so upstream's separator rule (`[[data-session-rail-flat]_...~[data-rail-card]>&]:before:bg-alpha-1`) draws the line above it | `anchor:changes` (falls back after Environment) |
+| Header | `div._top_*` > `div._title_*` > button (`aria-expanded`, `data-panel-open`, `aria-controls`) > title, chevron `[data-cds="Icon"]` (`reveal-on-hover` open; `-rotate-90 page-rtl:rotate-90 forced-colors:overflow-clip` closed), summary `span.ms-auto` (`invisible` + `aria-hidden` open), grab `[data-rail-grab]`; grip `[data-rail-grip]` | cloned from Connectors (else Environment), grip, grab, ids and aria links removed | `anchor:header` (section not shown) |
+| Section state | `section` gains `pb-sm` and `data-open` when open, `data-closed` when closed; the panel `div[data-rail-panel]` is removed when closed | mirrored on our section | - |
+| Show more | Connectors: `button.flex.min-h-list-row ... text-secondary hover:text-primary` with `span.min-w-0.truncate` "Show more" / "Show less" (expands inline) | button classes copied | - |
+| Folder row | Environment: `button` with `span.truncate` (`briohr`) and `span[aria-label="~/Documents"]` | folder = aria-label + `/` + name | `anchor:folder` (disk of the home folder) |
+| Route | `/epitaxy/local_<uuid>` | `local_` gate | - |
+| Colour tokens | `.text-secondary`, `.text-danger` (theme colours); `.text-warning` is not amber in every theme, so amber is a fixed `#d9922b` | bar colours | - |
+
+Console check (DevTools on the claude.ai view, or `~/.claude/scripts/cdx-eval.sh claude.ai`):
+
+```js
+(()=>[...document.querySelectorAll('[data-rail-card]')].map(e=>e.getAttribute('data-rail-card')+(e.hasAttribute('data-rail-slot-off')?' (off)':'')))()
+```

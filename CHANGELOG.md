@@ -2,6 +2,12 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-17
+
+### System info in the side panel
+
+- Added [`add_feature_system_info.nim`](patches/community/add_feature_system_info.nim): a **System** section after **Changes** in a local Code session's side panel shows CPU, memory and disk use as bars. **Show more** adds use per thread, load, CPU temperature (°F by default; °C in the **Temperature unit** row), swap and disk size. It refreshes every 2 s while the window is visible. Settings -> Extra -> Community Features -> Code -> **System info in the side panel** (off by default, applies live); the `.jsonc` keys `systemInfo` and `systemInfoTempUnit` lock it. Guide: [docs/system-info.md](docs/system-info.md).
+
 ## 2026-12-16
 
 ### Standalone customCss without an active theme (#380)
