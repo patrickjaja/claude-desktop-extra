@@ -2,6 +2,13 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-17
+
+### Settings dialog and Jira page on v19.28495.1
+
+- **Extra settings pages render inside the dialog again.** claude.ai's Settings dialog is now a CSS grid whose content pane sits in a `display: contents` wrapper that measures 0x0, so Extra took over the header row (with the Close button) instead of the pane: the nav disappeared and upstream's settings showed as a narrow column. A `display: contents` box now counts as the size of what it renders.
+- **The Jira page loads again.** Upstream's request filter now cancels `file://` page loads in the default session (`ERR_BLOCKED_BY_CLIENT`), which left the Jira view blank and transparent on top of the app, catching every click. The page now loads in its own in-memory session that refuses permission requests and downloads, and a failed load is logged.
+
 ## 2026-12-16
 
 ### Standalone customCss without an active theme (#380)
