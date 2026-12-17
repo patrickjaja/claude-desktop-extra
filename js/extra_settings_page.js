@@ -149,13 +149,22 @@
     }, 0);
   }
 
+  // A `display: contents` box measures 0x0 but renders its children: upstream's
+  // grid dialog (v19.28495.1) wraps the content pane in one, next to the header row.
   function area(node) {
     try {
       var r = node.getBoundingClientRect();
       var a = r.width * r.height;
       if (a > 0) return a;
     } catch (e) {}
-    return node.offsetWidth * node.offsetHeight;
+    var own = node.offsetWidth * node.offsetHeight;
+    if (own > 0) return own;
+    var style = null;
+    try { style = getComputedStyle(node); } catch (e) {}
+    if (!style || style.display !== "contents") return own;
+    var sum = 0;
+    for (var i = 0; i < node.children.length; i++) sum += area(node.children[i]) || 0;
+    return sum;
   }
 
   // --- nav discovery -------------------------------------------------------

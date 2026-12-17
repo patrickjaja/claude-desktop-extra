@@ -38,6 +38,14 @@ without a Claude Desktop release. It is the ground truth for:
    `div.contents` > flex column > scroller (see "Content pane, v2.9939.4" below). It is therefore found
    by computed `overflow-y` and size, a level at a time, never by being a child of the pane. Taking
    the pane itself instead (the fallback) loses the close button and the pane's solid background.
+8. **v19.28495.1 (2026-12-17): the dialog is a CSS grid** (`grid-cols-[auto_minmax(0,1fr)]
+   grid-rows-[auto_minmax(0,1fr)]`). Under a `div.contents` the grid items are the nav
+   (`row-start-2`), the header row `[data-testid=settings-top-row]` (`col-span-full row-start-1`,
+   with the Close button) and a second `div.contents` holding a hidden `<span>` and the pane
+   `[data-perf-region=settings_panel]` > `div.contents` > flex column > scroller. A
+   `display: contents` box measures 0x0, so `area()` sums its children; otherwise the header row
+   is the biggest sibling of the nav and gets taken over. Fixture: `real-grid` in
+   `scripts/tests/core/test-extra-settings-dom.mjs`.
 
 ## What to re-check when it drifts
 
