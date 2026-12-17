@@ -49,13 +49,13 @@
       }
       return { html: html, preload: preload };
     }
-    // Not the default session: upstream's preview request filter cancels file:// page loads
-    // there (ERR_BLOCKED_BY_CLIENT since v19.28495.1). In-memory, the page stores nothing.
+    // Not the default session: once upstream's uiSchemesLatched latch is set, its main-frame
+    // allowlist there cancels file:// loads (ERR_BLOCKED_BY_CLIENT). In-memory: the page stores nothing.
     var PARTITION = "cdb-jira-tracker", sessionReady = false;
     function pageSession() {
       if (!sessionReady) {
         var ses = deps.electron.session.fromPartition(PARTITION);
-        ses.setPermissionRequestHandler(function (wc, permission, done) { done(false); });
+        ses.setPermissionRequestHandler(function (wc, permission, done) { done(permission === "fullscreen"); });
         ses.setPermissionCheckHandler(function () { return false; });
         ses.on("will-download", function (e) { e.preventDefault(); });
         sessionReady = true;
@@ -73,7 +73,12 @@
       });
       wc.on("zoom-changed", function () { setTimeout(syncZoom, 0); });
       wc.on("render-process-gone", function () { log("view: page process gone"); destroy(); });
-      wc.on("did-fail-load", function (e, code, desc, url, mainFrame) { if (mainFrame !== false) log("view: page load failed " + code + " " + desc); });
+      wc.on("did-fail-load", function (e, code, desc, url, mainFrame) {
+        if (mainFrame === false || code === -3) return;
+        log("view: page load failed " + code + " " + desc);
+        destroy();
+      });
+      wc.on("did-finish-load", syncZoom);
       wc.on("focus", function () { if (deps.onFocus) deps.onFocus(wc); });
     }
     function syncZoom() {
@@ -169,7 +174,7 @@
           webviewTag: false, spellcheck: false, partition: pageSession() } });
         try { if (typeof view.setBackgroundColor === "function") view.setBackgroundColor("#00000000"); } catch (e) {}
         harden(view.webContents);
-        view.webContents.loadFile(a.html);
+        Promise.resolve(view.webContents.loadFile(a.html)).catch(function () {});
       }
       h.win.contentView.addChildView(view);
       watch(h);
