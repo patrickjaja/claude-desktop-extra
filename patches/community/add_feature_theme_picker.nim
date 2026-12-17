@@ -33,7 +33,9 @@
 # The page and its preload are staticRead from js/ and written to
 #   <userData>/cdb-theme-picker/{picker.html,preload.js}
 # on every open (never stale after an upgrade), then loaded with loadFile +
-# contextIsolation:true, nodeIntegration:false, sandbox:true. The custom-themes
+# contextIsolation:true, nodeIntegration:false, sandbox:true, in its own in-memory
+# partition (upstream blocks file:// main frames in the default session once its
+# uiSchemesLatched latch is set). The custom-themes
 # patch skips URLs containing "cdb-theme-picker", so the app's theme CSS is
 # never injected into the picker -- it styles itself.
 #
@@ -99,6 +101,19 @@ _fs.writeFileSync(h,__cdbPk_html,"utf8");
 _fs.writeFileSync(p,__cdbPk_preload,"utf8");
 return {html:h,preload:p};
 }
+// Own in-memory session: once the uiSchemesLatched security latch is set, upstream's
+// default-session main-frame allowlist cancels file:// loads (ERR_BLOCKED_BY_CLIENT).
+var __cdbPk_PARTITION="cdb-theme-picker",__cdbPk_sesReady=false;
+function __cdbPk_session(){
+if(!__cdbPk_sesReady){
+var s=_electron.session.fromPartition(__cdbPk_PARTITION);
+s.setPermissionRequestHandler(function(w,perm,done){done(false)});
+s.setPermissionCheckHandler(function(){return false});
+s.on("will-download",function(e){e.preventDefault()});
+__cdbPk_sesReady=true;
+}
+return __cdbPk_PARTITION;
+}
 function __cdbPk_isPicker(wc){
 try{return !!(__cdbPk_win&&!__cdbPk_win.isDestroyed()&&wc&&wc.id===__cdbPk_win.webContents.id)}catch(e){return false}
 }
@@ -112,10 +127,11 @@ __cdbPk_win.focus();
 return;
 }
 var a=__cdbPk_assets();
-__cdbPk_win=new _bw({width:920,height:660,minWidth:520,minHeight:420,title:"Themes",backgroundColor:"#0e0e11",autoHideMenuBar:true,webPreferences:{preload:a.preload,contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false}});
+__cdbPk_win=new _bw({width:920,height:660,minWidth:520,minHeight:420,title:"Themes",backgroundColor:"#0e0e11",autoHideMenuBar:true,webPreferences:{preload:a.preload,contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false,partition:__cdbPk_session()}});
 __cdbPk_win.setMenuBarVisibility(false);
 __cdbPk_win.on("closed",function(){__cdbPk_win=null});
-__cdbPk_win.loadFile(a.html);
+__cdbPk_win.webContents.on("did-fail-load",function(e,code,desc,url,main){if(main!==false)__cdbPk_log("page load failed "+code+" "+desc)});
+__cdbPk_win.loadFile(a.html).catch(function(){});
 __cdbPk_log("window opened ("+a.html+")");
 }catch(e){__cdbPk_log("could not open the picker: "+e.message)}
 }

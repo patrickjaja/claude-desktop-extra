@@ -762,7 +762,8 @@
     var kind = inlineKind(meta);
     if (!kind) return fileChip(key, meta);
     var n = el(kind === "image" ? "img" : "video", kind === "image" ? "media-img loading" : "media-video");
-    if (kind === "image") { n.alt = meta.filename; } else { n.controls = true; n.preload = "metadata"; }
+    // No native controls inline: they take the click, so the zoom view never opened. It plays there.
+    if (kind === "image") { n.alt = meta.filename; } else { n.preload = "metadata"; }
     n.classList.add("lb-item");
     n.__cdbMeta = meta; n.__cdbKey = key;
     n.tabIndex = 0;
@@ -770,8 +771,14 @@
     n.setAttribute("aria-label", "Open " + meta.filename);
     n.addEventListener("click", function (ev) { ev.preventDefault(); openLightbox(n); });
     n.addEventListener("keydown", function (ev) { if (ev.target === n && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); openLightbox(n); } });
-    blobInto(n, key, meta, false, function () { if (n.parentNode) n.parentNode.replaceChild(fileChip(key, meta), n); });
-    return n;
+    var out = n;
+    if (kind === "video") {
+      out = el("span", "media-video-wrap");
+      out.appendChild(n);
+      out.appendChild(el("span", "media-play")).appendChild(svg("M6 4.5v7l6-3.5z", "1.6"));
+    }
+    blobInto(n, key, meta, false, function () { if (out.parentNode) out.parentNode.replaceChild(fileChip(key, meta), out); });
+    return out;
   }
   function mediaHook(rec, map) {
     var byId = {};
@@ -886,7 +893,7 @@
     lb.count.textContent = (lb.i + 1) + " of " + lb.items.length;
     var src = it.tagName === "IMG" || it.tagName === "VIDEO" ? it.getAttribute("src") : "";
     var media = el(kind === "video" ? "video" : "img", kind === "video" ? "lb-video" : "lb-img");
-    if (kind === "video") { media.controls = true; media.autoplay = true; media.muted = false; }
+    if (kind === "video") { media.controls = true; media.autoplay = true; media.muted = false; media.setAttribute("controlslist", "nofullscreen nodownload"); }
     else { media.alt = meta.filename; media.draggable = false; lb.img = media; media.addEventListener("load", function () { if (lb && lb.img === media) lbFit(); }); }
     lb.stage.appendChild(media);
     var place = function (url) { media.setAttribute("src", url); if (lb.img === media) lbFit(); };

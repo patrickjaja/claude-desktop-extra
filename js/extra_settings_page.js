@@ -149,13 +149,22 @@
     }, 0);
   }
 
+  // A `display: contents` box measures 0x0 but renders its children: upstream's
+  // grid dialog (v19.28495.1) wraps the content pane in one, next to the header row.
   function area(node) {
     try {
       var r = node.getBoundingClientRect();
       var a = r.width * r.height;
       if (a > 0) return a;
     } catch (e) {}
-    return node.offsetWidth * node.offsetHeight;
+    var own = node.offsetWidth * node.offsetHeight;
+    if (own > 0) return own;
+    var style = null;
+    try { style = getComputedStyle(node); } catch (e) {}
+    if (!style || style.display !== "contents") return own;
+    var sum = 0;
+    for (var i = 0; i < node.children.length; i++) sum += area(node.children[i]) || 0;
+    return sum;
   }
 
   // --- nav discovery -------------------------------------------------------
@@ -363,14 +372,35 @@
         var a = area(kid);
         if (a > bestArea) { bestArea = a; best = kid; }
       }
-      if (best && bestArea >= MIN_PANE_AREA) return scrollBody(best) || best;
+      if (best && bestArea >= MIN_PANE_AREA) {
+        var box = boxed(best);
+        return scrollBody(box) || box;
+      }
       node = parent;
     }
     return null;
   }
 
-  // Take over the pane's SCROLLING BODY rather than the whole pane: the pane's
-  // first child is the header row that carries the modal's close button, and
+  // A pane under `display: contents` wrappers (the v19.28495.1 grid dialog): step
+  // down to the biggest child that has a box, so the scroller search starts there.
+  function boxed(node) {
+    while (node && node.children.length) {
+      var style = null;
+      try { style = getComputedStyle(node); } catch (e) {}
+      if (!style || style.display !== "contents") break;
+      var next = null, nextArea = 0;
+      for (var i = 0; i < node.children.length; i++) {
+        var a = area(node.children[i]) || 0;
+        if (a > nextArea) { nextArea = a; next = node.children[i]; }
+      }
+      if (!next) break;
+      node = next;
+    }
+    return node;
+  }
+
+  // Take over the pane's SCROLLING BODY rather than the whole pane: up to v2.9939.4 the
+  // pane's first child is the header row that carries the modal's close button, and
   // hiding that would trap the user in the dialog. Anchored on computed overflow,
   // not on a class, and only accepted when that element is most of the pane -
   // otherwise the pane itself is the honest answer.
