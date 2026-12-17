@@ -1204,6 +1204,53 @@ section("ask before Computer Use controls an app: switch and screenshot facts");
   ok(r.ok === false && /Linux only/.test(r.error), "win32: cdb-cu-ask answers Linux only", J(r));
 }
 
+section("System info in the side panel: switch, unit and sample on Linux");
+{
+  const J1 = join(userData, "claude-desktop-extra.json");
+  const JC = join(userData, "claude-desktop-extra.jsonc");
+  const saved = [J1, JC].map((f) => (existsSync(f) ? readFileSync(f, "utf8") : null));
+  rmSync(J1, { force: true }); rmSync(JC, { force: true });
+  let refreshes = 0;
+  const sampled = [];
+  globalThis.__cdbSystemInfoRefresh = () => { refreshes++; };
+  let r = await m.call("cdb-system-info:read");
+  ok(r.ok === true && r.enabled === false && r.lockedByJsonc === null, "off by default", J(r));
+  r = await m.call("cdb-system-info:set", "yes");
+  ok(r.ok === false && /boolean/.test(r.error), "a non-boolean is refused", J(r));
+  r = await m.call("cdb-system-info:set", true);
+  ok(r.ok === true && JSON.parse(readFileSync(J1, "utf8")).systemInfo === true && refreshes === 1, "on writes systemInfo: true and refreshes open pages", J(r));
+  r = await m.call("cdb-system-info:unit-read");
+  ok(r.ok === true && r.unit === "F", "the unit is Fahrenheit by default", J(r));
+  r = await m.call("cdb-system-info:unit-set", "K");
+  ok(r.ok === false && refreshes === 1, "a unit other than F or C is refused", J(r));
+  r = await m.call("cdb-system-info:unit-set", "C");
+  ok(r.ok === true && JSON.parse(readFileSync(J1, "utf8")).systemInfoTempUnit === "C" && refreshes === 2, "Celsius is saved and refreshes", J(r));
+  r = await m.call("cdb-system-info:unit-set", "F");
+  ok(r.ok === true && !("systemInfoTempUnit" in JSON.parse(readFileSync(J1, "utf8"))), "Fahrenheit removes the key again", J(r));
+  writeFileSync(JC, '{ "systemInfo": false, "systemInfoTempUnit": "C" }');
+  r = await m.call("cdb-system-info:read");
+  ok(r.enabled === false && r.lockedByJsonc === true, "a .jsonc value wins and locks the switch", J(r));
+  r = await m.call("cdb-system-info:set", true);
+  ok(r.ok === false && r.lockedByJsonc === true, "and the switch cannot override it", J(r));
+  r = await m.call("cdb-system-info:unit-set", "F");
+  ok(r.ok === false && r.lockedByJsonc === true, "nor the unit", J(r));
+  rmSync(JC, { force: true });
+  delete globalThis.__cdbSystemInfoSample;
+  r = await m.call("cdb-system-info:sample", "~");
+  ok(r.ok === false && /not installed/.test(r.error), "sample without the community module: not installed", J(r));
+  globalThis.__cdbSystemInfoSample = (f) => { sampled.push(f); return Promise.resolve({ ok: true }); };
+  await m.call("cdb-system-info:sample", "~/Documents/x");
+  await m.call("cdb-system-info:sample", { path: "/" });
+  await m.call("cdb-system-info:sample", "x".repeat(4097));
+  await m.call("cdb-system-info:sample", "/a\0b");
+  ok(J(sampled) === J(["~/Documents/x", "", "", ""]), "the folder is passed through; anything else becomes the home folder", J(sampled));
+  r = await m.callAs({ sender: { isDestroyed: () => false, getURL: () => "https://evil.example/" }, senderFrame: { parent: null } }, "cdb-system-info:sample", "~");
+  ok(r.ok === false && /unrecognized sender/.test(r.error) && sampled.length === 4, "a foreign origin is refused before the sampler", J(r));
+  delete globalThis.__cdbSystemInfoSample;
+  delete globalThis.__cdbSystemInfoRefresh;
+  [J1, JC].forEach((f, i) => { if (saved[i] === null) rmSync(f, { force: true }); else writeFileSync(f, saved[i]); });
+}
+
 section("Computer Use: show the glow (switch, reader, status fact)");
 {
   const J1 = join(userData, "claude-desktop-extra.json");

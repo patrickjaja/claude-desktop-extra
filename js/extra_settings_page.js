@@ -4188,7 +4188,7 @@
 
     var node = el("div", "cdbx-row"), main = el("div", "cdbx-row-main"), aside = el("div", "cdbx-row-aside");
     main.appendChild(el("div", "cdbx-id", "Temperature unit"));
-    main.appendChild(el("div", "cdbx-note", "Unit of the CPU temperature in the System section's details."));
+    main.appendChild(el("div", "cdbx-note", "Unit of the CPU temperature in the System section's details. Applies live."));
     var state = el("div", "cdbx-state", "Loading...");
     main.appendChild(state);
     var select = el("select", "cdbx-select");
@@ -7533,6 +7533,10 @@
     // Community Features - Code
     { kind: "features", title: "Sessions in the sidebar", rowTitle: "Sessions in the sidebar",
       keywords: "sessions archived archive list view all history sidebar nav chat recents" },
+    { kind: "features", title: "System info in the side panel", rowTitle: "System info in the side panel",
+      keywords: "system cpu memory ram disk storage space usage load temperature swap monitor side panel rail" },
+    { kind: "features", title: "Temperature unit", rowTitle: "Temperature unit",
+      keywords: "temperature unit fahrenheit celsius degrees cpu system info" },
     { kind: "features", title: "Panel tabs", rowTitle: "Panel tabs",
       keywords: "layout split divider resize background live preview side by side code tab" },
     { kind: "features", title: "Files quick open", rowTitle: "Files quick open",

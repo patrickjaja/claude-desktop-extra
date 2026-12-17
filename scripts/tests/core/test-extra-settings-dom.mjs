@@ -1159,7 +1159,7 @@ async function featuresPanel(featuresItem) {
         return !own || n.closest(".cdbx-group") === g;
       }).map(function (n) { return n.textContent; });
     };
-    ok(titlesIn(topGroups[0], true).join("|") === "Sessions in the sidebar|Panel tabs|Files quick open|Diff view modes|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
+    ok(titlesIn(topGroups[0], true).join("|") === "Sessions in the sidebar|System info in the side panel|Temperature unit|Panel tabs|Files quick open|Diff view modes|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
        "Code rows in order, the session dialog before the subgroup: " + titlesIn(topGroups[0], true).join("|"));
     ok(titlesIn(subGroup[0]).join("|") === "Trusted Auto-fix PR authors|Auto-fix notices: ready to merge, comments after merge|Auto-archive delay after a PR merges or closes",
        "Pull requests rows: " + titlesIn(subGroup[0]).join("|"));
@@ -1381,6 +1381,50 @@ async function featuresPanel(featuresItem) {
     const wp3 = document.querySelector(".cdbx-panel");
     ok(!wp3.querySelector(ssSel), "win32 ('Linux only'): Sessions in the sidebar switch hides");
     window.__sidebarSessionsState = undefined;
+  }
+  // System info in the side panel: the switch toggles live; the unit select
+  // starts at Fahrenheit, saves Celsius, rolls back on a failed save, locks
+  // for the .jsonc, and both rows hide on win32 ("Linux only").
+  {
+    const siSel = '.cdbx-switch[aria-label="System info in the side panel"]';
+    const unitSel = 'select[aria-label="Temperature unit"]';
+    let sp = document.querySelector(".cdbx-panel");
+    const si = sp && sp.querySelector(siSel);
+    ok(!!si && si.getAttribute("aria-checked") === "false", "renders the System info switch, off by default");
+    if (si) {
+      si.click();
+      await sleep(40);
+      ok((window.__sysInfoCalls || []).join(",") === "true" && si.getAttribute("aria-checked") === "true", "System info toggles live");
+    }
+    const unit = sp && sp.querySelector(unitSel);
+    ok(!!unit && unit.value === "F" && unit.disabled === false && unit.closest(".cdbx-list") === (si && si.closest(".cdbx-list")),
+       "the Temperature unit select sits in the same card, Fahrenheit by default");
+    if (unit) {
+      unit.value = "C";
+      unit.dispatchEvent(new Event("change"));
+      await sleep(40);
+      ok((window.__sysUnitCalls || []).join(",") === "C" && unit.value === "C" && unit.disabled === false, "choosing Celsius saves it");
+      window.__sysUnitFail = true;
+      unit.value = "F";
+      unit.dispatchEvent(new Event("change"));
+      await sleep(40);
+      ok(unit.value === "C" && unit.disabled === false, "a failed save rolls the select back");
+      window.__sysUnitFail = false;
+    }
+    window.__sysUnitState = { ok: true, unit: "C", lockedByJsonc: true };
+    featuresItem.click();
+    await sleep(150);
+    sp = document.querySelector(".cdbx-panel");
+    const locked = sp.querySelector(unitSel);
+    ok(!!locked && locked.disabled === true && locked.value === "C", "a .jsonc value locks the select");
+    window.__sysUnitState = undefined;
+    window.__sysInfoState = { ok: false, error: "System info in the side panel is Linux only" };
+    featuresItem.click();
+    await sleep(150);
+    sp = document.querySelector(".cdbx-panel");
+    ok(!sp.querySelector(siSel) && !sp.querySelector(unitSel), "win32 ('Linux only'): the switch and the unit select hide");
+    window.__sysInfoState = undefined;
+    window.__sysInfoOn = false;
   }
   // Jira issue tracker: the i beside the token label holds the scope list (hover or focus shows it,
   // a click pins it, Escape or a click outside closes it); Test connection reports one line per feature.
@@ -5056,6 +5100,10 @@ window.cdbExtra = {
   githubAlertIconsSet: function (on) { window.__ghIconsCalls = (window.__ghIconsCalls || []).concat([on]); window.__ghIconsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
   sidebarSessionsRead: function () { return Promise.resolve(window.__sidebarSessionsState || { ok: true, enabled: !!window.__sidebarSessionsOn, lockedByJsonc: null }); },
   sidebarSessionsSet: function (on) { window.__sidebarSessionsCalls = (window.__sidebarSessionsCalls || []).concat([on]); window.__sidebarSessionsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
+  systemInfoRead: function () { return Promise.resolve(window.__sysInfoState || { ok: true, enabled: !!window.__sysInfoOn, lockedByJsonc: null }); },
+  systemInfoSet: function (on) { window.__sysInfoCalls = (window.__sysInfoCalls || []).concat([on]); window.__sysInfoOn = on; return Promise.resolve({ ok: true, enabled: on }); },
+  systemInfoUnitRead: function () { return Promise.resolve(window.__sysUnitState || { ok: true, unit: window.__sysUnit || "F", lockedByJsonc: null }); },
+  systemInfoUnitSet: function (u) { window.__sysUnitCalls = (window.__sysUnitCalls || []).concat([u]); if (window.__sysUnitFail) return Promise.resolve({ ok: false, error: "disk full" }); window.__sysUnit = u; return Promise.resolve({ ok: true, unit: u }); },
   themesList: stub({ ok: true, entries: window.__themes, active: "mario",
     configPath: "/home/u/.config/Claude/claude-desktop-extra.jsonc",
     savePath: "/home/u/.config/Claude/claude-desktop-extra.json" }),
