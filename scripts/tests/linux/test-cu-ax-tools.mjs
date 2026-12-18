@@ -295,8 +295,9 @@ const CORE = {};
 const CORE_SITES = {
   // let o=e.jI(n),s=t=>{let n=e.EI(t.bundleId,t.displayName);
   // v6.28899.2: let i=e.ret(n,r.isOutsideAllowedApps),a=t=>e.aet(t.bundleId,t.displayName,r.holdRemoteDesktops)
-  deniedFactory: [/let [\w$]+=([\w$]+)\.([\w$]+)\([\w$]+(?:,[\w$]+\.[\w$]+)?\),[\w$]+=[\w$]+=>(?:\{let [\w$]+=)?\1\.[\w$]+\([\w$]+\.bundleId,[\w$]+\.displayName[,)]/, 2, () => () => false],
-  tierFor: [/let [\w$]+=([\w$]+)\.[\w$]+\([\w$]+(?:,[\w$]+\.[\w$]+)?\),[\w$]+=[\w$]+=>(?:\{let [\w$]+=)?\1\.([\w$]+)\([\w$]+\.bundleId,[\w$]+\.displayName[,)]/, 2, () => "full"],
+  // v19.39161.1: a=t=>t.shownAtFull&&l(t.bundleId,r)?"full":e.Rbt(t.bundleId,t.displayName,r.holdRemoteDesktops,r.holdsAppAtRead)
+  deniedFactory: [/let [\w$]+=([\w$]+)\.([\w$]+)\([\w$]+(?:,[\w$]+\.[\w$]+)?\),[\w$]+=[\w$]+=>(?:\{let [\w$]+=)?(?:[\w$]+\.shownAtFull&&[\w$]+\([\w$]+\.bundleId,[\w$]+\)\?"full":)?\1\.[\w$]+\([\w$]+\.bundleId,[\w$]+\.displayName[,)]/, 2, () => () => false],
+  tierFor: [/let [\w$]+=([\w$]+)\.[\w$]+\([\w$]+(?:,[\w$]+\.[\w$]+)?\),[\w$]+=[\w$]+=>(?:\{let [\w$]+=)?(?:[\w$]+\.shownAtFull&&[\w$]+\([\w$]+\.bundleId,[\w$]+\)\?"full":)?\1\.([\w$]+)\([\w$]+\.bundleId,[\w$]+\.displayName[,)]/, 2, () => "full"],
   // ||e.AI(t.bundleId,t.displayName)))
   policyDenied: [/\|\|([\w$]+)\.([\w$]+)\([\w$]+\.bundleId,[\w$]+\.displayName\)\)\)/, 2, () => false],
   // deniedBundleIds:[...e.CI,
@@ -540,10 +541,12 @@ if (patchMissing || !existsSync(stubPath)) {
     console.log("\n[3] upstream's tools/list cache key");
     // Cross-chunk export names (`t.wP()`, `t.zP`, ...) change every release:
     // capture them instead of pinning them.
+    // v19.39161.1 appends `:${P()&&t.Dvt()}` (app-scoped && win32 quiet route) to the key
+    // and reads the same switch for appScoped.win32QuietRouteIsOn (was `!1`).
     const VA_RE =
-      /function (?<va>[\w$]+)\(\)\{let (?<loc>[\w$]+)=`\$\{(?<fa>[\w$]+)\(\)\}:\$\{(?<ns>[\w$]+)\.(?<adapt>[\w$]+)\(\)\.adaptiveResolution\}(?::\$\{(?<extra>[\w$]+)\(\)\})?(?:\$\{process\.platform==="linux"&&\(globalThis\.__cdbAxKey\?\.\(\)\|\|""\)\+\(globalThis\.__cdbCuConsent\?\.key\?\.\(\)\|\|""\)\|\|""\})?`;\k<loc>!==(?<key>[\w$]+)&&\((?<ma>[\w$]+)=void 0,(?<ga>[\w$]+)=!1,\k<key>=\k<loc>\)\}/;
+      /function (?<va>[\w$]+)\(\)\{let (?<loc>[\w$]+)=`\$\{(?<fa>[\w$]+)\(\)\}:\$\{(?<ns>[\w$]+)\.(?<adapt>[\w$]+)\(\)\.adaptiveResolution\}(?::\$\{(?<extra>[\w$]+)\(\)\})?(?::\$\{\k<fa>\(\)&&\k<ns>\.(?<quiet>[\w$]+)\(\)\})?(?:\$\{process\.platform==="linux"&&\(globalThis\.__cdbAxKey\?\.\(\)\|\|""\)\+\(globalThis\.__cdbCuConsent\?\.key\?\.\(\)\|\|""\)\|\|""\})?`;\k<loc>!==(?<key>[\w$]+)&&\((?<ma>[\w$]+)=void 0,(?<ga>[\w$]+)=!1,\k<key>=\k<loc>\)\}/;
     const PA_RE =
-      /function (?<pa>[\w$]+)\((?<arg>[\w$]+)\)\{return (?<ha>[\w$]+)=[\w$]+\(\),(?<bns>[\w$]+)\.(?<bm>[\w$]+)\(\{\.\.\.(?<ns>[\w$]+)\.(?<caps>[\w$]+),adaptiveResolution:\k<ns>\.(?<adapt>[\w$]+)\(\)\.adaptiveResolution,appScoped:\k<ha>\?\{supportsRawInput:![01](?:,[\w$]+:(?:![01]|(?<extra>[\w$]+)\(\)))*\}:void 0\},\k<ns>\.(?<mode>[\w$]+)\(\),\k<arg>\)\.map\(\(\k<arg>=>\(\{name:\k<arg>\.name,description:\k<arg>\.description\?\?"",inputSchema:\k<arg>\.inputSchema\}\)\)\)\}/;
+      /function (?<pa>[\w$]+)\((?<arg>[\w$]+)\)\{return (?<ha>[\w$]+)=[\w$]+\(\),(?<bns>[\w$]+)\.(?<bm>[\w$]+)\(\{\.\.\.(?<ns>[\w$]+)\.(?<caps>[\w$]+),adaptiveResolution:\k<ns>\.(?<adapt>[\w$]+)\(\)\.adaptiveResolution,appScoped:\k<ha>\?\{supportsRawInput:![01](?:,[\w$]+:(?:![01]|(?<extra>[\w$]+)\(\)|\k<ns>\.(?<quiet>[\w$]+)\(\)))*\}:void 0\},\k<ns>\.(?<mode>[\w$]+)\(\),\k<arg>\)\.map\(\(\k<arg>=>\(\{name:\k<arg>\.name,description:\k<arg>\.description\?\?"",inputSchema:\k<arg>\.inputSchema\}\)\)\)\}/;
     const keyRig = (src, ctx, builder) => {
       const va = VA_RE.exec(src);
       const pa = PA_RE.exec(src);
@@ -551,12 +554,15 @@ if (patchMissing || !existsSync(stubPath)) {
       const g = va.groups;
       const h = pa.groups;
       if (g.ns !== h.ns || g.adapt !== h.adapt) return null;
+      // v19.39161.1: the key and appScoped both read the win32 quiet-route switch (same function).
+      if (g.quiet && h.quiet && g.quiet !== h.quiet) return null;
+      const quietFn = g.quiet || h.quiet;
       ctx.__keyBuilder = builder;
       const extraFn = g.extra || h.extra;
       return vm.runInContext(
         `(function(){var ${g.key},${g.ma},${g.ga},${h.ha};function ${g.fa}(){return!1}` +
           (extraFn ? `function ${extraFn}(){return!1}` : "") +
-          `var ${g.ns}={${g.adapt}:function(){return{adaptiveResolution:!0}},${h.caps}:${JSON.stringify(LINUX_CAPS)},${h.mode}:function(){return"pixels"}};` +
+          `var ${g.ns}={${g.adapt}:function(){return{adaptiveResolution:!0}},` + (quietFn ? `${quietFn}:function(){return!1},` : "") + `${h.caps}:${JSON.stringify(LINUX_CAPS)},${h.mode}:function(){return"pixels"}};` +
           `var ${h.bns}={${h.bm}:function(){return __keyBuilder.apply(null,arguments)}};${va[0]}${pa[0]}` +
           `return{va:${g.va},pa:${h.pa},key:function(){return ${g.key}},cached:function(){return ${g.ma}},cache:function(v){${g.ma}=v}}})()`,
         ctx

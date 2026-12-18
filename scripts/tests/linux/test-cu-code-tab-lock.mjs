@@ -227,8 +227,29 @@ if (tool) {
   const fm = /formatLockHeldMessage:\(\)=>([\w$]+)[,}]/.exec(tool.body);
   ok(countRe(tool.body, /formatLockHeldMessage:\(\)=>[\w$]+[,}]/) === 1, "the tool object's session context formats the lock refusal with one constant", fm && fm[1]);
   upHeld = fm && strConst(tool.body, fm[1]);
-  ok(/checkCuLock:([\w$]+)\.checkCuLock\?async\(\)=>\1\.checkCuLock\(\):void 0,checkExclusiveLock:\1\.checkCuExclusiveLock\?async\(\)=>\1\.checkCuExclusiveLock\(\):void 0,acquireCuLock:\1\.acquireCuLock\?async\(\)=>\{[\w$]+\.[\w$]+\("cu_lock",\1\.sessionId\)\|\|\1\.acquireCuLock\(\)\}:void 0/.test(tool.body),
-    "that context maps the session's checkCuLock / checkCuExclusiveLock / acquireCuLock (absent -> no lock; acquire refused only under the HIPAA gate, which the block refuses earlier)");
+  // v19.39161.1 awaits a hook after the acquire: `acquireCuLock:e.acquireCuLock?async()=>{t.X("cu_lock",e.sessionId)||
+  // (e.acquireCuLock(),await t.Y())}:void 0`, with `async function F(){H&&await pa(H().catch(..),1e3,void 0)}`
+  // exported as Y and its module variable H declared and never assigned in that chunk (a no-op in this
+  // build; the block calls the session's acquire without it). Accepted only while H stays unassigned.
+  const LOCK_CTX_RE = /checkCuLock:([\w$]+)\.checkCuLock\?async\(\)=>\1\.checkCuLock\(\):void 0,checkExclusiveLock:\1\.checkCuExclusiveLock\?async\(\)=>\1\.checkCuExclusiveLock\(\):void 0,acquireCuLock:\1\.acquireCuLock\?async\(\)=>\{[\w$]+\.[\w$]+\("cu_lock",\1\.sessionId\)\|\|(?:\1\.acquireCuLock\(\)|\(\1\.acquireCuLock\(\),await ([\w$]+)\.([\w$]+)\(\)\))\}:void 0/;
+  const lcm = LOCK_CTX_RE.exec(tool.body);
+  let hookNote = "";
+  let hookOk = !!lcm && !lcm[2];
+  if (lcm && lcm[2]) {
+    const hookChunk = (new RegExp("(?:^|[^\\w$.])" + esc(lcm[2]) + "=require\\([\"`]\\./([^\"`]+)[\"`]\\)").exec(tool.body) || [])[1];
+    const hookBody = hookChunk && P.bodies[P.names.indexOf(hookChunk)];
+    const hookFn = hookBody && (new RegExp("(?:^|[^\\w$.])exports\\." + esc(lcm[3]) + "=([\\w$]+)(?=[,;\\s}]|$)").exec(hookBody) || [])[1];
+    const hookSrc = hookFn && fnSrc(hookBody, hookFn);
+    const hookAt = hookSrc ? hookBody.indexOf(hookSrc) : -1;
+    const isAsync = hookAt >= 6 && hookBody.slice(hookAt - 6, hookAt) === "async ";
+    const hv = isAsync && new RegExp("^function " + esc(hookFn) + "\\(\\)\\{([\\w$]+)&&await [\\w$]+\\(\\1\\(\\)\\.catch\\([^{}]*\\),[\\d.e]+,void 0\\)\\}$").exec(hookSrc);
+    const declared = hv && hookBody.slice(hookAt - 6 - ("var " + hv[1] + ";").length, hookAt - 6) === "var " + hv[1] + ";";
+    const assigned = hv && countRe(hookBody, new RegExp("(?<![\\w$.])" + esc(hv[1]) + "(?:=(?!=)|\\?\\?=|\\|\\|=|&&=)"));
+    hookOk = !!declared && assigned === 0;
+    hookNote = "post-acquire hook " + lcm[3] + " = " + hookFn + " in " + hookChunk + (hv ? ", hook var " + hv[1] + (declared ? " declared" : " NOT declared next to it") + ", assigned " + assigned + "x" : ", shape changed");
+  }
+  ok(hookOk,
+    "that context maps the session's checkCuLock / checkCuExclusiveLock / acquireCuLock (absent -> no lock; acquire refused only under the HIPAA gate, which the block refuses earlier)", hookNote || undefined);
   // v6.28899.2 copies the host session's fields by a key list instead of an
   // object literal: `var Ha="sessionCwd.model....checkCuLock.checkCuExclusiveLock.acquireCuLock....isAborted...".split(".");function Ua(e){return Object.fromEntries(Ha.map((t=>[t,e[t]])))}`.
   // v19.28495.1 has a second key-list picker (`"sessionId.processName.cliSessionId...".split(".")`,
@@ -878,11 +899,15 @@ ok(J(clickTools) === J(["double_click", "left_click", "middle_click", "right_cli
 // Our block keeps the stricter rule (session.isAborted() || timeLimitPassed): an
 // after-turn call is refused / its glide aborted, never acted on (see the INFO line).
 const ADAPTER_AFTER_TURN = /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0&&\1\.agentActsAfterTurn\?\.\([\w$]+\(\)\)!==!0\|\|/;
-const adapterPart = partOf(P, (b) => /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0(?:&&\1\.agentActsAfterTurn\?\.\([\w$]+\(\)\)!==!0)?\|\|([\w$]+)\.timeLimitPassed,(?:stopCount:[^,]+,)?isUnattended:(?:\1\.isUnattendedSession|\(\)=>\1\.isUnattendedSession\?\.\(\)===!0[^,]*),(?:onAppCapture:[\w$]+=>\{\},)?getPointerActionsBackToBack:\(\)=>\2\.anyRunning[,}]/.test(b));
+const adapterPart = partOf(P, (b) => /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0(?:&&\1\.agentActsAfterTurn\?\.\([\w$]+\(\)\)!==!0)?\|\|([\w$]+)\.timeLimitPassed,(?:stopCount:[^,]+,)?(?:(?!isAborted:|isUnattended:|getPointerActionsBackToBack:)[\w$]+:[^,{}]*,){0,8}isUnattended:(?:\1\.isUnattendedSession|\(\)=>\1\.isUnattendedSession\?\.\(\)===!0[^,]*),(?:onAppCapture:[\w$]+=>\{\},)?getPointerActionsBackToBack:\(\)=>\2\.anyRunning[,}]/.test(b));
+// v19.39161.1 adds the card-return fields between stopCount and isUnattended
+// (`goesOnAfterOsPermissions:()=>..,bringsCardBack:()=>..,onAllowedOnCardBroughtBack:X,onWentOnAfterOsPermissions:Y,`).
 // v6.28899.2: the adapter takes the whole state and destructures it (`function ht(e,r){let{altToolModeCalls:a}=r,...`).
 ok(!!adapterPart && (/[\w$]+\([\w$]+,[\w$]+\.altToolModeCalls\)/.test(adapterPart.body) || /function [\w$]+\([\w$]+,([\w$]+)\)\{let\{altToolModeCalls:[\w$]+\}=\1[,;]/.test(adapterPart.body)), "  its state: isAborted = session.isAborted() || altToolModeCalls.timeLimitPassed, isUnattended = session.isUnattendedSession, back to back = altToolModeCalls.anyRunning", adapterPart && adapterPart.name);
 if (adapterPart && ADAPTER_AFTER_TURN.test(adapterPart.body)) console.log("  INFO upstream (v19.28495.1+) does not count a session as aborted while its agent acts after the turn (agentActsAfterTurn, flag-gated); our block stays stricter and treats it as aborted");
-ok(!!travelPart && /isAborted:(?:[\w$]+\?\(\)=>[\w$]+\.isAborted\?\.\(\)===!0\|\|[\w$]+\.aborted:)?([\w$]+)\.isAborted,[^{}]{0,200}?isUnattended:\1\.isUnattended\?\.\(\),[^{}]{0,200}?pointerActionsBackToBack:\1\.getPointerActionsBackToBack\?\.\(\)/.test(travelPart.body), "  read once per tool call into the dispatcher's state");
+// v19.39161.1 puts brace-bodied fields between isAborted and isUnattended
+// (`takeBringCardBack:()=>{..}`, `mayShowAnotherCard:async()=>{..}`).
+ok(!!travelPart && /isAborted:(?:[\w$]+\?\(\)=>[\w$]+\.isAborted\?\.\(\)===!0\|\|[\w$]+\.aborted:)?([\w$]+)\.isAborted,(?:[^{}]{0,200}?|(?:(?!isUnattended:|isAborted:)[\s\S]){0,1200}?)isUnattended:\1\.isUnattended\?\.\(\),[^{}]{0,200}?pointerActionsBackToBack:\1\.getPointerActionsBackToBack\?\.\(\)/.test(travelPart.body), "  read once per tool call into the dispatcher's state");
 // Upstream reports the display: a screenshot on another display than the
 // selected one, and switch_display (auto = undefined).
 ok(!!travelPart && countRe(travelPart.body, /\.displayId!==([\w$]+)\.selectedDisplayId&&\([^;]{0,200}?\1\.onResolvedDisplayUpdated\?\.\(([\w$]+)\.displayId\)\)/) === 1, "upstream: a screenshot whose display is not the selected one -> onResolvedDisplayUpdated(displayId)");
