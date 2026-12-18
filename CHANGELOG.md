@@ -2,6 +2,17 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-18
+
+### Upstream v19.39161.1
+
+- **Patches re-fitted** for the new build: Computer Use (the tool handler takes the tool-use id as a 6th argument, the drawn pointer's glide planner an arrive-by budget, screenshots report their monitor, the tools/list cache key gained a segment) and custom models (Agent SDK 0.3.352 snapshots a query's options before reading them; the model check now reads that snapshot).
+- **Upstream pages load from `claude-ui://bundle` now, always.** Upstream dropped its `uiSchemesLatched` switch: the main window, About and the other bundled pages no longer load from `file://`. The transparent main window, About -> Extra and themes on the bundled pages recognise the new address.
+- **Extra -> Deployment** lists the seven new managed-settings keys: `codeModeWithSandboxEnabled`, `disableSshTerminalPersistence`, `threadFolderAccessEnabled`, `artifactsEmbeddedVideosEnabled`, `artifactsCertifiedQueriesEnabled`, `artifactsCertifiedQueriesPlugin` and `mcpScheduledTaskConnectorLimits`.
+- **GrowthBook catalog** in the `.jsonc` template: 1,783 flags (70 new, 90 gone).
+- **Limited on native Wayland (upstream's choice):** the new tool that lets Claude look at a design or slide deck it made (pictures of its slides or artboards) is not offered there, and the design guidance leaves out the step that uses it. It renders in a hidden window, which native Wayland does not draw; under XWayland and X11 it is offered.
+- **Not on Linux (compiled out upstream):** Computer Use's new "browser at tier full" mode (acting inside the user's own browser, uploading files to a page) is off in the Linux build, and it knows only macOS and Windows browsers.
+
 ## 2026-12-17
 
 ### Settings dialog, Jira page and theme picker on v19.28495.1 (thanks @dels07, #385)
