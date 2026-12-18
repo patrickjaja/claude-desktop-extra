@@ -51,6 +51,9 @@ const THEMED = [
   ASAR + "buddy_window/buddy.html",
   // AppImage: the same tree under a FUSE mount point
   "file:///tmp/.mount_X/usr/lib/claude-desktop/resources/app.asar/.vite/renderer/main_window/index.html",
+  // v19.39161.1: upstream's bundle scheme (root .vite/renderer), always used now
+  "claude-ui://bundle/main_window/index.html",
+  "claude-ui://bundle/quick_window/quick-window.html",
 ];
 const NOT_THEMED = [
   "https://github.com/",
@@ -67,6 +70,8 @@ const NOT_THEMED = [
   "https://claude.ai.evil.com/",
   "https://support.claude.com/",
   "app://localhost:1234/",
+  "claude-ui://other/main_window/index.html",
+  "claude-ui-generated://page/cu-glow/x",
   "",
 ];
 

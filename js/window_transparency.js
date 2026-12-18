@@ -657,8 +657,11 @@
   // The IPC sender validator is shared: js/sender_guard.js (issue #318). Looked up
   // at call time; a missing guard fails closed.
   function originAllowed(u) { var g = globalThis.__cdbSenderGuard; return !!g && g.originAllowed(u); }
+  // The main window's shell page: loaded from claude-ui://bundle/main_window/
+  // since v19.39161.1 (always; earlier builds only once GrowthBook latched
+  // uiSchemesLatched), from file://.../.vite/renderer/main_window/ before.
   function isShell(rawUrl) {
-    return /^file:\/\/.*\/renderer\/main_window\//.test(String(rawUrl));
+    return /^(?:file:\/\/.*\/renderer|claude-ui:\/\/bundle)\/main_window\//.test(String(rawUrl));
   }
 
   // Only the main window and its transparent pop-outs are see-through. The Code

@@ -279,6 +279,9 @@ for (const plat of ["win32", "darwin"]) {
     "app://localhost/index.html",
     "about:blank",
     "file:///usr/lib/claude-desktop/resources/app.asar/.vite/renderer/main_window/index.html",
+    "claude-ui://bundle/main_window/index.html",
+    "claude-ui://other/about_window/about.html",
+    "claude-ui-generated://page/about_window/about.html",
   ]) {
     const wc = makeWc(ignoredUrl);
     sb.app.emit("web-contents-created", {}, wc);
@@ -300,6 +303,16 @@ for (const plat of ["win32", "darwin"]) {
   await new Promise((r) => setTimeout(r, 20));
 
   check("About URL receives CSS and JS", [wc.insertedCss.length, wc.execScripts.length], [1, 1]);
+  {
+    // v19.39161.1 loads every bundled page from upstream's claude-ui://bundle scheme.
+    const wcB = makeWc("claude-ui://bundle/about_window/about.html", { ok: true, targetHeight: 552 });
+    sb.setActiveWindow(wcB, new sb.FakeBrowserWindow(320, 428, false));
+    sb.app.emit("web-contents-created", {}, wcB);
+    wcB.emit("dom-ready");
+    await new Promise((r) => setTimeout(r, 20));
+    check("About URL on claude-ui://bundle receives CSS and JS", [wcB.insertedCss.length, wcB.execScripts.length], [1, 1]);
+    sb.setActiveWindow(wc, win);
+  }
   check("About window resized to fit content", win.getContentSize(), [320, 552]);
   check("About window restored non-resizable after resize", win.isResizable(), false);
 

@@ -1155,6 +1155,8 @@ function __cdb_themable(url){
 try{
 var u=new URL(url);
 if(u.protocol==="file:")return u.pathname.indexOf("/app.asar/.vite/renderer/")>=0;
+// Upstream's bundle scheme (root: .vite/renderer), the only one it loads its pages from since v19.39161.1.
+if(u.protocol==="claude-ui:")return u.host==="bundle";
 return __cdb_themeOrigins.indexOf(__cdb_originOf(u))>=0;
 }catch(e){return false}
 }
