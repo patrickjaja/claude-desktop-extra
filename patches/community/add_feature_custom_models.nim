@@ -366,9 +366,16 @@ let sdkEnvEndStateRe =
 # query(options, internals): `function q(e,t){let{isSingleUserTurn:..}=t,
 # {systemPrompt:..,...p}=e??{},` - the options parameter, read where the copy
 # is made (no other function in between, the copy's options.env destructured
-# from those options).
+# from those options). v19.39161.1 (SDK 0.3.352) snapshots the options first
+# and reads everything from the snapshot: `let{isSingleUserTurn:..}=t,o=Qv(e),
+# {systemPrompt:..}=o??{},` (Qv copies a plain options object, env included,
+# and returns any other value as is). The snapshot is then "query()'s options":
+# its model, fallbackModel and env are the ones the SDK spawns with.
+# Groups: 0 = options param, 1 = internals param, 2 = internals read,
+# 3/4 = snapshot name and the argument it is taken from (both optional),
+# 5 = what the head destructures.
 let sdkQueryHeadRe =
-  re2"""function [\w$]+\(([\w$]+),([\w$]+)\)\{let\{isSingleUserTurn:[^{}]*\}=([\w$]+),\{systemPrompt:[^{}]*\}=([\w$]+)\?\?\{\},"""
+  re2"""function [\w$]+\(([\w$]+),([\w$]+)\)\{let\{isSingleUserTurn:[^{}]*\}=([\w$]+),(?:([\w$]+)=[\w$]+\(([\w$]+)\),)?\{systemPrompt:[^{}]*\}=([\w$]+)\?\?\{\},"""
 const QUERY_HEAD_MAX = 20000
 
 type EnvSite = tuple[copy, env, opts, tail: string, a, b: int]
@@ -388,15 +395,24 @@ proc sdkEnvSites(s: string, ended: bool): seq[EnvSite] =
       result.add((c, e, "", s[m.group(3)], m.boundaries.a, m.boundaries.b + 1))
 
 proc queryOptionsAt(s, env: string, at: int): string =
-  ## The options parameter of the query() function the copy at `at` sits in,
+  ## The options of the query() function the copy at `at` sits in (its snapshot
+  ## when query() takes one, else its options parameter),
   ## or "" unless exactly one header lies within QUERY_HEAD_MAX before it, no
   ## other function starts in between and options.env comes from there.
   let lo = max(0, at - QUERY_HEAD_MAX)
   let w = s[lo ..< at]
   var found: seq[RegexMatch2]
+  var optsName: seq[string]
   for m in w.findAll(sdkQueryHeadRe):
-    if w[m.group(1)] == w[m.group(2)] and w[m.group(0)] == w[m.group(3)]:
+    if w[m.group(1)] != w[m.group(2)]:
+      continue
+    if m.group(3).a < 0:
+      if w[m.group(0)] == w[m.group(5)]:
+        found.add m
+        optsName.add w[m.group(0)]
+    elif w[m.group(4)] == w[m.group(0)] and w[m.group(5)] == w[m.group(3)]:
       found.add m
+      optsName.add w[m.group(3)]
   if found.len != 1:
     return ""
   let between = w[found[0].boundaries.a .. ^1]
@@ -404,7 +420,7 @@ proc queryOptionsAt(s, env: string, at: int): string =
     return ""
   if not between.contains(re2("[,{]env:" & identRe(env) & "[,}=]")):
     return ""
-  w[found[0].group(0)]
+  optsName[0]
 
 proc literalEnd(s: string, open: int): int =
   ## The index of the bracket closing the one at `open` (one of ([{), string

@@ -545,7 +545,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
     lit("5b screenshot intro note (use)", "lastScreenshot:linuxVisibleLastScreenshot,"),
     rx(
       "6 handleToolCall dispatch",
-      """handleToolCall:async\([\w$]+,[\w$]+,[\w$]+,[\w$]+(?:,[\w$]+)?\)=>\{if\(process\.platform==="linux"&&!globalThis\.__cuKwinMode\)\{""",
+      """handleToolCall:async\([\w$]+,[\w$]+,[\w$]+,[\w$]+(?:,[\w$]+){0,2}\)=>\{if\(process\.platform==="linux"&&!globalThis\.__cuKwinMode\)\{""",
     ),
     rx(
       # Patch 6's mirror of upstream's per-call SSH-host deny, right after our
@@ -772,7 +772,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
       # The screenshot handler's two image returns (resolvePrepareCapture /
       # screenshot()).
       "5c screenshot mask note",
-      """\.\.\.\(process\.platform==="linux"&&globalThis\.__cdbCuShotNote\?\.\(([\w$]+)\.base64\)\|\|\[\]\),\{type:"image",data:\1\.base64,mimeType:"image/jpeg"\}\],screenshot:\1\}""",
+      """\.\.\.\(process\.platform==="linux"&&globalThis\.__cdbCuShotNote\?\.\(([\w$]+)\.base64\)\|\|\[\]\),\{type:"image",data:\1\.base64,mimeType:"image/jpeg"\}\],screenshot:\1(?:,\.\.\.[\w$]+&&\{monitor:[\w$]+\.monitor\})?\}""",
       2,
     ),
     rx(
@@ -1536,8 +1536,13 @@ proc apply*(input: string): string =
     # (group 3, called on isEnabled's own param, group 2): it is the predicate
     # upstream's handleToolCall preamble also denies with per call, and the
     # Linux block mirrors that deny. Only this (v6.28899.2) shape is accepted.
+    # v19.39161.1 gives handleToolCall a 6th param (the tool-use id, used by
+    # upstream's per-call checks) and resolves the telemetry name through an
+    # AsyncLocalStorage (`ct(t.$w.getStore()?.name??r)`, set by the new
+    # browser-at-tier-full wrapper that runs `file_upload` as `left_click`).
+    # Neither is captured: the dispatched tool name is still param 2.
     let htcStart =
-      re"""(([\w$]+)=\{[^{}]{0,80}isEnabled:([\w$]+)=>!([\w$]+(?:\.[\w$]+)?)\(\3\)&&\([\w$]+\.sessionType===["`]ccd["`]\?[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)(?:&&![\w$]+\.[\w$]+)?(?:&&!\([^()]{0,80}\([^()]{0,40}\)\))?(?:\|\|[\w$]+\(\3\))?:[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)\),handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+)?\)=>\{)"""
+      re"""(([\w$]+)=\{[^{}]{0,80}isEnabled:([\w$]+)=>!([\w$]+(?:\.[\w$]+)?)\(\3\)&&\([\w$]+\.sessionType===["`]ccd["`]\?[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)(?:&&![\w$]+\.[\w$]+)?(?:&&!\([^()]{0,80}\([^()]{0,40}\)\))?(?:\|\|[\w$]+\(\3\))?:[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)\),handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+){0,2}\)=>\{)"""
     var htcHits: seq[RegexMatch] = @[]
     for m in content.findIter(htcStart):
       htcHits.add m
@@ -2242,8 +2247,12 @@ proc apply*(input: string): string =
                   echo "  [FAIL] 10g glow display setter: replacement did not apply"
 
   block:
+    # v19.39161.1 gives the planner an optional arrive-by budget
+    # (`function P(e,t,n=C.arriveByMs){let r=C,i=Math.floor(Math.min(n,
+    # r.arriveByMs)),...;if(s<.5||!(i>0))return{...}`); the factory still calls
+    # it with two arguments, and so does js/cu_wl_glow.js (default budget).
     let planPat =
-      re"""(?<![\w$.])function ([\w$]+)\(([\w$]+),([\w$]+)\)\{let [\w$]+=([\w$]+),[\w$]+=\3\.x-\2\.x,[\w$]+=\3\.y-\2\.y,([\w$]+)=Math\.hypot\([\w$]+,[\w$]+\);if\(\5<\.5\)return\{durationMs:0,arriveMs:0,frames:\[\]\};"""
+      re"""(?<![\w$.])function ([\w$]+)\(([\w$]+),([\w$]+)(?:,[\w$]+=[\w$]+\.arriveByMs)?\)\{let [\w$]+=([\w$]+),(?:[\w$]+=Math\.floor\(Math\.min\([\w$]+,[\w$]+\.arriveByMs\)\),)?[\w$]+=\3\.x-\2\.x,[\w$]+=\3\.y-\2\.y,([\w$]+)=Math\.hypot\([\w$]+,[\w$]+\);if\(\5<\.5(?:\|\|!\([\w$]+>0\))?\)return\{durationMs:0,arriveMs:0,frames:\[\]\};"""
     var plans: seq[RegexMatch] = @[]
     for m in content.findIter(planPat):
       plans.add m
@@ -3256,9 +3265,11 @@ proc apply*(input: string): string =
   # 15b: tools/list cache key `${flag()}:${teach()}:${opts().adaptiveResolution}`
   # -> also the switch, so a flip takes effect for the next session. "" while
   # off: the key is upstream's byte for byte.
+  # v19.39161.1 appends `:${P()&&t.Dvt()}` (app-scoped tools and the win32
+  # quiet route).
   block:
     let pat =
-      re"""(function [\w$]+\(\)\{let [\w$]+=`\$\{[\w$]+\(\)\}:(?:\$\{[\w$]+(?:\.[\w$]+)?\(\)\}:)?\$\{[\w$]+(?:\.[\w$]+)?\(\)\.adaptiveResolution\}(?::\$\{[\w$]+(?:\.[\w$]+)?\(\)\})*)`;"""
+      re"""(function [\w$]+\(\)\{let [\w$]+=`\$\{[\w$]+\(\)\}:(?:\$\{[\w$]+(?:\.[\w$]+)?\(\)\}:)?\$\{[\w$]+(?:\.[\w$]+)?\(\)\.adaptiveResolution\}(?::\$\{[\w$]+(?:\.[\w$]+)?\(\)(?:&&[\w$]+(?:\.[\w$]+)?\(\))?\})*)`;"""
     let n = countMatches(content, pat)
     if n != 1:
       echo &"  [FAIL] 15b tools/list cache key template: {n} matches, expected 1"
@@ -4122,9 +4133,10 @@ proc apply*(input: string): string =
   # Pre-asserts: both screenshot returns sit in the handler that answers
   # "No applications are granted for this session.", the zoom return right
   # after the handler's "take a screenshot before zooming" refusal.
+  # v19.39161.1 adds `,...d&&{monitor:d.monitor}` after `screenshot:X`.
   block:
     let shotPat =
-      re"""(?<=\])(,)(\{type:"image",data:([\w$]+)\.base64,mimeType:"image/jpeg"\}\],screenshot:\3\})"""
+      re"""(?<=\])(,)(\{type:"image",data:([\w$]+)\.base64,mimeType:"image/jpeg"\}\],screenshot:\3(?:,\.\.\.[\w$]+&&\{monitor:[\w$]+\.monitor\})?\})"""
     let zoomPat =
       re"""\{content:\[\{type:"image",data:\((await [\w$]+\.executor\.zoom\([^()]*\))\)\.base64,mimeType:"image/jpeg"\}\]\}"""
     var shotAt: seq[int] = @[]

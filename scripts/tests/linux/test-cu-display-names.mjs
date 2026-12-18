@@ -201,7 +201,10 @@ console.log("\n[3] screenshot note");
     const upNote = new Function("NAMES", body.replace("async function " + name, "return async function").replace(names[1] + "(i)", "NAMES(i)"))(H.__dispNames);
     const ctx = { executor: { listDisplays: async () => VM }, logger: { warn() {} } };
     for (const [id, prev] of [[0, undefined], [1, 0], [1, 1], [0, 1], [1, undefined]]) {
-      const u = await upNote(ctx, id, prev, true), o = H.__dispNote(VM, id, prev);
+      // v19.39161.1 returns {monitor, text} (the monitor's name also becomes the
+      // tool result's _meta subject in upstream's handler); the text is the note.
+      const u0 = await upNote(ctx, id, prev, true), o = H.__dispNote(VM, id, prev);
+      const u = u0 && typeof u0 === "object" ? u0.text : u0;
       ok((u ?? null) === o, `= upstream's note (shot on ${id}, previous ${prev})`, J(o));
     }
     const u1 = await upNote({ executor: { listDisplays: async () => [VM[0]] }, logger: { warn() {} } }, 0, undefined, true);

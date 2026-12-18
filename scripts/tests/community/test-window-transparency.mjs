@@ -124,7 +124,7 @@ const sender = { sender: { getURL: () => "https://claude.ai/x", isDestroyed: () 
   };
 
   const mainView = fakeWc("https://claude.ai/new");
-  const mainWin = win(fakeWc("file:///x/renderer/main_window/index.html"), view(null, [view(mainView)]));
+  const mainWin = win(fakeWc("claude-ui://bundle/main_window/index.html") /* v19.39161.1 shape; file:// below */, view(null, [view(mainView)]));
   t.events["browser-window-created"](null, mainWin);
   const popWc = fakeWc("https://claude.ai/chat/1");
   const popWin = win(popWc, view(popWc));

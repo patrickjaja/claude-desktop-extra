@@ -573,6 +573,34 @@
       "consumers": 1,
       "verdict": "intentional",
       "reason": "Capability registry entry for the same screen share picker (copperLarkI:A5n()?supported:unavailable), truthful: the picker is not offered under native Wayland."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "cannotLook:",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.39161.1: the typed-artifact store is started with cannotLook = native Wayland, so the look-at-artifact tool (\"Shows you a design or a slide deck, as pictures of its artboards or slides\") is not offered there. The look renders the artifact in a page of a never-shown capture window and reads its pictures back (index chunk with exports.lookAtArtifact; session partition cowork-artifact-look-<id>), the same hidden-window capture as the Design/Slides cover capture upstream already refuses with {reason:'native_wayland'}: under Ozone Wayland an unmapped surface gets no frame callbacks, so no picture would come. XWayland (--ozone-platform=x11) and X11 keep the tool. Not live-verified."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "frameTools&&\\([\\w$]+\\.[\\w$]+\\(\\)\\|\\|",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.39161.1: the chat/Cowork tool list adds the look-at-artifact tool (frameTools) only when not on native Wayland: `r.frameTools&&(t.G8t()||I.push(Lt(e,r.frameTools,...)))`. The look renders the artifact in a page of a never-shown capture window and reads its pictures back (index chunk with exports.lookAtArtifact; session partition cowork-artifact-look-<id>), the same hidden-window capture as the Design/Slides cover capture upstream already refuses with {reason:'native_wayland'}: under Ozone Wayland an unmapped surface gets no frame callbacks, so no picture would come. XWayland (--ozone-platform=x11) and X11 keep the tool. Not live-verified."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchor": "buildSessionHostArtifactLook",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.39161.1: the session-host tool list leaves the same look-at-artifact tool out on native Wayland (`...e.G8t()?[]:[P.tool]`, P = buildSessionHostArtifactLook()). The look renders the artifact in a page of a never-shown capture window and reads its pictures back (index chunk with exports.lookAtArtifact; session partition cowork-artifact-look-<id>), the same hidden-window capture as the Design/Slides cover capture upstream already refuses with {reason:'native_wayland'}: under Ozone Wayland an unmapped surface gets no frame callbacks, so no picture would come. XWayland (--ozone-platform=x11) and X11 keep the tool. Not live-verified."
+    },
+    {
+      "predicate": "isOzoneWayland",
+      "anchorRegex": "^[\\w$]+\\.[\\w$]+\\(\\)\\?\"\":`- \\$\\{[\\w$]+\\}\\\\n`$",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.39161.1: the design/slides system-prompt guidance (the builder that also says the Live Artifact viewer \"cannot show an artifact made from a type\") drops the bullet \"Always check a new design or slide deck before you reply ...\" on native Wayland, where the look-at-artifact tool it names is not offered (see the cannotLook / frameTools entries). Text only, consistent with the tool set. The census lexer scopes this site to the template hole itself (`t.G8t()?\"\":`- ${_}\\n``), hence the shape anchor; consumers:1 keeps a second such hole from riding on it."
     }
   ],
   "coveredSites": [

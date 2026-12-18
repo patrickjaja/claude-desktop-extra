@@ -113,6 +113,9 @@
     if (typeof raw !== "string" || !raw) return false;
     try {
       var u = new _URL(raw);
+      // claude-ui://bundle/about_window/about.html since v19.39161.1 (upstream's
+      // bundle scheme, always on now); file://.../.vite/renderer/... before.
+      if (u.protocol === "claude-ui:") return u.host === "bundle" && u.pathname === "/about_window/about.html";
       return u.protocol === "file:" && u.pathname.endsWith("/.vite/renderer/about_window/about.html");
     } catch (_) {
       return false;

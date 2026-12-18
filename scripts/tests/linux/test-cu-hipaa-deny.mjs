@@ -347,7 +347,7 @@ async function testSshHostDeny() {
     const part = parts[pi];
     const sm = STMT_RE.exec(part);
     const [stmt, ns, key, sess, textName] = sm;
-    const hm = /handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+)?\)=>\{if\(process\.platform==="linux"&&!globalThis\.__cuKwinMode\)\{__cdbLx:\{/.exec(part);
+    const hm = /handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+){0,2}\)=>\{if\(process\.platform==="linux"&&!globalThis\.__cuKwinMode\)\{__cdbLx:\{/.exec(part);
     ok(!!hm && hm[4] === sess, "it tests the handler's own session param", hm && hm[4] + " / " + sess);
     ok(part.includes('restart the app."}]}}\n' + stmt), "it sits right after our HIPAA check, at the top of the Linux block");
     ok(new RegExp("if\\(" + ns + "\\." + key + "\\(" + sess + "\\)\\)return [\\w$.]+\\.info\\(`\\[cu\\] \\$\\{[\\w$]+\\} \\\\u2192 deny \\(CLI on an SSH host\\)`\\),[\\w$]+\\(" + textName + "\\);").test(part),
