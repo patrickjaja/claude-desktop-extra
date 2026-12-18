@@ -220,7 +220,7 @@ if (disp) {
 ok(up.lost !== undefined && up.lost === (OUR_LOST && JSON.parse(OUR_LOST)), "the block's lock_lost text is upstream's dispatcher fallback, byte for byte", up.lost && up.lost.slice(0, 60));
 // The tool object's own session context (the chunk holding handleToolCall).
 // The tool object as sub-patch 6 anchors it.
-const HTC_RE = /(([\w$]+)=\{[^{}]{0,80}isEnabled:([\w$]+)=>(?:![\w$]+(?:\.[\w$]+)?\(\3\)&&\()?(?:[\w$]+\.sessionType===["`]ccd["`]\?[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)(?:&&![\w$]+\.[\w$]+)?(?:&&!\([^()]{0,80}\([^()]{0,40}\)\))?(?:\|\|[\w$]+\(\3\))?:[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)|[\w$]+\(\))\)?,handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+)?\)=>\{)/;
+const HTC_RE = /(([\w$]+)=\{[^{}]{0,80}isEnabled:([\w$]+)=>(?:![\w$]+(?:\.[\w$]+)?\(\3\)&&\()?(?:[\w$]+\.sessionType===["`]ccd["`]\?[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)(?:&&![\w$]+\.[\w$]+)?(?:&&!\([^()]{0,80}\([^()]{0,40}\)\))?(?:\|\|[\w$]+\(\3\))?:[\w$]+(?:\.[\w$]+)?\((?:\{[^{}]{1,160}\})?\)|[\w$]+\(\))\)?,handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+){0,2}\)=>\{)/;
 const tool = partOf(P, (b) => HTC_RE.test(b) && b.includes("formatLockHeldMessage:"));
 let upHeld;
 if (tool) {

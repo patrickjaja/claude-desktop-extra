@@ -445,7 +445,7 @@ if (patchMissing || !existsSync(stubPath)) {
     const findPart = (re) => [...patched.keys()].find((k) => re.test(patched.get(k)));
     const builderChunk = [...pristine.keys()].find((k) => /\.\.\.[\w$]+\.appScoped\?[\w$]+\([\w$]+\.appScoped\.supportsRawInput/.test(pristine.get(k)));
     const keyChunk = findPart(/__cdbAxKey\?\.\(\)/) || [...pristine.keys()].find((k) => /\.adaptiveResolution\}`;/.test(pristine.get(k)));
-    const handlerChunk = [...pristine.keys()].find((k) => /handleToolCall:async\([\w$]+,[\w$]+,[\w$]+,[\w$]+(?:,[\w$]+)?\)=>\{let [\w$]+=[\w$]+\([\w$]+\);(?:if\()?[\w$]+\([\w$]+\.sessionId,[\w$]+\.sessionType\)/.test(pristine.get(k)));
+    const handlerChunk = [...pristine.keys()].find((k) => /handleToolCall:async\([\w$]+,[\w$]+,[\w$]+,[\w$]+(?:,[\w$]+){0,2}\)=>\{let [\w$]+=[\w$]+\((?:[\w$]+(?:\.[\w$]+)*\.getStore\(\)\?\.name\?\?)?[\w$]+\);(?:if\()?[\w$]+\([\w$]+\.sessionId,[\w$]+\.sessionType\)/.test(pristine.get(k)));
     const bsrc = builderChunk ? pristine.get(builderChunk) : "";
     const coreMissing = bindCoreNames(bsrc);
     check("core-chunk helpers located in the builder chunk", coreMissing.join(","), "");
@@ -944,7 +944,7 @@ if (patchMissing || !existsSync(stubPath)) {
     console.log("\n[6] regular mode through the patched handleToolCall injection");
     const hp = handlerChunk && pristine.get(handlerChunk);
     const hq = handlerChunk && patched.get(handlerChunk);
-    const HTC_RE = /handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+)?\)=>\{/;
+    const HTC_RE = /handleToolCall:async\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)(?:,[\w$]+){0,2}\)=>\{/;
     const mP = hp && HTC_RE.exec(hp.slice(hp.search(/isEnabled:[\w$]+=>(?:![\w$.]+\([\w$]+\)&&\()?[\w$]+\.sessionType===["`]ccd["`]\?/)));
     const mQ = hq && HTC_RE.exec(hq.slice(hq.search(/isEnabled:[\w$]+=>(?:![\w$.]+\([\w$]+\)&&\()?[\w$]+\.sessionType===["`]ccd["`]\?/)));
     let injected = null;
