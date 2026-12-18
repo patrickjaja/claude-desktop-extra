@@ -181,12 +181,17 @@ try {
   const e = /([\w$]+)=\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.spawnEnv\)\|\|function\(x\)\{return x\}\)\(([\w$]+)\?\{\.\.\.\2\}:\{\.\.\.process\.env\},([\w$]+)\)(?:,[\w$]+=[^;{}]*)?;\1\.CLAUDE_CODE_ENTRYPOINT\|\|="sdk-ts"/.exec(first.text);
   ok(!!e && count(first.text, "globalThis.__cdbCustomModels.spawnEnv") === 1, "E: spawnEnv() wraps exactly one fresh copy ({...options.env}) in query()");
   if (e) {
-    // The second argument is query()'s own options parameter (model, fallbackModel).
+    // The second argument is query()'s options (model, fallbackModel): its own
+    // options parameter, or (SDK 0.3.352, v19.39161.1) the snapshot query()
+    // takes of it first, `let{isSingleUserTurn:..}=t,o=Qv(e),{systemPrompt:..}=o??{},`.
     const head = first.text.lastIndexOf("{let{isSingleUserTurn:", e.index);
     const sig = /function [\w$]+\(([\w$]+),[\w$]+\)$/.exec(first.text.slice(Math.max(0, head - 40), head));
-    ok(!!sig && sig[1] === e[3] && first.text.slice(head, e.index).split("function ").length === 1 &&
-       new RegExp("\\{systemPrompt:[^{}]*\\}=" + e[3].replace(/\$/g, "\\$") + "\\?\\?\\{\\},").test(first.text.slice(head, e.index)),
-       "E: spawnEnv() gets query()'s options parameter (" + e[3] + "), the object model and fallbackModel come from");
+    const body = first.text.slice(head, e.index);
+    const snap = /^\{let\{isSingleUserTurn:[^{}]*\}=[\w$]+,([\w$]+)=[\w$]+\(([\w$]+)\),\{systemPrompt:/.exec(body);
+    const optsName = sig && (snap && snap[2] === sig[1] ? snap[1] : sig[1]);
+    ok(!!sig && optsName === e[3] && body.split("function ").length === 1 &&
+       new RegExp("\\{systemPrompt:[^{}]*\\}=" + e[3].replace(/\$/g, "\\$") + "\\?\\?\\{\\},").test(body),
+       "E: spawnEnv() gets query()'s options (" + e[3] + (snap ? ", the snapshot of " + sig[1] : "") + "), the object model and fallbackModel come from");
   }
   // F: the guard runs first in the Query's setModel, with the Query's transport.
   const f = /async setModel\(([\w$]+)\)\{\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.modelGuard\)\|\|function\(\)\{\}\)\(\1,this\.transport\);await this\.request\(\{subtype:"set_model",model:\1\}\)\}/.exec(first.text);
@@ -304,8 +309,12 @@ try {
     const skipStr = (s, i) => { const q = s[i]; i++; while (i < s.length && s[i] !== q) { if (s[i] === "\\") i++; i++; } return i; };
     const blockEnd = (s, open) => { let depth = 0; for (let i = open; i < s.length; i++) { const c = s[i]; if (c === '"' || c === "'" || c === "`") { i = skipStr(s, i); continue; } if ("([{".includes(c)) depth++; else if (")]}".includes(c)) { depth--; if (depth === 0) return i; } } return -1; };
     const method = (s, head) => { const at = s.indexOf(head); if (at < 0 || s.indexOf(head, at + 1) >= 0) return null; const pe = blockEnd(s, s.indexOf("(", at)); const b = s.indexOf("{", pe); return s.slice(at, blockEnd(s, b) + 1); };
+    // The lifecycle's toggleRemoteControl (not LocalSessions' IPC method of the
+    // same name), by shape: its parameter names move (v19.28495.1 `(e,t,n){let r=`,
+    // v19.39161.1 `(e,n,r){let i=`).
+    const toggleHead = ((patchedChunk ? patchedChunk.text : "").match(/async toggleRemoteControl\(e,[\w$]+,[\w$]+\)\{let [\w$]+=this\.deps\.getSession\(e\)/) || [])[0] || "\u0000no toggleRemoteControl";
     const LIFECYCLE = ["async applyRemoteControlTransition(", "async gateAndRunRemoteControlTransition(", "async handleRemoteControlCommand(",
-      "async toggleRemoteControl(e,t,n){let r=this.deps.getSession(e)", "async maybeAutoEnableRemoteControl(", "raiseOwedLapseNotice(e){"];
+      toggleHead, "async maybeAutoEnableRemoteControl(", "raiseOwedLapseNotice(e){"];
     const restartName = (/async function ([\w$]+)\(e,n,r,i\)\{let\{sessionId:a\}=r;if\(r\.query&&/.exec(patchedChunk ? patchedChunk.text : "") || [])[1];
     // Upstream's helpers whose answer steers the path, found by shape in the
     // chunk: role -> the name the code calls (v19.9903.1: t.chn, t.a5, t.U8t,
