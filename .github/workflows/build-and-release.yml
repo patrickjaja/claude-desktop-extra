@@ -1790,17 +1790,11 @@ jobs:
           HASH=$(nix hash file --type sha256 --sri "$TARBALL")
           echo "nix_hash=${HASH}" >> $GITHUB_OUTPUT
 
-          sed -i -E "s|version = \"[^\"]+\"|version = \"$VERSION\"|" packaging/nix/package.nix
-          sed -i -E "s|pkgrel = \"[0-9]+\"|pkgrel = \"$PKGREL\"|" packaging/nix/package.nix
-          sed -i -E "s|hash = \"sha256-[^\"]+\"|hash = \"$HASH\"|" packaging/nix/package.nix
-
-          awk -v tarball="$TARBALL" '
-            /src = fetchurl \{/ { print "  src = " tarball ";"; skip=1; next }
-            skip && /\};/ { skip=0; next }
-            !skip' packaging/nix/package.nix > /tmp/package-ci.nix
-          mv /tmp/package-ci.nix packaging/nix/package.nix
-
-          OUT=$(NIXPKGS_ALLOW_UNFREE=1 nix build .#claude-desktop --no-link --print-build-logs --print-out-paths --impure)
+          # Builds the flake against the local tarball. --in-place rewrites
+          # packaging/nix/package.nix (version, pkgrel, hash, src = the tarball)
+          # in the working tree, so the module checks below evaluate that tree.
+          OUT=$(bash scripts/nix-build-local.sh --in-place "$TARBALL")
+          echo "out=${OUT}" >> "$GITHUB_OUTPUT"
 
           # Opt-in TPM access: rule + helper in the tree (no polkit action on
           # Nix), the helper's shebang patched to a store sh, and the NixOS
@@ -1885,6 +1879,19 @@ jobs:
           test -x "$OUT/lib/claude-desktop/resources/chrome-native-host" \
             || { echo "::error::Nix output lacks an executable lib/claude-desktop/resources/chrome-native-host (the backgroundDisplay manifest points there)"; exit 1; }
           echo "NixOS module backgroundDisplay OK"
+
+      # Launch the Nix-built app headless and assert upstream's bundled shell
+      # page (claude-ui://bundle/main_window) finished loading, from upstream's
+      # own [startup-perf] line in main.log (~60 s after launch). Nix runs the
+      # nixpkgs Electron, not the bundled one: an Electron missing an API that
+      # upstream calls unconditionally leaves the app running with no page and
+      # no error (#392). xvfb-run comes from the flake's locked nixpkgs.
+      - name: Launch smoke (Nix)
+        env:
+          OUT: ${{ steps.nix-build.outputs.out }}
+        run: |
+          XVFB=$(nix build --inputs-from . nixpkgs#xvfb-run --no-link --print-out-paths)
+          PATH="$XVFB/bin:$PATH" bash scripts/ci-nix-launch-smoke.sh "$OUT"
 
   # ================================================================
   # Job 3e: Generate PKGBUILD & .SRCINFO — PARALLEL

@@ -2,6 +2,14 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-21
+
+### Nix: Quick Entry and bundled pages load again (#392)
+
+- **Electron 45 from nixpkgs.** The Nix package now runs Electron 45, so Quick Entry, About, find-in-page and the main window's own page load again.
+- **A Nix build refuses an Electron major other than upstream's.** A mismatch now fails the build instead of shipping a package that cannot show its pages.
+- **CI launches the Nix build** and checks that its bundled page loads.
+
 ## 2026-12-18
 
 ### Upstream v19.39161.1

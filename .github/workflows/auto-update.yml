@@ -164,10 +164,13 @@ jobs:
             github-cli jq sway grim wtype xorg-xwayland xorg-server-xvfb \
             gtk3 nss alsa-lib libnotify libxss mesa libxkbcommon at-spi2-core \
             libpipewire xdg-utils chromium \
-            rust rust-musl clang
+            rust rust-musl clang nix
           # libpipewire: upstream's claude-native-binding.node links it (every
           # package of ours depends on it). chromium: the page harnesses of the
-          # feature tests drive a headless browser.
+          # feature tests drive a headless browser. nix: the session refreshes
+          # flake.lock and builds the flake when the Electron major moves (single
+          # user, see "Create build user and paths"; the Nix package runs nixpkgs
+          # Electron, not the bundled one).
 
       - name: Checkout workflow ref (scripts, settings)
         uses: actions/checkout@v7
@@ -189,6 +192,13 @@ jobs:
       - name: Create build user and paths
         run: |
           useradd -m -s /bin/bash builder
+          # Single-user nix owned by builder: no daemon, no build users, no build
+          # sandbox (a container cannot create the namespaces). The settings are
+          # global, so plain `nix build` / `nix flake lock` work for the session.
+          install -d /nix /etc/nix
+          chown -R builder:builder /nix
+          printf '%s\n' 'sandbox = false' 'build-users-group =' \
+            'experimental-features = nix-command flakes' >> /etc/nix/nix.conf
           chown -R builder:builder "$GITHUB_WORKSPACE"
           git config --system --add safe.directory "$GITHUB_WORKSPACE/_ci"
           git config --system --add safe.directory "$GITHUB_WORKSPACE/work"
@@ -277,9 +287,17 @@ jobs:
       # ----------------------------------------------------------------
       - name: Smoke test (bridge clones, Rust toolchain)
         if: inputs.mode == 'smoke'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sudo -u builder -H --preserve-env=CI_DIR,BRIDGES_DIR -- \
             bash "$CI_DIR/.github/scripts/auto-update-bridges.sh" check "$BRIDGES_DIR"
+          sudo -u builder -H -- nix eval --expr '1 + 1' | grep -qx 2 \
+            || { echo "::error::smoke test: nix does not evaluate as builder"; exit 1; }
+          # Shared runner IPs hit GitHub's unauthenticated rate limit; nix does not read GH_TOKEN itself.
+          sudo -u builder -H --preserve-env=GH_TOKEN -- bash -c \
+            'NIX_CONFIG="access-tokens = github.com=$GH_TOKEN" nix flake metadata github:NixOS/nixpkgs/nixos-unstable >/dev/null' \
+            || { echo "::error::smoke test: nix cannot fetch nixpkgs as builder"; exit 1; }
 
       - name: Smoke test (auth, model, headless tool call in auto mode)
         if: inputs.mode == 'smoke'

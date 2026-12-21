@@ -17,12 +17,15 @@
       {
         packages = {
           claude-desktop = pkgs.callPackage ./packaging/nix/package.nix {
-            # The official .deb ships on Electron 44 (see CHANGELOG / the deb's
-            # usr/lib/claude-desktop/version). nixpkgs' `electron` alias lags a
-            # major behind, so pin the one the bundle was built for. flake.lock pins
-            # nixpkgs: when this moves to a new major, run `nix flake update` in the
-            # same commit, or the locked nixpkgs may not have the attribute yet.
-            electron = pkgs.electron_44;
+            # Nix runs this nixpkgs Electron, not the one bundled in the official
+            # .deb. Its major must equal the major in the release tarball's
+            # claude-desktop/version (upstream's bundled Electron): upstream code
+            # calls Electron APIs of that major unconditionally and swallows the
+            # failure (#392: protocol.registerSource). package.nix fails the build
+            # on a mismatch. When the major moves, change electron_<major> here AND
+            # run `nix flake update nixpkgs` in the same commit, or the
+            # locked nixpkgs may lack the attribute or ship an older minor.
+            electron = pkgs.electron_45;
             # Avoid pulling claude-code from nixpkgs — its npm tarball is
             # frequently yanked between releases, breaking the build.
             # Users can override: claude-desktop.override { claude-code = pkgs.claude-code; }

@@ -90,9 +90,10 @@ let
   # consume only the tarball's claude-desktop/resources/ (our patched app.asar +
   # upstream app resources + bridges) and merge it into the nixpkgs electron dist
   # so Electron finds the exe-adjacent resources/app.asar (OnlyLoadAppFromAsar
-  # fuse). Pin `electron` to the major version the app expects (Electron 44; see
-  # the tarball's claude-desktop/version) via an override at call site if your
-  # nixpkgs default diverges.
+  # fuse). `electron` must have the same major as the Electron upstream bundles
+  # (the tarball's claude-desktop/version); postUnpack below fails the build
+  # otherwise. flake.nix pins it; override `electron` at the call site if your
+  # nixpkgs differs.
 in
 stdenvNoCC.mkDerivation {
   pname = "claude-desktop-extra";
@@ -104,6 +105,40 @@ stdenvNoCC.mkDerivation {
   };
 
   sourceRoot = ".";
+
+  # Electron major check. Upstream code calls Electron APIs of the major it
+  # bundles unconditionally and swallows a failure, so a nixpkgs electron one
+  # major behind starts fine and then silently breaks: on Electron 44.5.1,
+  # protocol.registerSource is missing and no bundled claude-ui:// page (Quick
+  # Entry, About, find-in-page) ever loads (#392). Fail the build on a major
+  # mismatch. A minor/patch lag only warns. An unreadable version file fails:
+  # an unknown version must never pass.
+  postUnpack = ''
+    vfile="$sourceRoot/claude-desktop/version"
+    if [ ! -s "$vfile" ]; then
+      echo "ERROR: $vfile is missing or empty; cannot check which Electron upstream bundles." >&2
+      exit 1
+    fi
+    bundled=$(head -n1 "$vfile" | tr -d '[:space:]')
+    want=$(printf '%s' "$bundled" | cut -d. -f1)
+    case "$want" in
+      ""|*[!0-9]*)
+        echo "ERROR: $vfile holds '$bundled', not an Electron version." >&2
+        exit 1
+        ;;
+    esac
+    have="${lib.versions.major electron.version}"
+    if [ "$want" != "$have" ]; then
+      echo "ERROR: Electron major mismatch: upstream bundles Electron $bundled, but this package uses nixpkgs electron ${electron.version}." >&2
+      echo "Upstream calls Electron $want APIs unconditionally (#392), so the app would start but parts of it would silently not load." >&2
+      echo "Fix: set electron = pkgs.electron_$want in flake.nix and run 'nix flake update nixpkgs' in the same commit." >&2
+      exit 1
+    fi
+    if [ "$bundled" != "${electron.version}" ]; then
+      echo "warning: nixpkgs electron ${electron.version} is not upstream's bundled Electron $bundled (same major $want); continuing."
+    fi
+    echo "Electron major check: OK (nixpkgs electron ${electron.version}, upstream bundles $bundled)"
+  '';
 
   # patchelf comes from the Linux stdenv anyway; declared explicitly because the
   # tripwire below pipes it into grep, so a missing binary would surface as
@@ -330,10 +365,10 @@ stdenvNoCC.mkDerivation {
     # it in the RPATH. Suffixed, so it can never shadow a library for the app's
     # children (MCP servers, claude-code, qemu).
     #
-    # CHROME_DEVEL_SANDBOX: Electron 44's sandbox-helper lookup traps (SIGILL, no
-    # message) when it is unset, before the user-namespace sandbox is tried.
-    # nixpkgs' bin/electron wrapper sets it; we exec the raw binary, so we must
-    # too. The store file is not SUID and is never used as a helper (userns
+    # CHROME_DEVEL_SANDBOX: nixpkgs' Electron has trapped in its sandbox-helper
+    # lookup (SIGILL, no message) when it is unset, before the user-namespace
+    # sandbox is tried. nixpkgs' bin/electron wrapper sets it; we exec the raw
+    # binary, so we set it too. The store file is not SUID and is never used as a helper (userns
     # sandbox is chosen first); any value, even empty, avoids the trap.
     mkdir -p $out/bin
     cp launcher/claude-desktop $out/lib/claude-desktop/launcher.sh
