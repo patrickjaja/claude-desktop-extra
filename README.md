@@ -234,7 +234,7 @@ Claude sees your screen, clicks, types and scrolls in your apps, on for every ac
 
 What you get on top of plain clicking:
 
-- **You see what Claude does.** A glow frames the screen while Claude works, and Anthropic's drawn cursor glides to each click target before the real pointer follows. Both stay out of Claude's own screenshots. On X11, Sway, Hyprland, Niri, KDE Plasma and GNOME.
+- **You see what Claude does.** A glow frames the screen while Claude works, and Anthropic's drawn cursor glides to each click target before the real pointer follows. Both stay out of Claude's own screenshots. On X11, Sway, Hyprland, Niri, Umbriel, KDE Plasma and GNOME.
 - **Claude works on its own screen.** Point it at a second display you start yourself (Xvfb, Xephyr or a headless sway) and keep your mouse, keyboard and desktop: [background display](docs/computer-use.md#computer-use-on-a-background-display-experimental) (experimental).
 - **Controls by name, not by pixel.** Claude reads an app's buttons and fields through the accessibility bus and presses them directly, which is more precise and costs fewer tokens than screenshots: [read app controls](docs/computer-use.md#read-app-controls-through-accessibility-experimental) (experimental).
 - **You stay in charge.** Claude asks which apps it may control, screenshots show only the approved ones where the desktop can filter them, and Escape stops it at once ([Escape stops Computer Use](docs/cu-escape-abort.md), opt-in).

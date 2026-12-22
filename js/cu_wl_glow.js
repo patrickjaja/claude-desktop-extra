@@ -11,7 +11,7 @@
 //
 // Who draws it, per row (the executor's __wlGlowRow decides: js/cu_linux_executor.js,
 // or js/executor_linux.js in kwin mode):
-//   wlroots Wayland (sway, Hyprland, niri)  wlroots-bridge overlay (layer-shell)
+//   wlroots Wayland (sway, Hyprland, niri, Umbriel)  wlroots-bridge overlay (layer-shell)
 //   GNOME Wayland                           gnome-portal-bridge overlay, when its
 //                                           doctor announces capabilities.overlay
 //                                           (cu-overlay's x11 backend: XWayland

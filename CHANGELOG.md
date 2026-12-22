@@ -4,9 +4,9 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-22
 
-### Computer Use on Umbriel
+### Computer Use on Umbriel (thanks @ToRvaLDz, #398)
 
-- **Computer Use works on Umbriel sessions.** The app chose `wlroots-bridge` only when it saw the socket of sway, Hyprland or niri, so on Umbriel it said "no first-party bridge for this desktop". It now recognises `UMBRIEL_SOCKET` too, and `claude-desktop --diagnose` names the bridge. As on niri, screenshots show the whole screen, and "Escape stops Computer Use" and Quick write are not available.
+- **Computer Use works on Umbriel sessions.** The app chose `wlroots-bridge` only when it saw the socket of sway, Hyprland or niri, so on Umbriel it said "no first-party bridge for this desktop". It now recognises `UMBRIEL_SOCKET` too, and `claude-desktop --diagnose` names the bridge. As on niri, screenshots show the whole screen, and "Escape stops Computer Use" and Quick write are not available. The glow and Anthropic's drawn cursor are shown there as on niri.
 
 ### Quick write on Wayland (#394)
 

@@ -4455,7 +4455,7 @@ var _ex=globalThis.__linuxExecutor={
       return sub.concat(pre).slice(0,3);
     }
     // Window-capable bridge: covered Wayland sessions use their bridge
-    // (wlroots: foreign-toplevel windows+activate on Sway/Hyprland/Niri; GNOME:
+    // (wlroots: foreign-toplevel windows+activate on Sway/Hyprland/Niri/Umbriel; GNOME:
     // best-effort Introspect, activate-window unsupported), X11/XWayland uses
     // x11-bridge. Exotic Wayland keeps the legacy launch-only behavior.
     function _winCall(args){return _useWlBridge()?_wlBridgeCall(args):_x11Bridge(args)}

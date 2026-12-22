@@ -317,7 +317,7 @@ try{
   globalThis.__cuKwinMode=_mode==="kwin-wayland";
   // x11-bridge serves the regular (non-kwin-wayland) executor: X11 sessions,
   // and the XWayland input/screenshot backend on Wayland sessions where ydotool
-  // is unavailable. wlroots-bridge (Sway/Hyprland/Niri) and gnome-portal-bridge
+  // is unavailable. wlroots-bridge (Sway/Hyprland/Niri/Umbriel) and gnome-portal-bridge
   // (GNOME Wayland) are the first-party backends for those session types.
   // Skipped in kwin-wayland mode (that path uses kwin-portal-bridge). A bridge
   // that is present but cannot run was already logged by _runnable.
