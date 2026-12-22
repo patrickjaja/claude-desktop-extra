@@ -116,7 +116,7 @@ function makeRig({ kind, displays, screens = [], sources = [], bridgeFails = () 
   delete globalThis.__cuX11BridgeBin; delete globalThis.__cuWlrootsBridgeBin; delete globalThis.__cuGnomeBridgeBin;
   globalThis.__cuKwinMode = false;
   globalThis.__cuLastShot = null;
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY"]) delete process.env[k];
   if (kind === "wlroots") { Object.assign(process.env, { XDG_CURRENT_DESKTOP: "Hyprland", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-1", HYPRLAND_INSTANCE_SIGNATURE: "x" }); globalThis.__cuWlrootsBridgeBin = "/res/wlroots-bridge"; }
   else if (kind === "gnome") { Object.assign(process.env, { XDG_CURRENT_DESKTOP: "ubuntu:GNOME", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0" }); globalThis.__cuGnomeBridgeBin = "/res/gnome-portal-bridge"; }
   else if (kind === "x11") { Object.assign(process.env, { XDG_CURRENT_DESKTOP: "XFCE", XDG_SESSION_TYPE: "x11" }); globalThis.__cuX11BridgeBin = "/res/x11-bridge"; }

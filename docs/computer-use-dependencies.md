@@ -5,7 +5,7 @@
 | Session (`echo $XDG_SESSION_TYPE` / `$XDG_CURRENT_DESKTOP`) | Bundled backend | Packages to install |
 |--------------------------------------------------------------|-----------------|---------------------|
 | X11 / XWayland (any DE) | [`x11-bridge`](https://github.com/patrickjaja/x11-bridge) | *none* |
-| Wayland - Sway / Hyprland / Niri | [`wlroots-bridge`](https://github.com/patrickjaja/wlroots-bridge) | *none* |
+| Wayland - Sway / Hyprland / Niri / Umbriel | [`wlroots-bridge`](https://github.com/patrickjaja/wlroots-bridge) | *none* |
 | Wayland - GNOME (PipeWire >= 1.0.5: Ubuntu 24.04+, Fedora 40+, Debian 13+) | [`gnome-portal-bridge`](https://github.com/patrickjaja/gnome-bridge) | *none* |
 | Wayland - KDE Plasma 6.6+ | [`kwin-portal-bridge`](https://github.com/patrickjaja/kwin-portal-bridge) | *none* |
 | Wayland - KDE Plasma before 6.6, or a `kwin-portal-bridge` that cannot run | - (fallback) | `spectacle` (+ `imagemagick`); input via `ydotool` v1.0+ or x11-bridge over XWayland |
@@ -14,7 +14,7 @@
 **How each bridge works:**
 
 - **`x11-bridge`** (X11 / XWayland): XTest input, GetImage screenshots, EWMH window activation. Fully static Rust binary - no glibc floor, runs on every distro including NixOS. Replaced the old `xdotool` / `scrot` / `imagemagick` / `wmctrl` X11 cascade.
-- **`wlroots-bridge`** (Sway / Hyprland / Niri): native Wayland protocols - virtual-pointer + virtual-keyboard for input, wlr-screencopy for screenshots, foreign-toplevel for window listing/activation. Fully static, no daemon, no permission dialogs. Replaced `ydotool` + `grim` + `hyprctl`/`swaymsg`+`jq`/`niri`.
+- **`wlroots-bridge`** (Sway / Hyprland / Niri / Umbriel): native Wayland protocols - virtual-pointer + virtual-keyboard for input, wlr-screencopy for screenshots, foreign-toplevel for window listing/activation. Fully static, no daemon, no permission dialogs. Replaced `ydotool` + `grim` + `hyprctl`/`swaymsg`+`jq`/`niri`.
 - **`gnome-portal-bridge`** (GNOME Wayland): XDG RemoteDesktop + ScreenCast portal with PipeWire capture. Shows **one system consent dialog** ("Remote Desktop": keep "Remember This Selection" on and turn on "Allow Remote Interaction") the first time; on **GNOME 46+** the grant is persisted via restore token (`~/.local/state/gnome-portal-bridge/`) and never asked again. `gnome-portal-bridge doctor` reports `restore_token_present`, and `screens` must list connector names (`eDP-1`); a `stream-<n>` id means monitor enumeration fell back to the portal. Replaced `ydotool` + the `gnome-screenshot` / `gdbus` / python-GStreamer portal cascade. **Runtime floor: PipeWire >= 1.0.5 and glibc 2.39** (Ubuntu 24.04+, Fedora 40+, Debian 13+) - the pipewire client library it links calls APIs that older distros lack, so on Ubuntu 22.04, Debian 12, and RHEL 9 GNOME Wayland the bundled bridge does not load (use X11/XWayland there, or set `GNOME_PORTAL_BRIDGE_BIN` to a locally built binary). Set flat mouse accel for accurate clicks: `gsettings set org.gnome.desktop.peripherals.mouse accel-profile flat`.
 - **`kwin-portal-bridge`** (KDE Plasma 6.6+): XDG portals + KWin scripting - input, screenshots, clipboard, window control. One consent prompt per session. Pre-6.6 KDE falls back to `spectacle` (+ `imagemagick` for cropping) and `ydotool`/x11-bridge-over-XWayland.
 
@@ -73,10 +73,10 @@ Cloud Cowork and Dispatch offer this computer's Computer Use only when the deskt
 <a id="nixos"></a>
 ## NixOS
 
-The bundled static bridges (`x11-bridge`, `wlroots-bridge`) run on NixOS as-is - X11, XWayland, and Sway/Hyprland/Niri Computer Use work with no extra packages. The glibc-dynamic bridges do not run on NixOS; the app's run check notices and moves on: KDE Wayland falls back to `spectacle` (baked into the flake's closure), and GNOME Wayland needs a natively built [`gnome-portal-bridge`](https://github.com/patrickjaja/gnome-bridge) passed via `claude-desktop.override { gnome-portal-bridge = …; }` (sets `GNOME_PORTAL_BRIDGE_BIN`).
+The bundled static bridges (`x11-bridge`, `wlroots-bridge`) run on NixOS as-is - X11, XWayland, and Sway/Hyprland/Niri/Umbriel Computer Use work with no extra packages. The glibc-dynamic bridges do not run on NixOS; the app's run check notices and moves on: KDE Wayland falls back to `spectacle` (baked into the flake's closure), and GNOME Wayland needs a natively built [`gnome-portal-bridge`](https://github.com/patrickjaja/gnome-bridge) passed via `claude-desktop.override { gnome-portal-bridge = …; }` (sets `GNOME_PORTAL_BRIDGE_BIN`).
 
 For exotic Wayland compositors, the flake already bakes `ydotool` into the closure; enable the daemon with:
 
 ```nix
-programs.ydotool.enable = true;  # exotic Wayland compositors only - the bundled bridges cover X11/Sway/Hyprland/Niri/GNOME/KDE
+programs.ydotool.enable = true;  # exotic Wayland compositors only - the bundled bridges cover X11/Sway/Hyprland/Niri/Umbriel/GNOME/KDE
 ```

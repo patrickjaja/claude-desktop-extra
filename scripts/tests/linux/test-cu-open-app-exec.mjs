@@ -123,7 +123,7 @@ function load(env, behave) {
   const diag = [];
   globalThis.__cdbDiag = (m) => diag.push(String(m));
   globalThis.__cuKwinMode = false;
-  for (const k of ["XDG_DATA_HOME", "XDG_DATA_DIRS", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "TERMINAL",
+  for (const k of ["XDG_DATA_HOME", "XDG_DATA_DIRS", "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "TERMINAL",
     "X11_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "COWORK_SCREENSHOT_CMD", "YDOTOOL_SOCKET"]) delete process.env[k];
   // Exotic Wayland with no bridges: openApp takes the launch-only path.
   Object.assign(process.env, { HOME, USER: "tester", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0",

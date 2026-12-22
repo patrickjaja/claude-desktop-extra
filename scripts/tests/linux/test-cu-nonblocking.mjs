@@ -142,7 +142,7 @@ function makeRig({ desktop = "ubuntu:GNOME", sessionType = "wayland", reply = nu
   process.env.WAYLAND_DISPLAY = "wayland-0";
   delete process.env.SWAYSOCK;
   delete process.env.HYPRLAND_INSTANCE_SIGNATURE;
-  delete process.env.NIRI_SOCKET;
+  delete process.env.NIRI_SOCKET; delete process.env.UMBRIEL_SOCKET;
   delete process.env.COWORK_SCREENSHOT_CMD;
   delete process.env.X11_BRIDGE_BIN;
   delete process.env.GNOME_PORTAL_BRIDGE_BIN;

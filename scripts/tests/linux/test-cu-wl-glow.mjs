@@ -249,7 +249,7 @@ function load({ session = "wayland", desktop = "sway", wlroots = true, gnome = f
   process.env.XDG_CURRENT_DESKTOP = desktop;
   process.env.XDG_SESSION_TYPE = session;
   if (session === "wayland") process.env.WAYLAND_DISPLAY = "wayland-1"; else delete process.env.WAYLAND_DISPLAY;
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "YDOTOOL_SOCKET", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "YDOTOOL_SOCKET", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN"]) delete process.env[k];
   if (wlroots) { process.env.SWAYSOCK = "/run/user/1000/sway-ipc.sock"; process.env.WLROOTS_BRIDGE_BIN = FAKE; }
   // GNOME: the fake as gnome-portal-bridge; an empty XDG_RUNTIME_DIR makes the
   // executor's session-daemon and stopped-by-user file checks answer "no".

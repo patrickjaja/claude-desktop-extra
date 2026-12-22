@@ -65,7 +65,7 @@ function rig(script) {
   globalThis.__cuX11BridgeBin = "/res/x11-bridge";
   delete globalThis.__cuGnomeBridgeBin; delete globalThis.__cuWlrootsBridgeBin; delete globalThis.__cuTargetRead; delete globalThis.__cdbCuEscWatch; delete globalThis.__cdbCuEscGrab;
   globalThis.__cuKwinMode = false;
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY"]) delete process.env[k];
   Object.assign(process.env, { XDG_SESSION_TYPE: "x11", XDG_CURRENT_DESKTOP: "XFCE", DISPLAY: ":0", PATH: "/usr/bin" });
   new Function("require", "process", SRC)(req, process);
   return { ex: globalThis.__linuxExecutor, calls, diag };

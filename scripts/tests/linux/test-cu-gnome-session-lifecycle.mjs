@@ -104,7 +104,7 @@ function makeRig(consentMs, reply, displays, delays, clock) {
   process.env.XDG_CURRENT_DESKTOP = "ubuntu:GNOME";
   process.env.XDG_SESSION_TYPE = "wayland";
   process.env.WAYLAND_DISPLAY = "wayland-0";
-  delete process.env.SWAYSOCK; delete process.env.HYPRLAND_INSTANCE_SIGNATURE; delete process.env.NIRI_SOCKET;
+  delete process.env.SWAYSOCK; delete process.env.HYPRLAND_INSTANCE_SIGNATURE; delete process.env.NIRI_SOCKET; delete process.env.UMBRIEL_SOCKET;
   delete process.env.GNOME_PORTAL_BRIDGE_BIN;
   const src = readFileSync(EXECUTOR, "utf8");
   new Function("require", "process", "setTimeout", "clearTimeout", src)(requireStub, process,

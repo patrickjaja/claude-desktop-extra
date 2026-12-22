@@ -3173,7 +3173,7 @@ _diagnose() {
             x11-bridge)          _cu_env=X11_BRIDGE_BIN
                                  _cu_use=''; [[ -n "$_cu_wl" || -n "${DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == x11 ]] && _cu_use=1 ;;
             wlroots-bridge)      _cu_env=WLROOTS_BRIDGE_BIN
-                                 _cu_use=''; [[ -n "$_cu_wl" && ( -n "${SWAYSOCK:-}" || -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -n "${NIRI_SOCKET:-}" ) ]] && _cu_use=1 ;;
+                                 _cu_use=''; [[ -n "$_cu_wl" && ( -n "${SWAYSOCK:-}" || -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -n "${NIRI_SOCKET:-}" || -n "${UMBRIEL_SOCKET:-}" ) ]] && _cu_use=1 ;;
             gnome-portal-bridge) _cu_env=GNOME_PORTAL_BRIDGE_BIN
                                  _cu_use=''; [[ -n "$_cu_wl" && "$_cu_desk" == *gnome* ]] && _cu_use=1 ;;
             kwin-portal-bridge)  _cu_env=KWIN_PORTAL_BRIDGE_BIN

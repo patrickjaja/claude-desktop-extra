@@ -4,6 +4,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-22
 
+### Computer Use on Umbriel
+
+- **Computer Use works on Umbriel sessions.** The app chose `wlroots-bridge` only when it saw the socket of sway, Hyprland or niri, so on Umbriel it said "no first-party bridge for this desktop". It now recognises `UMBRIEL_SOCKET` too, and `claude-desktop --diagnose` names the bridge. As on niri, screenshots show the whole screen, and "Escape stops Computer Use" and Quick write are not available.
+
 ### Quick write on Wayland (#394)
 
 - **Dictate, Speak and Type in any app.** Anthropic's Quick write (hold a key, speak, the text is typed at the cursor) is X11-only upstream. It now works on Wayland with sway, Hyprland and KDE Plasma 6.6+, and is turned on under Settings -> Desktop app -> Quick write. Patches [`fix_quick_write_wayland.nim`](patches/linux/fix_quick_write_wayland.nim) and [`fix_quick_write_settings_icon.nim`](patches/linux/fix_quick_write_settings_icon.nim), guide: [docs/quick-write.md](docs/quick-write.md).

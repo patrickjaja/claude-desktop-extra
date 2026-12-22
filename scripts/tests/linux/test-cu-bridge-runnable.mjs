@@ -79,7 +79,7 @@ function resDir(bridges) {
 }
 
 const ENV_KEYS = ["XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "DISPLAY",
-  "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "CLAUDE_CU_MODE",
+  "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "CLAUDE_CU_MODE",
   "KWIN_PORTAL_BRIDGE_BIN", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "PATH"];
 const GLOBALS = ["__cuKwinMode", "__cuKwinBridgeBin", "__cuX11BridgeBin", "__cuWlrootsBridgeBin",
   "__cuGnomeBridgeBin", "__cuBridgeFail", "__cuBridgeProbeCache", "__cdbDiag"];
@@ -232,7 +232,7 @@ async function testExecutorErrorText() {
     }
   };
   Object.assign(process.env, GNOME);
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD",
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD",
     "X11_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN"]) delete process.env[k];
   const cp = {
     execFileSync() { throw new Error("not found"); },

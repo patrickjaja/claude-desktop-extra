@@ -524,7 +524,7 @@ function aliasesOf(body, local) {
 async function realX11Executor() {
   const pathM = await import("node:path"), osM = await import("node:os");
   const saved = { env: { ...process.env }, keys: new Set(Object.keys(globalThis)), ex: globalThis.__linuxExecutor, ids: globalThis.__cdbCuAppIds, diag: globalThis.__cdbDiag };
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "WAYLAND_DISPLAY", "CHROME_DESKTOP"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "WAYLAND_DISPLAY", "CHROME_DESKTOP"]) delete process.env[k];
   Object.assign(process.env, { XDG_CURRENT_DESKTOP: "XFCE", XDG_SESSION_TYPE: "x11", DISPLAY: ":0", PATH: "/usr/bin:/bin" });
   const R = (x, y, width, height) => ({ x, y, width, height });
   const win = (id, cls, name, g) => ({ id: String(id), title: name, geometry: g, pid: 2000 + id, desktop_file_name: null, resource_class: cls, resource_name: name, output: null, window_type: "normal", is_dock: false, is_desktop: false, is_visible: true, is_minimized: false, is_normal_window: true, stacking_order: id });

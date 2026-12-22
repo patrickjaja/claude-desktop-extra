@@ -2310,7 +2310,7 @@
     var e = {};
     Object.keys(process.env).forEach(function (k) { e[k] = process.env[k]; });
     ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "GDK_BACKEND", "QT_QPA_PLATFORM", "XDG_SESSION_TYPE",
-      "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET"].forEach(function (k) { delete e[k]; });
+      "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET"].forEach(function (k) { delete e[k]; });
     if (overlay) Object.keys(overlay).forEach(function (k) { e[k] = overlay[k]; });
     if (kind === "x11") { e.DISPLAY = display; e.XDG_SESSION_TYPE = "x11"; }
     else { e.WAYLAND_DISPLAY = display; e.XDG_SESSION_TYPE = "wayland"; }

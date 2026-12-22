@@ -230,7 +230,7 @@ Off by default; turn them on in Settings → Extra → Community. Details: [docs
 
 ## Computer Use
 
-Claude sees your screen, clicks, types and scrolls in your apps, on for every account and every session type. Anthropic's own Linux Computer Use is a staged rollout that needs a RemoteDesktop portal (GNOME 46+, current Plasma) and skips wlroots. Our four bundled bridges close that gap: X11, XWayland, Sway / Hyprland / Niri, GNOME Wayland (PipeWire >= 1.0.5) and KDE Plasma 6.6+, with nothing to install.
+Claude sees your screen, clicks, types and scrolls in your apps, on for every account and every session type. Anthropic's own Linux Computer Use is a staged rollout that needs a RemoteDesktop portal (GNOME 46+, current Plasma) and skips wlroots. Our four bundled bridges close that gap: X11, XWayland, Sway / Hyprland / Niri / Umbriel, GNOME Wayland (PipeWire >= 1.0.5) and KDE Plasma 6.6+, with nothing to install.
 
 What you get on top of plain clicking:
 

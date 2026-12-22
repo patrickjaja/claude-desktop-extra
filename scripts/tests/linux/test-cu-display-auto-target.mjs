@@ -136,7 +136,7 @@ function makeRig({ displays, screens = [], windows = [], session = "x11", deskto
   process.env.XDG_CURRENT_DESKTOP = desktop;
   process.env.XDG_SESSION_TYPE = session;
   if (session === "wayland") process.env.WAYLAND_DISPLAY = "wayland-0"; else delete process.env.WAYLAND_DISPLAY;
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "YDOTOOL_SOCKET"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "YDOTOOL_SOCKET"]) delete process.env[k];
   if (desktop === "sway") process.env.SWAYSOCK = "/run/user/1000/sway.sock";
   new Function("require", "process", read("cu_linux_executor.js"))(requireStub, process);
   const ex = globalThis.__linuxExecutor;
