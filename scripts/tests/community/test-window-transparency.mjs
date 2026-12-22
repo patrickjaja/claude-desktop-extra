@@ -162,6 +162,12 @@ const sender = { sender: { getURL: () => "https://claude.ai/x", isDestroyed: () 
      css.includes("[class~=\"dock:bg-surface-1\"]") &&
      css.includes("[data-epitaxy-transcript-region] [data-autoscroll-container]"),
      "the claude.ai CSS clears the dock card backings, header ground and docked side panes, and fades the Code scrollport");
+  ok(css.includes("@property --cdb-header-cut{syntax:\"<length-percentage>\"") &&
+     css.includes("animation-timeline:view(block var(--cds-page-header-pinned-height,0px) 0px)") &&
+     css.includes("[data-testid=messages-pane-layout]>[role=none]>[inert]:has(~.bg-surface-1){visibility:hidden!important}") &&
+     css.includes("[class~=\"bg-[color:var(--pane-tabs-ground)]\"]") &&
+     css.includes("[class~=\"[anchor-name:--second-header]\"]"),
+     "the claude.ai CSS masks pages under their sticky header, hides Duet's covered layers and clears the side panel strips");
   let chromium = null;
   for (const c of ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome"]) {
     try { chromium = execFileSync("/bin/sh", ["-c", "command -v " + c], { encoding: "utf8" }).trim() || null; } catch {}
@@ -351,6 +357,65 @@ html:not([data-sim-native-hole]) .dframe-root:not([data-engine-backdrop-on]) [da
        !/transparent|rgba\(0, 0, 0, 0\)/.test(got.xtranstoolMask || ""),
        "the Code scrollport fades out above --epitaxy-docked-column-height with LTR/RTL scrollbar strips, while sticky prompt pills, [data-engine-glass], and in-flow question/tool cards stay un-faded (" +
        JSON.stringify({ xtransMask: got.xtransMask, xtransSize: got.xtransSize, xtrans0Size: got.xtrans0Size, xtransPos: got.xtransPos, xtransrtlPos: got.xtransrtlPos, xstickyMask: got.xstickyMask, xtransglassMask: got.xtransglassMask, xtranscardMask: got.xtranscardMask, xtranscardSize: got.xtranscardSize, xtranstoolMask: got.xtranstoolMask }) + ")");
+    // 19.39161: pages scroll under see-through sticky headers, Duet stacks its
+    // panes over the chat, and bg-ground / the panel strips paint the page colour.
+    // A page of its own: these need real layout and a scrolled container.
+    const g = join(d, "t2.html");
+    writeFileSync(g, `<!doctype html><html><meta charset="utf-8"><style>
+:root{--cds-surface-1:#1a1a19;--cds-surface-2:#262624;--cds-page-bg:#111;--cds-border:#444;--pane-tabs-ground:#111}
+body{margin:0}.sticky{position:sticky;top:0}.absolute{position:absolute}.scroller{height:300px;width:900px;overflow-y:auto}.narrow{width:600px}
+.bg-ground,.bg-page{background-color:var(--cds-page-bg)}
+.bg-surface-1{background-color:var(--cds-surface-1)}.bg-surface-2{background-color:var(--cds-surface-2)}
+.feather::before,.feather::after{content:"";background:#111}
+.strip{background-color:var(--pane-tabs-ground)}.second{background-color:#111}
+.fade{background-image:linear-gradient(#111,transparent)}
+.border-divider{border-left:1px solid #444}
+</style><style>${css}</style>
+<div class="dframe-root">
+<div class="scroller" id="s1"><div data-cds="Page" style="--cds-page-header-pinned-height:100px"><div id="ph" class="sticky bg-ground" style="height:100px"><div data-cds-part="header-column"></div><div id="phline" data-cds-part="line" class="bg-ground"></div></div><div id="body" class="cds-page-body" style="height:1000px"></div></div></div>
+<div class="scroller" id="s2" data-testid="pane-scroller"><div role="none"><div class="sticky bg-surface-1" style="height:171px"><div data-cds="PageHeader"></div></div><div id="plug" style="height:1000px"></div></div></div>
+<div class="scroller narrow" id="s3" data-testid="pane-scroller"><div role="none"><div class="sticky bg-surface-1" style="height:207px"><div data-cds="PageHeader"></div></div><div id="plugn" style="height:1000px"></div></div></div>
+<div data-cds="Dialog"><div class="scroller"><div data-cds="Page"><div id="dph" class="bg-ground"><div data-cds-part="header-column"></div></div><div id="dbody" class="cds-page-body" style="height:1000px"></div></div></div></div>
+<div id="flow" class="bg-ground"></div><div id="stick" class="sticky bg-ground"></div><div id="abs" class="absolute bg-ground"></div>
+<div role="menu"><div id="inmenu" class="bg-ground"></div></div><div class="bg-surface-2"><div id="incard" class="bg-ground"></div></div>
+<div><div><div id="meet" class="sticky top-0 bg-page"><div data-cds="PageHeader"></div><div id="meetfade" class="fade page-fade-t-soft"></div></div><div id="cal" class="flex-1" style="height:300px"></div></div><div id="scrim" class="fc-scrim"></div></div>
+<div data-testid="messages-pane-layout"><div role="none"><div id="chat" inert><div class="feather after:page-fade-t-soft" id="feather"></div><div id="thread" data-testid="messages-thread" style="--messages-bar-overlap:96px"></div></div><div id="tasks" data-testid="messages-pane" class="bg-surface-1" inert><div id="rail" class="border-divider"><div><div class="bg-ground">last step</div></div></div></div><div id="session" class="bg-surface-1"></div></div></div>
+<div data-testid="messages-pane-layout"><div role="none"><div id="chat2"></div><div data-testid="messages-pane" class="bg-surface-1"></div></div></div>
+<div data-testid="messages-pane-layout"><div role="none"><div id="chat3" inert></div></div></div>
+<div id="tabs" class="strip bg-[color:var(--pane-tabs-ground)]"></div><div id="second" class="second [anchor-name:--second-header]"></div>
+</div>
+<div id="oflow" class="bg-ground"></div>
+<pre id="o"></pre>
+<script>var r={},cs=function(k,p){return getComputedStyle(document.getElementById(k),p)};
+["ph","phline","dph","flow","stick","abs","inmenu","incard","meet","tabs","second","oflow"].forEach(function(k){r[k]=cs(k).backgroundColor});
+["chat","tasks","session","chat2","chat3"].forEach(function(k){r[k]=cs(k).visibility});
+r.meetfade=cs("meetfade").backgroundImage;r.cal=cs("cal").maskImage;r.scrim=cs("scrim").display;r.dbody=cs("dbody").maskImage;
+r.featherB=cs("feather","::before").backgroundColor;r.featherA=cs("feather","::after").backgroundColor;r.thread=cs("thread").maskImage;r.rail=cs("rail").borderImageSource;
+function cut(k){return parseFloat(cs(k).getPropertyValue("--cdb-header-cut"))}
+r.rest=["body","plug","plugn"].map(cut);["s1","s2","s3"].forEach(function(k){document.getElementById(k).scrollTop=250});
+requestAnimationFrame(function(){requestAnimationFrame(function(){r.cut=["body","plug","plugn"].map(cut);o.textContent="CDB-BEGIN"+JSON.stringify(r)+"CDB-END"})})</script>`);
+    const dump2 = execFileSync(chromium, ["--headless", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=2000",
+      "--dump-dom", "file://" + g], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const m2 = /CDB-BEGIN(\{.*?\})CDB-END/.exec(dump2.replace(/&quot;/g, '"'));
+    const v = m2 ? JSON.parse(m2[1]) : {};
+    const near = (n, want) => typeof n === "number" && Math.abs(n - want) < 0.2;
+    // Scrolled by 250 the cut sits 250px (25%) into a 1000px body whose top was
+    // on the header's edge; the Plugins heights carry 6px past the 171/207 row.
+    ok(near(v.rest?.[0], 0) && near(v.cut?.[0], 25),
+       "a page body is whole at rest and cut at its header's lower edge when scrolled (" + JSON.stringify([v.rest, v.cut]) + ")");
+    ok(near(v.cut?.[1], 25.6) && near(v.cut?.[2], 25.6),
+       "the Plugins body is cut below its one-row and its wrapped two-row header (" + JSON.stringify(v.cut) + ")");
+    ok(clear(v.ph) && clear(v.phline) && v.dph === "rgb(17, 17, 17)" && v.dbody === "none",
+       "the page header is clear while a dialog's keeps its ground and its body unmasked (" + [v.ph, v.phline, v.dph, v.dbody].join(", ") + ")");
+    ok(clear(v.flow) && ["stick", "abs", "inmenu", "incard", "oflow"].every((k) => v[k] === "rgb(17, 17, 17)"),
+       "an in-flow bg-ground is clear; sticky, absolute, menu, card and outside-frame ones stay (" + ["flow", "stick", "abs", "inmenu", "incard", "oflow"].map((k) => v[k]).join(", ") + ")");
+    ok(clear(v.meet) && v.meetfade === "none" && v.scrim === "none" && /linear-gradient/.test(v.cal || ""),
+       "Meetings: the header, its fade and the scrim are gone and the calendar fades out (" + [v.meet, v.meetfade, v.scrim, v.cal].join(", ") + ")");
+    ok(v.chat === "hidden" && v.tasks === "hidden" && v.session === "visible" && v.chat2 === "visible" && v.chat3 === "visible",
+       "Duet: every covered [inert] layer is hidden, the top one and an uncovered chat are not (" + [v.chat, v.tasks, v.session, v.chat2, v.chat3].join(", ") + ")");
+    ok(clear(v.featherB) && clear(v.featherA) && /linear-gradient/.test(v.thread || "") && /linear-gradient/.test(v.rail || ""),
+       "Duet: the top bar's band is clear, the messages fade out and the step line ends at the last step (" + [v.featherB, v.featherA].join(", ") + ")");
+    ok(clear(v.tabs) && clear(v.second), "the side panel's tab strip and toolbar row are clear (" + [v.tabs, v.second].join(", ") + ")");
     rmSync(d, { recursive: true });
   }
 }

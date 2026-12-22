@@ -12,6 +12,12 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **Computer Use on Hyprland and sway.** On Hyprland a request of a particular length no longer freezes the desktop for 1.5 seconds. The help text of "Escape stops Computer Use" was wrong for sway: with sway's default keyboard grouping Escape still reaches your apps.
 - Thanks to @OmiChrome, whose pull request #395 brought the first working dictation on KDE Plasma Wayland.
 
+### Transparent window: overlapping text and dark bands on 19.39161
+
+- **Text no longer runs through page headers** (Explore, Artifacts, Scheduled, Plugins). Their header ground is hidden, so the page showed through the tabs once scrolled; it is now masked away at the header's lower edge, following the scroll.
+- **Claude Duet panes no longer overlap the chat.** Tasks, Make and an opened session lie over the chat and hid it with a solid ground. The covered layers, which upstream marks `[inert]`, are now hidden. The dark band under Duet's top bar is gone; the messages fade out there instead.
+- **Dark bands cleared:** the Meetings header, its shadow and the scrim behind its input; the Code side panel's tab strip and browser address bar; in-flow `bg-ground` fills such as the box behind the last step of a Duet task. Dialogs, menus, cards and sticky bars stay solid.
+
 ## 2026-12-21
 
 ### Nix: Quick Entry and bundled pages load again (#392)
