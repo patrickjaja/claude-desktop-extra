@@ -46,7 +46,8 @@ window.__cdbTabsUpstream.findStores().map(s => [s.getState().sidePanelTabbed, s.
 | Shades | Upstream's `[data-code-theme-ground]` rule derives `--code-theme-sunk-bg` (tab strip, code fences) and `--code-theme-raised-bg` from `--code-theme-bg` on the same element, so we do not copy its 96% / 82% / 92% steps |
 | Strip end under the window's panel toggle | `[data-pane-corner-row][data-top-right]::after { background: var(--strip-end-ground, ...) }`; upstream sets `--strip-end-ground: var(--df-bg-page)`, we set it to `var(--code-theme-sunk-bg)` |
 
-Console recipe (a custom theme and a code theme with a ground, side panel open):
+Console recipe (a custom theme and a code theme with a ground, side panel open). Run it with Transparent
+window switched off: that switch clears the strip's ground.
 
 ```js
 p = document.querySelector('[data-pane-root]');
