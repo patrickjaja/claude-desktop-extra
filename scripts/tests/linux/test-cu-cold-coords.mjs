@@ -139,7 +139,7 @@ function makeRig({ displays, screens = [], host = "x11", env = {}, mask = null }
   delete globalThis.__cuGnomeBridgeBin; delete globalThis.__cuWlrootsBridgeBin; delete globalThis.__cuTargetRead;
   globalThis.__cuKwinMode = false;
   globalThis.__cuLastShot = null; globalThis.__cuPinnedDisplay = void 0; globalThis.__cuActiveOrigin = { x: 0, y: 0 };
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY"]) delete process.env[k];
   process.env.PATH = "/usr/bin";
   if (host === "hyprland") {
     Object.assign(process.env, { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "Hyprland", WAYLAND_DISPLAY: "wayland-1", HYPRLAND_INSTANCE_SIGNATURE: "sig" });

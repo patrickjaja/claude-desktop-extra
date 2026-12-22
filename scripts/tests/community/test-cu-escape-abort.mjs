@@ -1054,7 +1054,7 @@ function loadRegular(envOver) {
       : String(p).endsWith("/gnome-portal-bridge/stopped-by-user") ? rig.stopped : false,
     accessSync() { throw new Error("no"); } };
   const req = (id) => id === "child_process" ? cp : id === "electron" ? electron : id === "fs" ? fsStub : id === "path" ? path : id === "os" ? os : require(id);
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "GNOME_PORTAL_BRIDGE_BIN", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "WAYLAND_DISPLAY"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "GNOME_PORTAL_BRIDGE_BIN", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "WAYLAND_DISPLAY"]) delete process.env[k];
   Object.assign(process.env, envOver);
   globalThis.__cuKwinMode = false;
   new Function("require", "process", "setTimeout", "clearTimeout", readFileSync(REGULAR_JS, "utf8"))(req, process, setTimeout, clearTimeout);

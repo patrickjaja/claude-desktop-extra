@@ -187,7 +187,7 @@ function functionSource(blob, name) {
 // moves on the next lock (as at run time). Bridges always answer "{}".
 async function loadRealExecutor(hostEnv, target, announce) {
   const saved = { env: { ...process.env }, keys: new Set(Object.keys(globalThis)) };
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "KWIN_PORTAL_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY", "DISPLAY", "CHROME_DESKTOP", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "KWIN_PORTAL_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY", "DISPLAY", "CHROME_DESKTOP", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"]) delete process.env[k];
   Object.assign(process.env, hostEnv, { PATH: "/usr/bin:/bin" });
   const rig = { diag: [], target };
   const cp = {
@@ -514,6 +514,7 @@ const BASE_ENV = { HOME: "/home/u", PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: "/ru
 const HOSTS = {
   kde: { XDG_CURRENT_DESKTOP: "KDE", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":1" },
   sway: { XDG_CURRENT_DESKTOP: "sway", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-1", DISPLAY: ":0", SWAYSOCK: "/run/user/1000/sway-ipc.sock" },
+  umbriel: { XDG_CURRENT_DESKTOP: "umbriel", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":1", UMBRIEL_SOCKET: "/run/user/1000/umbriel-wayland-0.sock" },
   gnome: { XDG_CURRENT_DESKTOP: "ubuntu:GNOME", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
   exotic: { XDG_CURRENT_DESKTOP: "Weston", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
   x11: { XDG_CURRENT_DESKTOP: "XFCE", XDG_SESSION_TYPE: "x11", DISPLAY: ":0" },
@@ -634,6 +635,8 @@ const TABLE = [
   ["KDE Wayland 6.6 + kwin-portal-bridge", { host: "kde" },
     { mode: "kwin-wayland", wayland: true, backend: "kwin-portal-bridge", bin: "/res/kwin-portal-bridge", override: null, target: null, announce: true }],
   ["sway + wlroots-bridge", { host: "sway" },
+    { mode: "regular", wayland: true, backend: "wlroots-bridge", bin: "/res/wlroots-bridge", override: null, target: null, announce: true }],
+  ["Umbriel + wlroots-bridge", { host: "umbriel" },
     { mode: "regular", wayland: true, backend: "wlroots-bridge", bin: "/res/wlroots-bridge", override: null, target: null, announce: true }],
   ["GNOME Wayland + gnome-portal-bridge", { host: "gnome" },
     { mode: "regular", wayland: true, backend: "gnome-portal-bridge", bin: "/res/gnome-portal-bridge", override: null, target: null, announce: true }],

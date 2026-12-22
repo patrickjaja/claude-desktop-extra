@@ -28,10 +28,10 @@ function _launchDetached(args){
 }
 function _isWayland(){var st=(process.env.XDG_SESSION_TYPE||"").toLowerCase();if(st==="wayland")return true;if(st==="x11")return false;return!!process.env.WAYLAND_DISPLAY}
 var _wayland=_isWayland();
-function _isWlroots(){return!!process.env.SWAYSOCK||!!process.env.HYPRLAND_INSTANCE_SIGNATURE||!!process.env.NIRI_SOCKET}
+function _isWlroots(){return!!process.env.SWAYSOCK||!!process.env.HYPRLAND_INSTANCE_SIGNATURE||!!process.env.NIRI_SOCKET||!!process.env.UMBRIEL_SOCKET}
 function _isGnomeWayland(){return _wayland&&(process.env.XDG_CURRENT_DESKTOP||"").toLowerCase().indexOf("gnome")>=0}
 // A "covered" Wayland session is one with a bundled first-party bridge:
-// wlroots (Sway/Hyprland/Niri) → wlroots-bridge, GNOME → gnome-portal-bridge.
+// wlroots (Sway/Hyprland/Niri/Umbriel) → wlroots-bridge, GNOME → gnome-portal-bridge.
 // On covered sessions the third-party cascade (ydotool/grim/gnome-screenshot/
 // gdbus/hyprctl/swaymsg/jq/niri) is DELETED — the bridge is the only backend.
 // In target mode (_tgt, below) the target's kind replaces session detection:
@@ -286,7 +286,7 @@ function _targetEnv(r){
   for(k in process.env)e[k]=process.env[k];
   // The desktop compositor's IPC sockets too: a terminal on the target could
   // otherwise `swaymsg exec` / `hyprctl dispatch exec` onto the user's desktop.
-  ["GDK_BACKEND","QT_QPA_PLATFORM","SDL_VIDEODRIVER","ELECTRON_OZONE_PLATFORM_HINT","MOZ_ENABLE_WAYLAND","WAYLAND_SOCKET","SWAYSOCK","I3SOCK","HYPRLAND_INSTANCE_SIGNATURE","NIRI_SOCKET",other].forEach(function(v){delete e[v]});
+  ["GDK_BACKEND","QT_QPA_PLATFORM","SDL_VIDEODRIVER","ELECTRON_OZONE_PLATFORM_HINT","MOZ_ENABLE_WAYLAND","WAYLAND_SOCKET","SWAYSOCK","I3SOCK","HYPRLAND_INSTANCE_SIGNATURE","NIRI_SOCKET","UMBRIEL_SOCKET",other].forEach(function(v){delete e[v]});
   for(k in pin)e[k]=pin[k];
   if(X&&!_hasOwn.call(x,"WAYLAND_DISPLAY")&&!_hasOwn.call(x,"WAYLAND_SOCKET"))e.WAYLAND_SOCKET="";
   for(k in x)e[k]=x[k];
@@ -4455,7 +4455,7 @@ var _ex=globalThis.__linuxExecutor={
       return sub.concat(pre).slice(0,3);
     }
     // Window-capable bridge: covered Wayland sessions use their bridge
-    // (wlroots: foreign-toplevel windows+activate on Sway/Hyprland/Niri; GNOME:
+    // (wlroots: foreign-toplevel windows+activate on Sway/Hyprland/Niri/Umbriel; GNOME:
     // best-effort Introspect, activate-window unsupported), X11/XWayland uses
     // x11-bridge. Exotic Wayland keeps the legacy launch-only behavior.
     function _winCall(args){return _useWlBridge()?_wlBridgeCall(args):_x11Bridge(args)}

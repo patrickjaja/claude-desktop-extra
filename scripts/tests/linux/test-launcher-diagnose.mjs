@@ -307,6 +307,14 @@ safe("D5", () => {
   check("fonts section", out.includes("--- Fonts (fontconfig, as the app sees it) ---"), true);
   check("FONTCONFIG_FILE reported unset", /^FONTCONFIG_FILE = \(unset\)$/m.test(out), true);
   check("no font problem with an intact fontconfig", /^- (FONTCONFIG_|fontconfig finds no fonts)/m.test(problems), false);
+  const um = spawnSync(BASH, [launcherPath, "--diagnose"], {
+    env: { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_ELECTRON: electron,
+           XDG_RUNTIME_DIR: join(root, "run"), XDG_SESSION_TYPE: "wayland",
+           WAYLAND_DISPLAY: "wayland-9", XDG_CURRENT_DESKTOP: "umbriel", UMBRIEL_SOCKET: "/x" },
+    encoding: "utf8", timeout: 90000,
+  });
+  check("Umbriel: wlroots-bridge is the session's bridge",
+    /^wlroots-bridge runs = ok .*\(used on this session\)$/m.test(um.stdout || ""), true);
 });
 
 // ---------------------------------------------------------------- D5b

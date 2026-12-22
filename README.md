@@ -230,11 +230,11 @@ Off by default; turn them on in Settings → Extra → Community. Details: [docs
 
 ## Computer Use
 
-Claude sees your screen, clicks, types and scrolls in your apps, on for every account and every session type. Anthropic's own Linux Computer Use is a staged rollout that needs a RemoteDesktop portal (GNOME 46+, current Plasma) and skips wlroots. Our four bundled bridges close that gap: X11, XWayland, Sway / Hyprland / Niri, GNOME Wayland (PipeWire >= 1.0.5) and KDE Plasma 6.6+, with nothing to install.
+Claude sees your screen, clicks, types and scrolls in your apps, on for every account and every session type. Anthropic's own Linux Computer Use is a staged rollout that needs a RemoteDesktop portal (GNOME 46+, current Plasma) and skips wlroots. Our four bundled bridges close that gap: X11, XWayland, Sway / Hyprland / Niri / Umbriel, GNOME Wayland (PipeWire >= 1.0.5) and KDE Plasma 6.6+, with nothing to install.
 
 What you get on top of plain clicking:
 
-- **You see what Claude does.** A glow frames the screen while Claude works, and Anthropic's drawn cursor glides to each click target before the real pointer follows. Both stay out of Claude's own screenshots. On X11, Sway, Hyprland, Niri, KDE Plasma and GNOME.
+- **You see what Claude does.** A glow frames the screen while Claude works, and Anthropic's drawn cursor glides to each click target before the real pointer follows. Both stay out of Claude's own screenshots. On X11, Sway, Hyprland, Niri, Umbriel, KDE Plasma and GNOME.
 - **Claude works on its own screen.** Point it at a second display you start yourself (Xvfb, Xephyr or a headless sway) and keep your mouse, keyboard and desktop: [background display](docs/computer-use.md#computer-use-on-a-background-display-experimental) (experimental).
 - **Controls by name, not by pixel.** Claude reads an app's buttons and fields through the accessibility bus and presses them directly, which is more precise and costs fewer tokens than screenshots: [read app controls](docs/computer-use.md#read-app-controls-through-accessibility-experimental) (experimental).
 - **You stay in charge.** Claude asks which apps it may control, screenshots show only the approved ones where the desktop can filter them, and Escape stops it at once ([Escape stops Computer Use](docs/cu-escape-abort.md), opt-in).

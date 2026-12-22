@@ -5781,7 +5781,7 @@
       title: "Show the glow while Claude uses the computer",
       note: "A thin orange rim at the screen edge shows that Claude is using the computer; with Anthropic's drawn " +
         "cursor it also shows Claude's own arrow. X11 with a compositing manager shows Anthropic's glow; sway, " +
-        "Hyprland, niri, KDE Plasma and GNOME (Wayland) show it when the bundled bridge can draw it. A " +
+        "Hyprland, niri, Umbriel, KDE Plasma and GNOME (Wayland) show it when the bundled bridge can draw it. A " +
         "KDE bridge without the glow overlay keeps drawing its own glow. Off: no glow, rim or drawn cursor; Computer Use itself " +
         "works the same. Applies from the next Computer Use task.",
       ariaLabel: "show the glow while Claude uses the computer",
@@ -5839,8 +5839,8 @@
       "glow also shows an arrow: the arrow glides to each click target before the real pointer follows - about " +
       "half a second per click - or jumps there at once when nobody is at the computer (no input of yours for 5 " +
       "minutes, or the screen locked). It shows wherever the glow is shown: X11 with a compositing manager, and sway, " +
-      "Hyprland, niri, KDE Plasma and GNOME (Wayland) when the bundled bridge draws the glow. It has none on a " +
-      "background display, on X11 without a compositing manager, or with the glow switched off."));
+      "Hyprland, niri, Umbriel, KDE Plasma and GNOME (Wayland) when the bundled bridge draws the glow. It has none " +
+      "on a background display, on X11 without a compositing manager, or with the glow switched off."));
     main.appendChild(el("div", "cdbx-note",
       "Saved at once. Overrides are re-read on every flag load (startup, about hourly, account changes), but most " +
       "flags are wired up while the app starts, so restart Claude Desktop to be sure a change applies. " +

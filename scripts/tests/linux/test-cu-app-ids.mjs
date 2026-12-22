@@ -179,7 +179,7 @@ function makeRig({ session = "x11", desktop = "XFCE", bridges = { x11: true }, d
   if (bridges.wlroots) globalThis.__cuWlrootsBridgeBin = "/res/wlroots-bridge";
   if (bridges.gnome) globalThis.__cuGnomeBridgeBin = "/res/gnome-portal-bridge";
   globalThis.__cuKwinMode = false;
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "YDOTOOL_SOCKET", "XDG_DATA_HOME"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "YDOTOOL_SOCKET", "XDG_DATA_HOME"]) delete process.env[k];
   Object.assign(process.env, { HOME, USER: "tester", PATH: BIN, XDG_CURRENT_DESKTOP: desktop, XDG_SESSION_TYPE: session, XDG_RUNTIME_DIR: TMP, XDG_DATA_HOME: path.join(TMP, "nohome"), XDG_DATA_DIRS: data.join(":"), CHROME_DESKTOP: "com.anthropic.Claude.desktop" });
   if (session === "wayland") process.env.WAYLAND_DISPLAY = "wayland-0"; else delete process.env.WAYLAND_DISPLAY;
   if (desktop === "sway") process.env.SWAYSOCK = "/run/user/1000/sway.sock";

@@ -109,7 +109,7 @@ function wlMaskReply(args, wins, tweak) {
   return { base64: "WLMASKED", width: 1280, height: 720, mask: { mode: all ? "all" : "keep", kept, regions: kept.length ? [R(0, 0, 100, 100)] : [] } };
 }
 
-// session: x11 | sway | hypr | niri | gnome | cosmic | kde-x11
+// session: x11 | sway | hypr | niri | umbriel | gnome | cosmic | kde-x11
 const HANG = Symbol("hang");
 function makeRig({ session = "x11", displays = MAINT, screens = MAINT_SCREENS, windows = X11_WINS, doctor = X11_DOCTOR, zoom, env = {}, target = null, bridges, overlays }) {
   const calls = [], diag = [], dc = [], spawned = [];
@@ -119,10 +119,11 @@ function makeRig({ session = "x11", displays = MAINT, screens = MAINT_SCREENS, w
     sway: { XDG_CURRENT_DESKTOP: "sway", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-1", SWAYSOCK: "/run/user/1000/sway.sock" },
     hypr: { XDG_CURRENT_DESKTOP: "Hyprland", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-1", HYPRLAND_INSTANCE_SIGNATURE: "abc" },
     niri: { XDG_CURRENT_DESKTOP: "niri", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-1", NIRI_SOCKET: "/run/user/1000/niri.sock" },
+    umbriel: { XDG_CURRENT_DESKTOP: "umbriel", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-1", UMBRIEL_SOCKET: "/run/user/1000/umbriel.sock" },
     gnome: { XDG_CURRENT_DESKTOP: "ubuntu:GNOME", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0" },
     cosmic: { XDG_CURRENT_DESKTOP: "COSMIC", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" }
   }[session];
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY", "DISPLAY", "CHROME_DESKTOP"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "WLROOTS_BRIDGE_BIN", "GNOME_PORTAL_BRIDGE_BIN", "YDOTOOL_SOCKET", "WAYLAND_DISPLAY", "DISPLAY", "CHROME_DESKTOP"]) delete process.env[k];
   Object.assign(process.env, S, env);
   process.env.PATH = "/usr/bin:/bin";
   const reply = (b, args, opts) => {
@@ -392,6 +393,11 @@ for (const [label, tweak, good] of [
   const rn = makeRig({ session: "niri", displays: SWAY_DISPLAYS, screens: SWAY_SCREENS, windows: SWAY_WINS.map((w) => ({ ...w, geometry: R(0, 0, 0, 0), output: null })), doctor: NIRI_DOCTOR });
   const r3 = await rn.ex.resolvePrepareCapture({ allowedBundleIds: ["firefox"], preferredDisplayId: 0 });
   ok(r3.base64 === "PLAIN" && JSON.stringify(r3.hidden) === "[]" && !/--keep-window|--mask-all/.test(zoomArgs(rn)[0] || ""), "niri: cannot mask -> unmasked capture", JSON.stringify(zoomArgs(rn)));
+  // Umbriel is a wlroots row as well: wlroots-bridge only, no third-party tier.
+  const ru = makeRig({ session: "umbriel", displays: SWAY_DISPLAYS, screens: SWAY_SCREENS, windows: SWAY_WINS.map((w) => ({ ...w, geometry: R(0, 0, 0, 0), output: null })), doctor: NIRI_DOCTOR });
+  const r4 = await ru.ex.resolvePrepareCapture({ allowedBundleIds: ["firefox"], preferredDisplayId: 0 });
+  const uz = ru.calls.filter((c) => c.args[0] === "zoom").map((c) => c.b);
+  ok(r4.base64 === "PLAIN" && uz.join() === "wlroots-bridge" && ru.dc.length === 0, "umbriel: captured through wlroots-bridge", JSON.stringify(uz));
 }
 
 // ── [E] wlroots window geometry ────────────────────────────────────────────

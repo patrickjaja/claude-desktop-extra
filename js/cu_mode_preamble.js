@@ -285,7 +285,7 @@ try{
   var _sessType=(process.env.XDG_SESSION_TYPE||"").toLowerCase();
   var _sessionCouldNeedX11=_sessType==="x11"||_sessType==="wayland"||!!process.env.WAYLAND_DISPLAY||!!process.env.DISPLAY;
   var _wlSess=_sessType==="wayland"||!!process.env.WAYLAND_DISPLAY;
-  var _isWlroots=_wlSess&&(!!process.env.SWAYSOCK||!!process.env.HYPRLAND_INSTANCE_SIGNATURE||!!process.env.NIRI_SOCKET);
+  var _isWlroots=_wlSess&&(!!process.env.SWAYSOCK||!!process.env.HYPRLAND_INSTANCE_SIGNATURE||!!process.env.NIRI_SOCKET||!!process.env.UMBRIEL_SOCKET);
   var _isGnome=_wlSess&&_curDesk.indexOf("gnome")>=0;
   var _none=Promise.resolve("");
   var _kwinVerP=_none,_kwinP=_none;
@@ -317,7 +317,7 @@ try{
   globalThis.__cuKwinMode=_mode==="kwin-wayland";
   // x11-bridge serves the regular (non-kwin-wayland) executor: X11 sessions,
   // and the XWayland input/screenshot backend on Wayland sessions where ydotool
-  // is unavailable. wlroots-bridge (Sway/Hyprland/Niri) and gnome-portal-bridge
+  // is unavailable. wlroots-bridge (Sway/Hyprland/Niri/Umbriel) and gnome-portal-bridge
   // (GNOME Wayland) are the first-party backends for those session types.
   // Skipped in kwin-wayland mode (that path uses kwin-portal-bridge). A bridge
   // that is present but cannot run was already logged by _runnable.

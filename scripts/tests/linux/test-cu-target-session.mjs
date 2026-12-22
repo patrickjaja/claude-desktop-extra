@@ -1171,12 +1171,12 @@ console.log("\n[handler state is dropped when the target changes]");
 console.log("\n[final review LOW-1: the desktop compositor's IPC sockets never reach the target]");
 for (const [label, env, keep] of [["no env map", {}, null], ["env map sets SWAYSOCK", { SWAYSOCK: "/tmp/cutest/target-sway.sock" }, "SWAYSOCK"]]) {
   for (const kind of ["x11", "wlroots"]) {
-    const r = makeRig("wlroots", { "claude-desktop-extra.json": cfg({ enabled: true, kind, display: kind === "x11" ? ":99" : "wayland-9", env }) }, { env: { I3SOCK: "/run/user/1000/i3.sock", HYPRLAND_INSTANCE_SIGNATURE: "abc", NIRI_SOCKET: "/run/user/1000/niri.sock" } });
+    const r = makeRig("wlroots", { "claude-desktop-extra.json": cfg({ enabled: true, kind, display: kind === "x11" ? ":99" : "wayland-9", env }) }, { env: { I3SOCK: "/run/user/1000/i3.sock", HYPRLAND_INSTANCE_SIGNATURE: "abc", NIRI_SOCKET: "/run/user/1000/niri.sock", UMBRIEL_SOCKET: "/run/user/1000/umbriel.sock" } });
     await r.ex.__setLockHeld(true);
     r.reset();
     await settle(r.ex.click(5, 5, "left", 1));
     const e = r.spawns.length ? r.spawns[0].opts.env || {} : null;
-    for (const v of ["SWAYSOCK", "I3SOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET"]) {
+    for (const v of ["SWAYSOCK", "I3SOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET"]) {
       const ok = e && (v === keep ? e[v] === env[v] : !(v in e));
       check(ok, `${kind} target, ${label}: ${v} ${v === keep ? "from the env map" : "removed"}`, JSON.stringify(e && e[v]));
     }

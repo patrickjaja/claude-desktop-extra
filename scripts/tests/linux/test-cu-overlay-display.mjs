@@ -193,7 +193,7 @@ function loadExecutor({ displays, session = "x11", desktop = "XFCE", target = nu
   process.env.XDG_CURRENT_DESKTOP = desktop;
   process.env.XDG_SESSION_TYPE = session;
   if (session === "wayland") process.env.WAYLAND_DISPLAY = "wayland-0"; else delete process.env.WAYLAND_DISPLAY;
-  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "YDOTOOL_SOCKET", "WLROOTS_BRIDGE_BIN"]) delete process.env[k];
+  for (const k of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "COWORK_SCREENSHOT_CMD", "X11_BRIDGE_BIN", "YDOTOOL_SOCKET", "WLROOTS_BRIDGE_BIN"]) delete process.env[k];
   delete globalThis.__cdbCuElectronDisplayId; delete globalThis.__cdbCuGlowOff; delete globalThis.__linuxExecutor;
   new Function("require", "process", readFileSync(EXECUTOR, "utf8"))(requireStub, process);
   return screen;
