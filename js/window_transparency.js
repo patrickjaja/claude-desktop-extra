@@ -603,6 +603,59 @@
       // background did not help (it still painted dark), so it is hidden; the
       // header becomes part of the see-through page. Dialogs keep theirs.
       "html .dframe-root [data-cds-part=page-header-ground]:not([data-cds=Dialog] *){display:none!important}" +
+      // With that ground hidden, a sticky header no longer covers the page that
+      // scrolls under it, and text ran through its tabs (Explore, Artifacts,
+      // Scheduled, Plugins). A see-through window cannot cover it, so the page
+      // body is masked away under the header instead: a view() timeline inset by
+      // the header's pinned height runs --cdb-header-cut from 0% to 100% of the
+      // body's own height while the body scrolls past the header's lower edge, so
+      // the cut stays on that edge. Upstream publishes the pinned height on
+      // [data-cds=Page]; Plugins has a plain sticky header without it, so its
+      // pinned height is taken from the --list-header-scroll-offset upstream
+      // measures and writes inline (px) on the content element below that
+      // header, and that element is the one masked. The wrapper around it only
+      // forwards a var() and is not matched. If upstream stops publishing the
+      // value, Plugins is simply not masked.
+      "@property --cdb-header-cut{syntax:\"<length-percentage>\";inherits:false;initial-value:0px}" +
+      "@keyframes cdb-header-cut{from{--cdb-header-cut:0%}to{--cdb-header-cut:100%}}" +
+      "html .dframe-root [data-testid=pane-scroller] .sticky.bg-surface-1:has([data-cds=PageHeader])~* [style*=\"--list-header-scroll-offset:\"]:not([style*=\"var(--cds-page-header-scroll-offset)\"]){--cds-page-header-pinned-height:var(--list-header-scroll-offset)!important}" +
+      "html .dframe-root :is([data-cds=Page]>.cds-page-body:not([data-cds=Dialog] *),[data-testid=pane-scroller] .sticky.bg-surface-1:has([data-cds=PageHeader])~* [style*=\"--list-header-scroll-offset:\"]:not([style*=\"var(--cds-page-header-scroll-offset)\"])){animation:cdb-header-cut linear both!important;animation-timeline:view(block var(--cds-page-header-pinned-height,0px) 0px)!important;animation-range:exit-crossing 0% exit-crossing 100%!important;-webkit-mask-image:linear-gradient(to bottom,transparent calc(var(--cdb-header-cut) - 10px),#000 var(--cdb-header-cut))!important;mask-image:linear-gradient(to bottom,transparent calc(var(--cdb-header-cut) - 10px),#000 var(--cdb-header-cut))!important}" +
+      // bg-ground paints the page colour (--cds-ground) wherever upstream wants
+      // the page to continue: page headers, the last step of a Duet task. In flow
+      // inside the frame it is one more layer, so it goes clear. Inside a dialog,
+      // menu or card --cds-ground is that surface's own colour, and a sticky or
+      // absolute one is there to cover something: those stay, and so does a
+      // bg-ground element that is itself a dialog, menu or card.
+      "html .dframe-root .bg-ground:not(.sticky,.absolute,.fixed,[data-cds=Dialog],[role=dialog],[role=menu],[role=listbox],.bg-surface-2,.bg-surface-3,.bg-surface-popover,:is([data-cds=Dialog],[role=dialog],[role=menu],[role=listbox],.bg-surface-2,.bg-surface-3,.bg-surface-popover) *),html .dframe-root .bg-ground:has(>[data-cds-part=header-column]):not([data-cds=Dialog] *),html .dframe-root [data-cds-part=header-column]~[data-cds-part=line]:not([data-cds=Dialog] *){background:transparent!important}" +
+      // That last Duet step also covered the end of the line joining the steps
+      // (the inline-start border of its wrapper): end the line at the step.
+      "html .dframe-root [data-testid=messages-pane] .border-divider:has(>*>.bg-ground){border-image:linear-gradient(to bottom,var(--cds-border-line-muted,var(--cds-border)) 16px,transparent 16px) 1!important}" +
+      // Meetings: a sticky bg-page header with a fade below it, and a scrim
+      // behind the floating input. All three stacked on the frame as dark bands;
+      // the calendar fades out above the input instead. Upstream puts .fc-scrim
+      // under floating composers too, so only the one next to a page header goes.
+      "html .dframe-root .sticky.top-0:is(.bg-page,.bg-ground):has([data-cds=PageHeader]):not([data-cds=Dialog] *),html .dframe-root .sticky.top-0:has([data-cds=PageHeader]):not([data-cds=Dialog] *) :is(.page-fade-t,.page-fade-t-soft),html .dframe-root .sticky.top-0:has([data-cds=PageHeader]):not([data-cds=Dialog] *)::after{background:transparent!important}" +
+      "html .dframe-root :has(>.fc-scrim):has(.sticky.top-0 [data-cds=PageHeader])>.fc-scrim{display:none!important}" +
+      "html .dframe-root :has(>.fc-scrim) .sticky.top-0:has([data-cds=PageHeader])~.flex-1{-webkit-mask-image:linear-gradient(to top,transparent 56px,#000 150px)!important;mask-image:linear-gradient(to top,transparent 56px,#000 150px)!important}" +
+      // Claude Duet lays Tasks, Make and an opened session over the chat and
+      // relies on their bg-surface-1 to hide it. Upstream marks each fully
+      // covered layer [inert], so those are hidden rather than covered.
+      "html .dframe-root [data-testid=messages-pane-layout]>[role=none]>[inert]:has(~.bg-surface-1){visibility:hidden!important}" +
+      // A side pane in a narrow window, or an expanded one, lies over the chat,
+      // and upstream relies on the pane's solid ground (cleared here) to hide
+      // it, marking the chat [data-chat-behind-pane]. opacity, not visibility:
+      // upstream looks for pending approval cards in there with
+      // checkVisibility({visibilityProperty:true}), so it must stay "visible".
+      "html .dframe-root [data-chat-behind-pane]{opacity:0!important}" +
+      // Duet's floating top bar paints a page-coloured band and fade over the
+      // messages; they fade out themselves instead (scrollbar strip kept).
+      "html .dframe-root [data-testid=messages-pane-layout] :is([class*=_barFeather],[class~=\"after:page-fade-t-soft\"])::before,html .dframe-root [data-testid=messages-pane-layout] :is([class*=_barFeather],[class~=\"after:page-fade-t-soft\"])::after{background:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}" +
+      "html .dframe-root [data-testid=messages-thread]{--cdb-thread-mask:linear-gradient(#000,#000) 100% 0/16px 100% no-repeat,linear-gradient(to bottom,transparent calc(var(--messages-bar-overlap,0px)*.45),#000 var(--messages-bar-overlap,0px),#000 calc(100% - 14px),transparent) 0 0/100% 100% no-repeat;-webkit-mask:var(--cdb-thread-mask)!important;mask:var(--cdb-thread-mask)!important}" +
+      "html .dframe-root [data-testid=messages-thread]:dir(rtl){-webkit-mask-position:0 0,0 0!important;mask-position:0 0,0 0!important}" +
+      // The Code side panel's tab strip and the toolbar row below it (the
+      // browser's address bar) carry their own page-coloured grounds.
+      "html .dframe-root [class~=\"bg-[color:var(--pane-tabs-ground)]\"]{--pane-tabs-ground:transparent!important;--cds-scroll-fade-strip-color:transparent!important;background:transparent!important}" +
+      "html .dframe-root [class~=\"[anchor-name:--second-header]\"]:not([data-cds=Dialog] *){background:transparent!important}" +
       // Docked side panes (Background tasks and the other panes in a .tiles-slot)
       // paint a [data-cds=Panel] and its .cds-root on top of the frame: a second
       // layer, so the pane read darker than the transcript next to it. :where()

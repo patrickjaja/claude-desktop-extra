@@ -162,6 +162,17 @@ const sender = { sender: { getURL: () => "https://claude.ai/x", isDestroyed: () 
      css.includes("[class~=\"dock:bg-surface-1\"]") &&
      css.includes("[data-epitaxy-transcript-region] [data-autoscroll-container]"),
      "the claude.ai CSS clears the dock card backings, header ground and docked side panes, and fades the Code scrollport");
+  ok(css.includes("@property --cdb-header-cut{syntax:\"<length-percentage>\"") &&
+     css.includes("animation-timeline:view(block var(--cds-page-header-pinned-height,0px) 0px)") &&
+     css.includes("[data-testid=messages-pane-layout]>[role=none]>[inert]:has(~.bg-surface-1){visibility:hidden!important}") &&
+     css.includes("[class~=\"bg-[color:var(--pane-tabs-ground)]\"]") &&
+     css.includes("[class~=\"[anchor-name:--second-header]\"]"),
+     "the claude.ai CSS masks pages under their sticky header, hides Duet's covered layers and clears the side panel strips");
+  ok(css.includes("[style*=\"--list-header-scroll-offset:\"]:not([style*=\"var(--cds-page-header-scroll-offset)\"]){--cds-page-header-pinned-height:var(--list-header-scroll-offset)!important}") &&
+     css.includes("html .dframe-root [data-chat-behind-pane]{opacity:0!important}") &&
+     css.includes("html .dframe-root :has(>.fc-scrim):has(.sticky.top-0 [data-cds=PageHeader])>.fc-scrim{display:none!important}") &&
+     css.includes("border-image:linear-gradient(to bottom,var(--cds-border-line-muted,var(--cds-border)) 16px,transparent 16px) 1!important"),
+     "the claude.ai CSS takes the Plugins header height from upstream, hides a chat behind a pane, scopes the scrim rule to page headers and keeps the step line's own tone");
   let chromium = null;
   for (const c of ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome"]) {
     try { chromium = execFileSync("/bin/sh", ["-c", "command -v " + c], { encoding: "utf8" }).trim() || null; } catch {}
@@ -351,6 +362,108 @@ html:not([data-sim-native-hole]) .dframe-root:not([data-engine-backdrop-on]) [da
        !/transparent|rgba\(0, 0, 0, 0\)/.test(got.xtranstoolMask || ""),
        "the Code scrollport fades out above --epitaxy-docked-column-height with LTR/RTL scrollbar strips, while sticky prompt pills, [data-engine-glass], and in-flow question/tool cards stay un-faded (" +
        JSON.stringify({ xtransMask: got.xtransMask, xtransSize: got.xtransSize, xtrans0Size: got.xtrans0Size, xtransPos: got.xtransPos, xtransrtlPos: got.xtransrtlPos, xstickyMask: got.xstickyMask, xtransglassMask: got.xtransglassMask, xtranscardMask: got.xtranscardMask, xtranscardSize: got.xtranscardSize, xtranstoolMask: got.xtranstoolMask }) + ")");
+    // 19.39161: pages scroll under see-through sticky headers, Duet stacks its
+    // panes over the chat, and bg-ground / the panel strips paint the page colour.
+    // A page of its own: these need real layout and a scrolled container.
+    const g = join(d, "t2.html");
+    // The Plugins page: a plain sticky header of height h, then a .cds-page-body
+    // with a wrapper forwarding a var() and, below it, the content element with
+    // the measured px value (none when offset is null).
+    const plugins = (n, h, offset) =>
+      `<div class="scroller" id="s${n}" data-testid="pane-scroller"><div role="none"><div class="sticky bg-surface-1" style="height:${h}px"><div data-cds="PageHeader"></div></div>` +
+      `<div id="wrap${n}" class="flex-1"><div data-cds="Page"><div id="pbody${n}" class="cds-page-body"><div id="fwd${n}" style="--list-header-scroll-offset: var(--cds-page-header-scroll-offset)"><div>` +
+      `<div id="plug${n}" style="${offset ? "--list-header-scroll-offset: " + offset + ";" : ""}height:1000px"></div></div></div></div></div></div></div></div>`;
+    writeFileSync(g, `<!doctype html><html><meta charset="utf-8"><style>
+:root{--cds-surface-1:#1a1a19;--cds-surface-2:#262624;--cds-surface-3:#333;--cds-surface-popover:#303030;--cds-page-bg:#111;--cds-border:#444;--pane-tabs-ground:#111}
+body{margin:0}.sticky{position:sticky;top:0}.absolute{position:absolute}.scroller{height:300px;width:900px;overflow-y:auto}
+.bg-ground,.bg-page{background-color:var(--cds-page-bg)}
+.bg-surface-1{background-color:var(--cds-surface-1)}.bg-surface-2{background-color:var(--cds-surface-2)}
+.bg-surface-3{background-color:#333}.bg-surface-popover{background-color:#303030}
+.feather::before,.feather::after{content:"";background:#111}
+.strip{background-color:var(--pane-tabs-ground)}.second{background-color:#111}
+.fade{background-image:linear-gradient(#111,transparent)}
+.border-divider{border-left:1px solid #444}
+</style><style>${css}</style>
+<div class="dframe-root">
+<div class="scroller" id="s1"><div data-cds="Page" style="--cds-page-header-pinned-height:100px"><div id="ph" class="sticky bg-ground" style="height:100px"><div data-cds-part="header-column"></div><div id="phline" data-cds-part="line" class="bg-ground"></div></div><div id="body" class="cds-page-body" style="height:1000px"></div></div></div>
+${plugins(2, 176, "176px")}
+${plugins(3, 252, "252px")}
+${plugins(4, 176, null)}
+<div data-cds="Dialog"><div class="scroller"><div data-cds="Page"><div id="dph" class="bg-ground"><div data-cds-part="header-column"></div></div><div id="dbody" class="cds-page-body" style="height:1000px"></div></div></div></div>
+<div id="flow" class="bg-ground"></div><div id="stick" class="sticky bg-ground"></div><div id="abs" class="absolute bg-ground"></div>
+<div role="menu"><div id="inmenu" class="bg-ground"></div></div>
+<div id="smenu" role="menu" class="bg-ground"></div><div id="scard" class="bg-ground bg-surface-3"></div><div id="spop" class="bg-ground bg-surface-popover"></div><div id="sdlg" data-cds="Dialog" class="bg-ground"></div><div class="bg-surface-2"><div id="incard" class="bg-ground"></div></div>
+<div><div><div id="meet" class="sticky top-0 bg-page"><div data-cds="PageHeader"></div><div id="meetfade" class="fade page-fade-t-soft"></div></div><div id="cal" class="flex-1" style="height:300px"></div></div><div id="scrim" class="fc-scrim"></div></div>
+<div><div id="scrim2" class="fc-scrim"></div></div>
+<main data-testid="chat-column" data-chat-behind-pane inert><div id="behind" data-chat-behind-pane></div></main><main id="column" data-testid="chat-column"></main>
+<div data-testid="messages-pane-layout"><div role="none"><div id="chat" inert><div class="feather after:page-fade-t-soft" id="feather"></div><div id="thread" data-testid="messages-thread" style="--messages-bar-overlap:96px"></div></div><div id="tasks" data-testid="messages-pane" class="bg-surface-1" inert><div id="rail" class="border-divider"><div><div class="bg-ground">last step</div></div></div></div><div id="session" class="bg-surface-1"></div></div></div>
+<div data-testid="messages-pane-layout"><div role="none"><div id="chat2"></div><div data-testid="messages-pane" class="bg-surface-1"></div></div></div>
+<div data-testid="messages-pane-layout"><div role="none"><div id="chat3" inert></div></div></div>
+<div id="tabs" class="strip bg-[color:var(--pane-tabs-ground)]"></div><div id="second" class="second [anchor-name:--second-header]"></div>
+</div>
+<div id="oflow" class="bg-ground"></div><div id="obehind" data-chat-behind-pane></div>
+<pre id="o"></pre><pre id="q"></pre>
+<script>var r={},cs=function(k,p){return getComputedStyle(document.getElementById(k),p)};
+["ph","phline","dph","flow","stick","abs","inmenu","incard","smenu","scard","spop","sdlg","meet","tabs","second","oflow"].forEach(function(k){r[k]=cs(k).backgroundColor});
+["chat","tasks","session","chat2","chat3"].forEach(function(k){r[k]=cs(k).visibility});
+r.meetfade=cs("meetfade").backgroundImage;r.cal=cs("cal").maskImage;r.scrim=cs("scrim").display;r.dbody=cs("dbody").maskImage;
+r.featherB=cs("feather","::before").backgroundColor;r.featherA=cs("feather","::after").backgroundColor;r.thread=cs("thread").maskImage;r.rail=cs("rail").borderImageSource;
+r.scrim2=cs("scrim2").display;["behind","column","obehind"].forEach(function(k){r[k]=cs(k).opacity});
+r.fwd=["fwd2","fwd3"].map(function(k){return cs(k).maskImage});r.bare=[cs("wrap4").maskImage,cs("fwd4").maskImage,cs("plug4").maskImage];r.plug=cs("plug2").maskImage;
+o.textContent="CDB-BEGIN"+JSON.stringify(r)+"CDB-END";
+// The scroll-timeline values need rendered frames, which --dump-dom does not wait
+// for: the page polls on a timer (timers run under virtual time), scrolls once the
+// timelines are live and writes the values, into an element of its own, only once
+// the page body's cut has moved (all scrollers update in the same frame). The
+// frame-rate flags below make Chromium render meanwhile.
+var ids=["body","plug2","plug3","pbody2","pbody3"],rest,n=0;
+function cut(k){return cs(k).getPropertyValue("--cdb-header-cut")}
+function step(){var v=ids.map(cut);
+if(!rest){if(v[0]!=="0px"){rest=v;["s1","s2","s3","s4"].forEach(function(k){document.getElementById(k).scrollTop=250})}}
+else if(parseFloat(v[0])>0){q.textContent="CDB-CUT"+JSON.stringify({rest:rest.map(parseFloat),cut:v.map(parseFloat)})+"CDB-END";return}
+if(++n<100)setTimeout(step,50)}
+setTimeout(step,50)</script>`);
+    // Without a vsync or frame-rate limit frames are produced under virtual time.
+    // Should a dump still miss them, the run is retried for the frame-dependent
+    // values only; no frame in any try fails those checks.
+    const run = () => execFileSync(chromium, ["--headless", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=10000",
+      "--disable-frame-rate-limit", "--disable-gpu-vsync", "--dump-dom", "file://" + g],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).replace(/&quot;/g, '"');
+    const json = (re, text) => { const m = re.exec(text); return m ? JSON.parse(m[1]) : null; };
+    const dump2 = run();
+    const v = json(/CDB-BEGIN(\{.*?\})CDB-END/, dump2) || {};
+    let c = json(/CDB-CUT(\{.*?\})CDB-END/, dump2);
+    for (let i = 1; !c && i < 10; i++) c = json(/CDB-CUT(\{.*?\})CDB-END/, run());
+    const { rest, cut } = c || {};
+    const near = (n, want) => typeof n === "number" && Math.abs(n - want) < 0.2;
+    // Each scroller is scrolled by 250. The [data-cds=Page] body and the Plugins
+    // content elements are 1000px tall with their top on their header's lower
+    // edge (100, 176 and 252px), so the cut is 250/1000 = 25% into each, whatever
+    // the header's height. The Plugins .cds-page-body around the content has no
+    // pinned height (inset 0), so it is cut at the scrollport's top edge, which
+    // shows nothing: (250 - 176)/1000 = 7.4%, and 0% under the 252px header.
+    ok(near(rest?.[0], 0) && near(cut?.[0], 25),
+       "a page body is whole at rest and cut at its header's lower edge when scrolled (" + JSON.stringify([rest, cut]) + ")");
+    ok(near(cut?.[1], 25) && near(cut?.[2], 25) && near(cut?.[3], 7.4) && near(cut?.[4], 0),
+       "the Plugins content is cut on the lower edge of a 176px and of a 252px header (" + JSON.stringify(cut) + ")");
+    ok(/linear-gradient/.test(v.plug || "") && v.fwd?.every((m) => m === "none") && v.bare?.every((m) => m === "none"),
+       "Plugins: the content element is masked, the var() wrapper is not, and nothing is without a published height (" + JSON.stringify([v.fwd, v.bare]) + ")");
+    ok(clear(v.ph) && clear(v.phline) && v.dph === "rgb(17, 17, 17)" && v.dbody === "none",
+       "the page header is clear while a dialog's keeps its ground and its body unmasked (" + [v.ph, v.phline, v.dph, v.dbody].join(", ") + ")");
+    ok(clear(v.flow) && ["stick", "abs", "inmenu", "incard", "oflow"].every((k) => v[k] === "rgb(17, 17, 17)"),
+       "an in-flow bg-ground is clear; sticky, absolute, menu, card and outside-frame ones stay (" + ["flow", "stick", "abs", "inmenu", "incard", "oflow"].map((k) => v[k]).join(", ") + ")");
+    ok(["smenu", "scard", "spop", "sdlg"].every((k) => !!v[k] && !clear(v[k])),
+       "a bg-ground element that is itself a menu, card, popover or dialog stays solid (" + ["smenu", "scard", "spop", "sdlg"].map((k) => v[k]).join(", ") + ")");
+    ok(v.behind === "0" && v.obehind === "1" && v.column === "1",
+       "a chat behind a side pane is hidden, one outside the frame or without the mark is not (" + [v.behind, v.obehind, v.column].join(", ") + ")");
+    ok(!!v.scrim2 && v.scrim2 !== "none", "a composer scrim without a page header beside it stays (" + v.scrim2 + ")");
+    ok(clear(v.meet) && v.meetfade === "none" && v.scrim === "none" && /linear-gradient/.test(v.cal || ""),
+       "Meetings: the header, its fade and the scrim are gone and the calendar fades out (" + [v.meet, v.meetfade, v.scrim, v.cal].join(", ") + ")");
+    ok(v.chat === "hidden" && v.tasks === "hidden" && v.session === "visible" && v.chat2 === "visible" && v.chat3 === "visible",
+       "Duet: every covered [inert] layer is hidden, the top one and an uncovered chat are not (" + [v.chat, v.tasks, v.session, v.chat2, v.chat3].join(", ") + ")");
+    ok(clear(v.featherB) && clear(v.featherA) && /linear-gradient/.test(v.thread || "") && /linear-gradient/.test(v.rail || ""),
+       "Duet: the top bar's band is clear, the messages fade out and the step line ends at the last step (" + [v.featherB, v.featherA].join(", ") + ")");
+    ok(clear(v.tabs) && clear(v.second), "the side panel's tab strip and toolbar row are clear (" + [v.tabs, v.second].join(", ") + ")");
     rmSync(d, { recursive: true });
   }
 }
