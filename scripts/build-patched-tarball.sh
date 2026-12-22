@@ -810,6 +810,17 @@ if [ -f "$TREE_DIR/resources/wlroots-bridge" ]; then
     fi
 fi
 
+# Quick write on Wayland (issue #394) runs in these bridges. An older one passes
+# the checks above, and Quick write would be missing without a word. A bridge
+# that was not bundled was already warned about where it is bundled.
+for qw_bridge in wlroots-bridge kwin-portal-bridge x11-bridge; do
+    [ -f "$TREE_DIR/resources/$qw_bridge" ] || continue
+    if ! bash "$SCRIPT_DIR/check-bridge-contract.sh" --quick-write "$TREE_DIR/resources/$qw_bridge"; then
+        log_error "the bundled $qw_bridge does not support Quick write on Wayland - rebuild it from the current $qw_bridge source"
+        exit 1
+    fi
+done
+
 # Bundle gnome-portal-bridge into resources/ (= process.resourcesPath) for GNOME
 # Wayland Computer Use. First-party replacement for ydotool + the portal-python/
 # gnome-screenshot/gdbus screenshot cascade. Glibc-dynamic (links libpipewire),

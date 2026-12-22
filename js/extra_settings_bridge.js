@@ -568,6 +568,22 @@
     cuStatusIcon: function () {
       return ipcRenderer.invoke("cdb-cu-status:icon");
     },
+    // Quick write on Wayland (issue #394): what differs on this desktop, shown
+    // inside upstream's own Quick write settings section. Read-only, no argument.
+    // RunSetup names an open setup step by its id; anything else stops here,
+    // and main checks it again. No command string ever crosses this bridge.
+    quickWriteStatus: function () {
+      return ipcRenderer.invoke("cdb-quick-write:status");
+    },
+    quickWriteRecheck: function () {
+      return ipcRenderer.invoke("cdb-quick-write:recheck");
+    },
+    quickWriteRunSetup: function (id) {
+      if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) {
+        return Promise.resolve({ ok: false, error: "not a step id" });
+      }
+      return ipcRenderer.invoke("cdb-quick-write:run-setup", id);
+    },
     // Navigate this view to upstream's settings; the page then opens Extra ->
     // Cowork (Linux). The route is fixed on the main side.
     extraOpenSettings: function () {

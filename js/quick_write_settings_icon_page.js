@@ -1,0 +1,531 @@
+/*
+ * quick_write_settings_icon_page.js - what differs on Wayland, shown inside
+ * upstream's own Settings > Desktop app > Quick write section (issue #394).
+ * Embedded in js/quick_write_settings_icon_main.js by
+ * patches/linux/fix_quick_write_settings_icon.nim and run in the page's main
+ * world on every dom-ready of the main view.
+ *
+ * Upstream's section stays the place to configure Quick write; this file only
+ * decorates it, and only where our Wayland route differs from upstream:
+ *
+ *   heading mark  a small rainbow "Extra" button after the "Beta" pill; it
+ *                 opens and closes the panel. A dot on it (and the reason in
+ *                 its tooltip and label) says that a step is open, a key was
+ *                 refused or Quick write is off.
+ *   panel         between the heading row and the section body: one line on
+ *                 whose feature this is on Wayland, open setup
+ *                 steps (command box, Copy, Check again), problems, then what
+ *                 differs. It opens ONLY on a click, in every state, so
+ *                 upstream's page stays as it is; Escape inside it or a second
+ *                 click closes it, and closing Settings forgets it.
+ *   key marks     a rainbow star left of a key dropdown that has no effect here
+ *                 (keys set in the desktop's dialog) or whose key was refused;
+ *                 tooltip on hover and focus, a click opens the panel.
+ *
+ * On X11, where our adapter does not serve the session, or where the section is
+ * absent: nothing.
+ * No upstream node is changed, hidden or moved; ours are extra children.
+ * All sentences come from main (__cdbEx_qwView in js/extra_settings_main.js)
+ * and are written with textContent. A command is shown and copied only; "Run"
+ * sends the step's id, never a command.
+ *
+ * Anchors (remote claude.ai code; re-check with
+ * baseline/QUICK_WRITE_SETTINGS_ANCHORS.md): the section title attribute
+ * [data-settings-group-title], the props {appPreferences, stringsDelivered}
+ * of the section component, the row ids ending in the preference name, and the
+ * row attributes [data-settings-row] / [data-settings-control]. None is text. A
+ * missing one logs one "[cdb-quick-write-ui] anchor: <key>" and that part is
+ * not drawn.
+ */
+(function () {
+  "use strict";
+  var existing = window.__cdbQuickWriteUi;
+  if (existing && typeof existing.refresh === "function") { existing.refresh(); return; }
+  // The main view is the one with our bridge; popups and helper views have none.
+  var api = window.cdbExtra;
+  if (!api || typeof api.quickWriteStatus !== "function") return;
+
+  var TITLE = "[data-settings-group-title]";
+  var HEADER = "[data-settings-group-header]";
+  var ROW = "[data-settings-row]";
+  var CONTROL = "[data-settings-control]";
+  var OURS = ".cdb-qw-mark,.cdb-qw-panel,.cdb-qw-tip";
+  var PREF = { sableOtterDictateHold: "dictate", sableOtterTalkHold: "talk", sableOtterCardHold: "card" };
+  var ROLES = ["dictate", "talk", "card"];
+  var ROLE_NAMES = { dictate: "Dictate", talk: "Speak", card: "Type" };
+  var MAX_HOPS = 60;
+  var DEBOUNCE_MS = 60;
+  var POLL_MS = 3000;    // only while the section is on screen
+  var MAX_LINES = 5;
+  var MISSING_MS = 4000; // the page may still be loading its rows
+
+  var warned = {};
+  function warn(key) {
+    if (warned[key]) return;
+    warned[key] = true;
+    try { console.warn("[cdb-quick-write-ui] anchor: " + key); } catch (e) {}
+  }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = String(text);
+    return n;
+  }
+  function arr(v) { return Array.isArray(v) ? v : []; }
+
+  // ---- anchors ---------------------------------------------------------------
+  function fiberProps(node, test) {
+    var f = null;
+    for (var k in node) if (k.indexOf("__reactFiber$") === 0) { f = node[k]; break; }
+    for (var i = 0; f && i < MAX_HOPS; i++, f = f.return) {
+      var p = f.memoizedProps;
+      if (p && typeof p === "object" && test(p)) return p;
+    }
+    return null;
+  }
+  function isSectionProps(p) { return "appPreferences" in p && "stringsDelivered" in p; }
+  function isKeyProps(p) { return typeof p.prefKey === "string" && Object.prototype.hasOwnProperty.call(PREF, p.prefKey); }
+
+  // Upstream's section component names its groups "<id>-dictate|-write|-general".
+  function sectionByGroups() {
+    var groups = document.querySelectorAll('[role="group"][aria-labelledby$="-write"]');
+    for (var i = 0; i < groups.length; i++) {
+      var base = groups[i].getAttribute("aria-labelledby").slice(0, -"-write".length);
+      var sec = groups[i].closest("section");
+      if (!sec) continue;
+      var has = function (tail) {
+        return Array.prototype.some.call(sec.querySelectorAll('[role="group"][aria-labelledby]'), function (g) {
+          return g.getAttribute("aria-labelledby") === base + tail;
+        });
+      };
+      if (has("-general")) return sec.querySelector(TITLE);
+    }
+    return null;
+  }
+  function findTitle() {
+    var titles = document.querySelectorAll(TITLE);
+    for (var i = 0; i < titles.length; i++) if (fiberProps(titles[i], isSectionProps)) return titles[i];
+    var t = sectionByGroups();
+    // Last resort, English only: any other language draws nothing.
+    for (var j = 0; !t && j < titles.length; j++) if (titles[j].textContent.trim() === "Quick write") t = titles[j];
+    if (t) warn("section-props");
+    return t || null;
+  }
+
+  // The row's own id ends in its preference name; then the prop, then position.
+  function findRows(sec) {
+    var out = {}, found = false;
+    Object.keys(PREF).forEach(function (k) {
+      var r = sec.querySelector('[id$="-' + k + '"]' + ROW);
+      if (r) { out[PREF[k]] = r; found = true; }
+    });
+    if (found) return out;
+    var rows = sec.querySelectorAll(ROW);
+    for (var i = 0; i < rows.length; i++) {
+      var p = fiberProps(rows[i], isKeyProps);
+      if (p && !out[PREF[p.prefKey]]) { out[PREF[p.prefKey]] = rows[i]; found = true; }
+    }
+    var d = groupOf(sec, "dictate"), w = groupOf(sec, "talk");
+    if (!d && !w) return out; // Dictate anywhere is off: there are no key rows
+    warn("row-id");
+    if (found) return out;
+    if (d) out.dictate = d.querySelector(ROW);
+    if (w) { var wr = w.querySelectorAll(ROW); out.talk = wr[0]; out.card = wr[1]; }
+    return out;
+  }
+  // Upstream leaves the Dictate or the Write group out for some accounts.
+  function groupOf(sec, role) {
+    return sec.querySelector('[role="group"][aria-labelledby$="-' + (role === "dictate" ? "dictate" : "write") + '"]');
+  }
+
+  // ---- state -----------------------------------------------------------------
+  var view = null;       // last answer of main
+  var reading = false;
+  var open = false;      // only a click on one of our marks opens it
+  var showAll = false;   // more than MAX_LINES facts: all of them
+  var busy = "";         // "check", or "run:<step id>"
+  var result = "";       // the outcome line next to Check again
+  var failedStep = null; // {id, text}: what Run said about a step still open
+  var marks = {};        // key -> button ("head" or a role)
+  var panel = null;
+  var panelSig = "";
+  var poll = null;
+  var missing = null;
+
+  // An outcome line is for the moment: reopening starts clean.
+  function close() { open = false; result = ""; failedStep = null; }
+  function active() { return !!view && view.ok === true && view.icon === true; }
+
+  // ---- tooltip ---------------------------------------------------------------
+  var tip = null, tipFor = null, quietFocus = false;
+  function showTip(btn) {
+    var text = btn.getAttribute("data-cdb-qw-tip");
+    if (!text) return;
+    if (!tip) { tip = el("div", "cdb-qw-tip"); tip.id = "cdb-qw-tip"; tip.setAttribute("role", "tooltip"); }
+    tip.textContent = text;
+    if (!tip.isConnected) document.body.appendChild(tip);
+    tipFor = btn;
+    btn.setAttribute("aria-describedby", tip.id);
+    var b = btn.getBoundingClientRect(), t = tip.getBoundingClientRect();
+    var top = b.bottom + 6;
+    if (top + t.height > window.innerHeight - 8) top = Math.max(8, b.top - t.height - 6);
+    tip.style.top = top + "px";
+    tip.style.left = Math.max(8, Math.min(b.left + b.width / 2 - t.width / 2, window.innerWidth - t.width - 8)) + "px";
+  }
+  function hideTip() {
+    if (tipFor) tipFor.removeAttribute("aria-describedby");
+    tipFor = null;
+    if (tip) tip.remove();
+  }
+
+  // ---- marks -----------------------------------------------------------------
+  function makeMark(key) {
+    var b = el("button", "cdb-qw-mark" + (key === "head" ? " cdb-qw-head" : " cdb-qw-key"));
+    b.type = "button";
+    b.setAttribute("data-cdb-qw", key);
+    var star = el("span", "cdb-qw-star");
+    star.setAttribute("aria-hidden", "true");
+    b.appendChild(star);
+    if (key === "head") b.appendChild(el("span", "cdb-qw-rainbow", "Extra"));
+    if (key === "head") b.appendChild(el("span", "cdb-qw-dot")).setAttribute("aria-hidden", "true");
+    b.addEventListener("mouseenter", function () { showTip(b); });
+    b.addEventListener("mouseleave", hideTip);
+    b.addEventListener("focus", function () { if (!quietFocus) showTip(b); });
+    b.addEventListener("blur", hideTip);
+    // Not swallowed: Escape on a mark still closes Settings.
+    b.addEventListener("keydown", function (ev) { if (ev.key === "Escape") hideTip(); });
+    b.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideTip();
+      if (key === "head" && open) close(); else open = true;
+      apply();
+      if (key !== "head" && panel && panel.isConnected) {
+        try { panel.scrollIntoView({ block: "nearest" }); } catch (e) {}
+        panel.focus({ preventScroll: true });
+      }
+    });
+    return b;
+  }
+  // Put the mark of `key` at its place (or take it away); no write when it is
+  // already right, so our own observer settles.
+  function setMark(key, host, first, tipText, label) {
+    var b = marks[key];
+    if (!host) {
+      if (b) { if (tipFor === b) hideTip(); b.remove(); delete marks[key]; }
+      return null;
+    }
+    if (!b) b = marks[key] = makeMark(key);
+    // Not data-tip: claude.ai draws a tooltip of its own for that name.
+    if (b.getAttribute("data-cdb-qw-tip") !== tipText) b.setAttribute("data-cdb-qw-tip", tipText);
+    if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
+    if (b.parentNode !== host) {
+      if (first) host.insertBefore(b, host.firstChild); else host.appendChild(b);
+    }
+    return b;
+  }
+
+  // ---- panel -----------------------------------------------------------------
+  function copy(text, box, btn) {
+    function done(t) {
+      btn.textContent = t;
+      setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+    }
+    function select() {
+      try {
+        var r = document.createRange(), s = window.getSelection();
+        r.selectNodeContents(box); s.removeAllRanges(); s.addRange(r);
+      } catch (e) {}
+      done("Press Ctrl+C");
+    }
+    try { navigator.clipboard.writeText(text).then(function () { done("Copied"); }, select); } catch (e) { select(); }
+  }
+  function drawPanel() {
+    var steps = arr(view.setup), problems = arr(view.problems), help = arr(view.help), lines = arr(view.lines);
+    // Everything but the steps counts towards the few lines shown at once.
+    var room = Math.max(0, MAX_LINES - (view.intro ? 1 : 0) - problems.length - help.length);
+    var sig = JSON.stringify([view.desktop, view.intro, steps, problems, lines, help, view.recheck, busy, result, showAll, failedStep]);
+    if (!panel) {
+      panel = el("div", "cdb-qw-panel");
+      panel.id = "cdb-qw-panel";
+      panel.tabIndex = -1;
+      panel.setAttribute("role", "region");
+      panel.setAttribute("aria-label", "Claude Desktop Extra: Quick write on this desktop");
+      // Inside the open panel Escape closes the panel; anywhere else it is
+      // upstream's and closes Settings.
+      panel.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Escape") return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+        apply();
+        quietFocus = true;
+        if (marks.head) marks.head.focus({ preventScroll: true });
+        quietFocus = false;
+      });
+    }
+    if (sig === panelSig) return;
+    panelSig = sig;
+    var focused = panel.contains(document.activeElement) ? document.activeElement.getAttribute("data-k") : null;
+    panel.textContent = "";
+
+    var head = el("div", "cdb-qw-title");
+    head.appendChild(el("span", "cdb-qw-rainbow", "Extra"));
+    head.appendChild(el("span", "", "Quick write on " + (view.desktop ? view.desktop + " (Wayland)" : "Wayland")));
+    panel.appendChild(head);
+    if (view.intro) panel.appendChild(el("div", "cdb-qw-line cdb-qw-intro", view.intro));
+
+    if (steps.length) panel.appendChild(el("div", "cdb-qw-step-h", steps.length === 1 ? "One step needed" : steps.length + " steps needed"));
+    steps.forEach(function (s, i) {
+      panel.appendChild(el("div", "cdb-qw-line cdb-qw-step", s.text));
+      var row = el("div", "cdb-qw-cmd");
+      if (typeof s.command === "string") {
+        var code = el("code", "", s.command);
+        var btn = el("button", "cdb-qw-btn", "Copy");
+        btn.type = "button";
+        btn.setAttribute("data-k", "copy" + i);
+        btn.setAttribute("aria-label", "Copy the command");
+        btn.addEventListener("click", function () { copy(s.command, code, btn); });
+        row.appendChild(code);
+        row.appendChild(btn);
+      }
+      if (s.run === true && typeof api.quickWriteRunSetup === "function") {
+        var run = el("button", "cdb-qw-btn", busy === "run:" + s.id ? "Running..." : "Run");
+        run.type = "button";
+        run.setAttribute("data-k", "run" + s.id);
+        // aria-disabled, not disabled: the button keeps the focus.
+        if (busy) run.setAttribute("aria-disabled", "true");
+        run.addEventListener("click", function () { runStep(s.id); });
+        row.appendChild(run);
+      }
+      if (row.firstChild) panel.appendChild(row);
+      if (failedStep && failedStep.id === s.id) {
+        var say = el("div", "cdb-qw-line cdb-qw-problem", failedStep.text);
+        say.setAttribute("role", "status");
+        panel.appendChild(say);
+      }
+    });
+    problems.forEach(function (t) { panel.appendChild(el("div", "cdb-qw-line cdb-qw-problem", t)); });
+    help.forEach(function (t) { panel.appendChild(el("div", "cdb-qw-line", t)); });
+    if (view.recheck === true || result || busy) {
+      var bar = el("div", "cdb-qw-bar");
+      var again = el("button", "cdb-qw-btn", busy === "check" ? "Checking..." : "Check again");
+      again.type = "button";
+      again.setAttribute("data-k", "again");
+      if (busy) again.setAttribute("aria-disabled", "true");
+      again.addEventListener("click", recheck);
+      bar.appendChild(again);
+      var out = el("span", "cdb-qw-result", result);
+      out.setAttribute("role", "status");
+      bar.appendChild(out);
+      panel.appendChild(bar);
+    }
+    if (lines.length) {
+      var ul = el("ul", "cdb-qw-list");
+      ul.id = "cdb-qw-list";
+      (showAll ? lines : lines.slice(0, room)).forEach(function (t) { ul.appendChild(el("li", "", t)); });
+      if (ul.firstChild) panel.appendChild(ul);
+      if (lines.length > room) {
+        var more = el("button", "cdb-qw-btn cdb-qw-more", showAll ? "Show less" : "Show all");
+        more.type = "button";
+        more.setAttribute("data-k", "more");
+        more.setAttribute("aria-expanded", String(showAll));
+        more.addEventListener("click", function () { showAll = !showAll; apply(); });
+        panel.appendChild(more);
+      }
+    }
+    if (focused) {
+      var again2 = panel.querySelector('[data-k="' + focused + '"]');
+      (again2 || panel).focus({ preventScroll: true });
+    }
+  }
+
+  function recheck() {
+    if (busy || typeof api.quickWriteRecheck !== "function") return;
+    busy = "check";
+    result = "";
+    failedStep = null;
+    apply();
+    Promise.resolve().then(function () { return api.quickWriteRecheck(); }).then(function (r) {
+      busy = "";
+      if (!r || r.ok !== true) { result = "The check failed. Try again."; }
+      else {
+        view = r;
+        result = r.rechecked === false ? "Restart Claude to check again."
+          : arr(r.setup).length ? "Not done yet."
+            : r.state === "unavailable" ? "No change." : "Done.";
+      }
+      apply();
+    }, function () { busy = ""; result = "The check failed. Try again."; apply(); });
+  }
+
+  // Sends the id of an open step; the helper on the other side knows what to do
+  // for it and asks for the password itself when one is needed.
+  function runStep(id) {
+    if (busy) return;
+    busy = "run:" + id;
+    result = "";
+    failedStep = null;
+    apply();
+    function end(r) {
+      busy = "";
+      var ok = !!r && r.ok === true;
+      var said = ok && typeof r.message === "string" ? r.message : "";
+      if (ok) view = r;
+      var still = arr(view && view.setup).some(function (s) { return s.id === id; });
+      if (ok && r.done === true && !still) result = !said || said === "Done." ? "Done." : "Done. " + said;
+      else if (ok && r.resting === true && still) failedStep = { id: id, text: "Wait a few seconds, then try again." };
+      else if (ok && r.cancelled === true) result = ""; // the user said no: nothing to report
+      else if (still) failedStep = { id: id, text: said || "This did not work. Try again." };
+      else result = said || "Not done yet.";
+      apply();
+    }
+    Promise.resolve().then(function () { return api.quickWriteRunSetup(id); }).then(end, function () { end(null); });
+  }
+
+  // ---- drawing ---------------------------------------------------------------
+  function removeAll() {
+    ["head"].concat(ROLES).forEach(function (k) { setMark(k, null); });
+    if (panel) panel.remove();
+    hideTip();
+  }
+  function reset() {
+    removeAll();
+    if (poll) { clearInterval(poll); poll = null; }
+    close();
+    showAll = false;
+    panelSig = "";
+  }
+
+  function apply() {
+    var title = document.querySelector(TITLE) ? findTitle() : null;
+    var sec = title && title.closest("section");
+    if (!sec) {
+      reset();
+      // Quick write runs, so upstream shows its section on this page.
+      if (view && view.running && document.getElementById("general-desktop")) {
+        if (!missing) missing = setTimeout(function () {
+          missing = null;
+          if (document.getElementById("general-desktop") && !findTitle()) warn("section");
+        }, MISSING_MS);
+      }
+      return;
+    }
+    if (!poll) { poll = setInterval(read, POLL_MS); read(); }
+    if (!active()) { removeAll(); return; }
+
+    // The row that holds the title and the "Beta" pill; a bare title otherwise.
+    var next = title.nextElementSibling;
+    while (next && next.matches(OURS)) next = next.nextElementSibling;
+    var inRow = !!next && !next.matches("[data-settings-group-desc]");
+    var attention = typeof view.attention === "string" ? view.attention : "";
+    var head = setMark("head", inRow ? title.parentNode : title, false,
+      open ? "" : attention || "What is different on this desktop",
+      (attention ? attention + " " : "") + "Extra: what is different for Quick write on this desktop");
+    if (head.classList.contains("cdb-qw-attn") !== !!attention) head.classList.toggle("cdb-qw-attn", !!attention);
+    if (head.getAttribute("aria-expanded") !== String(open)) head.setAttribute("aria-expanded", String(open));
+
+    var header = title.closest(HEADER);
+    if (!header || !sec.contains(header)) {
+      warn("header");
+      for (header = title; header.parentNode !== sec; ) header = header.parentNode;
+    }
+    if (open) {
+      drawPanel();
+      if (header.nextSibling !== panel) header.parentNode.insertBefore(panel, header.nextSibling);
+      head.setAttribute("aria-controls", panel.id);
+    } else {
+      if (panel) panel.remove();
+      head.removeAttribute("aria-controls");
+    }
+
+    var wanted = view.marks && typeof view.marks === "object" ? view.marks : {};
+    var rows = findRows(sec);
+    ROLES.forEach(function (role) {
+      var text = typeof wanted[role] === "string" ? wanted[role] : "";
+      var row = rows[role];
+      var host = text && row ? row.querySelector(CONTROL) : null;
+      if (text && !row && groupOf(sec, role)) warn("row-" + role);
+      if (text && row && !host) warn("control-" + role);
+      setMark(role, host, true, text, "Extra: note on the " + ROLE_NAMES[role] + " key");
+    });
+  }
+  function safeApply() {
+    try { apply(); } catch (e) {
+      warn("error");
+      try { removeAll(); } catch (e2) {}
+    }
+  }
+
+  function read() {
+    if (reading || busy) return;
+    reading = true;
+    Promise.resolve().then(function () { return api.quickWriteStatus(); }).then(function (r) {
+      reading = false;
+      if (busy) return;
+      if (r && r.ok === true) {
+        // An outcome line belongs to the state it was said about.
+        if (view && JSON.stringify([view.state, view.setup]) !== JSON.stringify([r.state, r.setup])) { result = ""; failedStep = null; }
+        view = r;
+      } else { view = null; warn("status"); }
+      start();
+      safeApply();
+    }, function () { reading = false; view = null; warn("status"); start(); safeApply(); });
+  }
+
+  // ---- observers ---------------------------------------------------------------
+  // `outer` only answers "did Settings open or close": element insertions
+  // anywhere, one selector. `inner` follows the open Settings dialog and is
+  // disconnected when it goes. Neither exists on X11 or without the adapter.
+  var outer = null, inner = null, watched = null, timer = null, outerTimer = null;
+  function ours(n) { return n.nodeType === 1 && n.matches(OURS); }
+  function foreign(records) {
+    return records.some(function (r) {
+      if (r.target.nodeType === 1 && r.target.closest(OURS)) return false;
+      return Array.prototype.some.call(r.addedNodes, function (n) { return !ours(n); }) ||
+        Array.prototype.some.call(r.removedNodes, function (n) { return !ours(n); });
+    });
+  }
+  function closed() {
+    if (inner) inner.disconnect();
+    inner = null; watched = null;
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (missing) { clearTimeout(missing); missing = null; }
+    reset();
+  }
+  function look() {
+    if (watched && watched.isConnected && watched.querySelector(TITLE)) return;
+    if (watched) closed();
+    var t = document.querySelector(TITLE);
+    if (!t) return;
+    watched = t.closest('[role="dialog"]') || t.closest("main") || document.body;
+    inner = new MutationObserver(function (records) {
+      if (timer || !foreign(records)) return;
+      timer = setTimeout(function () { timer = null; look(); if (watched) safeApply(); }, DEBOUNCE_MS);
+    });
+    inner.observe(watched, { childList: true, subtree: true });
+    safeApply();
+  }
+  function start() {
+    if (outer || (view && !active())) return;
+    outer = new MutationObserver(function (records) {
+      if (outerTimer) return;
+      var hit = watched ? !watched.isConnected : records.some(function (r) {
+        return Array.prototype.some.call(r.addedNodes, function (n) { return n.nodeType === 1; });
+      });
+      if (hit) outerTimer = setTimeout(function () { outerTimer = null; look(); }, DEBOUNCE_MS);
+    });
+    outer.observe(document.body, { childList: true, subtree: true });
+    look();
+  }
+
+  window.__cdbQuickWriteUi = {
+    refresh: read,
+    state: function () {
+      return { watching: !!outer, settingsOpen: !!watched, polling: !!poll, open: open,
+        view: view && view.state, marks: Object.keys(marks), panel: !!(panel && panel.isConnected), warned: Object.keys(warned) };
+    }
+  };
+  read();
+})();

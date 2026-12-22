@@ -4,6 +4,8 @@
 #
 #   scripts/check-bridge-contract.sh <dir>
 #   scripts/check-bridge-contract.sh --x11-caps <x11-bridge binary>
+#   scripts/check-bridge-contract.sh --wlroots-caps <wlroots-bridge binary>
+#   scripts/check-bridge-contract.sh --quick-write <bridge binary>
 #
 # Checks each executable `*-bridge` in <dir>. Every command runs with an empty
 # environment (PATH kept), a throwaway HOME / XDG_STATE_HOME / XDG_RUNTIME_DIR,
@@ -32,18 +34,30 @@
 # build-patched-tarball.sh calls it on the bundled wlroots-bridge. A binary
 # that cannot run here is checked by the field names compiled into it.
 #
+# Quick write on Wayland (issue #394) needs `quick-write` in wlroots-bridge and
+# kwin-portal-bridge, and `hold-watch` in x11-bridge (the KDE key watcher).
+# With an older bridge Quick write would be missing on Wayland without a word.
+# Started without `activate` the helper only looks; without a desktop it prints
+# one JSON line, `ready` or `unavailable`, and exits 0 on the closed stdin.
+# `--quick-write <file>` runs only this check on one of the three (told by the
+# file name); build-patched-tarball.sh calls it on each bundled one. A binary
+# that cannot run on this host is checked by the compiled-in name instead.
+#
 # Exit: 0 when every check passed, 1 when any failed, 2 on bad usage.
 
 set -uo pipefail
 
 x11_caps_only=''
 wl_caps_only=''
+qw_only=''
 if (( $# == 2 )) && [[ "$1" == --x11-caps && -f "$2" ]]; then
     x11_caps_only="$2"
 elif (( $# == 2 )) && [[ "$1" == --wlroots-caps && -f "$2" ]]; then
     wl_caps_only="$2"
+elif (( $# == 2 )) && [[ "$1" == --quick-write && -f "$2" && "${2##*/}" =~ ^(wlroots|kwin-portal|x11)-bridge$ ]]; then
+    qw_only="$2"
 elif (( $# != 1 )) || [[ ! -d "$1" ]]; then
-    echo >&2 "usage: $0 <dir-with-bridges> | --x11-caps <x11-bridge> | --wlroots-caps <wlroots-bridge>"
+    echo >&2 "usage: $0 <dir-with-bridges> | --x11-caps <x11-bridge> | --wlroots-caps <wlroots-bridge> | --quick-write <wlroots-bridge|kwin-portal-bridge|x11-bridge>"
     exit 2
 fi
 dir="${1}"
@@ -135,6 +149,13 @@ elif mode == "wlroots-caps":
         problems.append("screenshot_mask_protocol must be a string or null")
     elif v.get("screenshot_mask_mode") == "toplevel" and not v["screenshot_mask_protocol"]:
         problems.append("screenshot_mask_mode \"toplevel\" needs a screenshot_mask_protocol")
+elif mode == "quick-write":
+    if v.get("ev") not in ("ready", "unavailable"):
+        problems.append("the first line must be {\"ev\":\"ready\"|\"unavailable\"}, got %s" % json.dumps(v)[:200])
+    elif v["ev"] == "ready" and v.get("proto") != 1:
+        problems.append("protocol version must be 1, got %s" % json.dumps(v.get("proto")))
+    elif v["ev"] == "unavailable" and not (is_str(v.get("reason")) and v["reason"]):
+        problems.append("unavailable without a reason")
 elif mode == "ax-features":
     feats = v.get("ax_features")
     if not isinstance(feats, list) or not all(isinstance(f, str) for f in feats):
@@ -296,6 +317,46 @@ check_wl_caps() {
     fi
 }
 
+# What Quick write needs of this bridge; see the header.
+check_quick_write() {
+    local bin="$1" name sb why sub=quick-write
+    name="${bin##*/}"
+    sb="$(sandbox)"
+    if [[ "$name" == x11-bridge ]]; then
+        sub=hold-watch
+        run_bridge "$sb" "$bin" hold-watch --help
+    else
+        run_bridge "$sb" "$bin" quick-write --own-pid 1 --hud-title x --app-id x
+    fi
+    if [[ "$RC" == 126 || "$RC" == 127 ]] || { [[ "$RC" != 0 ]] && ! "$bin" --version >/dev/null 2>&1 </dev/null; }; then
+        if grep -aqF -- "$sub" "$bin"; then
+            pass "$name: $sub present in the binary (strings check, not runnable on this host)"
+        else
+            fail "$name: $sub" "the binary has no $sub (older $name: no Quick write on Wayland; strings check, not runnable on this host)"
+        fi
+    elif [[ "$RC" == 137 || "$RC" == 124 ]]; then
+        fail "$name: $sub" "no end within 30 s with a closed stdin"
+    elif [[ "$RC" != 0 ]]; then
+        fail "$name: $sub" "exit $RC (older $name: no Quick write on Wayland): ${ERR:0:120}"
+    elif [[ "$sub" == hold-watch ]]; then
+        pass "$name: hold-watch --help"
+    elif ! why="$(json_check quick-write <<< "${OUT%%$'\n'*}")"; then
+        fail "$name: quick-write" "$why"
+    elif [[ -n "$(leftovers "$sb")" ]]; then
+        fail "$name: quick-write" "a passive start created $(leftovers "$sb")"
+    else
+        pass "$name: quick-write answers a passive start"
+    fi
+}
+
+if [[ -n "$qw_only" ]]; then
+    echo "== Quick write support ($qw_only)"
+    check_quick_write "$qw_only"
+    echo
+    echo "Quick write support: $passes passed, $fails failed"
+    (( fails == 0 ))
+    exit
+fi
 if [[ -n "$x11_caps_only" ]]; then
     echo "== x11-bridge capabilities ($x11_caps_only)"
     check_x11_caps "$x11_caps_only"
@@ -340,6 +401,7 @@ check_bridge() {
 
     [[ "$name" == x11-bridge ]] && check_x11_caps "$bin"
     [[ "$name" == wlroots-bridge ]] && check_wl_caps "$bin"
+    [[ "$name" == wlroots-bridge || "$name" == kwin-portal-bridge || "$name" == x11-bridge ]] && check_quick_write "$bin"
 
     sb="$(sandbox)"
     run_bridge "$sb" "$bin" session-end

@@ -199,9 +199,13 @@
     {
       "id": "6308bba60944",
       "text": "[sableOtter] Wayland session; not starting",
-      "status": "accepted",
+      "status": "neutralised",
       "sites": 1,
-      "reason": "Quick Write (sableOtter) start on Wayland; log line only. Not reached on KDE Plasma 6 (fix_quick_write_wayland), true on every other Wayland session."
+      "reason": "Issue #394 (fix_quick_write_wayland A): reached on Wayland only when our native object is null, that is on a desktop without a usable bridge, where Quick write really does not start.",
+      "verify": {
+        "regex": "let cdbQwNative=([\\w$]+\\.[\\w$]+)\\(\\)\\?globalThis\\.__cdbQuickWrite\\.native\\([\\w$]+\\.[\\w$]+\\(\\)\\):null;if\\(\\1\\(\\)&&!cdbQwNative\\)\\{[\\w$]+\\.[\\w$]+\\.info\\([\"`]\\[sableOtter\\] Wayland session; not starting[\"`]\\);return\\}",
+        "count": 1
+      }
     },
     {
       "id": "b19d375f7649",

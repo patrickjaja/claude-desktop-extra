@@ -2730,6 +2730,157 @@ _diag_device_key() {
     fi
 }
 
+# --diagnose, Quick write (issue #394). Mirrors js/quick_write_wayland.js: the
+# same session test, the same desktop choice and bridge path. On Wayland the
+# bridge answers itself from a PASSIVE start (`quick-write`, never `activate`):
+# one JSON line, nothing on the desktop changes, and it ends when stdin closes.
+
+# Is sway served in this release? Empty refuses it like GNOME. The same switch as
+# SWAY in js/quick_write_wayland.js.
+_diag_qw_sway=1
+
+# The strings of the JSON array "$2" (the first one) in "$1", one per line.
+_diag_qw_strings() {
+    local rest="$1" re="\"$2\":\\[(.*)" s
+    local item='^[[:space:]]*,?[[:space:]]*"(([^"\\]|\\.)*)"(.*)'
+    [[ "$rest" =~ $re ]] || return 0
+    rest="${BASH_REMATCH[1]}"
+    while [[ "$rest" =~ $item ]]; do
+        s="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[3]}"
+        s="${s//\\\"/\"}"; printf '%s\n' "${s//\\\\/\\}"
+    done
+}
+
+# The first line a passive `quick-write` child prints, or nothing when it says
+# none within 3 s. stdin stays open until that line is there: closed earlier,
+# the bridge ends without answering. The child must get a live --own-pid.
+_diag_qw_hello() (
+    line=''
+    # `cat` keeps the coprocess alive until its stdin closes, so bash cannot
+    # drop the pipes of a bridge that answered and exited at once.
+    coproc QW { timeout -k 1 3 "$@" 2>/dev/null; cat >/dev/null; }
+    IFS= read -r -t 3 line <&"${QW[0]}" || true
+    exec {QW[1]}>&-
+    printf '%s\n' "$line"
+)
+
+_diag_quick_write() {
+    echo '--- Quick write ---'
+    if ! _diag_app_is_wayland; then
+        echo "X11 session: upstream's own Quick write is used, this package adds nothing to it."
+        return 0
+    fi
+    local desk name='' label bin env_var run kv='' x11 line reason keys s nl
+    desk="$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
+    label="${XDG_CURRENT_DESKTOP:-this Wayland desktop}"
+    if [[ "${CDB_QUICK_WRITE_WAYLAND:-}" == '0' ]]; then
+        echo 'switched off by CDB_QUICK_WRITE_WAYLAND=0: Quick write is not offered on this Wayland session.'
+        return 0
+    fi
+    # Desktop choice, in the adapter's order: KWin 6.6+ with a runnable bridge,
+    # then the wlroots compositors by their sockets, then the desktop name.
+    if [[ "$desk" == *kde* ]]; then
+        kv="$(timeout -k 1 2 kwin_wayland --version 2>/dev/null </dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1 || true)"
+    fi
+    local kde_new=''
+    if [[ -n "$kv" ]] && (( ${kv%%.*} > 6 || (${kv%%.*} == 6 && ${kv#*.} >= 6) )); then kde_new=1; fi
+    if [[ -n "$kde_new" ]]; then
+        name=kwin-portal-bridge; label="KDE Plasma $kv"
+    elif [[ -n "${SWAYSOCK:-}${HYPRLAND_INSTANCE_SIGNATURE:-}${NIRI_SOCKET:-}" ]]; then
+        name=wlroots-bridge
+        if [[ -n "${SWAYSOCK:-}" && -z "$_diag_qw_sway" ]]; then
+            echo 'not available: Quick write is not available on sway yet: a fault in sway can end the session when its configuration is reloaded while a Quick write key is held'
+            return 0
+        elif [[ -n "${SWAYSOCK:-}" ]]; then label=sway
+        elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then label=Hyprland
+        else label=niri; fi
+    elif [[ "$desk" == *kde* ]]; then
+        if [[ -z "${CLAUDE_CU_MODE:-}" ]]; then
+            echo "not available on KDE Plasma ${kv:-(version unknown)}: Quick write needs KDE Plasma 6.6 or newer."
+            return 0
+        fi
+        name=kwin-portal-bridge; label="KDE Plasma ${kv:-(version unknown)}"
+    elif [[ "$desk" == *gnome* ]]; then
+        echo 'not available on GNOME: there is no Quick write backend for it yet. It is planned for a later release.'
+        return 0
+    else
+        echo "not available on $label: this package has no Quick write backend for this desktop."
+        return 0
+    fi
+    echo "desktop = $label, served by $name"
+    echo 'kill switch CDB_QUICK_WRITE_WAYLAND = not set to 0'
+    env_var="$(_cu_bridge_env "$name")"
+    bin="$(_cu_bridge_path "$name" "$env_var")"
+    run=''
+    [[ -n "$bin" && -x "$bin" ]] && run="$(_diag_bridge_runs "$bin" "$env_var")"
+    if [[ "$name" == kwin-portal-bridge && "$run" != ok* && -e /etc/NIXOS ]]; then
+        echo "not available: Quick write on KDE Plasma does not work on NixOS: the helper it needs, $name, cannot run there"
+        return 0
+    fi
+    if [[ -z "$run" ]]; then
+        echo "not available: $name not found"
+        _diag_problems+=("Quick write: $name not found - reinstall the package")
+        return 0
+    fi
+    if [[ "$run" != ok* ]]; then
+        echo "not available: $name cannot run (${run#FAIL })"
+        _diag_problems+=("Quick write: $name cannot run")
+        return 0
+    fi
+    local -a args=(quick-write --own-pid "$$" --hud-title 'Claude Quick write' --app-id "$DESKTOP_ID")
+    if [[ "$name" == kwin-portal-bridge ]]; then
+        x11="$(_cu_bridge_path x11-bridge X11_BRIDGE_BIN)"
+        [[ -n "$x11" && -x "$x11" ]] && args+=(--x11-bridge "$x11")
+    fi
+    line="$(_diag_qw_hello "$bin" "${args[@]}" || true)"
+    [[ -n "${HOME:-}" && "$HOME" != / ]] && line="${line//"$HOME"/\~}"
+    line="${line//[[:cntrl:]]/ }"
+    if [[ -z "$line" ]]; then
+        echo "not available: $name gave no answer within 3 s (too old for Quick write, or hanging)"
+        _diag_problems+=("Quick write: $name did not answer")
+        return 0
+    fi
+    case "$(_bridge_json_field "$line" ev || true)" in
+        unavailable)
+            reason="$(_bridge_json_field "$line" reason || true)"
+            echo "not available: ${reason:-(no reason given)}" ;;
+        ready)
+            keys="$(_bridge_json_field "$line" keys || echo '(missing)')"
+            # What Quick write cannot start without (the adapter's NEEDS).
+            reason=''
+            if [[ "$(_bridge_json_field "$line" proto || true)" != 1 ]]; then
+                reason="$name speaks another protocol version"
+            elif [[ "$keys" != modifier && "$keys" != chord ]]; then
+                reason='this desktop cannot report a held key'
+            elif [[ "$(_bridge_json_field "$line" window || true)" != true ]]; then
+                reason='this desktop does not tell which window is active'
+            elif [[ "$(_bridge_json_field "$line" clipboard || true)" != true ]]; then
+                reason='this desktop gives no clipboard access to a background program'
+            elif [[ "$(_bridge_json_field "$line" hud || true)" != managed ]]; then
+                reason='the Quick write window would take the keyboard away from the app you are typing in'
+            fi
+            if [[ -z "$reason" ]]; then echo 'available'; else echo "not available: $reason"; fi
+            echo "hold keys (caps.keys) = $keys" ;;
+        *)
+            echo "not available: $name gave an unreadable answer: ${line:0:200}"
+            _diag_problems+=("Quick write: $name gave an unreadable answer")
+            return 0 ;;
+    esac
+    # Setup steps only the user can do, and limits, as the bridge words them.
+    nl="$(_diag_qw_strings "$line" notes)"
+    s="$line"
+    local re='"text":"(([^"\\]|\\.)*)"(.*)' first=1 t
+    while [[ "$s" =~ $re ]]; do
+        t="${BASH_REMATCH[1]}"; s="${BASH_REMATCH[3]}"
+        [[ -n "$first" ]] && echo 'open setup steps (commands: Settings -> Desktop app -> Quick write, behind the "Extra" mark):'
+        first=''; t="${t//\\\"/\"}"; echo "  - ${t//\\\\/\\}"
+    done
+    if [[ -n "$nl" ]]; then
+        echo 'limits on this desktop:'
+        printf '%s\n' "$nl" | sed 's/^/  - /'
+    fi
+}
+
 _diagnose() {
     local -a _diag_problems=()
     echo '=== claude-desktop --diagnose ==='
@@ -3098,6 +3249,9 @@ _diagnose() {
     # main.log is newer: the default one or upstream's 3p relocation, as for
     # the device key above); only `doctor` runs, nothing is bound.
     _diag_escape "$(dirname "$(dirname "$_cu_log")")"
+    echo
+    # Quick write (dictate anywhere): offered or not, and why. Passive.
+    _diag_quick_write
     echo
     echo '--- Local Cowork VM (replicates the app probe) ---'
     # Mirrors the native Cowork backend's capability probe. If any of qemuPath /

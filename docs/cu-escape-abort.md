@@ -14,7 +14,7 @@ The switch applies live, from the next Computer Use task. Each desktop uses the 
 |---|---|---|
 | X11 | `x11-bridge abort-watch`: a passive XInput2 listener | Stops Computer Use and still reaches the focused app. If the watcher cannot run, Anthropic's own grab is used. |
 | Hyprland | `wlroots-bridge abort-watch`: a non-consuming bind | Stops Computer Use and still reaches the app (verified on Hyprland 0.56.2). |
-| sway | `wlroots-bridge abort-watch` | Stops Computer Use; Escape is taken while Claude is working. An existing Escape binding in sway's default mode keeps the stop key off. |
+| sway | `wlroots-bridge abort-watch` | Stops Computer Use and still reaches the app (measured on sway 1.12). With `seat * keyboard_grouping none` in your sway configuration Escape is taken from your apps while Claude is working. An existing Escape binding in sway's default mode keeps the stop key off. |
 | KDE Plasma (Wayland) | `kwin-portal-bridge abort-watch`, through kglobalaccel | Escape only stops Computer Use: it does not close Overview, menus or the launcher, cancel a window move, or reach the app. Alt+Tab and the lock screen work as usual. Not enabled when another global shortcut already uses Escape. While armed, KDE records the component name (never a key) in `kglobalshortcutsrc`. |
 | GNOME, niri, other compositors | not available | Use **Stop sharing** on the screen-share indicator (GNOME, KDE) or **Stop** in the app. |
 

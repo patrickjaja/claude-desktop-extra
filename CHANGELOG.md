@@ -4,10 +4,13 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-22
 
-### Quick Write on KDE Plasma 6 Wayland (#394)
+### Quick write on Wayland (#394)
 
-- **Dictate into any app on KDE Wayland.** Anthropic's Quick Write (hold Right Ctrl, speak, the text is typed at the cursor) is X11-only upstream. New patch [`fix_quick_write_wayland.nim`](patches/linux/fix_quick_write_wayland.nim): the setting appears under Settings -> Desktop app -> Quick write when Anthropic's beta is on for your account, and stays off until you turn it on. KDE asks once whether Claude may control input.
-- **Dictation only.** The two "Write for me" keys stay off on Wayland, and other Wayland desktops keep Anthropic's refusal. Needs `wl-clipboard`. `CDB_QUICK_WRITE_WAYLAND=0` turns it off. Guide: [docs/quick-write.md](docs/quick-write.md).
+- **Dictate, Speak and Type in any app.** Anthropic's Quick write (hold a key, speak, the text is typed at the cursor) is X11-only upstream. It now works on Wayland with sway, Hyprland and KDE Plasma 6.6+, and is turned on under Settings -> Desktop app -> Quick write. Patches [`fix_quick_write_wayland.nim`](patches/linux/fix_quick_write_wayland.nim) and [`fix_quick_write_settings_icon.nim`](patches/linux/fix_quick_write_settings_icon.nim), guide: [docs/quick-write.md](docs/quick-write.md).
+- **What you notice per desktop.** KDE asks once for keyboard control; without it a dictation ends as a copy on the clipboard, and Speak and Type ("Write for me") do not run. The desktop accessibility switch is on while Quick write is on. A rainbow "Extra" mark in the settings section lists what differs on your desktop and offers setup steps. On sway, no script may reload the configuration while a Quick write key is held: a fault in sway can end the session ([details](docs/quick-write.md#quick-write-on-sway)). As on X11, the text is copied instead of typed where the field cannot be read.
+- GNOME follows in a later release; other Wayland desktops keep Anthropic's refusal. `CDB_QUICK_WRITE_WAYLAND=0` switches it off, and `claude-desktop --diagnose` has a "Quick write" section.
+- **Computer Use on Hyprland and sway.** On Hyprland a request of a particular length no longer freezes the desktop for 1.5 seconds. The help text of "Escape stops Computer Use" was wrong for sway: with sway's default keyboard grouping Escape still reaches your apps.
+- Thanks to @OmiChrome, whose pull request #395 brought the first working dictation on KDE Plasma Wayland.
 
 ## 2026-12-21
 

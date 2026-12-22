@@ -1399,7 +1399,7 @@ console.log("\n[g] the community switch: predicate, channels, lock, win32, bridg
   const note = row ? row[0].replace(/" \+\s*"/g, "") : "";
   ok(/X11, and Hyprland 0\.55 and newer: Escape still reaches your apps/.test(note) &&
      /KDE Plasma \(Wayland\): while Claude is working Escape only stops Computer Use - it does not close Overview, menus or the launcher, cancel a window move or reach the app \(Alt\+Tab and the lock screen work as usual\); if another global shortcut already uses Escape, the stop key is not enabled/.test(note) &&
-     /sway: Escape is taken while Claude is working; an Escape binding in sway's default mode keeps the stop key off/.test(note) &&
+     /sway: Escape still reaches your apps, unless the sway configuration has seat \* keyboard_grouping none \(then it is taken while Claude is working\); an Escape binding in sway's default mode keeps the stop key off/.test(note) &&
      /GNOME and other desktops: not available - use Stop sharing or Stop/.test(note) && !/older Hyprland/.test(note),
      "help text: per desktop, whether Escape still reaches apps (Hyprland 0.55+ verified; no claim about older Hyprland)");
   ok(!!row && !row[0].includes(String.fromCharCode(0x2014)), "no em-dashes");

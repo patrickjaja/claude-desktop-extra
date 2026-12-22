@@ -270,9 +270,9 @@ Run several instances side by side, each with its own account and fully isolated
 
 Global hotkey popup (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>) on the monitor under your cursor. Works as installed on KDE; on other desktops bind `claude-desktop --toggle` to a key. Per-desktop setup: [docs/quick-entry.md](docs/quick-entry.md).
 
-## Quick Write
+## Quick write
 
-Hold <kbd>Right Ctrl</kbd>, speak, and Claude types the text into the app you are in. Anthropic's build offers it on X11 only; here dictation also works on KDE Plasma 6 Wayland. Setup and limits: [docs/quick-write.md](docs/quick-write.md).
+Hold a key in any app, speak, and Claude types the text at your cursor. Anthropic's build offers it on X11 only; here all three modes (Dictate, Speak, Type) also work on Wayland with sway, Hyprland and KDE Plasma 6.6+. Turn it on in Settings → Desktop app → Quick write. Setup and limits: [docs/quick-write.md](docs/quick-write.md).
 
 ## Third-Party / Enterprise Inference
 
@@ -290,7 +290,7 @@ Override Anthropic's server-side feature flags in `~/.config/Claude/claude-deskt
 
 ## Patches
 
-We patch the official `app.asar` at repackage time: [`patches/community/`](docs/patches.md#community-features) (31 patches, opt-in features), [`patches/core/`](docs/patches.md#core-infrastructure) (12, infrastructure) and [`patches/linux/`](docs/patches.md#linux-compatibility) (38, Linux fixes). A patch that stops matching fails the build, and a patch is removed once upstream ships the behavior. Catalog: [docs/patches.md](docs/patches.md).
+We patch the official `app.asar` at repackage time: [`patches/community/`](docs/patches.md#community-features) (31 patches, opt-in features), [`patches/core/`](docs/patches.md#core-infrastructure) (12, infrastructure) and [`patches/linux/`](docs/patches.md#linux-compatibility) (39, Linux fixes). A patch that stops matching fails the build, and a patch is removed once upstream ships the behavior. Catalog: [docs/patches.md](docs/patches.md).
 
 ## Command-line flags
 

@@ -3488,8 +3488,8 @@
         "newer: Escape still reaches your apps. KDE Plasma (Wayland): while Claude is working Escape only " +
         "stops Computer Use - it does not close Overview, menus or the launcher, cancel a window move or reach " +
         "the app (Alt+Tab and the lock screen work as usual); if another global shortcut already uses Escape, " +
-        "the stop key is not enabled. sway: Escape is taken while Claude is working; an Escape binding in " +
-        "sway's default mode keeps the stop key off. GNOME and other desktops: not available - use Stop " +
+        "the stop key is not enabled. sway: Escape still reaches your apps, unless the sway configuration has " +
+        "seat * keyboard_grouping none (then it is taken while Claude is working); an Escape binding in sway's default mode keeps the stop key off. GNOME and other desktops: not available - use Stop " +
         "sharing or Stop. Off keeps Anthropic's behavior (on X11 Escape stops Computer Use and is taken while " +
         "Claude is working; elsewhere only Escape in Claude's own window). Applies live, from the next Computer Use task.",
       keywords: "abort cancel keyboard shortcut kglobalaccel xinput hyprland sway kde x11 wayland",

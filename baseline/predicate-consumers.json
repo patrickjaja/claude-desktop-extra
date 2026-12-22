@@ -78,20 +78,6 @@
   "allowlist": [
     {
       "predicate": "isWaylandSession",
-      "anchor": "[sableOtter] Wayland session; not starting",
-      "consumers": 1,
-      "verdict": "intentional",
-      "reason": "Quick Write (sableOtter) start: upstream skips Wayland; fix_quick_write_wayland lifts it on KDE Plasma 6, every other Wayland session keeps the skip. Not a Computer Use path."
-    },
-    {
-      "predicate": "isWaylandSession",
-      "anchor": "sableOtterAvailable",
-      "consumers": 1,
-      "verdict": "intentional",
-      "reason": "Feature status of Quick Write (sableOtter): unavailable on Wayland except where fix_quick_write_wayland supports it, matching its start gate."
-    },
-    {
-      "predicate": "isWaylandSession",
       "anchor": "computer-use executor not implemented for",
       "consumers": 1,
       "verdict": "upstream-ok",
@@ -646,6 +632,24 @@
       "shape": "function [\\w$]+\\(([\\w$]+)=\\{\\}\\)\\{if\\(process\\.platform===[\"`]linux[\"`]\\)return [\\w$]+\\(\\1\\);return [\\w$]+\\([\\w$]+\\)\\?[\\w$]+\\(\\)\\|\\|![\\w$]+\\(\\)\\|\\|@@\\(\\)\\?!1:",
       "consumers": 1,
       "reason": "isComputerUseRegisterable (fix_computer_use_linux 12): our Linux early return delegates to the patch-11 isComputerUseEnabled gate, which carries its own, stricter allowed-apps term (off whenever the list is unreadable or has an entry); upstream's flag-on arm with its own allowed-apps test is unreachable on Linux."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "shape": "let cdbQwNative=@@\\(\\)\\?globalThis\\.__cdbQuickWrite\\.native\\([\\w$]+\\.[\\w$]+\\(\\)\\):null;",
+      "consumers": 1,
+      "reason": "Issue #394 (fix_quick_write_wayland A): on Wayland Quick write starts on our native object (js/quick_write_wayland.js); this test picks it."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "shape": "if\\(@@\\(\\)&&!cdbQwNative\\)\\{[\\w$]+\\.[\\w$]+\\.info\\([\"`]\\[sableOtter\\] Wayland session; not starting[\"`]\\);return\\}",
+      "consumers": 1,
+      "reason": "Issue #394 (fix_quick_write_wayland A): on Wayland Quick write starts on our native object (js/quick_write_wayland.js); upstream's refusal stays only for a desktop without a usable bridge, where it is true."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "shape": "[\"`]supported[\"`]\\?await\\(@@\\(\\)\\?globalThis\\.__cdbQuickWrite\\.available\\(\\):[\\w$]+\\(\\)\\?\\.sableOtterAvailable\\?\\.\\(\\)\\)",
+      "consumers": 1,
+      "reason": "Issue #394 (fix_quick_write_wayland B): on Wayland the Settings status asks our helper, on X11 claude-native; upstream's account and rollout checks run first."
     }
   ],
   "envSites": [

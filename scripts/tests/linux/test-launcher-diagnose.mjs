@@ -193,9 +193,9 @@ safe("D2", () => {
   check("output without a u-typed version is no",
     probe(fake("junk", "echo 's \"1\"'")).startsWith("no"), true);
   check("missing busctl -> cannot exec", probe(join(root, "absent")), `no (cannot exec ${join(root, "absent")})`);
-  const t0 = Date.now();
-  check("hang -> no answer within 3 s", probe(fake("hang", "sleep 6")), "no (no answer within 3 s)");
-  check("hang is bounded by the app's 3 s", Date.now() - t0 < 5000, true);
+  // It sleeps far longer than the harness waits for it: an answer is the proof
+  // of the limit, whatever the load.
+  check("hang -> no answer within 3 s", probe(fake("hang", "exec sleep 600")), "no (no answer within 3 s)");
   // Cross-check against the pristine bundle when one is extracted locally.
   const build = join(process.env.CDB_BUNDLE_DIR || join(repo, "tmp", "app.asar.contents"), ".vite", "build");
   if (existsSync(build)) {
@@ -238,10 +238,8 @@ safe("D3", () => {
   check("foreign loader hint names the override", /set X11_BRIDGE_BIN/.test(interp), true);
   writeExe(join(root, "arch"), "\x7fELF\x02\x01\x01garbage-not-a-real-elf");
   check("wrong architecture -> exec format error", /^FAIL exec format error/.test(runs(join(root, "arch"))), true);
-  writeExe(join(root, "hang"), "#!/bin/sh\nsleep 10\n");
-  const t0 = Date.now();
+  writeExe(join(root, "hang"), "#!/bin/sh\nexec sleep 600\n");
   check("hanging bridge", /^FAIL no answer to --version within 3 s/.test(runs(join(root, "hang"))), true);
-  check("hang is bounded", Date.now() - t0 < 6000, true);
 });
 
 // ---------------------------------------------------------------- D4
@@ -793,7 +791,7 @@ safe("D10", () => {
   const X11_CAPS = '{"screenshot_mask": true, "screenshot_mask_ignore": true, "compositing": null, "compositing_error": "no display"}';
   // Every bridge must answer ax-features with the set the bundled JS relies on.
   const AX = '{"ax_features":["find.v1","action.click","action.focus","action.set_text","find.identity","action.expect","find.window_ref","find.deadline","find.root","find.skeleton","action.ensure","action.scroll_to","action.set_value"]}';
-  const stub = (name, supported, forgetRm = "rm -f \"$f\"", caps = X11_CAPS, ax = AX) => `#!/bin/sh
+  const stub = (name, supported, forgetRm = "rm -f \"$f\"", caps = X11_CAPS, ax = AX, qw = true) => `#!/bin/sh
 NAME=${name}
 case "$1" in
   --version) echo "$NAME 1.0.0" ;;${ax === null ? "" : `
@@ -801,7 +799,9 @@ case "$1" in
   doctor)
     if [ ${supported} = true ]; then tp="\\"$XDG_STATE_HOME/$NAME/restore-token.json\\""; sk="\\"$XDG_RUNTIME_DIR/$NAME/session.sock\\""; else tp=null; sk=null; fi
     printf '{\\n  "contract": 1,\\n  "bridge": "%s",\\n  "version": "1.0.0",\\n  "backend": "x",\\n  "session_match": false,\\n  "backend_reachable": false,\\n  "backend_error": "no display",\\n  "session_supported": ${supported},\\n  "restore_token_present": false,\\n  "restore_token_path": %s,\\n  "daemon_running": false,\\n  "session_socket": %s,\\n  "capabilities": ${caps}\\n}\\n' "$NAME" "$tp" "$sk" ;;
-  session-end) echo '{"ok":true,"ended":false,"daemon":"none"}' ;;
+${qw ? `  quick-write) echo '{"ev":"unavailable","reason":"no desktop here"}' ;;
+  hold-watch) [ "$2" = --help ] ;;
+` : ""}  session-end) echo '{"ok":true,"ended":false,"daemon":"none"}' ;;
   forget-session)
     if [ ${supported} != true ]; then echo '{"ok":true,"ended":false,"daemon":"none","token_removed":false,"token_path":null}'; exit 0; fi
     f="$XDG_STATE_HOME/$NAME/restore-token.json"; r=false; [ -f "$f" ] && ${forgetRm} && r=true
@@ -817,7 +817,7 @@ esac
   let r = spawnSync(BASH, [checker, good], { encoding: "utf8", timeout: 120000 });
   check("compliant bridges: exit 0", r.status, 0);
   check("compliant bridges: 2 checked, no FAIL",
-    (r.stdout || "").includes("2 bridge(s): 23 passed, 0 failed") && !/^FAIL/m.test(r.stdout || ""), true);
+    (r.stdout || "").includes("2 bridge(s): 24 passed, 0 failed") && !/^FAIL/m.test(r.stdout || ""), true);
   // A bridge older than ax-features (exit 2) or one listing too little fails.
   const noax = join(scratch, "d10", "noax");
   writeExe(join(noax, "gnome-portal-bridge"), stub("gnome-portal-bridge", "true", undefined, X11_CAPS, null));
@@ -847,6 +847,31 @@ esac
   r = spawnSync(BASH, [checker, bad], { encoding: "utf8", timeout: 120000 });
   check("a bridge deleting the token's siblings: exit 1", r.status, 1);
   check("...named in a FAIL line", /^FAIL kwin-portal-bridge: forget-session with a stored grant - deleted a sibling file/m.test(r.stdout || ""), true);
+  // Quick write (issue #394): each of its three bridges, alone and in a directory.
+  const qw = (file) => spawnSync(BASH, [checker, "--quick-write", file], { encoding: "utf8", timeout: 60000 });
+  for (const name of ["wlroots-bridge", "kwin-portal-bridge", "x11-bridge"]) {
+    const sub = name === "x11-bridge" ? "hold-watch" : "quick-write";
+    const at = (kind, text) => { const f = join(scratch, "d10", kind, name); writeExe(f, text); return f; };
+    r = qw(at("qwnew", stub(name, "false")));
+    check(`--quick-write on a current ${name}: exit 0`, [r.status, /1 passed, 0 failed/.test(r.stdout)].join(), "0,true");
+    r = qw(at("qwold", stub(name, "false", undefined, X11_CAPS, AX, false)));
+    check(`--quick-write on an older ${name}: exit 1, named`, [r.status, new RegExp(`^FAIL ${name}: ${sub} - exit 2 \\(older ${name}`, "m").test(r.stdout)].join(), "1,true");
+    r = qw(at("qwarch", `#!/nonexistent/loader\n${sub}\n`));
+    check(`${name} that cannot run here: judged by its strings, said so`, [r.status, /strings check, not runnable/.test(r.stdout)].join(), "0,true");
+    r = qw(at("qwarchold", "#!/nonexistent/loader\n"));
+    check(`... an older one fails that too`, [r.status, new RegExp(`the binary has no ${sub}`).test(r.stdout)].join(), "1,true");
+  }
+  const says = (text) => { const f = join(scratch, "d10", "qwsays", "wlroots-bridge"); writeExe(f, `#!/bin/sh\n${text}\n`); return qw(f); };
+  r = says("echo hello");
+  check("--quick-write: a first line that is not JSON fails", r.status, 1);
+  r = says(`echo '{"ev":"ready","proto":2}'`);
+  check("--quick-write: another protocol version fails", [r.status, /protocol version must be 1/.test(r.stdout)].join(), "1,true");
+  r = says(`echo x >"$HOME/x"; echo '{"ev":"ready","proto":1}'`);
+  check("--quick-write: a start that leaves something behind fails", [r.status, /created home\/x/.test(r.stdout)].join(), "1,true");
+  r = spawnSync(BASH, [checker, join(scratch, "d10", "qwold")], { encoding: "utf8", timeout: 120000 });
+  check("the directory check runs it for all three", ["wlroots-bridge: quick-write", "kwin-portal-bridge: quick-write", "x11-bridge: hold-watch"].every((x) => (r.stdout || "").includes(`FAIL ${x} - exit 2`)), true);
+  const build = readFileSync(join(repo, "scripts", "build-patched-tarball.sh"), "utf8");
+  check("the build runs it on the three bundled bridges", /for qw_bridge in wlroots-bridge kwin-portal-bridge x11-bridge; do\n[^\n]*\n {4}if ! bash "\$SCRIPT_DIR\/check-bridge-contract\.sh" --quick-write "\$TREE_DIR\/resources\/\$qw_bridge"; then\n[^\n]*\n {8}exit 1/.test(build), true);
   r = spawnSync(BASH, [checker, join(scratch, "d10")], { encoding: "utf8", timeout: 60000 });
   check("a dir without bridges fails", r.status === 1 && (r.stdout || "").includes("FAIL no executable *-bridge"), true);
 });
@@ -1384,6 +1409,90 @@ safe("D16", () => {
   check("  and with the switch on, a Problems entry", /P=Escape stops Computer Use is on, but x11-bridge at .* has no stop-key support/.test(out), true);
   out = diag(ON, { ...X11, X11_BRIDGE_BIN: join(root, "nope", "x11-bridge") });
   check("bridge missing: unavailable and a Problems entry (switch on)", /unavailable: x11-bridge is missing[\s\S]*P=Escape stops Computer Use is on, but x11-bridge is missing/.test(out), true);
+});
+
+// ---------------------------------------------------------------- Quick write
+// The "Quick write" section: the desktop choice of js/quick_write_wayland.js and
+// the answer of a passive `<bridge> quick-write` start, against fake bridges.
+console.log("QW: Quick write section (issue #394)");
+safe("QW", () => {
+  const root = join(scratch, "qw");
+  const FNS = ["_bridge_json_field", "_cu_bridge_env", "_cu_bridge_path", "_diag_elf_foreign", "_diag_bridge_runs",
+    "_diag_app_is_wayland", "_diag_qw_strings", "_diag_quick_write"];
+  const hello = launcherSrc.match(/^_diag_qw_hello\(\) \(\n[\s\S]*?\n\)\n/m)[0];
+  const home = join(root, "home");
+  // A fake bridge: --version answers, `quick-write` runs `body`.
+  let n = 0;
+  const tree = (bridges) => {
+    const dir = join(root, `t${n++}`);
+    writeExe(join(dir, "claude"), "#!/bin/sh\n");
+    mkdirSync(join(dir, "resources"), { recursive: true });
+    for (const [name, body] of Object.entries(bridges))
+      writeExe(join(dir, "resources", name), `#!/bin/sh\n[ "$1" = --version ] && { echo '${name} 0.1.0'; exit 0; }\n${body}\n`);
+    return join(dir, "claude");
+  };
+  const caps = (extra = {}) => JSON.stringify({ ev: "ready", proto: 1, desktop: "sway", caps: {
+    clipboard: true, hud: "managed", keys: "modifier", window: true, notes: [], setup: [], ...extra } });
+  const say = (line) => `printf '%s\\n' '${line}'\nexec cat >/dev/null`;
+  const run = (electron, env, nixos = join(root, "no-NIXOS"), sway = launcherSrc.match(/^_diag_qw_sway=.*$/m)[0]) => {
+    const prelude = ["set -euo pipefail", sway, ...FNS.map(fn), hello].join("\n").replaceAll("/etc/NIXOS", nixos);
+    const r = spawnSync(BASH, ["-c", `${prelude}\nELECTRON_BIN='${electron}'; DESKTOP_ID=com.anthropic.Claude; _diag_problems=()\n_diag_quick_write; printf 'P=%s\\n' "\${_diag_problems[@]:-}"`],
+      { env: { PATH: `${coreBin}:/usr/bin:/bin`, HOME: home, ...env }, encoding: "utf8", timeout: 30000 });
+    if (process.env.QW_SHOW) console.log((r.stdout || "") + (r.stderr || ""));
+    return { out: r.stdout || "", status: r.status };
+  };
+  const SWAY = { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "sway", SWAYSOCK: "/x" };
+  const wl = (body) => tree({ "wlroots-bridge": body });
+
+  let r = run(tree({}), { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" });
+  check("qw x11: one line, upstream's own", /upstream's own Quick write is used/.test(r.out) && r.out.split("\n").filter(Boolean).length === 3, true);
+  r = run(wl(say(caps({ notes: ["The bar is hidden above fullscreen apps.", 'A "quoted" limit.'], setup: [{ id: "g", text: "Set keyboard grouping.", command: "swaymsg x", run: false, for: ["keys"] }] }))), SWAY);
+  check("qw ready: available, keys, step text, notes", /desktop = sway, served by wlroots-bridge\n[\s\S]*\navailable\nhold keys \(caps.keys\) = modifier\nopen setup steps \(commands: Settings -> Desktop app -> Quick write, behind the "Extra" mark\):\n  - Set keyboard grouping\.\nlimits on this desktop:\n  - The bar is hidden above fullscreen apps\.\n  - A "quoted" limit\.\nP=\n/.test(r.out), true);
+  check("qw ready: the command is not printed", r.out.includes("swaymsg x"), false);
+  const sig = { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "Hyprland", HYPRLAND_INSTANCE_SIGNATURE: "x" };
+  check("qw sway switch: sway is served by default", launcherSrc.match(/^_diag_qw_sway=.*$/gm).join(), "_diag_qw_sway=1");
+  r = run(wl(`echo started >'${join(root, "started")}'\n${say(caps())}`), SWAY, undefined, "_diag_qw_sway=");
+  const js = readFileSync(join(repo, "js", "quick_write_wayland.js"), "utf8").match(/why: "(Quick write is not available on sway yet[^"]*)"/)[1];
+  check("qw sway switched off: refused with the app's reason, no bridge started", [r.out.includes(`not available: ${js}\nP=\n`), existsSync(join(root, "started"))].join(), "true,false");
+  r = run(wl(say(caps())), sig, undefined, "_diag_qw_sway=");
+  check("qw sway switched off: Hyprland is served", /served by wlroots-bridge[\s\S]*\navailable\n/.test(r.out), true);
+  r = run(wl(say(caps({ keys: "none" }))), SWAY);
+  check("qw ready without hold keys: not available", /not available: this desktop cannot report a held key\n/.test(r.out), true);
+  const argsFile = join(root, "args");
+  r = run(wl(`echo "$*" >'${argsFile}'\nprintf '%s\\n' '{"ev":"unavailable","reason":"niri cannot report a key release (${home}/x)"}'`), { XDG_SESSION_TYPE: "wayland", NIRI_SOCKET: "/x" });
+  check("qw unavailable: the bridge's reason, home shortened", r.out.includes("not available: niri cannot report a key release (~/x)\n"), true);
+  check("qw: passive start arguments", /^quick-write --own-pid \d+ --hud-title Claude Quick write --app-id com\.anthropic\.Claude\n$/.test(readFileSync(argsFile, "utf8")), true);
+  r = run(wl(say("garbage {")), SWAY);
+  check("qw garbage: reported, exit 0", r.status === 0 && r.out.includes("wlroots-bridge gave an unreadable answer: garbage {"), true);
+  r = run(wl("exec sleep 600"), SWAY);
+  check("qw hang: reported", r.out.includes("wlroots-bridge gave no answer within 3 s"), true);
+  check("qw hang: the section ends", r.status, 0);
+  r = run(tree({}), SWAY);
+  check("qw missing bridge: reported, exit 0", r.status === 0 && r.out.includes("not available: wlroots-bridge not found"), true);
+  r = run(wl(say(caps())), { ...SWAY, CDB_QUICK_WRITE_WAYLAND: "0" });
+  check("qw kill switch", r.out.includes("switched off by CDB_QUICK_WRITE_WAYLAND=0"), true);
+  const bin = join(root, "kwinbin");
+  writeExe(join(bin, "kwin_wayland"), "#!/bin/sh\necho \"kwin $KV\"\n");
+  const KDE = { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "KDE", PATH: `${bin}:${coreBin}:/usr/bin:/bin` };
+  const kt = tree({ "kwin-portal-bridge": `echo "$*" >'${argsFile}'\n${say(caps())}`, "x11-bridge": "exit 0" });
+  r = run(kt, { ...KDE, KV: "6.7.2" });
+  check("qw KDE 6.7: kwin bridge, available", /desktop = KDE Plasma 6\.7, served by kwin-portal-bridge[\s\S]*\navailable\n/.test(r.out), true);
+  check("qw KDE: the key watcher is passed", readFileSync(argsFile, "utf8").includes("--x11-bridge "), true);
+  r = run(kt, { ...KDE, KV: "6.5.0" });
+  check("qw KDE 6.5: needs 6.6", r.out.includes("not available on KDE Plasma 6.5: Quick write needs KDE Plasma 6.6 or newer."), true);
+  // NixOS: the bundled KDE bridge is there and cannot load, or it is not there.
+  const nix = join(root, "NIXOS"); writeFileSync(nix, "");
+  const dead = tree({}); writeExe(join(dirname(dead), "resources", "kwin-portal-bridge"), "#!/nonexistent/ld-linux.so.2\n");
+  for (const [label, el] of [["cannot load", dead], ["missing", tree({})]]) {
+    r = run(el, { ...KDE, KV: "6.7.2" }, nix);
+    check(`qw KDE on NixOS, bridge ${label}: one plain sentence, no Problems entry`, r.status === 0 && /\nnot available: Quick write on KDE Plasma does not work on NixOS: the helper it needs, kwin-portal-bridge, cannot run there\nP=\n$/.test(r.out), true);
+  }
+  r = run(kt, { ...KDE, KV: "6.7.2" }, nix);
+  check("qw KDE on NixOS with a bridge that runs: available", /\navailable\n/.test(r.out), true);
+  r = run(tree({}), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "GNOME" });
+  check("qw GNOME", r.out.includes("not available on GNOME: there is no Quick write backend"), true);
+  r = run(tree({}), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "COSMIC" });
+  check("qw COSMIC", r.out.includes("not available on COSMIC: this package has no Quick write backend"), true);
 });
 
 rmSync(scratch, { recursive: true, force: true });

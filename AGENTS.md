@@ -180,7 +180,7 @@ These embed assumptions about upstream internals and **must be challenged on eve
 | `baseline/AUTO_ARCHIVE_GRACE_WEB_ANCHORS.md` | 1P archive-grace UI: the claude.ai hold-notice and session-rail anchors (fiber props `{hold, sessionRef}` / `{session, pullRequests, outputsSession}`) and the `[archive-grace-ui]` warning keys | Re-run its console recipes on the Code tab; the debug hook renders without a merged PR |
 | `baseline/COWORK_HEADER_ICON_ANCHORS.md` | Cowork device icon in the claude.ai chat header (`fix_cowork_device_icon_web.nim`): the title-row indicator testids, the device store and the upstream popover, all remote claude.ai code, and the `[cdb-cowork-icon]` warning keys | Re-run its console recipes on a cloud task and a local task; also re-check the `__cdbNavigation` / `__cdbCoworkVmProbe` captures in `add_feature_extra_settings.nim` |
 | `baseline/CUSTOM_MODELS_ANCHORS.md` | Custom models: the build-time anchors of `add_feature_custom_models.nim` (sub-patches B, C, D, E, F and C's transport-shape asserts), and the run-time assumptions no build can check - the claude.ai bootstrap and `model_selector_state` APIs, and Claude Code CLI internals (`ANTHROPIC_UNIX_SOCKET`, the first-party request shape, the `claude-<id>`/`[1m]` ids and the context window rule, Remote Control's base URL check, threads, the web-search sub-request, `diagnostics.previous_message_id`) | Re-grep the local shapes listed there; after a CLI or claude.ai change, read `logs/custom-models.log` and the `[custom-models]` lines that file maps to the anchor that moved |
-| `js/quick_write_wayland.js` | Quick Write on KDE Wayland wraps upstream's native `sableOtter*` functions: their names, the probe's fields, the `hold` / `stray` / `swallowed` events, the masking key upstream taps when a hold is confirmed, and the HUD window found by the handle passed to `sableOtterAttachHud`. A new native function upstream needs on Wayland, or a renamed field, is a dictation that never types on a green build | `grep -aoh '\.sableOtter[A-Z][A-Za-z]*' tmp/app.asar.contents/.vite/build/index*.js \| sort -u` against the wrapper; `node scripts/tests/linux/test-quick-write-wayland.mjs`; then dictate once on Plasma Wayland |
+| `baseline/QUICK_WRITE_SETTINGS_ANCHORS.md` | Quick write on Wayland: the run-time anchors of the settings mark on upstream's Settings > Desktop app page (remote claude.ai code) and the `[cdb-quick-write-ui]` warning keys, plus the build-time anchors of `fix_quick_write_wayland.nim`: the two Wayland gates, the 12 clipboard call sites, the HUD window factory and the native method set | Re-run the recipes in that file on Settings > Desktop app; `node scripts/tests/linux/test-quick-write-settings-icon.mjs` and `node scripts/tests/linux/test-quick-write-adapter.mjs`; a moved build-time anchor fails `fix_quick_write_wayland` (shapes in its header); after a claude.ai change, read the `[cdb-quick-write-ui]` lines in `claude.ai-web.log` |
 | `baseline/JIRA_TRACKER_ANCHORS.md` | Jira tracker: the build-time anchors of `add_feature_jira_tracker.nim` (sub-patch B `getClaudeCodeSessionManager`, sub-patch C `onNativeViewAttached`), the session-start facts the send flow relies on (worktree from `startSession`, the unattended rule, `getSessionRoute`), and the run-time claude.ai sidebar anchors with the `[cdb-jira]` warning keys | Re-run the census in that file on the new extract; `fnm exec --using=24 -- node scripts/tests/community/test-jira-tracker-patch.mjs`; after a claude.ai change, read the `[cdb-jira] anchor:` lines in `claude-patches.log` |
 | `baseline/SIDEBAR_SESSIONS_ANCHORS.md` | Sessions sidebar row: the claude.ai sessions route (`/epitaxy/sessions`), the TanStack router reached through the sidebar's React fiber, the Search/More/New row labels and the `[cdb-sidebar-sessions]` warning keys | Re-run the route greps and the router console check in that file; `node scripts/tests/community/test-sidebar-sessions.mjs`; after a claude.ai change, read the `[cdb-sidebar-sessions]` lines in `claude.ai-web.log` |
 | `baseline/SYSTEM_INFO_ANCHORS.md` | System info section: the side panel's `[data-rail-card]` wrappers (Changes = `pullRequests`), the section header to clone, the Environment folder row and the `[cdb-system-info]` warning keys | Re-run the console check in that file on a local Code session; `node scripts/tests/community/test-system-info.mjs`; after a claude.ai change, read the `[cdb-system-info]` lines in `claude.ai-web.log` |
@@ -238,7 +238,7 @@ Runtime logs are in `~/.config/Claude/logs/`. When 3P mode is active (an `infere
 
 ```
 patches/           # Nim patch sources (.nim) + Makefile, compiled to native binaries (ls patches/*/*.nim)
-patches/linux/     #   Linux compatibility - always on, not user-configurable (38)
+patches/linux/     #   Linux compatibility - always on, not user-configurable (39)
 patches/community/ #   Opt-in features, each with a switch in Settings -> Extra -> Community Features (31)
 patches/core/      #   Always-on infrastructure: Extra settings pages, theme engine, GrowthBook overrides, multi-profile, shared tool lookup (12)
 js/                # Shared JS snippets embedded by Nim patches via staticRead ("../../js/..." from a patch)
@@ -257,10 +257,13 @@ Each patch has a `# @patch-target:` and `# @patch-type: nim` header. The orchest
 ```
 # Ubuntu VM
 vboxmanage startvm "Ubuntu"
-# Credentials: osboxes / osboxes.org
-# SSH (port 2222) is unreliable - use guest control instead:
-# Copy file to VM:  vboxmanage guestcontrol "Ubuntu" copyto --target-directory /home/osboxes/ <file> --username osboxes --password "osboxes.org"
-# Run command in VM: vboxmanage guestcontrol "Ubuntu" run --exe /bin/bash --username osboxes --password "osboxes.org" --wait-stdout --wait-stderr -- -c "<cmd>"
+# Ubuntu 25.04, GNOME 48 Wayland, autologin. Credentials: osboxes / osboxes.org (sudo without password).
+# SSH with the host key: ssh -o BatchMode=yes -p 2222 osboxes@localhost
+# A command that needs the graphical session takes its environment from gnome-shell:
+#   ssh -p 2222 osboxes@localhost 'P=$(pgrep -u osboxes -x gnome-shell | head -1); export $(tr "\0" "\n" </proc/$P/environ | grep -E "^(DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|WAYLAND_DISPLAY|XDG_SESSION_TYPE|XDG_CURRENT_DESKTOP)="); <cmd>'
+# Real key events (make and break codes separately): vboxmanage controlvm "Ubuntu" keyboardputscancode <codes>
+# Guest control still works when sshd is down:
+#   vboxmanage guestcontrol "Ubuntu" run --exe /bin/bash --username osboxes --password "osboxes.org" --wait-stdout --wait-stderr -- -c "<cmd>"
 
 # Fedora 43 KDE VM (RPM testing)
 vboxmanage startvm "Fedora43-KDE"

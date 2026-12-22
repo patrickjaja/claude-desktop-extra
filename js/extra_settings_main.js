@@ -1976,10 +1976,9 @@
   // A handler marked by __cdbEx_withSender gets the (already checked) event as
   // its first argument, followed by the page's arguments.
   function __cdbEx_withSender(fn) { fn.__cdbExWithSender = true; return fn; }
-  // True only when the window showing `sender` is known to be hidden or
-  // minimized. A WebContentsView has no BrowserWindow of its own, so fall back
-  // to the window whose view tree holds it; anything unknown is "not hidden".
-  function __cdbEx_senderHidden(sender) {
+  // The window showing `sender`, or null. A WebContentsView has no
+  // BrowserWindow of its own, so fall back to the window whose view tree holds it.
+  function __cdbEx_senderWindow(sender) {
     try {
       var E = _electron;
       var win = null;
@@ -1999,7 +1998,15 @@
           for (var w = 0; w < all.length; w++) if (holds(all[w].contentView, 0)) { win = all[w]; break; }
         }
       }
-      if (!win || (typeof win.isDestroyed === "function" && win.isDestroyed())) return false;
+      return win && !(typeof win.isDestroyed === "function" && win.isDestroyed()) ? win : null;
+    } catch (e) { return null; }
+  }
+  // True only when that window is known to be hidden or minimized; anything
+  // unknown is "not hidden".
+  function __cdbEx_senderHidden(sender) {
+    try {
+      var win = __cdbEx_senderWindow(sender);
+      if (!win) return false;
       if (typeof win.isVisible === "function" && !win.isVisible()) return true;
       if (typeof win.isMinimized === "function" && win.isMinimized()) return true;
     } catch (e) {}
@@ -2799,6 +2806,244 @@
         });
       });
     }).then(function (res) { res.ms = Date.now() - t0; return res; });
+  }
+
+  // --- Quick write on Wayland (issue #394) ---------------------------------
+  // What js/quick_write_settings_icon_page.js shows inside upstream's own
+  // Settings > Desktop app > Quick write section. Facts come from the adapter
+  // only (globalThis.__cdbQuickWrite, js/quick_write_wayland.js).
+  //
+  // ONE source for the limits of a desktop: the helper that runs there. Its
+  // sentences (caps.notes) and open steps (caps.setup) pass through verbatim;
+  // nothing about a desktop is made up here. From status alone this says only:
+  // why Quick write is off and what to do, refused keys, the last error, and two
+  // structural facts (keys set in the desktop's dialog; the bar has its own window).
+  // "Run" on a setup step (cdb-quick-write:run-setup) takes the step's id and
+  // nothing else: it must name a step that is open right now and marked run:true,
+  // and the helper then does its own built-in action for that id. A command
+  // string is only ever shown and copied, never accepted and never run. The page
+  // is remote code and could call the channel without a click, so EVERY run is
+  // confirmed in a native dialog first, and the same step then rests for
+  // __cdbEx_QW_REST_MS. A step whose command cannot be shown exactly as it is
+  // cannot be run at all.
+  // Every text for the page goes through __cdbEx_qwText: no control or bidi
+  // characters, the home directory as "~", other absolute paths as their name.
+  var __cdbEx_QW_DESKTOPS = { sway: "sway", hyprland: "Hyprland", niri: "niri", kde: "KDE Plasma", gnome: "GNOME" };
+  var __cdbEx_QW_BACKENDS = { "kwin-portal-bridge": "kde", "gnome-portal-bridge": "gnome" };
+  var __cdbEx_QW_ROLES = { dictate: "Dictate", talk: "Speak", card: "Type" };
+  // Both longer than the adapter's own limits, so its answer arrives: it may
+  // have to start and activate a helper first, and gives a step 120 s (the user
+  // may be answering a system prompt).
+  var __cdbEx_QW_RECHECK_MS = 25000;
+  var __cdbEx_QW_RUN_MS = 180000;
+  var __cdbEx_QW_REST_MS = 5000; // after a finished or declined run of a step
+  var __cdbEx_QW_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  function __cdbEx_qwLog(m) { try { (globalThis.__cdbDiag || function () {})("[quick-write] settings: " + m); } catch (e) {} }
+  function __cdbEx_qwObj(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : null; }
+  // C0/C1 controls, line separators, and characters that reorder or hide text.
+  var __cdbEx_QW_UNSEEN = "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]";
+  function __cdbEx_qwHomes() {
+    var out = [];
+    try { out.push(process.env.HOME); } catch (e) {}
+    try { out.push(require("os").homedir()); } catch (e) {}
+    // Image-based Fedora: /home is a link to /var/home, both spellings occur.
+    out.slice().forEach(function (h) { if (/^\/var\/home\//.test(h)) out.push(h.slice(4)); });
+    return out.map(function (h) { return typeof h === "string" ? h.replace(/\/+$/, "") : ""; })
+      .filter(function (h, i, all) { return h.length > 1 && h.charAt(0) === "/" && all.indexOf(h) === i; })
+      .sort(function (a, b) { return b.length - a.length; });
+  }
+  // The home directory, not a longer name that starts with it (/home/ann-2).
+  function __cdbEx_qwHomeRe(h) {
+    return new RegExp(h.replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&") + "(?![\\w-]|\\.\\w)", "g");
+  }
+  function __cdbEx_qwText(v) {
+    if (typeof v !== "string") return "";
+    var t = v.slice(0, 4000).replace(new RegExp(__cdbEx_QW_UNSEEN + "+", "g"), " ").replace(/file:\/\/(?=\/)/g, "");
+    __cdbEx_qwHomes().forEach(function (h) { t = t.replace(__cdbEx_qwHomeRe(h), "~"); });
+    return t.replace(/(^|[\s"'`(\[{<=:,;|>])\/(?:[^\s\/"'`()\[\]{}<>,;|]+\/)*([^\s\/"'`()\[\]{}<>,;|]+)\/?/g, "$1$2").trim().slice(0, 500);
+  }
+  // A command is shown and copied exactly as it is, or not at all: no blank,
+  // over-long or home-path one, and no character that is not seen as what it is
+  // (controls, formatting, invisible ones, spaces that are not a space).
+  var __cdbEx_QW_NOT_PLAIN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+  function __cdbEx_qwCommandOk(c) {
+    return typeof c === "string" && c.trim() !== "" && c.length <= 2000 && !__cdbEx_QW_NOT_PLAIN.test(c) &&
+      !__cdbEx_qwHomes().some(function (h) { return __cdbEx_qwHomeRe(h).test(c); });
+  }
+  function __cdbEx_qwTexts(v, max) {
+    return (Array.isArray(v) ? v : []).map(__cdbEx_qwText).filter(function (t, i, all) { return t && all.indexOf(t) === i; }).slice(0, max);
+  }
+  function __cdbEx_qwDot(t) { return /[.!?]$/.test(t) ? t : t + "."; }
+  function __cdbEx_qwHas(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+  // `icon`: the adapter serves this session (status().provided), so Quick write
+  // here is ours and is marked as such, also with nothing else to say.
+  // `attention` is the reason for the dot on the mark ("" = no dot).
+  function __cdbEx_qwView(st) {
+    var q = globalThis.__cdbQuickWrite;
+    var canRun = !!q && typeof q.runSetup === "function";
+    var v = { ok: true, state: "unknown", icon: false, running: false, desktop: "", attention: "", intro: "", setup: [], recheck: false,
+      problems: [], help: [], lines: [], marks: {} };
+    st = __cdbEx_qwObj(st);
+    if (!st) { v.state = "absent"; return v; }
+    if (st.wayland === false) { v.state = "x11"; return v; }
+    if (st.wayland !== true) return v;
+
+    var caps = __cdbEx_qwObj(st.caps);
+    var backend = __cdbEx_qwText(st.backend);
+    var id = __cdbEx_qwText(st.desktop).toLowerCase();
+    if (!__cdbEx_qwHas(__cdbEx_QW_DESKTOPS, id)) id = __cdbEx_qwHas(__cdbEx_QW_BACKENDS, backend) ? __cdbEx_QW_BACKENDS[backend] : "";
+    var name = id ? __cdbEx_QW_DESKTOPS[id] : "";
+    var why = __cdbEx_qwText(st.reason);
+    v.desktop = name;
+    v.running = st.running === true;
+    v.icon = st.provided === true;
+    if (v.icon) v.intro = "Quick write on Wayland is provided by Claude Desktop Extra. Anthropic's build supports it on X11 only.";
+
+    // The reason of an earlier try means nothing once a helper runs.
+    var off = st.failed === true || st.usable === false || !backend || (!!caps && caps.keys === "none") || (!!why && !v.running);
+    (caps && Array.isArray(caps.setup) ? caps.setup : []).slice(0, 5).forEach(function (s) {
+      s = __cdbEx_qwObj(s);
+      var text = s ? __cdbEx_qwText(s.text) : "";
+      if (!text) return;
+      var step = { id: typeof s.id === "string" && __cdbEx_QW_ID.test(s.id) ? s.id : "", text: text, run: false };
+      // One step per id: the question must be about the step the helper runs.
+      if (step.id && v.setup.some(function (o) { return o.id === step.id; })) return;
+      // Decided from the RAW step: a command that is there in any form but
+      // cannot be shown takes "Run" away, it never reads as "no command".
+      var has = s.command !== undefined;
+      var shown = has && __cdbEx_qwCommandOk(s.command);
+      if (shown) step.command = s.command;
+      step.run = canRun && step.id !== "" && s.run === true && (!has || shown);
+      v.setup.push(step);
+    });
+    // Off only until the open steps are done: the steps say it, not a reason.
+    if (off && v.setup.length && st.usable === false && st.failed !== true) off = false;
+    v.state = off ? "unavailable" : v.running ? "running" : "idle";
+    // Looking again can help with a step or a helper, not with the desktop itself.
+    v.recheck = v.setup.length > 0 || (off && !!backend);
+
+    if (off) {
+      v.problems.push(why ? __cdbEx_qwDot((/^Quick write/.test(why) ? "" : "Quick write is off: ") + why)
+        : caps && caps.keys === "none" ? "Quick write is off: this desktop does not report a held key."
+          : !backend ? "Quick write is off: this Wayland desktop is not supported yet."
+            : "Quick write is off: no reason was reported.");
+      if (st.temporary === true) v.help.push("Claude tries again when you open these settings, at most every 30 seconds. Check again tries it now.");
+      else if (!backend || (caps && caps.keys === "none")) {
+        // Only what the adapter says it can serve; without that list, no claim.
+        var on = __cdbEx_qwTexts(st.supported, 12);
+        if (on.length) v.help.push("It works on " + (on.length > 1 ? on.slice(0, -1).join(", ") + " and " + on[on.length - 1] : on[0]) + ", and in X11 sessions.");
+      } else if (st.failed === true) v.help.push("Turn Dictate anywhere off and on again, or restart Claude.");
+      if (!v.setup.length) v.help.push("For a report, run in a terminal: claude-desktop --diagnose");
+    }
+
+    var refused = __cdbEx_qwObj(st.refused) || {};
+    var refusals = 0;
+    Object.keys(__cdbEx_QW_ROLES).forEach(function (role) {
+      var t = __cdbEx_qwText(refused[role]);
+      if (t) {
+        refusals++;
+        v.marks[role] = __cdbEx_qwDot("This key does not work here: " + t);
+        v.problems.push(__cdbEx_qwDot(__cdbEx_QW_ROLES[role] + " key does not work: " + t));
+      } else if (caps && caps.keys === "chord") {
+        v.marks[role] = "This choice has no effect here. " + (name || "Your desktop") + " sets this key in its own shortcut dialog.";
+      }
+    });
+    if (__cdbEx_qwText(st.error)) v.problems.push(__cdbEx_qwDot("Last problem: " + __cdbEx_qwText(st.error)));
+
+    if (!off) {
+      if (caps && caps.keys === "chord") v.lines.push((name || "Your desktop") + " sets the keys in its own shortcut dialog. The three key choices below have no effect.");
+      if (caps && caps.hud === "host") v.lines.push("The listening bar runs in a small window of its own, through XWayland.");
+      if (caps) v.lines = v.lines.concat(__cdbEx_qwTexts(caps.notes, 40));
+      else if (!v.running) v.lines.push("Further limits of this desktop appear here once Dictate anywhere is on.");
+    }
+    v.attention = v.setup.length ? "A step is needed on this desktop." : off ? "Quick write is off here."
+      : refusals ? "A key does not work here." : "";
+    return v;
+  }
+
+  function __cdbEx_qwFail(e) { return { ok: false, error: __cdbEx_qwText((e && e.message) || String(e)) }; }
+  function __cdbEx_qwStatus() {
+    var q = globalThis.__cdbQuickWrite;
+    if (!q || typeof q.status !== "function") return __cdbEx_qwView(null);
+    try { return __cdbEx_qwView(q.status()); }
+    catch (e) { return Object.assign(__cdbEx_qwView(null), __cdbEx_qwFail(e)); }
+  }
+
+  // fn() within ms, else a rejection.
+  function __cdbEx_qwWithin(fn, ms) {
+    var timer = null;
+    function stop() { clearTimeout(timer); }
+    var p = Promise.race([
+      Promise.resolve().then(fn),
+      new Promise(function (_res, rej) { timer = setTimeout(function () { rej(new Error("no answer")); }, ms); })
+    ]);
+    p.then(stop, stop);
+    return p;
+  }
+
+  // One step at a time, by id only (see the top of this section).
+  var __cdbEx_qwRunning = false;
+  var __cdbEx_qwRested = Object.create(null); // step id -> when its last run or question ended
+  function __cdbEx_qwRunSetup(sender, id) {
+    if (typeof id !== "string" || !__cdbEx_QW_ID.test(id)) {
+      __cdbEx_qwLog("run step refused: not a step id");
+      return { ok: false, error: "not a step id" };
+    }
+    if (__cdbEx_qwRunning) return { ok: false, error: "a step is already running" };
+    function openStep() { return __cdbEx_qwStatus().setup.filter(function (s) { return s.id === id && s.run === true; })[0]; }
+    var step = openStep();
+    __cdbEx_qwLog("run step " + id + (step ? "" : " refused: no open step of that name can be run"));
+    if (!step) return { ok: false, error: "no such step" };
+    var since = Date.now() - __cdbEx_qwRested[id];
+    if (since >= 0 && since < __cdbEx_QW_REST_MS) {
+      return Object.assign(__cdbEx_qwStatus(), { done: false, cancelled: true, resting: true, message: "" });
+    }
+    __cdbEx_qwRunning = true; // from the dialog on: a page cannot stack dialogs
+    return __cdbEx_confirm(sender, "Quick write setup", step.text, step.command
+      ? "This changes a setting of your desktop, as this command does:\n\n" + step.command + "\n\nCancel changes nothing."
+      : "Your desktop will ask you to allow this in a window of its own.", "Run", "quick-write").then(function (yes) {
+      // The dialog may have been open for a while: still the same step?
+      var now = yes ? openStep() : null;
+      if (!now || now.command !== step.command) {
+        __cdbEx_qwLog("run step " + id + (yes ? " dropped: it changed or closed while the question was open" : " declined in the confirmation dialog"));
+        return { cancelled: true };
+      }
+      return __cdbEx_qwWithin(function () { return globalThis.__cdbQuickWrite.runSetup(id); }, __cdbEx_QW_RUN_MS);
+    }).then(function (r) {
+      r = __cdbEx_qwObj(r) || {};
+      if (r.cancelled !== true) __cdbEx_qwLog("run step " + id + (r.done === true ? " done" : " not done"));
+      return Object.assign(__cdbEx_qwObj(r.status) ? __cdbEx_qwView(r.status) : __cdbEx_qwStatus(),
+        { done: r.done === true, cancelled: r.cancelled === true, message: __cdbEx_qwText(r.message).slice(0, 200) });
+    }).catch(function (e) {
+      __cdbEx_qwLog("run step " + id + " failed");
+      return __cdbEx_qwFail(e);
+    }).then(function (r) {
+      __cdbEx_qwRested[id] = Date.now();
+      __cdbEx_qwRunning = false;
+      return r;
+    });
+  }
+
+  // One at a time; resolves to the fresh view with rechecked:true, or with
+  // rechecked:false when this build cannot look again.
+  var __cdbEx_qwRecheckP = null;
+  function __cdbEx_qwRecheck() {
+    if (__cdbEx_qwRecheckP) return __cdbEx_qwRecheckP;
+    var q = globalThis.__cdbQuickWrite;
+    __cdbEx_qwLog("check again requested");
+    var cur = __cdbEx_qwStatus();
+    if (cur.state === "x11" || !q || typeof q.recheck !== "function") {
+      return Promise.resolve(Object.assign(cur, { rechecked: false }));
+    }
+    var p = __cdbEx_qwWithin(function () { return q.recheck(); }, __cdbEx_QW_RECHECK_MS).then(function (st) {
+      return Object.assign(__cdbEx_qwObj(st) ? __cdbEx_qwView(st) : __cdbEx_qwStatus(), { rechecked: true });
+    }).catch(function (e) {
+      __cdbEx_qwLog("check again failed");
+      return __cdbEx_qwFail(e);
+    }).then(function (r) { __cdbEx_qwRecheckP = null; return r; });
+    __cdbEx_qwRecheckP = p;
+    return p;
   }
 
   // --- Computer Use status (Settings -> Extra -> Cowork (Linux)) -------------
@@ -3913,27 +4158,39 @@
   // "Enable <TPM|KVM> access" button; Cancel, Escape, closing it or any error is false.
   function __cdbEx_cusConfirmEnable(sender, acc) {
     acc = acc || __cdbEx_ACCESS.tpm;
+    return __cdbEx_confirm(sender, "Enable " + acc.what + " access", acc.question, acc.confirm, "Enable " + acc.what + " access", "cu-status");
+  }
+
+  // A native question in front of the sender's window; Cancel is the default.
+  // True only for `button`: Cancel, Escape, closing it or any error is false.
+  // A hidden or minimized window cannot show it: that is a "no" at once, not a
+  // question that hangs there. A window that refuses it gets it without a parent.
+  function __cdbEx_confirm(sender, title, message, detail, button, tag) {
     var dlg = _electron.dialog;
     if (!dlg || typeof dlg.showMessageBox !== "function") return Promise.resolve(false);
-    var win;
-    try {
-      var BW = _electron.BrowserWindow;
-      win = (BW && sender && typeof BW.fromWebContents === "function" && BW.fromWebContents(sender)) || undefined;
-    } catch (e) { win = undefined; }
+    if (sender && __cdbEx_senderHidden(sender)) {
+      __cdbEx_log(tag + ": not asked, the window is hidden");
+      return Promise.resolve(false);
+    }
+    var win = sender ? __cdbEx_senderWindow(sender) : null;
     var opts = {
       type: "warning",
-      title: "Enable " + acc.what + " access",
-      message: acc.question,
-      detail: acc.confirm,
-      buttons: ["Cancel", "Enable " + acc.what + " access"],
+      title: title,
+      message: message,
+      detail: detail,
+      buttons: ["Cancel", button],
       defaultId: 0,
       cancelId: 0,
       noLink: true
     };
     return Promise.resolve().then(function () {
       return win ? dlg.showMessageBox(win, opts) : dlg.showMessageBox(opts);
+    }).catch(function (e) {
+      if (!win) throw e;
+      __cdbEx_log(tag + ": confirmation dialog failed on its window, asking without one: " + __cdbEx_cusErr(e));
+      return dlg.showMessageBox(opts);
     }).then(function (r) { return !!(r && r.response === 1); }, function (e) {
-      __cdbEx_log("cu-status: confirmation dialog failed: " + __cdbEx_cusErr(e));
+      __cdbEx_log(tag + ": confirmation dialog failed: " + __cdbEx_cusErr(e));
       return false;
     });
   }
@@ -5037,6 +5294,10 @@
     // Settings -> Extra -> Cowork (Linux) from anywhere in the app (the header
     // icon): upstream's settings route on the sender's own view, nothing else.
     "cdb-extra:open-settings": __cdbEx_withSender(function (ev) { return __cdbEx_openSettings(ev && ev.sender); }),
+    // Quick write on Wayland: shown inside upstream's own settings section.
+    "cdb-quick-write:status": function () { return __cdbEx_qwStatus(); },
+    "cdb-quick-write:recheck": function () { return __cdbEx_qwRecheck(); },
+    "cdb-quick-write:run-setup": __cdbEx_withSender(function (ev, id) { return __cdbEx_qwRunSetup(ev && ev.sender, id); }),
     "cdb-cu-status:reset-screen-sharing": function () {
       return __cdbEx_cusReset().then(null, function (e) { return { ok: false, error: (e && e.message) || String(e) }; });
     },
@@ -5145,6 +5406,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Linux only" }; };
       } else if (ch.indexOf("cdb-cu-status:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Computer Use status is Linux only" }; };
+      } else if (ch.indexOf("cdb-quick-write:") === 0) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "Quick write on Wayland is Linux only" }; };
       } else if (ch.indexOf("cdb-cu-ask:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Computer Use app approval is Linux only" }; };
       } else if (ch.indexOf("cdb-cu-esc:") === 0) {
