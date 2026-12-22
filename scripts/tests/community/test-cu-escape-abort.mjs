@@ -1398,7 +1398,7 @@ console.log("\n[g] the community switch: predicate, channels, lock, win32, bridg
   ok(JSON.stringify(calls) === '[["cdb-cu-esc:read"],["cdb-cu-esc:set",false],["cdb-cu-esc:set",true]]', "bridge: fixed channels, boolean only", JSON.stringify(calls));
   const page = readFileSync(join(repo, "js/extra_settings_page.js"), "utf8");
   const row = /function renderCuEscapeAbortRow\(panel, cuPage\) \{[\s\S]*?\n {2}\}\n/.exec(page);
-  ok(/var CU_ROWS = \[\s*renderCuAskRow,\s*renderCuEscapeAbortCuRow,/.test(page) && /function renderCuEscapeAbortCuRow\(panel\) \{ return renderCuEscapeAbortRow\(panel, true\); \}/.test(page),
+  ok(/var CU_ROWS = \[\s*renderCuCodeSessionsRow,\s*renderCuAskRow,\s*renderCuEscapeAbortCuRow,/.test(page) && /function renderCuEscapeAbortCuRow\(panel\) \{ return renderCuEscapeAbortRow\(panel, true\); \}/.test(page),
     "the same row is also on the Computer Use page (CU_ROWS, after the ask switch)");
   ok(!!row && /title: "Escape stops Computer Use"/.test(row[0]) && /read: "cuEscRead",\s*write: "cuEscSet"/.test(row[0]), "page row: title and channels");
   const note = row ? row[0].replace(/" \+\s*"/g, "") : "";

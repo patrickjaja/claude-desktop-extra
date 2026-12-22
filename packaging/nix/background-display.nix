@@ -245,7 +245,7 @@ in
       description = ''
         Stable name of the display's Wayland socket in $XDG_RUNTIME_DIR (a
         symlink to sway's own wayland-N). Choose it in Settings -> Extra ->
-        Cowork (Linux) -> Computer Use on a background display.
+        Computer Use -> Computer Use on a background display.
       '';
     };
 

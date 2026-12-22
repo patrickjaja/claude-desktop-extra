@@ -1,6 +1,6 @@
 # Custom Shortcuts
 
-Assign optional, user-configurable keyboard shortcuts for **Voice mode**, **New voice chat**, **Read aloud**, and **Send queued message now** (issues [#350](https://github.com/patrickjaja/claude-desktop-extra/issues/350) and [#352](https://github.com/patrickjaja/claude-desktop-extra/issues/352)).
+Assign optional, user-configurable keyboard shortcuts for **Voice mode**, **New voice chat**, **Read aloud**, **Send queued message now**, **Cancel Quick write**, and **Stop Computer Use** (issues [#350](https://github.com/patrickjaja/claude-desktop-extra/issues/350), [#352](https://github.com/patrickjaja/claude-desktop-extra/issues/352) and [#394](https://github.com/patrickjaja/claude-desktop-extra/issues/394)).
 
 To keep upstream and custom behavior cleanly separated, this feature adds its own **Custom Shortcuts** page in **Settings → Extra → Custom Shortcuts** (placed between **Models** and **Anthropic**) plus an opt-in **Custom shortcuts** master switch in **Settings → Extra → Community Features**. Upstream's own **Settings → Desktop app** shortcuts (**Quick Entry** and **Dictation**) are left untouched.
 
@@ -14,6 +14,8 @@ Everything starts **off and unbound** by default. When disabled or unbound, upst
 | **New voice chat** | `newVoiceChat` | `new-voice-chat` | Ends any active voice session, navigates to `/new`, waits past the app's composer mistap guard, and starts Voice mode in the new thread. |
 | **Read aloud latest reply** | `readAloud` | `read-aloud` | Pauses/resumes an active Read Aloud button if one is playing/loading, otherwise starts Read Aloud on the newest completed Claude reply (hydrating deferred message actions without stealing focus from the composer). Works in Chat and in Code-tab sessions, including when a card sits between the reply and its action bar; a second press pauses it. |
 | **Send queued message now** | `sendNow` | `send-now` | Clicks the visible **Send now** (or **Send N now**) button on a queued message in Code, Chat, or Cowork so Claude reads it immediately instead of waiting for the current turn, without stealing focus from the composer. |
+| **Cancel Quick write** | `cancelQuickWrite` | `cancel-quick-write` | Cancels a running [Quick write](quick-write.md) on X11 and Wayland: nothing is typed. Does nothing while no Quick write runs. **Global** only. See [below](#cancel-quick-write). |
+| **Stop Computer Use** | `stopComputerUse` | `stop-computer-use` | Stops Computer Use while Claude is working, as `Escape` does. Does nothing while Claude is not using the computer. **Global** only. See [below](#stop-computer-use). |
 
 ## Shortcut recorder rules
 
@@ -24,9 +26,85 @@ Click a shortcut pill in **Settings → Extra → Custom Shortcuts** and press t
 - **Cancel / clear:** Press `Escape` while recording to cancel without changing the binding; press `Backspace`/`Delete` while recording or click the pill's `×` button to clear the binding.
 - **Keyboard layouts (QWERTZ / AZERTY / non-Latin):** Latin letters match by produced character on your active layout (e.g. `Z` on German QWERTZ), digits match by `Digit0`–`Digit9` keycode so shifted symbols work cleanly, and non-Latin active XKB groups fall back to physical `Key*` codes. Auto-repeat and IME composition events are ignored, and shortcuts do not fire while any shortcut recorder (`[data-keyboard-shortcut-input]`) is focused.
 
+## Cancel Quick write
+
+Quick write is cancelled with `Escape`. When another app has taken `Escape` as its own global key, `Escape` never reaches Claude. Give this action a key of your own instead.
+
+It cancels at every stage: while you speak, while Claude cleans up or writes, and with a card open. Nothing is typed, your clipboard is not touched and no answer is stored. That is more than `Escape` does: during the clean-up of a dictation `Escape` types your words as they are, and on the card that asks to read a window it means "never". Text that is already being pasted cannot be stopped.
+
+- **Global only.** You press the key while another app has the focus, so an in-app shortcut would never fire.
+- **The key is held all the time**, not only while you dictate: no other app gets it while Claude runs. Pick one you do not need elsewhere.
+- **One key fits one hold key**, because the key you hold counts as a modifier. With the default keys: `Ctrl+F9` while you hold Dictate (Right Ctrl), `Ctrl+Shift+F9` for Speak (Right Ctrl + Right Shift), `Alt+F9` for Type (Right Alt, unless it is AltGr on your layout). After you let go, any of them works. The binds below match modifiers the same way: add one line per hold key. On X11, sway and Hyprland any other key you press during a hold cancels it anyway.
+
+| Session | What to do |
+|---------|------------|
+| X11 | Record a key in the settings row |
+| KDE Plasma 6.6 or newer | Record a key in the settings row; Plasma may ask once |
+| sway | Add the bind below: sway gives apps no Global keys |
+| Hyprland | Add the bind below: a Global key fires there only through a bind of your own |
+| Any of these Wayland desktops with `CLAUDE_USE_XWAYLAND=1` | Bind the command in the desktop: a Global key fires only while an X11 window has the focus |
+| GNOME Wayland, KDE Plasma below 6.6, niri, Umbriel, COSMIC, others | Nothing: [Quick write is not available there](quick-write.md#where-it-works), and the action does nothing |
+
+**sway** (`~/.config/sway/config`):
+
+```text
+bindsym Ctrl+F9 exec claude-desktop --trigger-shortcut cancel-quick-write
+```
+
+**Hyprland** (`~/.config/hypr/hyprland.conf`):
+
+```text
+bind = CTRL, F9, exec, claude-desktop --trigger-shortcut cancel-quick-write
+```
+
+**Hyprland with a Lua configuration**:
+
+```lua
+hl.bind("CTRL + F9", hl.dsp.exec_cmd("claude-desktop --trigger-shortcut cancel-quick-write"))
+```
+
+The command needs **Enable custom shortcuts** to be on, but no key in the settings row. For a named profile use `claude-desktop --profile=NAME --trigger-shortcut cancel-quick-write`, for an AppImage its path in place of `claude-desktop`. The settings page shows the command for the profile and package you run.
+
+## Stop Computer Use
+
+A key of your own that stops Computer Use while Claude is working, in Code sessions, local and cloud Cowork, and Dispatch. Use it where [Escape does not stop Computer Use](cu-escape-abort.md), for example on GNOME and niri, or when you want another key. It does not depend on the **Escape stops Computer Use** switch and does not change what `Escape` does.
+
+- **Global only.** Claude works in other apps, so an in-app shortcut would never fire.
+- **The key is held all the time**, not only while Claude works: no other app gets it while Claude runs. Pick one that neither you nor Claude needs elsewhere.
+- It stops the session's turn the way `Escape` does. While Claude is not using the computer it does nothing.
+
+| Session | What to do |
+|---------|------------|
+| X11 | Record a key in the settings row |
+| KDE Plasma, GNOME 48 or newer (Wayland) | Record a key in the settings row; the desktop may ask once |
+| sway | Add the bind below: sway gives apps no Global keys |
+| Hyprland | Add the bind below: a Global key fires there only through a bind of your own |
+| niri and other desktops without Global keys for apps | Bind `claude-desktop --trigger-shortcut stop-computer-use` in the desktop |
+| Wayland with `CLAUDE_USE_XWAYLAND=1` | Bind the same command in the desktop: a Global key fires only while an X11 window has the focus |
+
+**sway** (`~/.config/sway/config`):
+
+```text
+bindsym Ctrl+F10 exec claude-desktop --trigger-shortcut stop-computer-use
+```
+
+**Hyprland** (`~/.config/hypr/hyprland.conf`):
+
+```text
+bind = CTRL, F10, exec, claude-desktop --trigger-shortcut stop-computer-use
+```
+
+**Hyprland with a Lua configuration**:
+
+```lua
+hl.bind("CTRL + F10", hl.dsp.exec_cmd("claude-desktop --trigger-shortcut stop-computer-use"))
+```
+
+The command needs **Enable custom shortcuts** to be on, but no key in the settings row. For a named profile and for an AppImage, the settings page shows the command to use.
+
 ## Scope & Linux desktop matrix
 
-Each action can be set to **In-app** or **Global**, and all actions can also be triggered over the per-profile Quick Entry Unix socket via `claude-desktop --trigger-shortcut <action>`:
+Each action can be set to **In-app** or **Global** (**Cancel Quick write** and **Stop Computer Use**: Global only), and all actions can also be triggered over the per-profile Quick Entry Unix socket via `claude-desktop --trigger-shortcut <action>`:
 
 | Session type / DE | In-app shortcut | Global scope (`electron.globalShortcut`) | Recommended global fallback |
 |-------------------|----------------|------------------------------------------|-----------------------------|
@@ -52,7 +130,10 @@ Settings are saved per profile under `customShortcuts` in `~/.config/Claude/clau
       "newVoiceChat": { "accelerator": "Ctrl+Alt+V", "scope": "global" },
       // Shorthand string form defaults to scope "app"
       "readAloud": "Ctrl+Alt+R",
-      "sendNow": "Alt+Return"
+      "sendNow": "Alt+Return",
+      // Always global
+      "cancelQuickWrite": "Ctrl+F9",
+      "stopComputerUse": "Ctrl+F10"
     }
   }
 }

@@ -166,7 +166,7 @@ function probe(){
   var h=host();if(!h||typeof h.__wlGlowProbe!=="function")return Promise.resolve(null);
   try{return Promise.resolve(h.__wlGlowProbe()).then(null,function(){return null})}catch(e){return Promise.resolve(null)}
 }
-// Settings -> Extra -> Cowork (Linux) -> Computer Use: the glow switch, and a
+// Settings -> Extra -> Computer Use: the glow switch, and a
 // background display (the glow would frame the user's monitor, not Claude's).
 // The show's presence bit: true / false as upstream computed it, null when
 // unknown (no thunk, or it threw or answered something else).

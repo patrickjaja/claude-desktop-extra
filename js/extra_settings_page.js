@@ -581,6 +581,13 @@
     ["circle", { cx: "17.4", cy: "18.3", r: "1.5" }, SOLID]
   ];
 
+  // A closed box, its lid filled: Cowork's VM.
+  var ICON_COWORK = [
+    ["path", { d: "M12 2.8l8 4.5v9.4l-8 4.5-8-4.5V7.3z" }, STROKE],
+    ["path", { d: "M12 2.8l8 4.5-8 4.5-8-4.5z" }, SOLID],
+    ["line", { x1: "12", y1: "11.8", x2: "12", y2: "21.2" }, STROKE]
+  ];
+
   // A screen with the pointer on it: Claude driving this desktop.
   var ICON_CU = [
     ["rect", { x: "2.8", y: "3.4", width: "18.4", height: "12.8", rx: "2" }, STROKE],
@@ -609,10 +616,11 @@
     // longer, so the full name lives in a tooltip and in the panel's own h1.
     { kind: "features", label: "Community", icon: ICON_FEATURES, tooltip: "Community Features" },
     // Cowork and Computer Use are upstream's features, not community add-ons:
-    // their Linux status and our switches get their own entry. The kind stays
-    // "cu" (deep links and tests name it); the label must never be exactly
-    // upstream's own "Cowork" (NAV_LABELS), and it is not.
-    { kind: "cu", label: "Cowork (Linux)", icon: ICON_CU, tooltip: "Cowork and Computer Use on Linux" },
+    // each gets its own entry, with its Linux status and (Computer Use) our
+    // switches. Deep links and tests name the kinds. The Cowork label must never
+    // be exactly upstream's own "Cowork" (NAV_LABELS), and it is not.
+    { kind: "cowork", label: "Cowork (Linux)", icon: ICON_COWORK, tooltip: "Cowork on Linux" },
+    { kind: "cu", label: "Computer Use", icon: ICON_CU, tooltip: "Computer Use on Linux" },
     { kind: "models", label: "Models", icon: ICON_MODELS, tooltip: "Custom models" },
     { kind: "shortcuts", label: "Custom Shortcuts", icon: ICON_SHORTCUTS },
     { kind: "flags", label: "Anthropic", icon: ICON_FLAGS, tooltip: "Anthropic Features" },
@@ -620,9 +628,9 @@
   ];
   // On Windows (a downstream Windows build of this patch set) only custom
   // models is carried: the other panels drive Linux-only patches or Linux
-  // paths (/etc/claude-desktop) that do not exist there. Computer Use is one of
-  // them: every cdb-cu-status / cdb-cubg / cdb-cu-ax / cdb-cu-ask channel answers "Linux
-  // only" on win32, so the page would hold nothing.
+  // paths (/etc/claude-desktop) that do not exist there. Cowork (Linux) and
+  // Computer Use are among them: every cdb-cu-status / cdb-cubg / cdb-cu-ax /
+  // cdb-cu-ask channel answers "Linux only" on win32, so both would hold nothing.
   var WINDOWS_NAV = { models: true };
   if (/^Win/.test((typeof navigator !== "undefined" && navigator.platform) || "")) {
     NAV_ITEMS = NAV_ITEMS.filter(function (it) { return WINDOWS_NAV[it.kind] === true; });
@@ -1156,23 +1164,16 @@
   }
 
   // Opens one of our own panels in this same dialog, as a click on its nav item
-  // does. `show` and `mounted` are defined further down; both are live by the
-  // time anyone can click.
-  function openPanel(kind) {
-    var item = null;
-    if (mounted && mounted.items) {
-      for (var i = 0; i < mounted.items.length; i++) {
-        if (mounted.items[i].kind === kind) { item = mounted.items[i]; break; }
-      }
-    }
-    if (!item) { diag("openpanel-miss", "[ExtraSettings] no mounted nav item of kind " + kind + " to open"); return; }
-    show(kind, item);
+  // does, at `section` when the panel has it (openAt, defined further down with
+  // `mounted`; both are live by the time anyone can click).
+  function openPanel(kind, section) {
+    if (!openAt(kind, section)) diag("openpanel-miss", "[ExtraSettings] no mounted nav item of kind " + kind + " to open");
   }
 
   // Renders `text` into `node`: plain text, except that each occurrence of a
-  // link's text (spec.links: [{ text, kind }]) becomes an inline button that
-  // opens that panel. A <button> is Tab-focusable and activates on Enter/Space
-  // by itself; the handlers keep the click away from the surrounding row.
+  // link's text (spec.links: [{ text, kind, section? }]) becomes an inline
+  // button that opens that panel, at that section when one is named. A <button>
+  // is Tab-focusable and activates on Enter/Space by itself; the handlers keep the click away from the surrounding row.
   function setLinkedText(node, text, links) {
     node.textContent = "";
     if (!links || !links.length) { node.textContent = text; return; }
@@ -1196,7 +1197,7 @@
     b.addEventListener("click", function (ev) {
       ev.preventDefault();
       ev.stopPropagation();
-      openPanel(link.kind);
+      openPanel(link.kind, link.section);
     });
     // Enter is handled on keydown, whose preventDefault also drops the click the
     // browser would synthesize (no double open); Space keeps the native click.
@@ -1204,7 +1205,7 @@
       if (ev.key !== "Enter") return;
       ev.preventDefault();
       ev.stopPropagation();
-      openPanel(link.kind);
+      openPanel(link.kind, link.section);
     });
     return b;
   }
@@ -1554,7 +1555,7 @@
     return (kind === "x11" ? "X11 display " : "Wayland display ") + display;
   }
 
-  // `host` takes the row (the Computer Use section); `panel` is the whole
+  // `host` takes the row (the page's Options section); `panel` is the whole
   // panel the setup page replaces (defaults to host).
   function renderCuBackgroundRow(host, panel) {
     panel = panel || host;
@@ -1610,15 +1611,17 @@
     return row;
   }
 
-  // --- Computer Use (its own Extra entry) -----------------------------------
-  // The "Cowork (Linux)" page (nav kind "cu"). Cowork and Computer Use are
-  // upstream features everyone expects to work, so they have their own page
-  // rather than rows among the community add-ons. Three sections: Cloud Cowork
-  // (the device key (TPM), cloud Cowork and Dispatch), Local Cowork VM (KVM,
-  // vhost-vsock, the VM tools, whether the VM runs) and Computer Use (this
-  // desktop, then our Computer Use switches), each with only the actions that
-  // apply. Opening the page, Re-check and the end of each action are the only
-  // status reads; nothing here polls.
+  // --- Cowork (Linux) and Computer Use (two Extra entries) ------------------
+  // Cowork and Computer Use are upstream features everyone expects to work, so
+  // they have their own pages rather than rows among the community add-ons.
+  //   "Cowork (Linux)" (kind "cowork"): Cloud Cowork (the device key (TPM),
+  //   cloud Cowork and Dispatch) and Local Cowork VM (KVM, vhost-vsock, the VM
+  //   tools, whether the VM runs).
+  //   "Computer Use" (kind "cu"): Status (policy, this desktop, who uses it) and
+  //   Options (our Computer Use switches).
+  // Both draw from the same status read, each only its own sections and the
+  // actions that apply. Opening a page, Re-check and the end of each action are
+  // the only status reads; nothing here polls.
   // Main side: cdb-cu-status:* in js/extra_settings_main.js. No call takes an
   // argument; the main side decides every path it runs, and the pkexec actions
   // carry the exact command it runs and what that changes, shown before
@@ -1647,9 +1650,9 @@
     return !!api && CUS_KVM_API.every(function (n) { return typeof api[n] === "function"; });
   }
 
-  // The Computer Use switches, below the status block. Same keys, same rows as
-  // they had under Community Features.
+  // The Computer Use switches, under Options on the Computer Use page.
   var CU_ROWS = [
+    renderCuCodeSessionsRow,
     renderCuAskRow,
     renderCuEscapeAbortCuRow,
     renderCuBackgroundRow,
@@ -1793,7 +1796,9 @@
 
   // The status block: the rows and their actions, drawn into the section
   // hosts (`hosts.status` takes the wait line and a failed read, the others
-  // their section's rows). `scope` is the element whose buttons a running
+  // their section's rows). A page passes only the hosts of its own sections:
+  // cloud and local (Cowork (Linux)) or cu (Computer Use).
+  // `scope` is the element whose buttons a running
   // action disables; `recheck` the page's Re-check button.
   // Policy restrictions on Computer Use (cdb-cu-status:read `policy`): every
   // gate of upstream's enable gate that is active, one sentence each saying
@@ -1867,7 +1872,7 @@
 
   function renderCuStatusBlock(scope, hosts, recheck, onState) {
     var running = false;
-    var all = [hosts.status, hosts.cloud, hosts.local, hosts.cu];
+    var all = [hosts.status, hosts.cloud, hosts.local, hosts.cu].filter(Boolean);
     function setBusy(on) {
       running = on;
       Array.prototype.forEach.call(scope.querySelectorAll(".cdbx-cus .cdbx-btn, .cdbx-cus-top .cdbx-btn"), function (b) {
@@ -2018,7 +2023,14 @@
       var canRestart = typeof api.appRelaunch === "function";
       var restartOk = acts.restart === true && canRestart;
 
-      // Cloud Cowork: the device key (TPM) and this run's device state.
+      // Only the sections of the page that asked are drawn.
+      if (hosts.cloud) drawCloud(rows, acts, restartOk, failure);
+      if (hosts.local) drawLocal(rows, acts, canRestart, failure);
+      if (hosts.cu) drawCu(st, rows, acts);
+    }
+
+    // Cloud Cowork: the device key (TPM) and this run's device state.
+    function drawCloud(rows, acts, restartOk, failure) {
       var tpm = cusRow(hosts.cloud, "tpm", rows.tpm);
       accessActs(tpm, "tpm", acts.tpmEnable, acts.tpmDisable, CUS_SECURITY);
       if (typeof acts.tssCommand === "string" && acts.tssCommand) {
@@ -2029,8 +2041,10 @@
       failBlock(tpm, failure, "tpm");
       var cloud = cusRow(hosts.cloud, "cloud", rows.cloud);
       if (restartOk) cloud.aside.appendChild(restartButton());
+    }
 
-      // Local Cowork VM: KVM, vhost-vsock, the VM tools and whether it runs.
+    // Local Cowork VM: KVM, vhost-vsock, the VM tools and whether it runs.
+    function drawLocal(rows, acts, canRestart, failure) {
       if (rows.kvm || rows.vsock || rows.vmTools || rows.vm) {
         var kvm = cusRow(hosts.local, "kvm", rows.kvm);
         accessActs(kvm, "kvm", acts.kvmEnable, acts.kvmDisable, CUS_KVM_SECURITY);
@@ -2050,9 +2064,11 @@
         hosts.local.appendChild(el("div", "cdbx-note cdbx-cus-old",
           "This build's main side does not report the local VM - reinstall to pick it up."));
       }
+    }
 
-      // Computer Use: policy restrictions first (they explain "off"
-      // completely), then this desktop.
+    // Computer Use: policy restrictions first (they explain "off"
+    // completely), then this desktop.
+    function drawCu(st, rows, acts) {
       var restricted = cusPolicyNote(hosts.cu, st.policy);
       var desk = cusRow(hosts.cu, "desktop", rows.desktop);
       if (restricted) {
@@ -2107,10 +2123,9 @@
     load(null);
   }
 
-  // The page's three sections, in order. `id` is the data-cdbx-section value
-  // a deep link scrolls to.
   // "How Cowork chooses where a task runs": a closed help block at the top of
-  // the page (facts as of 4.23118.0). Links are fixed URLs on plain anchors
+  // the Cowork (Linux) page (facts as of 4.23118.0).
+  // Links are fixed URLs on plain anchors
   // that open a new window (upstream's window-open handling decides where);
   // nothing here hands a URL to main. In 3P only the local line applies.
   var CUS_HELP_DOC = "https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/cowork.md#how-cowork-chooses-cloud-or-local";
@@ -2151,29 +2166,105 @@
     box.open = open;
   }
 
-  var CUS_SECTIONS = [
-    { id: "cloud", title: "Cloud Cowork" },
-    { id: "local", title: "Local Cowork VM" },
-    { id: "cu", title: "Computer Use" }
-  ];
-
-  function renderCu(panel, target) {
+  // The parts both pages share: the title with Re-check, the sub text, and one
+  // element per section. hosts.status holds the wait line and a failed read;
+  // the others (cusHost) take their section's rows.
+  function cusPage(panel, title, sub) {
     clear(panel);
     var top = el("div", "cdbx-cus-top");
-    top.appendChild(el("div", "cdbx-h1", "Cowork (Linux)"));
+    top.appendChild(el("div", "cdbx-h1", title));
     var recheck = cusButton("Re-check", "Run the checks again");
     top.appendChild(recheck);
     panel.appendChild(top);
-    panel.appendChild(el("div", "cdbx-sub",
+    panel.appendChild(el("div", "cdbx-sub", sub));
+    return recheck;
+  }
+  function cusStatusHost(panel, hosts, recheck) {
+    if (cuStatusApiOk()) {
+      hosts.status = el("div", "cdbx-cus cdbx-cus-status");
+      panel.appendChild(hosts.status);
+      return true;
+    }
+    recheck.remove();
+    panel.appendChild(el("div", "cdbx-error",
+      "This build's preload does not expose the Cowork and Computer Use status bridge - reinstall to pick it up."));
+    return false;
+  }
+  // `id` is the data-cdbx-section value a deep link scrolls to.
+  function cusSection(panel, id, title) {
+    var wrap = el("div", "cdbx-cus-section");
+    wrap.setAttribute("data-cdbx-section", id);
+    var head = el("div", "cdbx-sec-h");
+    head.appendChild(el("span", "cdbx-sec-t", title));
+    wrap.appendChild(head);
+    panel.appendChild(wrap);
+    return wrap;
+  }
+  function cusHost(wrap) {
+    var host = el("div", "cdbx-cus");
+    wrap.appendChild(host);
+    return host;
+  }
+  // One line that links to the other page (setLinkedText).
+  function cusCrossNote(host, text, link) {
+    var note = el("div", "cdbx-note cdbx-cus-foot");
+    note.setAttribute("data-cdbx-cross", link.kind);
+    setLinkedText(note, text, [link]);
+    host.appendChild(note);
+  }
+  function cusDiagnoseNote(host) {
+    var note = el("div", "cdbx-note cdbx-cus-foot",
+      "Full report for an issue: run claude-desktop --diagnose in a terminal.");
+    note.setAttribute("data-cdbx-diagnose", "");
+    host.appendChild(note);
+  }
+  // A search result opens the page at one of its rows or sections.
+  function cusGoTo(panel, target) {
+    if (!target) return;
+    if (target.rowTitle) {
+      flashRowByTitle(panel, target.rowTitle);
+    } else if (target.section) {
+      var secNode = panel.querySelector('[data-cdbx-section="' + target.section + '"]');
+      if (secNode) {
+        try { secNode.scrollIntoView({ block: "start" }); } catch (e) {}
+      }
+    }
+  }
+
+  // Extra -> Cowork (Linux): the help block, then Cloud Cowork and Local Cowork
+  // VM. It has no switches, so no jsonc footnote either.
+  function renderCowork(panel, target) {
+    var recheck = cusPage(panel, "Cowork (Linux)",
       "Cowork runs each task in Anthropic's cloud or in a VM on this computer. Cloud tasks reach this desktop only " +
-      "when it connects as a device with a key kept in its TPM; the local VM needs KVM. Code sessions use Computer " +
-      "Use on this desktop directly."));
+      "when it connects as a device with a key kept in its TPM; the local VM needs KVM.");
 
     var help = el("details", "cdbx-cus-what cdbx-cus-help");
     fillCusHelp(help, null);
     panel.appendChild(help);
 
-    var apiOk = cuStatusApiOk();
+    var hosts = {};
+    var apiOk = cusStatusHost(panel, hosts, recheck);
+    var cloud = cusSection(panel, "cloud", "Cloud Cowork");
+    var local = cusSection(panel, "local", "Local Cowork VM");
+    if (apiOk) {
+      hosts.cloud = cusHost(cloud);
+      hosts.local = cusHost(local);
+    }
+    cusCrossNote(panel, "Computer Use on this desktop and its switches: Settings > Extra > Computer Use.",
+      { text: "Settings > Extra > Computer Use", kind: "cu" });
+    if (apiOk) {
+      cusDiagnoseNote(panel);
+      renderCuStatusBlock(panel, hosts, recheck);
+    }
+    cusGoTo(panel, target);
+  }
+
+  // Extra -> Computer Use: Status (this desktop), then Options (our switches).
+  function renderCu(panel, target) {
+    var recheck = cusPage(panel, "Computer Use",
+      "With Computer Use, Claude sees and controls the apps on this desktop. Code sessions and local Cowork use it " +
+      "directly; cloud Cowork and Dispatch also need this computer's device key.");
+
     var hosts = {};
     // What the status read answered, for rows that need a session fact:
     // watch(fn) calls fn with the latest read now and after every Re-check.
@@ -2192,58 +2283,28 @@
         ctx.glowWatchers.forEach(function (fn) { fn(on); });
       }
     };
+    var apiOk = cusStatusHost(panel, hosts, recheck);
+    var status = cusSection(panel, "status", "Status");
+    if (apiOk) hosts.cu = cusHost(status);
+    cusCrossNote(status, "Device key for cloud Cowork and Dispatch: Settings > Extra > Cowork (Linux) > Cloud Cowork.",
+      { text: "Settings > Extra > Cowork (Linux) > Cloud Cowork", kind: "cowork", section: "cloud" });
     if (apiOk) {
-      hosts.status = el("div", "cdbx-cus cdbx-cus-status");
-      panel.appendChild(hosts.status);
-    } else {
-      recheck.remove();
-      panel.appendChild(el("div", "cdbx-error",
-        "This build's preload does not expose the Computer Use status bridge - reinstall to pick it up."));
-    }
-    var cuWrap = null;
-    CUS_SECTIONS.forEach(function (sec) {
-      var wrap = el("div", "cdbx-cus-section");
-      wrap.setAttribute("data-cdbx-section", sec.id);
-      var head = el("div", "cdbx-sec-h");
-      head.appendChild(el("span", "cdbx-sec-t", sec.title));
-      wrap.appendChild(head);
-      if (apiOk) {
-        hosts[sec.id] = el("div", "cdbx-cus");
-        wrap.appendChild(hosts[sec.id]);
-      }
-      panel.appendChild(wrap);
-      if (sec.id === "cu") cuWrap = wrap;
-    });
-    if (apiOk) {
-      cuWrap.appendChild(el("div", "cdbx-note cdbx-cus-foot",
-        "Full report for an issue: run claude-desktop --diagnose in a terminal."));
+      cusDiagnoseNote(status);
       renderCuStatusBlock(panel, hosts, recheck, function (st) {
         ctx.status = st;
         ctx.watchers.forEach(function (fn) { fn(st); });
       });
     }
 
-    // The switches share one "Options" heading inside the Computer Use
-    // section, drawn here (each row passes sharedSection); it goes again when
-    // no switch row is there to carry it. The background-display row opens
-    // its setup page in the whole panel.
-    var opts = el("div", "cdbx-sec-h");
-    opts.appendChild(el("span", "cdbx-sec-t", "Options"));
-    cuWrap.appendChild(opts);
+    // The switches share this one "Options" heading (each row passes
+    // sharedSection); it goes again when no switch row is there to carry it.
+    // The background-display row opens its setup page in the whole panel.
+    var opts = cusSection(panel, "options", "Options");
     var rows = 0;
-    CU_ROWS.forEach(function (render) { if (render(cuWrap, panel, ctx)) rows++; });
+    CU_ROWS.forEach(function (render) { if (render(opts, panel, ctx)) rows++; });
     if (!rows) opts.remove();
     jsoncFootnote(panel);
-    if (target) {
-      if (target.rowTitle) {
-        flashRowByTitle(panel, target.rowTitle);
-      } else if (target.section) {
-        var secNode = panel.querySelector('[data-cdbx-section="' + target.section + '"]');
-        if (secNode) {
-          try { secNode.scrollIntoView({ block: "start" }); } catch (e) {}
-        }
-      }
-    }
+    cusGoTo(panel, target);
   }
 
   function copyTextWithFallback(text, selectNode) {
@@ -2384,7 +2445,7 @@
   // one slow probe never holds up the rest.
   function renderCuBackground(panel) {
     clear(panel);
-    var back = el("button", "cdbx-btn cdbx-cubg-back", "Back to Cowork (Linux)");
+    var back = el("button", "cdbx-btn cdbx-cubg-back", "Back to Computer Use");
     back.type = "button";
     back.addEventListener("click", function () { renderCu(panel); });
     panel.appendChild(back);
@@ -3474,13 +3535,13 @@
   // Cowork take it at the first Computer Use action of a turn), so a flip
   // applies from the next task.
   // One setting, two views: the same row on Community Features (its own
-  // "Computer Use" group) and on the Cowork (Linux) page under Computer Use ->
-  // Options (cuPage). Both read and write cdb-cu-esc:* and each page reads it
+  // "Computer Use" group) and on the Computer Use page under Options (cuPage).
+  // Both read and write cdb-cu-esc:* and each page reads it
   // afresh every time it is drawn, so a flip on one shows on the other.
   function renderCuEscapeAbortCuRow(panel) { return renderCuEscapeAbortRow(panel, true); }
   function renderCuEscapeAbortRow(panel, cuPage) {
     return renderToggleRow(panel, {
-      // On the Cowork (Linux) page: under the Options heading renderCu draws.
+      // On the Computer Use page: under the Options heading renderCu draws.
       section: cuPage ? "Options" : void 0,
       sharedSection: !!cuPage,
       title: "Escape stops Computer Use",
@@ -3869,9 +3930,9 @@
   function renderCustomShortcutsRow(panel) {
     return renderToggleRow(panel, {
       title: "Custom shortcuts",
-      note: "Assign custom keyboard shortcuts for Voice mode, New voice chat, Read Aloud, and Send now on queued messages. Configure bindings in Settings > Extra > Custom Shortcuts. Off and unbound by default; applies live.",
+      note: "Assign custom keyboard shortcuts for Voice mode, New voice chat, Read Aloud, Send now on queued messages, Cancel Quick write, and Stop Computer Use. Configure bindings in Settings > Extra > Custom Shortcuts. Off and unbound by default; applies live.",
       links: [{ text: "Settings > Extra > Custom Shortcuts", kind: "shortcuts" }],
-      keywords: "hotkey keybind voice mode speech tts read aloud dictate send now queue queued shortcut",
+      keywords: "hotkey keybind voice mode speech tts read aloud dictate send now queue queued cancel quick write stop computer use escape shortcut",
       ariaLabel: "enable custom keyboard shortcuts",
       read: "customShortcutsRead",
       write: "customShortcutsSet",
@@ -5692,8 +5753,8 @@
   }
 
   // --- Anthropic flag state, shared ----------------------------------------
-  // What the Anthropic Features page and the Computer Use page's drawn-cursor
-  // row both read: the maps of one cdb-flags:read answer, and the two questions
+  // What the Anthropic Features page and the Computer Use page's two flag rows
+  // (Code sessions, drawn cursor) read: the maps of one cdb-flags:read answer, and the two questions
   // asked of them. One definition, so the pages cannot disagree.
   function gbFlagMaps(state) {
     return {
@@ -5706,17 +5767,16 @@
   }
 
   // The value the switch shows: the one SAVED to apply, so a click always
-  // writes its opposite. A .jsonc override wins, then a .json override; with
-  // none, what the running store (the server payload with overrides merged,
-  // once it has loaded) or the account serves, then the saved files' built-ins.
+  // writes its opposite. A .jsonc override wins, then a .json override, then our
+  // built-in forces, then what the account serves. Not the running store: it
+  // still carries an override that was cleared since the last flag load.
   function gbFlagIsOn(m, id) {
     var has = Object.prototype.hasOwnProperty;
     if (has.call(m.jsoncIds, id)) return m.jsoncIds[id] === true;
     if (has.call(m.overrides, id)) return m.overrides[id] === true;
-    var entry = m.effective[id] || m.server[id];
-    if (entry) return entry.on === true;
     if (has.call(m.builtins, id)) return m.builtins[id] === true;
-    return false;
+    var entry = m.server[id];
+    return !!entry && entry.on === true;
   }
 
   // What the running app reports for the flag right now, or null when the
@@ -5751,6 +5811,197 @@
   // follow Anthropic (no override, the default), forced on, forced off - the
   // switch writes on/off, "clear" removes the override.
   var CU_DRAWN_CURSOR_FLAG = "1916550538";
+
+  // --- Computer Use in Code sessions (two Anthropic flags, one switch) ------
+  // Where Anthropic's rollout has Computer Use on for chats only, upstream
+  // refuses a local Code session's calls unless both flags below are on. Off
+  // (the default) writes nothing and follows Anthropic; on forces both flags
+  // through the same channels and helpers as the drawn-cursor row, so this row
+  // and the Anthropic page show the same state. Off removes the overrides, it
+  // never forces a flag off. A flag the .jsonc sets is never written here.
+  var CU_CODE_FLAGS = ["2461748452", "3676943315"];
+
+  // Everything the row shows and may write, from one flags read.
+  function cuCodeState(maps, storeSeen) {
+    var has = Object.prototype.hasOwnProperty;
+    var flags = CU_CODE_FLAGS.map(function (id) {
+      var locked = has.call(maps.jsoncIds, id);
+      var mine = !locked && has.call(maps.overrides, id);
+      var on = gbFlagIsOn(maps, id);
+      var where = locked ? "set to " + JSON.stringify(maps.jsoncIds[id]) + " in claude-desktop-extra.jsonc"
+        : mine ? "your override (" + JSON.stringify(maps.overrides[id]) + ")"
+        : !storeSeen ? "not loaded yet"
+        : on ? "on for your account" : "off for your account";
+      return { id: id, locked: locked, mine: mine, on: on, where: where, running: gbFlagRunning(maps, id) };
+    });
+    function every(k) { return flags.every(function (f) { return f[k]; }); }
+    function some(k) { return flags.some(function (f) { return f[k]; }); }
+    var on = every("on");
+    var lockedOff = flags.some(function (f) { return f.locked && !f.on; });
+    var forcedOff = flags.some(function (f) { return (f.locked || f.mine) && !f.on; });
+    var partly = !on && !forcedOff && flags.some(function (f) { return (f.locked || f.mine) && f.on; });
+    var list = flags.map(function (f) { return f.id + " " + f.where; }).join(", ");
+    var line;
+    if (on && every("locked")) line = "on - locked, both flags are set in claude-desktop-extra.jsonc";
+    else if (on && every("mine")) line = "on - your override forces both flags on";
+    else if (on && !some("locked") && !some("mine")) line = "on - Anthropic has both flags on for your account";
+    else if (on) line = "on - " + list;
+    else if (lockedOff) line = "off - locked: " + list;
+    else if (forcedOff) line = "off - forced off: " + list;
+    else if (partly) line = "partly on, Code sessions need both flags: " + list;
+    else line = "off - Code sessions follow Anthropic's rollout for your account (" + list + ")";
+    // What the running app has, when that differs from what is saved.
+    var known = flags.every(function (f) { return f.running !== null; });
+    var pending = known && every("running") !== on;
+    if (pending) line += ". Not applied yet, still " + (on ? "off" : "on") + " right now";
+    return {
+      on: on,
+      line: line,
+      pending: pending,
+      runningKnown: known,
+      // Off can only remove overrides made here or on the Anthropic page.
+      canToggle: on ? some("mine") : !lockedOff,
+      canClear: !on && some("mine"),
+      anyLocked: some("locked"),
+      toSet: flags.filter(function (f) { return !f.locked && !(f.mine && f.on); }).map(function (f) { return f.id; }),
+      toUnset: flags.filter(function (f) { return f.mine; }).map(function (f) { return f.id; })
+    };
+  }
+
+  function renderCuCodeSessionsRow(host) {
+    if (!api || typeof api.flagsRead !== "function" || typeof api.flagsSet !== "function" ||
+        typeof api.flagsUnset !== "function") return;
+    var list = el("div", "cdbx-list");
+    var node = el("div", "cdbx-row");
+    node.setAttribute("data-cdbx-cu-code", "1");
+    var main = el("div", "cdbx-row-main");
+    main.appendChild(el("div", "cdbx-id", "Computer Use in Code sessions"));
+    main.appendChild(el("div", "cdbx-note",
+      "Lets Code sessions on this computer use Computer Use where Anthropic has it switched on for chats only. There, " +
+      "a Code session is refused with \"Computer use is not available here right now. The user's organization may have " +
+      "turned it off ...\"."));
+    main.appendChild(el("div", "cdbx-note",
+      "On overrides two Anthropic rollout flags: " + CU_CODE_FLAGS[0] + " (Computer Use in the Code tab) and " +
+      CU_CODE_FLAGS[1] + " (Computer Use on Linux). Off follows Anthropic. With it on, a Code session can see the " +
+      "screen and control the apps you approve (any app while \"Ask before Computer Use controls an app\" is off). " +
+      "Your organization's Computer use setting, the managed computerUseEnabled setting and that approval still apply."));
+    main.appendChild(el("div", "cdbx-note",
+      "Saved at once. The app reads its flags when it starts, about once an hour and when the account changes; from " +
+      "that read on, the change also applies to Code sessions that are already open. Restart Claude Desktop to apply it now."));
+    var stateLine = el("div", "cdbx-state", "Loading...");
+    main.appendChild(stateLine);
+    node.appendChild(main);
+
+    var aside = el("div", "cdbx-row-aside");
+    node.appendChild(aside);
+    var restart = null;
+    if (typeof api.appRelaunch === "function") {
+      restart = restartButton();
+      restart.classList.add("cdbx-hide");
+      aside.appendChild(restart);
+    }
+    var clearBtn = el("button", "cdbx-clear cdbx-hide", "clear");
+    clearBtn.type = "button";
+    clearBtn.title = "Remove your overrides of these flags and follow Anthropic again";
+    aside.appendChild(clearBtn);
+    var toggle = el("button", "cdbx-switch");
+    toggle.type = "button";
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-checked", "false");
+    toggle.setAttribute("aria-label", "let Code sessions use Computer Use");
+    toggle.disabled = true;
+    aside.appendChild(toggle);
+    list.appendChild(node);
+    host.appendChild(list);
+
+    var maps = null;
+    var storeSeen = false;
+    var st = null;
+    var changed = false;
+
+    function take(state) {
+      maps = gbFlagMaps(state);
+      storeSeen = state.storeSeen === true;
+    }
+    function sync() {
+      st = cuCodeState(maps, storeSeen);
+      toggle.setAttribute("aria-checked", st.on ? "true" : "false");
+      toggle.disabled = !st.canToggle;
+      toggle.title = st.canToggle ? ""
+        : st.anyLocked ? "Edit claude-desktop-extra.jsonc to change this"
+        : "Anthropic has this on for your account. To force a flag off, use the Anthropic page.";
+      clearBtn.disabled = false;
+      clearBtn.classList.toggle("cdbx-hide", !st.canClear);
+      stateLine.textContent = st.line;
+      if (restart) restart.classList.toggle("cdbx-hide", !(st.pending || (changed && !st.runningKnown)));
+    }
+
+    // One flag after the other. A failed write ends in a fresh read, so the row
+    // shows what is really saved, and the toast names what is not.
+    function write(ids, value) {
+      var errors = [];
+      toggle.disabled = true;
+      clearBtn.disabled = true;
+      return ids.reduce(function (before, id) {
+        return before.then(function () {
+          // Switching on stops at the first failure; switching off goes on, so
+          // as many overrides as possible are removed.
+          if (errors.length && value) return;
+          return Promise.resolve().then(function () {
+            return value ? api.flagsSet(id, true) : api.flagsUnset(id);
+          }).then(function (res) {
+            if (failed(res)) { errors.push(id + ": " + reason(res)); return; }
+            changed = true;
+            if (value) maps.overrides[id] = true;
+            else delete maps.overrides[id];
+          }, function (err) { errors.push(id + ": " + (err && err.message ? err.message : String(err))); });
+        });
+      }, Promise.resolve()).then(function () {
+        if (!errors.length) return;
+        return Promise.resolve().then(function () { return api.flagsRead(); })
+          .then(function (state) { if (!failed(state)) take(state); }, function () {});
+      }).then(function () {
+        sync();
+        if (errors.length) {
+          toast("Could not " + (value ? "switch on" : "switch off") + " completely - " + errors.join("; "), true);
+          return;
+        }
+        node.classList.add("cdbx-flash");
+        setTimeout(function () { node.classList.remove("cdbx-flash"); }, 700);
+        toast(value ? "Computer Use in Code sessions is on - saved, restart to apply it now"
+          : st.on ? "Your overrides are removed - Anthropic has both flags on for your account"
+          : st.anyLocked ? "Your override is removed - claude-desktop-extra.jsonc still sets a flag"
+          : "Code sessions follow Anthropic again - saved, restart to apply it now");
+      });
+    }
+
+    Promise.all([
+      typeof api.flagsCatalog === "function" ? api.flagsCatalog() : Promise.resolve(null),
+      api.flagsRead()
+    ]).then(function (both) {
+      var catalog = both[0];
+      var state = both[1];
+      // A build that no longer knows one of the flags cannot be switched on.
+      if (catalog && !failed(catalog) && Array.isArray(catalog.entries) &&
+          !CU_CODE_FLAGS.every(function (id) { return catalog.entries.some(function (e) { return e && e.id === id; }); })) {
+        list.remove();
+        return;
+      }
+      if (failed(state) && /Linux only/.test(reason(state))) { list.remove(); return; }
+      if (failed(state)) { stateLine.textContent = "Unavailable: " + reason(state); return; }
+      take(state);
+      sync();
+      toggle.addEventListener("click", function () {
+        if (toggle.disabled) return;
+        if (st.on) write(st.toUnset, false);
+        else write(st.toSet, true);
+      });
+      clearBtn.addEventListener("click", function () { if (!clearBtn.disabled) write(st.toUnset, false); });
+    }, function (err) {
+      stateLine.textContent = "Unavailable: " + (err && err.message ? err.message : String(err));
+    });
+    return list;
+  }
 
   // --- Computer Use: show the glow ----------------------------------------
   // On by default (main answers enabled unless the key is false). Main side:
@@ -6950,20 +7201,22 @@
     var gs = act.globalStatus;
     if (!gs) return "";
     if (gs.registered === true) return "Global hotkey registered with the desktop session.";
+    var inApp = act.globalOnly ? "." : "; in-app trigger still works.";
     if (gs.reason === "no-portal") {
+      if (act.globalOnly) return "This desktop has no Global keys for apps; bind the command below in your compositor.";
       return "Global registration unavailable in this Wayland compositor; works in-app or via the compositor command below.";
     }
     if (gs.reason === "in-use" || gs.reason === "registration-failed") {
-      return "Global registration was refused (shortcut may already be held by another app); in-app trigger still works.";
+      return "Global registration was refused (shortcut may already be held by another app)" + inApp;
     }
-    return "Global registration inactive (" + String(gs.reason || "unavailable") + "); in-app trigger still works.";
+    return "Global registration inactive (" + String(gs.reason || "unavailable") + ")" + inApp;
   }
 
   function renderShortcuts(panel, target) {
     clear(panel);
     panel.appendChild(el("div", "cdbx-h1", "Custom Shortcuts"));
     panel.appendChild(el("div", "cdbx-sub",
-      "Assign custom keyboard shortcuts for Voice mode, Read Aloud, and Send now on queued messages. Separate from Claude Desktop's " +
+      "Assign custom keyboard shortcuts for Voice mode, Read Aloud, Send now on queued messages, cancelling Quick write, and stopping Computer Use. Separate from Claude Desktop's " +
       "built-in Desktop app shortcuts so upstream defaults and custom Linux extras stay independent."));
 
     if (!api || typeof api.customShortcutsRead !== "function") {
@@ -7056,6 +7309,7 @@
         var titleText = act.title + (act.locked ? " (locked in .jsonc)" : "");
         main.appendChild(el("div", "cdbx-id", titleText));
         if (act.description) main.appendChild(el("div", "cdbx-note", act.description));
+        if (act.note) main.appendChild(el("div", "cdbx-note", act.note));
 
         var gMsg = state.enabled ? describeGlobalStatus(act) : "";
         if (gMsg) main.appendChild(el("div", "cdbx-state", gMsg));
@@ -7073,10 +7327,11 @@
         optApp.value = "app";
         var optGlobal = el("option", null, "Global");
         optGlobal.value = "global";
-        scopeSel.appendChild(optApp);
+        if (!act.globalOnly) scopeSel.appendChild(optApp);
         scopeSel.appendChild(optGlobal);
         scopeSel.value = act.scope === "global" ? "global" : "app";
-        scopeSel.disabled = !!act.locked;
+        scopeSel.disabled = !!(act.locked || act.globalOnly);
+        if (act.globalOnly) scopeSel.title = "This action works as a Global shortcut only";
         if (act.locked) scopeSel.title = "Edit claude-desktop-extra.jsonc to change this";
         scopeSel.addEventListener("change", function () {
           if (act.locked || typeof api.customShortcutsScope !== "function") return;
@@ -7283,7 +7538,7 @@
         sess.note || "In-app shortcuts work inside focused Claude windows on X11, XWayland, and Wayland."));
       var cliWrap = el("div", "cdbx-sc-cli");
       actions.forEach(function (act) {
-        var cmd = "claude-desktop " + cliFlag + " " + act.slug;
+        var cmd = (state.cliCommand || "claude-desktop") + " " + cliFlag + " " + act.slug;
         var cliRow = el("div", "cdbx-sc-cli-row");
         var codeEl = el("code", null, cmd);
         var copyBtn = el("button", "cdbx-btn", "Copy");
@@ -7301,7 +7556,7 @@
 
       // Footer: two-click Reset all + jsoncFootnote
       var hasEditableBinding = actions.some(function (a) {
-        return !a.locked && (!!a.accelerator || a.scope === "global");
+        return !a.locked && (!!a.accelerator || (a.scope === "global" && !a.globalOnly));
       });
       var foot = el("div", "cdbx-sc-foot");
       var resetBtn = el("button", "cdbx-btn cdbx-sc-reset", "Reset all shortcuts");
@@ -7372,6 +7627,7 @@
   var PANELS = {
     themes: renderThemes,
     features: renderFeatures,
+    cowork: renderCowork,
     cu: renderCu,
     models: renderModels,
     shortcuts: renderShortcuts,
@@ -7537,9 +7793,13 @@
       title: "Community Features",
       keywords: "community extra optional switches tweaks customization features"
     },
-    cu: {
+    cowork: {
       title: "Cowork (Linux)",
-      keywords: "cowork computer use linux vm kvm tpm dispatch cloud local qemu ovmf virtiofsd vsock"
+      keywords: "cowork linux vm kvm tpm device key dispatch cloud local qemu ovmf virtiofsd vsock"
+    },
+    cu: {
+      title: "Computer Use",
+      keywords: "computer use linux desktop control screen screenshots mouse keyboard glow cursor background display"
     },
     models: {
       title: "Custom models",
@@ -7622,12 +7882,15 @@
     { kind: "features", title: "Escape stops Computer Use", rowTitle: "Escape stops Computer Use",
       keywords: "escape esc abort stop cancel computer use hotkey" },
     // Cowork (Linux)
-    { kind: "cu", title: "Cloud Cowork", section: "cloud",
+    { kind: "cowork", title: "Cloud Cowork", section: "cloud",
       keywords: "device key tpm dispatch cloud cowork" },
-    { kind: "cu", title: "Local Cowork VM", section: "local",
+    { kind: "cowork", title: "Local Cowork VM", section: "local",
       keywords: "kvm /dev/kvm vsock /dev/vhost-vsock qemu ovmf virtiofsd local vm" },
-    { kind: "cu", title: "Computer Use", section: "cu",
+    // Computer Use
+    { kind: "cu", title: "This desktop", section: "status",
       keywords: "desktop screen sharing screenshots portal kwin wlroots x11 wayland" },
+    { kind: "cu", title: "Computer Use in Code sessions", rowTitle: "Computer Use in Code sessions",
+      keywords: "code tab code session not available here right now organization may have turned it off refused rollout growthbook flag 2461748452 3676943315" },
     { kind: "cu", title: "Ask before Computer Use controls an app", rowTitle: "Ask before Computer Use controls an app",
       keywords: "permission prompt approve app computer use" },
     { kind: "cu", title: "Computer Use on a background display", rowTitle: "Computer Use on a background display",
@@ -8477,15 +8740,17 @@
   }
 
   // --- deep link: window.__cdbExtraOpen(kind, section) -----------------------
-  // Opens one of our panels (a NAV_ITEMS kind) and, for "cu", scrolls to one of
-  // its sections ("cloud" | "local" | "cu"; anything else: the top). Used by the
-  // Cowork header icon. With the settings dialog mounted it opens at once;
+  // Opens one of our panels (a NAV_ITEMS kind) and scrolls to one of its
+  // sections: "cowork" has "cloud" | "local", "cu" (Computer Use) has "status" |
+  // "options"; anything else opens the page at the top. Used by the Cowork
+  // header icon ("cowork") and the links between the two pages.
+  // With the settings dialog mounted it opens at once;
   // otherwise it asks main to navigate this view to upstream's settings
   // (cdb-extra:open-settings, a fixed route) and leaves a pending entry the next
   // successful install() honours within PENDING_MS. No timers: the mount is
   // what finishes it.
   var PENDING_MS = 10000;
-  var SECTIONS = { cu: { cloud: true, local: true, cu: true } };
+  var SECTIONS = { cowork: { cloud: true, local: true }, cu: { status: true, options: true } };
   function navItemOf(kind) {
     for (var i = 0; i < NAV_ITEMS.length; i++) if (NAV_ITEMS[i].kind === kind) return NAV_ITEMS[i];
     return null;

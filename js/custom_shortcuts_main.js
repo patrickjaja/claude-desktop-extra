@@ -70,6 +70,33 @@
       title: "Send queued message now",
       description: "Click \"Send now\" on a queued message so Claude reads it immediately instead of waiting for the current turn.",
       focusWindow: false
+    },
+    {
+      // Runs in this process (cancelQuickWrite), never in the page. The key is
+      // pressed while another app has the focus, so there is no in-app scope.
+      id: "cancelQuickWrite",
+      slug: "cancel-quick-write",
+      title: "Cancel Quick write",
+      description: "Cancel a running Quick write: nothing is typed. For when another app takes Escape. " +
+        "Global only, and the key is held all the time, not only while you dictate. " +
+        "One key fits one hold key: Ctrl+F9 for Dictate, Ctrl+Shift+F9 for Speak, Alt+F9 for Type. " +
+        "After you let go, any of them works.",
+      focusWindow: false,
+      globalOnly: true,
+      exampleKey: "F9"
+    },
+    {
+      // Runs in this process (stopComputerUse), never in the page. Claude works
+      // in other apps then, so there is no in-app scope.
+      id: "stopComputerUse",
+      slug: "stop-computer-use",
+      title: "Stop Computer Use",
+      description: "Stop Computer Use while Claude is working, like Escape does. For desktops where Escape does not stop it, " +
+        "for example GNOME and niri, or when you want another key. " +
+        "Global only, and the key is held all the time, not only while Claude works.",
+      focusWindow: false,
+      globalOnly: true,
+      exampleKey: "F10"
     }
   ];
 
@@ -466,6 +493,7 @@
           : (jsBindings && Object.prototype.hasOwnProperty.call(jsBindings, id))
             ? normalizeBindingSpec(jsBindings[id])
             : { accelerator: "", scope: "app" };
+      if (act.globalOnly) chosen.scope = "global";
       if (chosen.accelerator && seenAccels[chosen.accelerator]) {
         chosen = { accelerator: "", scope: chosen.scope, duplicateOf: seenAccels[chosen.accelerator] };
       } else if (chosen.accelerator) {
@@ -498,7 +526,7 @@
       var entry = b[ACTIONS[i].id];
       if (!entry) continue;
       if (entry.accelerator) return false;
-      if (entry.scope && entry.scope !== "app") return false;
+      if (entry.scope && entry.scope !== "app" && !ACTIONS[i].globalOnly) return false;
     }
     return true;
   }
@@ -545,9 +573,10 @@
 
     // Prune clean empty binding entries.
     Object.keys(cur.bindings).forEach(function (k) {
-      if (!lookupAction(k)) { delete cur.bindings[k]; return; }
+      var known = lookupAction(k);
+      if (!known) { delete cur.bindings[k]; return; }
       var e = cur.bindings[k];
-      if (!e || typeof e !== "object" || (!e.accelerator && (!e.scope || e.scope === "app"))) {
+      if (!e || typeof e !== "object" || (!e.accelerator && (!e.scope || e.scope === "app" || known.globalOnly))) {
         delete cur.bindings[k];
       }
     });
@@ -944,6 +973,74 @@
     } catch (e) {}
   }
 
+  // --- Cancel Quick write --------------------------------------------------
+  // __cdbQuickWriteController is upstream's Quick write controller, kept there by
+  // the patch (sub-patch B) on X11 and Wayland alike. Not an imitated Escape: that
+  // one types the raw words while a dictation is being cleaned up, and answers a
+  // consent card with a lasting "never". cancelQuietly() drops the text in every
+  // state, hides the bar or card, gives the taken keys back and stores nothing.
+  // Returns the state it was in, or "" when there was nothing to cancel. Text that
+  // is just being pasted counts as done: upstream is idle by then.
+  function cancelQuickWrite() {
+    var c = globalThis.__cdbQuickWriteController;
+    if (!c) return "";
+    var was = c.state.kind;
+    if (was !== "idle") c.cancelQuietly("escape");
+    // Still held: upstream may not have started on this hold yet (it is idle for a
+    // moment then). A stray key makes it refuse to, and ignore the rest of the hold.
+    if (c.hold.from > 0 && c.hold.until === null && !c.hold.strayed) {
+      c.nativeEvent({ kind: "stray" });
+      if (was === "idle") was = "starting";
+    }
+    return was === "idle" ? "" : was;
+  }
+
+  // --- Stop Computer Use ---------------------------------------------------
+  // __cdbCuStopAll is upstream's own "stop every holder", kept there by the patch
+  // (sub-patch C): what an Escape of the user's reaches, for the session that
+  // holds the screen and for every session that holds a single app. It does not
+  // depend on the "Escape stops Computer Use" switch. Returns how many sessions
+  // it stopped, 0 when Claude is not using the computer.
+  function stopComputerUse() {
+    var stopAll = globalThis.__cdbCuStopAll;
+    if (typeof stopAll !== "function") throw new Error("this build does not expose Computer Use's stop");
+    return stopAll("[custom-shortcuts] Stop Computer Use").length;
+  }
+
+  // How this app is started from a shell, for the commands the page shows.
+  function cliCommand() {
+    var cmd = "claude-desktop";
+    var img = process.env.APPIMAGE;
+    if (img) cmd = /^[\w@%+=:.\/-]+$/.test(img) ? img : "'" + img.replace(/'/g, "'\\''") + "'";
+    return process.env.CLAUDE_PROFILE ? cmd + " --profile=" + process.env.CLAUDE_PROFILE : cmd;
+  }
+
+  // What the desktop asks for besides a Global key, for the Global only actions.
+  // "" when that is enough.
+  function globalOnlyNote(act) {
+    if (!act.globalOnly) return "";
+    var s = detectSessionRaw();
+    if (act.id === "cancelQuickWrite") {
+      var st = null;
+      try { st = globalThis.__cdbQuickWrite.status(); } catch (e) {}
+      if (st && st.wayland && !st.provided) {
+        return "Quick write is not available on this desktop, so this action does nothing here.";
+      }
+    }
+    var cmd = cliCommand() + " --trigger-shortcut " + act.slug;
+    if (s.family === "sway") {
+      return "sway gives apps no Global keys. Add this to your sway configuration instead: bindsym Ctrl+" + act.exampleKey + " exec " + cmd;
+    }
+    if (s.family === "hyprland") {
+      return "Hyprland fires no Global key without a bind of your own. In hyprland.conf: bind = CTRL, " + act.exampleKey + ", exec, " + cmd +
+        " - in a Lua configuration: hl.bind(\"CTRL + " + act.exampleKey + "\", hl.dsp.exec_cmd(" + JSON.stringify(cmd) + "))";
+    }
+    if (s.sessionType === "xwayland") {
+      return "In XWayland mode a Global key only fires while an X11 window has the focus. Bind this command in your desktop's keyboard settings instead: " + cmd;
+    }
+    return "";
+  }
+
   function triggerAction(actionIdOrSlug, source, targetWc) {
     var act = lookupActionAny(actionIdOrSlug);
     if (!act) {
@@ -959,6 +1056,26 @@
         action: act.id,
         error: "Custom shortcuts are disabled (enable them in Settings -> Extra -> Custom Shortcuts)"
       });
+    }
+    if (act.id === "cancelQuickWrite") {
+      try {
+        var was = cancelQuickWrite();
+        if (was) log("Quick write cancelled (was " + was + ") source=" + String(source || "unknown"));
+        return Promise.resolve({ ok: true, action: act.id, cancelled: !!was });
+      } catch (e) {
+        log("Quick write could not be cancelled: " + ((e && e.message) || String(e)));
+        return Promise.resolve({ ok: false, action: act.id, error: "Quick write could not be cancelled" });
+      }
+    }
+    if (act.id === "stopComputerUse") {
+      try {
+        var count = stopComputerUse();
+        if (count) log("Computer Use stopped (sessions: " + count + ") source=" + String(source || "unknown"));
+        return Promise.resolve({ ok: true, action: act.id, stopped: count > 0 });
+      } catch (e) {
+        log("Computer Use could not be stopped: " + ((e && e.message) || String(e)));
+        return Promise.resolve({ ok: false, action: act.id, error: "Computer Use could not be stopped" });
+      }
     }
     log("trigger action=" + act.id + " source=" + String(source || "unknown"));
 
@@ -1029,6 +1146,8 @@
         accelerator: b.accelerator,
         scope: b.scope,
         locked: b.locked,
+        globalOnly: act.globalOnly === true,
+        note: globalOnlyNote(act),
         globalStatus: gs
       };
     });
@@ -1042,6 +1161,7 @@
       boundCount: boundCount,
       actions: items,
       session: sess,
+      cliCommand: cliCommand(),
       cliFlag: "--trigger-shortcut"
     };
   }
@@ -1051,7 +1171,7 @@
     if (!gs || gs.registered) return "";
     if (gs.reason === "in-use" || gs.reason === "registration-failed") {
       return "Saved, but desktop global shortcut registration was refused (another app may hold \"" +
-        accel + "\"). In-app trigger still works.";
+        accel + "\")." + (ACTION_BY_ID[id].globalOnly ? "" : " In-app trigger still works.");
     }
     return "";
   }
@@ -1110,7 +1230,7 @@
           if (prev.scope && prev.scope !== "app") cur.bindings[id] = prev;
           else delete cur.bindings[id];
         } else {
-          cur.bindings[id] = { accelerator: parsed.canonical, scope: prev.scope === "global" ? "global" : "app" };
+          cur.bindings[id] = { accelerator: parsed.canonical, scope: act.globalOnly || prev.scope === "global" ? "global" : "app" };
           if (cur.enabled === undefined && !cfg.enabledLocked) {
             cur.enabled = true;
           }
@@ -1134,6 +1254,7 @@
       if (!act) return { ok: false, error: "Unknown shortcut action" };
       var scope = rawScope === "global" ? "global" : (rawScope === "app" ? "app" : null);
       if (!scope) return { ok: false, error: "Invalid scope" };
+      if (act.globalOnly && scope !== "global") return { ok: false, error: act.title + " works as a Global shortcut only" };
 
       var cfg = readMergedConfig();
       if (cfg.bindings[id] && cfg.bindings[id].locked) {
@@ -1213,7 +1334,7 @@
             for (var i = 0; i < ACTIONS.length; i++) {
               var act = ACTIONS[i];
               var b = cfg.bindings[act.id];
-              if (!b || !b.parsed) continue;
+              if (act.globalOnly || !b || !b.parsed) continue;
               if (matchesInput(b.parsed, input)) {
                 ev.preventDefault();
                 triggerAction(act.id, "in-app", wc);

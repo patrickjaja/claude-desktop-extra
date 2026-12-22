@@ -1446,7 +1446,7 @@ try {
     check("X11, switch on: no overlay child", on.spawned, 0);
     const off = await traceOf(chunk, false);
     check("X11, switch off: upstream's Electron glow not shown (hide only)", J(off.trace), J(["busy false"]));
-    check("X11, switch off: one diag line says so", diagLines.filter((m) => /glow off: switched off in Settings -> Extra -> Cowork \(Linux\) -> Computer Use/.test(m)).length, 1);
+    check("X11, switch off: one diag line says so", diagLines.filter((m) => /glow off: switched off in Settings -> Extra -> Computer Use/.test(m)).length, 1);
     // The executor's own answer, per row and switch.
     load({ session: "x11", desktop: "XFCE", wlroots: false, glow: false });
     check("__cdbCuGlowOff: switch off -> true", globalThis.__cdbCuGlowOff(), true);

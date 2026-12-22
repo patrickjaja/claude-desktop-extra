@@ -3046,7 +3046,8 @@
     return p;
   }
 
-  // --- Computer Use status (Settings -> Extra -> Cowork (Linux)) -------------
+  // --- Cowork and Computer Use status (Settings -> Extra) --------------------
+  // One read behind two pages: Cowork (Linux) and Computer Use.
   // Three rows: this desktop (the app's own startup decision + the bridge's
   // `doctor`), the device key (TPM) and cloud Cowork / Dispatch (this run's
   // remote-device lines in main.log). OK only from a fact observed here; any
@@ -4125,7 +4126,8 @@
     });
   }
 
-  // The deep link into Settings -> Extra -> Cowork (Linux): upstream's own
+  // The deep link into Settings -> Extra (the Cowork header icon opens Cowork
+  // (Linux) with it): upstream's own
   // settings navigation, on the sender only, to a fixed route. The page opens
   // the panel once the settings dialog mounts (window.__cdbExtraOpen).
   var __cdbEx_navWarned = false;
@@ -5291,8 +5293,9 @@
     "cdb-cu-status:icon": __cdbEx_withSender(function (ev) {
       return __cdbEx_cusIcon(ev && ev.sender).then(null, function (e) { return { ok: false, error: (e && e.message) || String(e) }; });
     }),
-    // Settings -> Extra -> Cowork (Linux) from anywhere in the app (the header
-    // icon): upstream's settings route on the sender's own view, nothing else.
+    // Settings -> Extra from anywhere in the app (the Cowork header icon opens
+    // Cowork (Linux)): upstream's settings route on the sender's own view,
+    // nothing else.
     "cdb-extra:open-settings": __cdbEx_withSender(function (ev) { return __cdbEx_openSettings(ev && ev.sender); }),
     // Quick write on Wayland: shown inside upstream's own settings section.
     "cdb-quick-write:status": function () { return __cdbEx_qwStatus(); },
@@ -5402,7 +5405,8 @@
       if (ch.indexOf("cdb-cubg:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Computer Use on a background display is Linux only" }; };
       } else if (ch === "cdb-extra:open-settings") {
-        // Extra on win32 has only Models: there is no Cowork (Linux) to open.
+        // Extra on win32 has only Models: there is no Cowork (Linux) or
+        // Computer Use page to open.
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Linux only" }; };
       } else if (ch.indexOf("cdb-cu-status:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Computer Use status is Linux only" }; };

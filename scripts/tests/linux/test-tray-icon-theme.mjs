@@ -693,17 +693,17 @@ section("[E] Extra settings: trayIconAlwaysWhite read / write / lock");
     check("page: cu-ax row joins the Options section (no second header)", /sharedSection: true/.test(axRow[0]) && /if \(!spec\.sharedSection\) panel\.appendChild\(head\)/.test(page), true);
     check("page: no em-dash in the cu-ax row", axRow[0].includes("\u2014"), false);
   }
-  // Computer Use has its own Extra entry, between Community and Models: its
-  // page is the status block, then an Options heading it draws once, then the
-  // two switches in this order. None of them is left in Community Features.
+  // Cowork (Linux) and Computer Use have their own Extra entries, between
+  // Community and Models. The Computer Use page is the status block, then the
+  // Options section with the switches in this order. None of them is left in Community Features.
   const navKinds = ((/var NAV_ITEMS = \[([\s\S]*?)\n {2}\];/.exec(page) || [])[1] || "").match(/kind: "(\w+)"/g) || [];
-  check("page: nav order themes, features, cu, models, shortcuts, flags, deploy", navKinds.join(","),
-    'kind: "themes",kind: "features",kind: "cu",kind: "models",kind: "shortcuts",kind: "flags",kind: "deploy"');
-  check("page: the cu entry is labelled Cowork (Linux) and not carried on Windows",
-    /\{ kind: "cu", label: "Cowork \(Linux\)", icon: ICON_CU, tooltip: "Cowork and Computer Use on Linux" \}/.test(page) && /var WINDOWS_NAV = \{ models: true \};/.test(page) &&
-    /cu: renderCu,/.test(page), true);
-  check("page: CU_ROWS is ask before control, Escape stops Computer Use, background display, read app controls, the glow, then the drawn cursor",
-    /var CU_ROWS = \[\s*renderCuAskRow,\s*renderCuEscapeAbortCuRow,\s*renderCuBackgroundRow,\s*renderCuAxRow,\s*renderCuGlowRow,\s*renderCuDrawnCursorRow\s*\];/.test(page), true);
+  check("page: nav order themes, features, cowork, cu, models, shortcuts, flags, deploy", navKinds.join(","),
+    'kind: "themes",kind: "features",kind: "cowork",kind: "cu",kind: "models",kind: "shortcuts",kind: "flags",kind: "deploy"');
+  check("page: the cowork and cu entries are labelled Cowork (Linux) and Computer Use and not carried on Windows",
+    /\{ kind: "cowork", label: "Cowork \(Linux\)", icon: ICON_COWORK, tooltip: "Cowork on Linux" \},\s*\{ kind: "cu", label: "Computer Use", icon: ICON_CU, tooltip: "Computer Use on Linux" \}/.test(page) && /var WINDOWS_NAV = \{ models: true \};/.test(page) &&
+    /cowork: renderCowork,\s*cu: renderCu,/.test(page), true);
+  check("page: CU_ROWS is Code sessions, ask before control, Escape stops Computer Use, background display, read app controls, the glow, then the drawn cursor",
+    /var CU_ROWS = \[\s*renderCuCodeSessionsRow,\s*renderCuAskRow,\s*renderCuEscapeAbortCuRow,\s*renderCuBackgroundRow,\s*renderCuAxRow,\s*renderCuGlowRow,\s*renderCuDrawnCursorRow\s*\];/.test(page), true);
   check("page: no Computer Use row left in FEATURE_GROUPS",
     /var FEATURE_GROUPS = [\s\S]*?renderCu(Status|Background|Ax)/.test(page) || /function renderCuStatusRow\b/.test(page), false);
   const cuOptionFns = ["renderCuBackgroundRow", "renderCuAskRow", "renderCuAxRow", "renderCuGlowRow"]

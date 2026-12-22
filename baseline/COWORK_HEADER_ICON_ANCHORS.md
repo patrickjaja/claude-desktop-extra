@@ -24,13 +24,13 @@ Desktop-side preconditions: the `cdbExtra` bridge in `.vite/build/mainView.js` (
 
 | Title row has (any upstream button in the trailing `span.ms-1` counts as its indicator) | Device state | We render |
 |---|---|---|
-| `cowork-computer-link-indicator` (chat linked to a computer, any `data-status`) | any | nothing in the row; its popover gets a "Linux details" row -> `("cu","cloud")` |
-| `cowork-local-session-indicator` (`/cowork/local_<uuid>`, incl. Dispatch-local) | any | nothing in the row; its popover gets the local VM readiness line + "Linux details" -> `("cu","local")` |
+| `cowork-computer-link-indicator` (chat linked to a computer, any `data-status`) | any | nothing in the row; its popover gets a "Linux details" row -> `("cowork","cloud")` |
+| `cowork-local-session-indicator` (`/cowork/local_<uuid>`, incl. Dispatch-local) | any | nothing in the row; its popover gets the local VM readiness line + "Linux details" -> `("cowork","local")` |
 | `cowork-computer-link-indicator-slot` (binding not loaded yet) | any | nothing |
-| none, cloud session (`/chat/<id>`, `/cowork/<id>` not `local_`) | `idSource` exactly `keyless` or `none` | laptop with X badge, popover "No device key" (Computer Use lost, files and commands still work), "Set up" -> `("cu","cloud")` |
-| none, cloud session | `idSource` `keyed` | laptop with amber dot, "Linux details" -> `("cu","cloud")` |
-| none, cloud session | no store, no `idSource`, or an unknown value | plain laptop (`neutral`), popover "This computer" + "Linux details" -> `("cu","cloud")`, no claim |
-| none, local session (upstream's local icon missing) | any | plain laptop, readiness line, "Linux details" -> `("cu","local")` |
+| none, cloud session (`/chat/<id>`, `/cowork/<id>` not `local_`) | `idSource` exactly `keyless` or `none` | laptop with X badge, popover "No device key" (Computer Use lost, files and commands still work), "Set up" -> `("cowork","cloud")` |
+| none, cloud session | `idSource` `keyed` | laptop with amber dot, "Linux details" -> `("cowork","cloud")` |
+| none, cloud session | no store, no `idSource`, or an unknown value | plain laptop (`neutral`), popover "This computer" + "Linux details" -> `("cowork","cloud")`, no claim |
+| none, local session (upstream's local icon missing) | any | plain laptop, readiness line, "Linux details" -> `("cowork","local")` |
 | any other route (`/new`, `/epitaxy/...`, settings, ...) | any | nothing |
 
 Pure state function: `window.__cdbCoworkIconState({upstream, cloud, device})`.
@@ -84,7 +84,7 @@ Once per key per page load, as `console.warn` (lands in `~/.config/Claude/logs/c
 | `no-device-store` | `deviceLinkStore.getStateSync` is missing or threw |
 | `no-popup` | an upstream indicator is open but its card (or the manage button in the link card) was not found |
 | `no-deeplink` | `window.__cdbExtraOpen` is missing (Extra page not installed); main is asked to open upstream settings only |
-| `deeplink-refused` | `window.__cdbExtraOpen("cu", ...)` returned false (unknown panel, or no bridge method; it toasts the manual path); upstream settings are opened |
+| `deeplink-refused` | `window.__cdbExtraOpen("cowork", ...)` returned false (unknown panel, or no bridge method; it toasts the manual path); upstream settings are opened |
 | `deeplink-error` | `window.__cdbExtraOpen` threw; upstream settings are opened |
 | `no-observer` | no document body or `MutationObserver` |
 

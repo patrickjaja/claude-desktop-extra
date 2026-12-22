@@ -23,7 +23,7 @@
  *         readiness line; slot -> nothing; keyless -> X icon; keyed unbound ->
  *         amber icon; upstream indicator appearing later removes ours; never
  *         two icons; popover keyboard/outside-click; clicks call
- *         __cdbExtraOpen("cu", <section>); anchor misses warn once; 3P and
+ *         __cdbExtraOpen("cowork", <section>); anchor misses warn once; 3P and
  *         non-main views install nothing; the pure state table.
  *
  * Usage: node scripts/tests/linux/test-cowork-device-icon-web.mjs [--keep]
@@ -290,7 +290,7 @@ step(function (go) {
         ok(t.d.querySelectorAll(".cdb-cowork-icon-mode").length === 1 && rows[0].children.length === 1 && rows[0].firstChild === b,
           "bound: exactly one mode line; the row holds only the cloned Linux details button");
         b.click();
-        ok(t.opens.join() === "cu/cloud", "bound: Linux details -> __cdbExtraOpen(cu, cloud)", t.opens.join());
+        ok(t.opens.join() === "cowork/cloud", "bound: Linux details -> __cdbExtraOpen(cowork, cloud)", t.opens.join());
         t.mutate(); t.mutate();
         settle(function () {
           ok(t.d.querySelectorAll(".cdb-cowork-icon-row").length === 1 && t.d.querySelectorAll(".cdb-cowork-icon-mode").length === 1, "bound: rescans add no second row or line");
@@ -328,7 +328,7 @@ step(function (go) {
         var b = rows[0] && rows[0].querySelector("button");
         ok(b && b.textContent === "Linux details", "local: Linux details button");
         b.click();
-        ok(t.opens.join() === "cu/local", "local: Linux details -> __cdbExtraOpen(cu, local)", t.opens.join());
+        ok(t.opens.join() === "cowork/local", "local: Linux details -> __cdbExtraOpen(cowork, local)", t.opens.join());
         t.mutate();
         settle(function () {
           ok(t.d.querySelectorAll(".cdb-cowork-icon-row").length === 1 && t.icon === 1, "local: rescans add nothing and do not re-read");
@@ -394,7 +394,7 @@ step(function (go) {
     down(t, t.d.querySelector(".cdb-cowork-icon-pop"));
     ok(t.d.querySelectorAll(".cdb-cowork-icon-pop").length === 1, "keyless: a pointerdown inside keeps it open");
     t.d.querySelector(".cdb-cowork-icon-pop button").click();
-    ok(t.opens.join() === "cu/cloud", "keyless: Set up -> __cdbExtraOpen(cu, cloud)", t.opens.join());
+    ok(t.opens.join() === "cowork/cloud", "keyless: Set up -> __cdbExtraOpen(cowork, cloud)", t.opens.join());
     ok(!t.d.querySelector(".cdb-cowork-icon-pop"), "keyless: the deep link closes the popover");
     t.run(); // main re-runs the page script (refresh hook / second dom-ready)
     t.mutate(); t.mutate();
@@ -432,7 +432,7 @@ step(function (go) {
     ok(pop && /Not connected to this chat/.test(pop.textContent) && /device key/.test(pop.textContent), "keyed: popover says not connected to this chat");
     ok(pop && pop.querySelector(".cdb-cowork-icon-pop-mode").textContent === "Runs in the cloud", "keyed: Runs in the cloud line");
     pop.querySelector("button").click();
-    ok(t.opens.join() === "cu/cloud", "keyed: Linux details -> __cdbExtraOpen(cu, cloud)", t.opens.join());
+    ok(t.opens.join() === "cowork/cloud", "keyed: Linux details -> __cdbExtraOpen(cowork, cloud)", t.opens.join());
     t.push({ connected: true, idSource: "keyless" });
     waitFor(function () { return t.icons()[0] && t.icons()[0].getAttribute("data-cdb-cowork-icon") === "keyless"; }, function () {
       ok(t.icons().length === 1 && t.icons()[0].getAttribute("data-cdb-cowork-icon") === "keyless", "keyed: a store update re-renders (keyless)");
@@ -483,7 +483,7 @@ step(function (go) {
         var p = t.d.querySelector(".cdb-cowork-icon-pop");
         ok(p && /Runs on this computer \\(local VM\\)/.test(p.textContent) && p.querySelectorAll(".cdb-cowork-icon-pop-text").length === 1, "fallback: local popover with one merged mode + readiness line");
         p.querySelector("button").click();
-        ok(t.opens.join() === "cu/local", "fallback: Linux details -> __cdbExtraOpen(cu, local)", t.opens.join());
+        ok(t.opens.join() === "cowork/local", "fallback: Linux details -> __cdbExtraOpen(cowork, local)", t.opens.join());
         t.loc.pathname = "/chat/c9"; t.mutate();
         waitFor(function () { return t.icons()[0] && t.icons()[0].getAttribute("data-cdb-cowork-icon") === "neutral"; }, function () {
           ok(t.icons().length === 1 && t.icons()[0].getAttribute("data-cdb-cowork-icon") === "neutral", "no device store: neutral, no warning icon");
@@ -555,7 +555,7 @@ step(function (go) {
       !/device key|Not connected/.test(pop.textContent), "neutral: only the Runs in the cloud line, no claim", pop && pop.textContent);
     ok(pop && pop.querySelector("button").textContent === "Linux details", "neutral: Linux details only");
     pop.querySelector("button").click();
-    ok(t.opens.join() === "cu/cloud", "neutral: Linux details -> __cdbExtraOpen(cu, cloud)", t.opens.join());
+    ok(t.opens.join() === "cowork/cloud", "neutral: Linux details -> __cdbExtraOpen(cowork, cloud)", t.opens.join());
     t.push({ connected: true, idSource: "keyless" });
     waitFor(function () { return t.icons()[0].getAttribute("data-cdb-cowork-icon") === "keyless"; }, function () {
       ok(t.icons()[0].getAttribute("data-cdb-cowork-icon") === "keyless", "neutral: an explicit keyless answer turns it into the X");

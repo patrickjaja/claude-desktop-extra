@@ -1,6 +1,6 @@
 # Escape stops Computer Use
 
-Opt-in: Settings -> Extra -> Community Features -> **Escape stops Computer Use** (group *Computer Use*), or the same switch on the Extra -> Cowork (Linux) page under Computer Use -> Options (one setting, off by default; the `computerUseEscapeAbort` key in `claude-desktop-extra.jsonc` locks it). Press Escape anywhere to stop Computer Use while Claude is working, on the desktops listed below. The patch is [`add_feature_cu_escape_abort.nim`](../patches/community/add_feature_cu_escape_abort.nim); the watcher logic is [`js/cu_esc_watch.js`](../js/cu_esc_watch.js).
+Opt-in: Settings -> Extra -> Community Features -> **Escape stops Computer Use** (group *Computer Use*), or the same switch on the Extra -> Computer Use page under Options (one setting, off by default; the `computerUseEscapeAbort` key in `claude-desktop-extra.jsonc` locks it). Press Escape anywhere to stop Computer Use while Claude is working, on the desktops listed below. The patch is [`add_feature_cu_escape_abort.nim`](../patches/community/add_feature_cu_escape_abort.nim); the watcher logic is [`js/cu_esc_watch.js`](../js/cu_esc_watch.js).
 
 ## Off (the default)
 
@@ -16,7 +16,7 @@ The switch applies live, from the next Computer Use task. Each desktop uses the 
 | Hyprland | `wlroots-bridge abort-watch`: a non-consuming bind | Stops Computer Use and still reaches the app (verified on Hyprland 0.56.2). |
 | sway | `wlroots-bridge abort-watch` | Stops Computer Use and still reaches the app (measured on sway 1.12). With `seat * keyboard_grouping none` in your sway configuration Escape is taken from your apps while Claude is working. An existing Escape binding in sway's default mode keeps the stop key off. |
 | KDE Plasma (Wayland) | `kwin-portal-bridge abort-watch`, through kglobalaccel | Escape only stops Computer Use: it does not close Overview, menus or the launcher, cancel a window move, or reach the app. Alt+Tab and the lock screen work as usual. Not enabled when another global shortcut already uses Escape. While armed, KDE records the component name (never a key) in `kglobalshortcutsrc`. |
-| GNOME, niri, other compositors | not available | Use **Stop sharing** on the screen-share indicator (GNOME, KDE) or **Stop** in the app. |
+| GNOME, niri, other compositors | not available | Use **Stop sharing** on the screen-share indicator (GNOME, KDE) or **Stop** in the app, or set a key of your own: [Stop Computer Use](custom-shortcuts.md#stop-computer-use). |
 
 The watcher runs only while Claude works. Code sessions and local Cowork take the Computer Use lock at the first Computer Use action of a turn and release it when the turn ends (also on Stop and errors), so the watcher runs from that action to the turn end; in cloud Cowork and Dispatch it runs per turn. Escape is never taken while Claude is idle.
 

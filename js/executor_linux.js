@@ -255,7 +255,7 @@ export function notSharedText(message, isNotShared = false) {
 // (upstream's app-scoped lock, acquireApp, never reaches __setLockHeld): one
 // async stat pair per command (__cuTargetSig, cu_mode_preamble.js), no read
 // while the files are unchanged.
-const TARGET_RESTART_TEXT = 'Computer Use is set to a background display, which takes effect on KDE Plasma after Claude restarts. Ask the user to restart Claude, or to turn off Settings -> Extra -> Cowork (Linux) -> Computer Use on a background display.'
+const TARGET_RESTART_TEXT = 'Computer Use is set to a background display, which takes effect on KDE Plasma after Claude restarts. Ask the user to restart Claude, or to turn off Settings -> Extra -> Computer Use -> Computer Use on a background display.'
 let targetRestartMessage = null
 let targetSigLast = null
 try { if (typeof globalThis.__cuTargetSigSync === 'function') targetSigLast = globalThis.__cuTargetSigSync() } catch {}
@@ -696,7 +696,7 @@ function installExitHook() {
 // show runs right after the acquire, before the decision: js/cu_wl_glow.js
 // then gets overlay:null and waits on __wlGlowProbe() (the decision promise)
 // before it starts anything.
-// The glow switch (Settings -> Extra -> Cowork (Linux) -> Computer Use, key
+// The glow switch (Settings -> Extra -> Computer Use, key
 // computerUseGlow) off: no glow of either kind with a bridge that can opt out
 // (the overlay asks __cdbCuGlowOff; the session-start gets the variable too).
 // A bridge without the opt-out keeps its own glow (it has no switch).

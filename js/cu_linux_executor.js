@@ -42,7 +42,7 @@ function _gnomeBridgeBin(){return process.env.GNOME_PORTAL_BRIDGE_BIN||globalThi
 function _isWlrootsCovered(){return _tgt?_tgt.kind==="wlroots":_wayland&&_isWlroots()}
 function _isGnomeCovered(){return !_tgt&&_isGnomeWayland()}
 // ── Background display target (issue #300) ──
-// Settings -> Extra -> Cowork (Linux) -> "Computer Use on a background display" points
+// Settings -> Extra -> Computer Use -> "Computer Use on a background display" points
 // Computer Use at a second, invisible display (Xvfb/Xephyr -> x11-bridge,
 // headless/nested wlroots -> wlroots-bridge). globalThis.__cuTargetRead
 // (cu_mode_preamble.js) reads the setting; it is latched here at startup and on
@@ -54,7 +54,7 @@ function _isGnomeCovered(){return !_tgt&&_isGnomeWayland()}
 // ydotool, spectacle, desktopCapturer, GNOME portal session or host
 // clipboard - nothing ever falls back to the user's desktop.
 var _tgt=null;
-var _CU_TGT_OFF="turn off Settings -> Extra -> Cowork (Linux) -> Computer Use on a background display.";
+var _CU_TGT_OFF="turn off Settings -> Extra -> Computer Use -> Computer Use on a background display.";
 // Target clipboard. The Electron clipboard is the user's desktop clipboard and
 // is never touched in target mode; the target's own selection is read and
 // written with xclip (else xsel) on an x11 target, wl-copy / wl-paste on a
@@ -2365,7 +2365,7 @@ globalThis.__cdbCuElectronDisplayId=function(v){
 //    Unknown (no answer yet, a failed doctor, an older bridge without the key,
 //    no x11-bridge) counts as "no compositor": no glow rather than a risk of a
 //    black screen; Claude's own window still shows that Computer Use runs.
-// 0. Before both: Settings -> Extra -> Cowork (Linux) -> Computer Use ->
+// 0. Before both: Settings -> Extra -> Computer Use ->
 //    "Show the glow while Claude uses the computer" is off
 //    (globalThis.__cdbCuGlowEnabled() === false, js/extra_settings_main.js,
 //    key computerUseGlow). Read on every call, so on every glow show: it
@@ -2390,7 +2390,7 @@ var _glowSwitchLast=null;
 function _glowSwitchNote(off){
   if(off===_glowSwitchLast||(_glowSwitchLast===null&&!off)){_glowSwitchLast=off;return}
   _glowSwitchLast=off;
-  globalThis.__cdbDiag("[claude-cu] \"Claude is using your computer\" glow "+(off?"off: switched off in Settings -> Extra -> Cowork (Linux) -> Computer Use":"switched on again in Settings -> Extra -> Cowork (Linux) -> Computer Use"));
+  globalThis.__cdbDiag("[claude-cu] \"Claude is using your computer\" glow "+(off?"off: switched off in Settings -> Extra -> Computer Use":"switched on again in Settings -> Extra -> Computer Use"));
 }
 // null = a compositing manager runs (or not an X11 session: upstream shows no
 // glow on Wayland anyway), else why the glow stays off. Exec-free: the host

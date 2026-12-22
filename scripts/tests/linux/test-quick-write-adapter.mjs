@@ -1042,7 +1042,7 @@ async function realController() {
     if (!w.c) return w;
     w.c.on("outcome", (o) => w.out.push(o)); w.c.on("transformRequested", (r) => { w.asked = r; });
     // What upstream's glue chunk does with a hold.
-    w.c.on("hold", ({ key, down }) => { if (key === "card") { if (down) w.c.compose(false, void 0, void 0); } else if (down) w.going = w.c.start(void 0, void 0); else w.going?.then(() => w.c.stop()); });
+    w.c.on("hold", ({ key, down }) => { if (key === "card") { if (down) w.c.compose(false, void 0, void 0); } else if (down) w.going = w.gap ? w.gap.then(() => w.c.start(void 0, void 0)) : w.c.start(void 0, void 0); else w.going?.then(() => w.c.stop()); });
     await w.c.setConfig({ enabled: true, holdTalk: "right-control+right-shift", holdCard: "right-option", holdDictate: "right-control", showLiveWords: true, claudeSites: [], windowAsk: false, windowApps: {}, excludedApps: [], terms: [], cleanUpDictation: false, dictateHint: false, ...config });
     if (!x11 && !(await w.ready())) throw new Error("the helper never got set-keys: " + JSON.stringify(w.log));
     w.a2 = () => w.c.native.sableOtterProbe();
@@ -1189,7 +1189,7 @@ async function realController() {
   // The desktop refuses the keys.
   for (const [label, badBinds] of [["once", 1], ["for good", 1000]]) {
     const w = await app({ fake: { badBinds } }), st = () => w.qw.status();
-    await until(() => st().temporary);
+    await until(() => st().temporary && Object.keys(st().refused).length === 3); // the reasons come a moment later
     eq("keys refused " + label + ": off for now, the reason and the user's choice are known", [st().usable, st().reason, Object.keys(st().refused).sort(), st().failed], [false, "the Quick write keys cannot be set right now", ["card", "dictate", "talk"], false]);
     ok(!w.reqs.some((r) => r.op === "set-keys" && r.dictate === "off"), "... they are not given up");
     eq("... Settings opens: the section is there", await settings(w), { status: "supported" });
@@ -1303,6 +1303,82 @@ async function realController() {
     for (const down of [true, false]) w.kid.send({ emit: { ev: "swallowed", vk: "escape", down } });
     ok(await until(() => w.out.length > 0), "Escape during a hold as KDE reports it");
     eq("... the X11 outcome", [w.out[0].outcome, w.out[0].cancelReason, w.out.length, w.real.at(-1)[0]], ["cancelled", "stray", 1, "watchVoiceoverStop"]);
+  }
+  // The Custom Shortcuts action "Cancel Quick write", its own code on upstream's
+  // own controller, X11 and Wayland, at every stage. Each time: nothing is typed or
+  // copied, no answer stored, no request left, the taken keys given back, and the
+  // next dictation works.
+  const main1 = readFileSync(join(ROOT, "js", "custom_shortcuts_main.js"), "utf8"), cut = main1.slice(main1.indexOf("  function cancelQuickWrite() {"), main1.indexOf("  // --- Stop Computer Use ----"));
+  for (const [route, opts] of [["Wayland", {}], ["X11", { env: { XDG_SESSION_TYPE: "x11" } }]]) {
+    const x11 = route === "X11", ok3 = (label, ...a) => eq(route + ", cancel " + label, ...a);
+    const start = async (config) => {
+      const w = await app(opts, config); w.choices = []; w.c.on("windowChoice", (o) => w.choices.push(o));
+      if (x11) for (const k of ["sableOtterSwallow", "sableOtterSwallowOff"]) w.native[k] = (...a) => w.real.push([k, ...a]);
+      w.global.__cdbQuickWriteController = w.c; w.cancel = new Function("globalThis", cut + "return cancelQuickWrite();").bind(null, w.global);
+      return w;
+    };
+    const speak = async (w) => { w.hold("dictate", true); await until(() => w.c.state.kind === "listening" && w.c.state.speech); for (let i = 0; i < 4; i++) w.pcm(Buffer.alloc(1920, 9)); await sleep(720); w.hold("dictate", false); };
+    const card = async (w) => { w.hold("card", true); await until(() => w.c.state.kind === "composing"); w.hold("card", false); await until(() => w.win?.focused); };
+    // What reached the desktop: pastes, clipboard writes, and whether keys are still taken.
+    const traces = async (w) => { await sleep(300); if (!x11) await w.sync(); const keys = x11 ? w.real.map((r) => r[0]).filter((n) => /Swallow/.test(n)) : w.ops().filter((o) => /^swallow/.test(o)); return x11 ? [w.real.filter((r) => /Paste|Copy/.test(r[0])).length, w.electron.clipboard.log.filter((k) => /write|clear/.test(k)).length, w.x11clip, keys.at(-1)] : [w.ops().filter((o) => o === "paste").length, w.ops().filter((o) => /^clip-(write|clear)/.test(o)).length, w.field, keys.at(-1)]; };
+    const clean = x11 ? [0, 0, "x11 before", "sableOtterSwallowOff"] : [0, 0, "", "swallow-off"];
+    const works = async (w, label) => { w.gap = null; w.out.length = 0; w.asked = null; await speak(w); if (w.c.config.cleanUpDictation && await until(() => w.asked, 20000)) await w.c.completeRequest(w.asked.requestId, "write", "hello world"); await until(() => w.out.length > 0); ok3(label + ": the next dictation works", w.out[0]?.outcome, "inserted"); };
+    const cancelled = [["cancelled", "escape"]], outs = (w) => w.out.map((o) => [o.outcome, o.cancelReason]);
+    {
+      const w = await start();
+      ok3("while idle does nothing", [w.cancel(), w.c.state.kind, w.c.hold.strayed, outs(w)], ["", "idle", false, []]);
+      w.hold("dictate", true); await until(() => w.c.state.kind === "listening" && w.c.state.speech);
+      ok3("in a hold", [w.cancel(), w.c.state.kind, w.c.hold.strayed, outs(w), w.real.some((r) => r[0] === "watchVoiceoverStop"), w.win?.isVisible() ?? false], ["listening", "idle", true, cancelled, true, false]);
+      ok3("again: nothing left", w.cancel(), "");
+      w.hold("dictate", false);
+      ok3("in a hold: no trace after the key is released", [await traces(w), outs(w)], [clean, cancelled]);
+      await works(w, "in a hold");
+    }
+    {
+      // Upstream waits for an account and lock check before it starts on a hold.
+      let go; const w = await start(); w.gap = new Promise((r) => { go = r; });
+      w.hold("dictate", true); await until(() => w.c.hold.from > 0);
+      const was = w.c.state.kind, said = w.cancel(); go();
+      ok3("before upstream has started on the hold", [was, said, await w.going, w.c.state.kind, w.cancel()], ["idle", "starting", "busy", "idle", ""]);
+      w.hold("dictate", false); await sleep(60);
+      ok3("before the start: microphone never opened, nothing said", [w.real.some((r) => r[0] === "watchVoiceoverStart"), outs(w)], [false, []]);
+      await works(w, "before the start");
+    }
+    {
+      const w = await start({ cleanUpDictation: true }); w.said = ["um so hello there world this is a test"];
+      await speak(w); await until(() => w.asked);
+      ok3("during the clean-up", [w.asked?.cleanUp, w.cancel(), w.c.state.kind, outs(w)], [true, "requesting", "idle", cancelled]);
+      await w.c.completeRequest(w.asked.requestId, "write", "Hello there, world."); await w.c.failRequest(w.asked.requestId, "");
+      ok3("during the clean-up: nothing typed or copied, also when the answer still comes", [await traces(w), outs(w), w.c.state.kind], [clean, cancelled, "idle"]);
+      await works(w, "during the clean-up");
+    }
+    {
+      const w = await start(); await card(w); await w.page.submit("write a haiku"); await until(() => w.asked);
+      ok3("while Claude writes", [w.cancel(), w.c.state.kind, outs(w)], ["requesting", "idle", cancelled]);
+      await w.c.completeRequest(w.asked.requestId, "write", "one two");
+      ok3("while Claude writes: the answer is dropped", [await traces(w), w.c.state.kind], [clean, "idle"]);
+      await works(w, "while Claude writes");
+    }
+    {
+      const w = await start({ windowAsk: true }); await card(w);
+      ok3("with the empty card open", [w.cancel(), w.c.state.kind, await until(() => !w.win.isVisible(), 2000), outs(w)], ["composing", "idle", true, cancelled]); // it fades out
+      w.out.length = 0; await card(w); await w.page.submit("write a haiku"); await until(() => w.c.state.kind === "consenting");
+      ok3("on the consent card: no answer stored, no request", [w.cancel(), w.c.state.kind, w.choices, w.c.config.windowApps, w.asked, outs(w)], ["consenting", "idle", [], {}, undefined, cancelled]);
+      ok3("on the consent card: no trace", [await traces(w), w.asked, w.win.isVisible()], [clean, undefined, false]);
+      await works(w, "on the consent card");
+    }
+    {
+      const w = await start(); await card(w); await w.page.submit("write a haiku"); await until(() => w.asked);
+      await w.c.completeRequest(w.asked.requestId, "write", "one\ntwo"); await until(() => w.c.state.kind === "previewing");
+      if (x11) w.native.getActiveWindowHandle = () => 5; else await w.kid.send({ active: TERMINAL });
+      w.c.away = { since: Date.now(), returning: false }; w.c.present(); // as when the user goes to another window
+      ok3("with a draft that is put away", [await until(() => !w.win.isVisible(), 2000), w.cancel(), w.c.state.kind, w.c.away, outs(w)], [true, "previewing", "idle", null, cancelled]);
+      ok3("with a draft: no trace", await traces(w), clean);
+      if (x11) w.native.getActiveWindowHandle = () => 77; else await w.kid.send({ active: EDITOR });
+      w.c.keep("kept words", w.c.lastResult?.context || { probe: await w.c.native.sableOtterProbe(), source: { kind: "none" }, dictation: "insert" }, false, "Nothing was typed");
+      ok3("with a card that keeps text", [w.cancel(), w.c.state.kind, await until(() => !w.win.isVisible(), 2000)], ["keeping", "idle", true]);
+      await works(w, "with a card");
+    }
   }
   for (const hudFlag of [false, true]) {
     const w = await app({ fake: { hudFlag } }); w.hold("card", true);

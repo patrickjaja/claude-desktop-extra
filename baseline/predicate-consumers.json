@@ -625,7 +625,7 @@
       "predicate": "isWaylandSession",
       "shape": "\\},managedAllows:[\\w$]+,managedUnreadable:[\\w$]+,hipaa:[\\w$]+,wayland:@@",
       "consumers": 1,
-      "reason": "Our own statement in front of isComputerUseEnabled (fix_computer_use_linux 11): it publishes upstream's policy readers, the gate's own Wayland check among them, for the Settings -> Extra -> Cowork (Linux) restrictions note (js/extra_settings_main.js reads them for display only: which sentence the allowed-apps entry shows). No decision is taken from it; the gate itself does not use the session type."
+      "reason": "Our own statement in front of isComputerUseEnabled (fix_computer_use_linux 11): it publishes upstream's policy readers, the gate's own Wayland check among them, for the Settings -> Extra -> Computer Use restrictions note (js/extra_settings_main.js reads them for display only: which sentence the allowed-apps entry shows). No decision is taken from it; the gate itself does not use the session type."
     },
     {
       "predicate": "isWaylandSession",

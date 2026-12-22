@@ -1017,8 +1017,8 @@
 .cdbx-cubg-code .cdbx-cubg-copy { flex: 0 0 auto; margin-top: 0; }
 
 /* --- Computer Use status ------------------------------------------------- *
- * The status rows of the Cowork (Linux) panel (kind "cu"), in three sections
- * (Cloud Cowork, Local Cowork VM, Computer Use): each row a word pill, a fact
+ * The status rows of the Cowork (Linux) panel (Cloud Cowork, Local Cowork VM)
+ * and of the Computer Use panel (Status): each row a word pill, a fact
  * line and an explanation, with only the actions that apply. Commands wrap
  * instead of widening the panel (.cdbx-cubg-code).
  */

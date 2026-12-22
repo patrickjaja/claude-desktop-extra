@@ -2467,7 +2467,7 @@ proc apply*(input: string): string =
             allowReader = readerR[0].captures[0]
           allowWayland = gates[0].captures[2]
       # v6.28899.2 shape only: publish the gate's policy readers for our own
-      # status page (Settings -> Extra -> Cowork (Linux) -> Computer Use),
+      # status page (Settings -> Extra -> Computer Use -> Status),
       # assigned at the chunk's load, before any window opens:
       #   process.platform==="linux"&&(globalThis.__cdbCuPolicy={loaded:Z,
       #   allowReadable:R,allowHasEntry:E,allowApps:()=>...S().value...,

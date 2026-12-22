@@ -3,7 +3,7 @@
  * test-flag-override-writer-main.mjs - main-process tests for the single writer
  * of growthbookOverrides (cdb-flags:set / cdb-flags:unset / cdb-flags:read in
  * js/extra_settings_main.js). Two pages drive it: Settings -> Extra -> Anthropic
- * (every flag) and the "Drawn cursor in the glow" row of Extra -> Cowork (Linux)
+ * (every flag) and the "Drawn cursor in the glow" row of Extra -> Computer Use
  * (flag 1916550538). What must hold for both:
  *   - set stores the boolean under the id, everything else in the file stays;
  *   - unset deletes the key, and the growthbookOverrides object with its last key;

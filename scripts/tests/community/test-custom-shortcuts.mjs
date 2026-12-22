@@ -42,6 +42,7 @@ function ok(cond, label, extra) {
   fail++;
   console.error("  FAIL " + label + (extra ? "  -> " + extra : ""));
 }
+function sameJson(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 function section(title) { console.log("\n" + title); }
 
 const cleanupDirs = [];
@@ -70,10 +71,30 @@ for (const bin of [PATCH_CS, PATCH_QE]) {
   }
 }
 
+// The parts of upstream's Quick write controller chunk (v19.39161.7) that
+// sub-patch B reads. Never called here.
+const CONTROLLER_CHUNK = `
+function __qwChunk(n,Re,exports){class C{constructor(){this.hold={key:"talk",from:0,until:null,strayed:!1}}
+nativeEvent(e){e.kind==="hold"&&e.key==="talk"?e.down===!0?this.hold={key:e.key,from:Date.now(),until:null,strayed:!1}:(this.hold.until=Date.now(),this.x()):e.kind==="stray"?(this.hold.strayed=!0,this.y()):this.z()}
+async start(e,t){let n=this.hold;if(n.strayed)return"busy"}
+toIdle(){this.state.kind==="requesting"&&clearTimeout(this.state.timeout),this.state={kind:"idle"},this.away=null,this.stopWatchingForeground(),this.disarm()}
+close(){let e=this.state,t=this.hud.focused;return this.toIdle(),this.clearPendingEdit(),this.hud.hide(),e}
+cancelQuietly(e){let t=this.close();"context"in t&&this.emit("outcome",{cancelReason:e})}}
+function rt(){let o=new Re;n.initSableOtter(o,(async()=>!0))}exports.initSableOtterLinux=rt;}
+`;
+
+// Upstream's Computer Use stop (v19.39161.7, names as shipped) that sub-patch C
+// reads. mk() runs it on its own to see what the export does.
+const CU_CHUNK = `
+function __cuChunk(eS,R){var Jwi,yI=0;function eTi(){if(yI>0){yI--,R.debug("[cu-esc] escape absorbed (model-synthesized)");return}nTi()}function tTi(){Jwi&&rTi(Jwi,"[cu-wayland] user stopped sharing")}function nTi(){(!Jwi||rTi(Jwi,"[cu-esc] escape pressed").length===0)&&R.debug("[cu-esc] escape with no holder, dropping")}function rTi(e,t){let n=eS.currentHolder,r=[];n&&(R.info(\`\${t}, stopping \${n}\`),e(n),r.push(n));for(let{sessionId:i}of eS.currentAppHolders)i===n||r.includes(i)||(R.info(\`\${t}, stopping \${i} (app-mode)\`),e(i),r.push(i));return r}function oTi(){}function sTi(e){Jwi=e,eS.on("cuLockChanged",oTi),oTi()}return{sTi,eTi,tTi}}
+`;
+const CU_EXPORT = "globalThis.__cdbCuStopAll=e=>Jwi?rTi(Jwi,e):[];";
+const cuPatched = (text) => text.replace("function rTi(", () => CU_EXPORT + "function rTi(");
+
 const csModDir = tempDir("cdb-cs-mod-");
 const csModFile = join(csModDir, "bundle.cjs");
 {
-  const seed = '"use strict";\nconst __upstreamDemo = 1;\n';
+  const seed = '"use strict";\nconst __upstreamDemo = 1;\n' + CU_CHUNK + CONTROLLER_CHUNK;
   writeFileSync(csModFile, seed, "utf8");
   const r1 = spawnSync(PATCH_CS, [csModFile], { encoding: "utf8" });
   ok(r1.status === 0, "add_feature_custom_shortcuts applies cleanly to bundle");
@@ -82,6 +103,33 @@ const csModFile = join(csModDir, "bundle.cjs");
      out1.includes('"cdb-shortcuts:pref-read"') &&
      out1.includes('globalThis.__cdbCustomShortcuts = Object.freeze('),
      "injected output contains required positive markers");
+  ok(/3\/3/.test(r1.stdout) &&
+     out1.split("n.initSableOtter(globalThis.__cdbQuickWriteController=o,(async()=>!0))}exports.initSableOtterLinux=rt").length === 2 &&
+     out1.endsWith(CONTROLLER_CHUNK.replace("initSableOtter(o,", "initSableOtter(globalThis.__cdbQuickWriteController=o,")),
+     "sub-patch B keeps a reference to the Quick write controller and changes nothing else in its chunk");
+  ok(out1.includes(cuPatched(CU_CHUNK)) && out1.split("globalThis.__cdbCuStopAll=").length === 2,
+     "sub-patch C adds the reference to upstream's Computer Use stop once and changes nothing else there");
+  {
+    const stopped = [], logs = [];
+    const lock = { currentHolder: undefined, currentAppHolders: [], on() {} };
+    const R = { debug: (l) => logs.push(l), info: (l) => logs.push(l) };
+    const cu = vm.runInThisContext("(" + cuPatched(CU_CHUNK).trim() + ")")(lock, R);
+    const all = globalThis.__cdbCuStopAll;
+    lock.currentHolder = "code-1";
+    const early = all("why");
+    cu.sTi((id) => stopped.push(id));
+    lock.currentHolder = undefined;
+    const idle = all("why");
+    ok(sameJson([early, idle, stopped, logs], [[], [], [], []]), "the export before the main window is up, and with no holder: stops nothing, logs nothing");
+    lock.currentHolder = "code-1";
+    lock.currentAppHolders = [{ sessionId: "code-1" }, { sessionId: "cowork-2" }, { sessionId: "cowork-2" }];
+    const got = all("why");
+    const byKey = stopped.splice(0);
+    cu.eTi();
+    ok(sameJson(got, ["code-1", "cowork-2"]) && sameJson(byKey, got) && sameJson(stopped, got),
+       "the export stops the lock holder and each single-app holder once, the same sessions as upstream's Escape", JSON.stringify(got));
+    delete globalThis.__cdbCuStopAll;
+  }
   const nc = spawnSync(process.execPath, ["--check", csModFile], { encoding: "utf8" });
   ok(nc.status === 0, "patched bundle passes node --check");
 
@@ -93,6 +141,28 @@ const csModFile = join(csModDir, "bundle.cjs");
   writeFileSync(partial, '"use strict";const m="/*__CDB_CUSTOM_SHORTCUTS__*/";', "utf8");
   const r3 = spawnSync(PATCH_CS, [partial], { encoding: "utf8" });
   ok(r3.status !== 0, "partial injection is rejected (exit " + r3.status + ")");
+  for (const [what, from, to] of [
+    ["the init call moved", "(async()=>!0)", "(async()=>!1)"],
+    ["a renamed key event", 'e.kind==="stray"', 'e.kind==="other"'],
+    ["another cancelQuietly", "cancelQuietly(e){let t=this.close();", "cancelQuietly(e){let t=this.deliver();"],
+    ["close() keeps the card", "this.hud.hide(),e}", "e}"],
+    ["a stray hold starts anyway", 'if(n.strayed)return"busy"', ""],
+    ["a hold without a start time", "from:Date.now()", "at:Date.now()"],
+    ["a renamed state", "this.away=null", "this.gone=null"],
+    ["Computer Use: Escape falls through elsewhere", "return}nTi()}", "return}tTi()}"],
+    ["Computer Use: the Escape stop moved", "[cu-esc] escape pressed", "[cu-esc] escape"],
+    ["Computer Use: the stop checks another callback", "(!Jwi||", "(!eS||"],
+    ["Computer Use: single-app holders are no longer stopped", "eS.currentAppHolders", "eS.others"],
+    ["Computer Use: the stop callback is set elsewhere", "{Jwi=e,eS.on(", "{Jwi=e;eS.on("],
+    ["Computer Use: an export of ours in another place", "function eTi(", "globalThis.__cdbCuStopAll=0;function eTi("],
+    ["the module is not there but a marker is", "function __qwChunk", "/*__CDB_CUSTOM_SHORTCUTS__*/function __qwChunk"]
+  ]) {
+    const text = seed.replace(from, () => to);
+    writeFileSync(partial, text, "utf8");
+    const r = spawnSync(PATCH_CS, [partial], { encoding: "utf8" });
+    ok(text !== seed && r.status === 1 && /\[FAIL\]/.test(r.stdout + r.stderr) && readFileSync(partial, "utf8") === text,
+       "refused, file untouched: " + what);
+  }
 }
 
 // --- 2. fix_quick_entry_cli_toggle shortcut:<slug> socket & argv -----------
@@ -283,7 +353,7 @@ function loadMainHarness(opts = {}) {
 
   // Emit sender guard + custom shortcuts into one bundle file so IPC auth runs end-to-end.
   const bundlePath = join(base, "main.cjs");
-  writeFileSync(bundlePath, '"use strict";\n' + readFileSync(SENDER_GUARD_JS, "utf8") + "\n", "utf8");
+  writeFileSync(bundlePath, '"use strict";\n' + readFileSync(SENDER_GUARD_JS, "utf8") + "\n" + CU_CHUNK + CONTROLLER_CHUNK, "utf8");
   execFileSync(PATCH_CS, [bundlePath], { stdio: "ignore" });
 
   if (opts.seedJson) writeFileSync(join(userData, "claude-desktop-extra.json"), JSON.stringify(opts.seedJson, null, 2));
@@ -400,6 +470,9 @@ function loadMainHarness(opts = {}) {
   for (const fn of wcHandlers["dom-ready"] || []) fn();
 
   async function flush() {
+    // The portal probe runs a child process: wait for its answer, not for a fixed time.
+    const probed = () => globalThis.__cdbCustomShortcuts._statePayload().session.portalProbed;
+    for (let i = 0; i < 100 && !probed(); i++) await new Promise((r) => setTimeout(r, 50));
     await new Promise((r) => setTimeout(r, 60));
   }
 
@@ -464,11 +537,11 @@ function loadMainHarness(opts = {}) {
 
   const st0 = h.ipcHandlers["cdb-shortcuts:pref-read"](h.trustedEv());
   ok(st0.ok === true && st0.enabled === false && st0.enabledLocked === false &&
-     st0.lockedByJsonc === false && st0.actions.length === 4 &&
+     st0.lockedByJsonc === false && st0.actions.length === 6 &&
      st0.actions.some((a) => a.id === "sendNow" && a.slug === "send-now") &&
-     st0.actions.every((a) => a.accelerator === "" && a.scope === "app") &&
+     st0.actions.every((a) => a.accelerator === "" && a.scope === (a.id === "cancelQuickWrite" || a.id === "stopComputerUse" ? "global" : "app")) &&
      st0.session.sessionType === "x11",
-     "default state is off, 4 unbound app-scoped actions (including sendNow), X11 detected");
+     "default state is off, 6 unbound actions (Cancel Quick write and Stop Computer Use Global, the rest In-app), X11 detected");
 
   ok(h.execJsCalls.length === 0,
      "opt-in gating: dom-ready does NOT inject page script while customShortcuts is disabled");
@@ -619,6 +692,214 @@ function loadMainHarness(opts = {}) {
   ok(!blockedLockedBind.ok && /jsonc/i.test(blockedLockedBind.error),
      "refuses overwriting a .jsonc-locked binding via UI IPC");
   hw.restoreEnv();
+}
+
+// Cancel Quick write: runs in the main process, Global only. What the events do
+// inside upstream's real controller is tested in linux/test-quick-write-adapter.mjs.
+{
+  const ID = "cancelQuickWrite";
+  const row = (st) => st.actions.find((a) => a.id === ID);
+  const disk = (h) => JSON.parse(readFileSync(join(h.userData, "claude-desktop-extra.json"), "utf8")).customShortcuts;
+  const controller = (kind) => ({
+    state: { kind }, away: null, hold: { key: "talk", from: 1, until: null, strayed: false }, events: [],
+    nativeEvent(e) {
+      this.events.push(e.kind);
+      if (e.kind === "stray") this.hold.strayed = true;
+    },
+    cancelQuietly(e) {
+      this.events.push("quiet:" + e);
+      this.state = { kind: "idle" };
+    }
+  });
+  const lines = [];
+  globalThis.__cdbDiag = (l) => lines.push(l);
+  const cancels = () => lines.filter((l) => /Quick write cancelled/.test(l));
+
+  const h = loadMainHarness({ sessionType: "x11", desktop: "XFCE" });
+  await h.flush();
+  const call = (ch, ...a) => h.ipcHandlers["cdb-shortcuts:" + ch](h.trustedEv(), ...a);
+  let c = globalThis.__cdbQuickWriteController = controller("listening");
+  const off = await h.api.trigger("cancel-quick-write", "socket");
+  ok(!off.ok && /disabled/.test(off.error) && c.events.length === 0 && h.registeredGlobals.size === 0,
+     "Cancel Quick write, switch off: refused, upstream untouched, no key taken");
+  call("pref-set", true);
+  ok(h.registeredGlobals.size === 0 && c.events.length === 0, "switch on, no key set: nothing registered, upstream untouched");
+
+  ok(!call("scope", ID, "app").ok && row(call("pref-read")).scope === "global" && row(call("pref-read")).globalOnly === true,
+     "In-app scope is refused, the row says Global only");
+  const bound = call("bind", ID, "Ctrl+F9");
+  ok(bound.ok && row(bound).scope === "global" && row(bound).globalStatus.registered && h.registeredGlobals.has("Control+F9") &&
+     sameJson(disk(h).bindings[ID], { accelerator: "Ctrl+F9", scope: "global" }),
+     "a key is stored and registered as Global at once");
+  ok(!h.fireBeforeInput({ type: "keyDown", control: true, key: "F9", code: "F9" }), "the key is not taken inside Claude's own window");
+
+  const js = h.execJsCalls.length, focus = h.winFocusCalls();
+  h.registeredGlobals.get("Control+F9")();
+  ok(sameJson(c.events, ["quiet:escape", "stray"]) && cancels().length === 1 && /was listening\) source=global/.test(cancels()[0]),
+     "the key in a hold: cancelled quietly, the rest of the hold is dropped, once; one log line", JSON.stringify(c.events));
+  h.registeredGlobals.get("Control+F9")();
+  const again = await h.api.trigger("cancel-quick-write", "socket");
+  ok(c.events.length === 2 && again.ok && again.cancelled === false && cancels().length === 1,
+     "nothing running: ok, no event, no log line");
+  c = globalThis.__cdbQuickWriteController = controller("requesting");
+  c.hold.until = 5;
+  const viaCli = await h.api.trigger("cancel-quick-write", "socket");
+  ok(viaCli.ok && viaCli.cancelled === true && sameJson(c.events, ["quiet:escape"]), "--trigger-shortcut after the key was released: cancelled quietly, no stray");
+  c = globalThis.__cdbQuickWriteController = controller("consenting");
+  c.away = { since: 1 };
+  c.hold.until = 5;
+  await h.api.trigger("cancel-quick-write", "socket");
+  ok(sameJson(c.events, ["quiet:escape"]), "a card that is put away: cancelled too");
+  c = globalThis.__cdbQuickWriteController = controller("idle");
+  const early = await h.api.trigger("cancel-quick-write", "socket");
+  ok(early.cancelled === true && sameJson(c.events, ["stray"]) && /was starting\)/.test(cancels().at(-1)), "a hold upstream has not started on yet: dropped");
+  c = globalThis.__cdbQuickWriteController = controller("idle");
+  c.hold.from = 0;
+  await h.api.trigger("cancel-quick-write", "socket");
+  delete globalThis.__cdbQuickWriteController;
+  const none = await h.api.trigger("cancel-quick-write", "socket");
+  ok(c.events.length === 0 && none.ok && !none.cancelled, "no key pressed yet, or no Quick write in this session: nothing");
+  ok(h.execJsCalls.length === js && h.winFocusCalls() === focus, "the page is never asked and no window is focused");
+
+  ok(row(call("pref-read")).note === "", "X11: no extra note");
+  call("bind", ID, "");
+  call("pref-set", false);
+  ok(disk(h) === undefined, "cleared and off: nothing of it stays in the settings file");
+  h.restoreEnv();
+
+  // What the row says per session. status() is the Wayland adapter's.
+  const prev = { APPIMAGE: process.env.APPIMAGE, CLAUDE_PROFILE: process.env.CLAUDE_PROFILE };
+  const cli = "claude-desktop --trigger-shortcut cancel-quick-write";
+  for (const [label, opts, provided, want, env = {}] of [
+    ["sway", { desktop: "sway" }, true, ["bindsym Ctrl+F9 exec " + cli]],
+    ["Hyprland", { desktop: "Hyprland", portalVersion: 1 }, true, ["bind = CTRL, F9, exec, " + cli, 'hl.bind("CTRL + F9", hl.dsp.exec_cmd("' + cli + '"))']],
+    ["KDE Plasma 6.6+", { desktop: "KDE", portalVersion: 1 }, true, null],
+    ["KDE in XWayland mode", { desktop: "KDE", useXwayland: "1" }, true, ["XWayland mode", cli]],
+    ["sway, a named profile", { desktop: "sway" }, true, ["exec claude-desktop --profile=work --trigger"], { CLAUDE_PROFILE: "work" }],
+    ["sway, an AppImage", { desktop: "sway" }, true, ["exec '/opt/my apps/Claude.AppImage' --trigger"], { APPIMAGE: "/opt/my apps/Claude.AppImage" }],
+    ["sway, an AppImage with a comma in its path", { desktop: "sway" }, true, ["exec '/opt/a,b/Claude.AppImage' --trigger"], { APPIMAGE: "/opt/a,b/Claude.AppImage" }],
+    ["KDE below 6.6", { desktop: "KDE", portalVersion: 1 }, false, ["not available on this desktop"]],
+    ["GNOME", { desktop: "GNOME", portalVersion: 1 }, false, ["not available on this desktop"]],
+    ["niri", { desktop: "niri" }, false, ["not available on this desktop"]],
+    ["COSMIC", { desktop: "COSMIC" }, false, ["not available on this desktop"]]
+  ]) {
+    delete process.env.APPIMAGE; delete process.env.CLAUDE_PROFILE;
+    Object.assign(process.env, env);
+    globalThis.__cdbQuickWrite = { isWayland: () => true, status: () => ({ wayland: true, provided }) };
+    const w = loadMainHarness({ sessionType: "wayland", waylandDisplay: "wayland-1", ...opts });
+    await w.flush();
+    const note = row(w.ipcHandlers["cdb-shortcuts:pref-read"](w.trustedEv())).note;
+    ok(want === null ? note === "" : want.every((t) => note.includes(t)) && (provided || !/bind|exec/.test(note)), "row note, " + label, note);
+    w.restoreEnv();
+  }
+  for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  delete globalThis.__cdbQuickWrite;
+  delete globalThis.__cdbDiag;
+}
+
+// Stop Computer Use: runs in the main process through upstream's own stop, Global only.
+{
+  const ID = "stopComputerUse", SLUG = "stop-computer-use";
+  const row = (st) => st.actions.find((a) => a.id === ID);
+  const lines = [], calls = [];
+  let holders = [];
+  const capture = (why) => { calls.push(why); return holders; };
+  globalThis.__cdbDiag = (l) => lines.push(l);
+  const stops = () => lines.filter((l) => /Computer Use stopped/.test(l));
+
+  const h = loadMainHarness({ sessionType: "x11", desktop: "XFCE" });
+  await h.flush();
+  const call = (ch, ...a) => h.ipcHandlers["cdb-shortcuts:" + ch](h.trustedEv(), ...a);
+  globalThis.__cdbCuStopAll = capture;
+  holders = ["code-1"];
+  const off = await h.api.trigger(SLUG, "socket");
+  ok(!off.ok && /disabled/.test(off.error) && calls.length === 0, "Stop Computer Use, switch off: refused, nothing is stopped");
+  call("pref-set", true);
+  ok(h.registeredGlobals.size === 0 && calls.length === 0, "switch on, no key set: nothing registered, nothing stopped");
+  const st = row(call("pref-read"));
+  ok(st.slug === SLUG && st.globalOnly === true && st.scope === "global" && st.note === "" && /GNOME and niri/.test(st.description),
+     "the row: slug, Global only, no extra note on X11");
+  const app = call("scope", ID, "app");
+  ok(!app.ok && /Global shortcut only/.test(app.error) && row(call("pref-read")).scope === "global", "In-app scope is refused");
+
+  const bound = call("bind", ID, "Ctrl+F10");
+  ok(bound.ok && row(bound).globalStatus.registered && h.registeredGlobals.has("Control+F10"), "a key is registered as Global at once");
+  ok(!h.fireBeforeInput({ type: "keyDown", control: true, key: "F10", code: "F10" }) && calls.length === 0, "the key is not taken inside Claude's own window");
+  const js = h.execJsCalls.length, focus = h.winFocusCalls();
+  h.registeredGlobals.get("Control+F10")();
+  ok(calls.length === 1 && stops().length === 1 && /sessions: 1\) source=global/.test(stops()[0]), "the key while Claude works: upstream's stop once, one log line", stops()[0]);
+  holders = ["code-1", "cowork-2"];
+  const bySlug = await h.api.trigger(SLUG, "socket"), byId = await h.api.trigger(ID, "socket");
+  ok(calls.length === 3 && [bySlug, byId].every((r) => r.ok && r.stopped === true && r.action === ID), "--trigger-shortcut: the slug and the id both stop it");
+  holders = [];
+  const before = lines.length;
+  const idle = await h.api.trigger(SLUG, "socket");
+  ok(idle.ok && idle.stopped === false && lines.length === before, "no Computer Use running: ok, stopped:false, no log line");
+  globalThis.__cdbCuStopAll = () => { throw new Error("boom"); };
+  const threw = await h.api.trigger(SLUG, "socket");
+  delete globalThis.__cdbCuStopAll;
+  const missing = await h.api.trigger(SLUG, "socket");
+  ok([threw, missing].every((r) => r.ok === false && r.error === "Computer Use could not be stopped") &&
+     lines.some((l) => /could not be stopped: boom/.test(l)) && lines.some((l) => /does not expose/.test(l)),
+     "upstream's stop throws, or the export is missing: a clear error and a log line, no exception");
+  ok(h.execJsCalls.length === js && h.winFocusCalls() === focus, "the page is never asked and no window is focused");
+  h.restoreEnv();
+
+  const prev = { APPIMAGE: process.env.APPIMAGE, CLAUDE_PROFILE: process.env.CLAUDE_PROFILE };
+  delete process.env.APPIMAGE; delete process.env.CLAUDE_PROFILE;
+  // Quick write is not available on any of these: that sentence stays with its own row.
+  globalThis.__cdbQuickWrite = { isWayland: () => true, status: () => ({ wayland: true, provided: false }) };
+  const cli = "claude-desktop --trigger-shortcut stop-computer-use";
+  for (const [label, opts, want] of [
+    ["sway", { desktop: "sway" }, ["bindsym Ctrl+F10 exec " + cli]],
+    ["Hyprland", { desktop: "Hyprland", portalVersion: 1 }, ["bind = CTRL, F10, exec, " + cli, 'hl.bind("CTRL + F10", hl.dsp.exec_cmd("' + cli + '"))']],
+    ["GNOME in XWayland mode", { desktop: "GNOME", useXwayland: "1" }, ["XWayland mode", cli]],
+    ["GNOME", { desktop: "GNOME", portalVersion: 1 }, null],
+    ["KDE", { desktop: "KDE", portalVersion: 1 }, null],
+    ["niri", { desktop: "niri" }, null]
+  ]) {
+    const w = loadMainHarness({ sessionType: "wayland", waylandDisplay: "wayland-1", ...opts });
+    await w.flush();
+    const note = row(w.ipcHandlers["cdb-shortcuts:pref-read"](w.trustedEv())).note;
+    ok(want === null ? note === "" : want.every((t) => note.includes(t)), "Stop Computer Use note, " + label, note);
+    w.restoreEnv();
+  }
+  for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  delete globalThis.__cdbQuickWrite;
+  delete globalThis.__cdbDiag;
+}
+
+// The launcher: slug -> the socket of the right profile, and back.
+{
+  const run = tempDir("cdb-cs-launcher-");
+  const got = [];
+  const servers = [];
+  for (const suffix of ["", "-work"]) {
+    const srv = net.createServer({ allowHalfOpen: true }, (s) => s.on("data", (d) => { got.push(suffix + "|" + String(d).trim()); s.end('{"ok":true}\n'); }));
+    await new Promise((r) => srv.listen(join(run, "claude-desktop-qe" + suffix + ".sock"), r));
+    servers.push(srv);
+  }
+  const env = { ...process.env, HOME: run, XDG_RUNTIME_DIR: run, XDG_CONFIG_HOME: join(run, "config"), XDG_CACHE_HOME: join(run, "cache"), XDG_DATA_HOME: join(run, "data") };
+  delete env.CLAUDE_PROFILE;
+  const launch = (args, more = {}) => new Promise((done) => {
+    const from = Date.now();
+    const p = spawn("bash", [join(ROOT, "scripts", "claude-desktop-launcher.sh"), ...args], { env: { ...env, ...more }, stdio: "ignore" });
+    p.on("exit", (code) => done({ code, ms: Date.now() - from }));
+  });
+  const a = await launch(["--trigger-shortcut", "cancel-quick-write"]);
+  const b = await launch(["--profile=work", "--trigger-shortcut=cancelQuickWrite"]);
+  const d = await launch(["--trigger-shortcut", "cancel-quick-write"], { CLAUDE_PROFILE: "work" });
+  const s1 = await launch(["--trigger-shortcut", "stop-computer-use"]);
+  const s2 = await launch(["--trigger-shortcut=stopComputerUse"]);
+  const stopGot = got.splice(3);
+  ok(s1.code === 0 && s2.code === 0 && sameJson(stopGot, ["|shortcut:stop-computer-use", "|shortcut:stop-computer-use"]),
+     "launcher: stop-computer-use and stopComputerUse both send the slug");
+  const e = await launch(["--trigger-shortcut", "cancel-everything"]);
+  ok(a.code === 0 && b.code === 0 && d.code === 0 && e.code === 2 &&
+     sameJson(got, ["|shortcut:cancel-quick-write", "-work|shortcut:cancel-quick-write", "-work|shortcut:cancel-quick-write"]),
+     "launcher: --trigger-shortcut reaches the profile's own socket (--profile and CLAUDE_PROFILE); an unknown action exits 2",
+     [a, b, d].map((x) => x.ms + " ms").join(", ") + " " + JSON.stringify(got));
+  for (const s of servers) await new Promise((r) => s.close(r));
 }
 
 // --- 4. Headless Chromium DOM harness for js/custom_shortcuts_page.js -------

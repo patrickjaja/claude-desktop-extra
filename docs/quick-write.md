@@ -38,6 +38,8 @@ An XWayland window inside a Wayland session does not change this: the session co
 
 Your own key bindings and settings files are not edited, and a key you already bound in your sway or Hyprland configuration is left to you. The keys you hold still reach the app under them: Right Ctrl + C still copies. The bindings and window rules exist only while Quick write runs, apart from the leftovers listed under the limits.
 
+`Escape` cancels a running Quick write. If another app owns `Escape`, or you want a key that drops the text at every stage, set your own: [Cancel Quick write](custom-shortcuts.md#cancel-quick-write).
+
 After a dictation is pasted, your previous clipboard content is restored.
 
 The paste shortcut is Ctrl plus the V key of your active keyboard layout. On a layout without Latin letters, such as Russian or Greek, it is the V key of your other layouts, or the standard V position. When it cannot be decided, nothing is pressed and the text stays on the clipboard as a copy.

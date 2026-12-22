@@ -542,7 +542,8 @@
       return ipcRenderer.invoke("cdb-cubg:tools");
     },
 
-    // Cowork and Computer Use status (Settings -> Extra -> Cowork (Linux)). No
+    // Cowork and Computer Use status (Settings -> Extra -> Cowork (Linux) and
+    // Computer Use). No
     // channel takes an argument: the helper paths, the launcher and the bridge
     // are all decided on the main side, so the page can only name one of these
     // actions.
@@ -584,8 +585,8 @@
       }
       return ipcRenderer.invoke("cdb-quick-write:run-setup", id);
     },
-    // Navigate this view to upstream's settings; the page then opens Extra ->
-    // Cowork (Linux). The route is fixed on the main side.
+    // Navigate this view to upstream's settings; the page then opens the
+    // Extra panel it was asked for. The route is fixed on the main side.
     extraOpenSettings: function () {
       return ipcRenderer.invoke("cdb-extra:open-settings");
     },

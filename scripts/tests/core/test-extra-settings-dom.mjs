@@ -243,11 +243,11 @@ const FIXTURE_BARE = dialog(`
 const DRIVER = String.raw`
 var SVGNS = "http://www.w3.org/2000/svg";
 var ICON_SEL = '[data-cds="Icon"]';
-var LABELS = ["Themes", "Community", "Cowork (Linux)", "Models", "Custom Shortcuts", "Anthropic", "Deployment"];
+var LABELS = ["Themes", "Community", "Cowork (Linux)", "Computer Use", "Models", "Custom Shortcuts", "Anthropic", "Deployment"];
 // Upstream's nav column is narrow and truncates, so the long names are
 // shortened there and carried in a tooltip instead. The panels keep the full
 // name in their h1 - asserted in featuresPanel()/modelsPanel()/flagsPanel() below.
-var TOOLTIPS = { Community: "Community Features", "Cowork (Linux)": "Cowork and Computer Use on Linux", Models: "Custom models", Anthropic: "Anthropic Features" };
+var TOOLTIPS = { Community: "Community Features", "Cowork (Linux)": "Cowork on Linux", "Computer Use": "Computer Use on Linux", Models: "Custom models", Anthropic: "Anthropic Features" };
 
 function navbox() { return document.getElementById("navbox"); }
 
@@ -515,7 +515,7 @@ async function featuresPanel(featuresItem) {
        "off - no model configured yet (" + LINK + ")",
        "nothing configured: the state line carries the link: " + r2.querySelector(".cdbx-state").textContent);
 
-    const modelsItemEl = ourItems()[3];
+    const modelsItemEl = ourItems()[4];
     const cmNow = function () { return document.querySelector(cmSel); };
     ok(cur0(ourItems()[1]) && !cur0(modelsItemEl), "before: the Community item holds aria-current=page, Models does not");
     const cmBefore = cmNow().getAttribute("aria-checked"), callsBefore = (window.__customModelsCalls || []).length;
@@ -1106,13 +1106,24 @@ async function featuresPanel(featuresItem) {
   // Computer Use has its own entry now: none of its rows is left here. The one
   // exception is the community switch "Escape stops Computer Use" under its own
   // Computer Use group headline: without exactly that row and that headline,
-  // no "Computer Use" text may appear anywhere in Community Features.
+  // no "Computer Use" text may appear anywhere in Community Features, apart
+  // from the action name "Stop Computer Use" in the Custom shortcuts note.
   (function () {
     const copy = panel.cloneNode(true);
-    let escRows = 0, cuHeads = 0;
+    let escRows = 0, cuHeads = 0, scNames = 0;
     Array.prototype.forEach.call(copy.querySelectorAll(".cdbx-row"), function (r) {
       const id = r.querySelector(".cdbx-id");
       if (id && id.textContent === "Escape stops Computer Use") { escRows++; r.remove(); }
+      // The Custom shortcuts row lists its actions by name; "Stop Computer
+      // Use" is one of them, a shortcut action and no Computer Use switch.
+      else if (id && id.textContent === "Custom shortcuts") {
+        Array.prototype.forEach.call(r.querySelectorAll(".cdbx-note"), function (n) {
+          if (n.textContent.split("Stop Computer Use").length === 2) {
+            scNames++;
+            n.textContent = n.textContent.replace("Stop Computer Use", "");
+          }
+        });
+      }
     });
     Array.prototype.forEach.call(copy.querySelectorAll(".cdbx-group"), function (g) {
       if (g.firstElementChild && g.firstElementChild.textContent === "Computer Use") {
@@ -1122,9 +1133,9 @@ async function featuresPanel(featuresItem) {
         if (sub && sub.textContent === "Computer Use on Linux") sub.remove();
       }
     });
-    ok(escRows === 1 && cuHeads === 1 && !/Computer Use/.test(copy.textContent) &&
+    ok(escRows === 1 && cuHeads === 1 && scNames <= 1 && !/Computer Use/.test(copy.textContent) &&
        !Array.prototype.some.call(panel.querySelectorAll(".cdbx-sec-t"), function (n) { return /Computer Use|Options/.test(n.textContent); }),
-       "no Computer Use text in Community Features except the one Escape switch row and its group headline (" + escRows + " row, " + cuHeads + " headline)");
+       "no Computer Use text in Community Features except the one Escape switch row, its group headline and the action name in the Custom shortcuts note (" + escRows + " row, " + cuHeads + " headline, " + scNames + " action name)");
   })();
   const rowNotes = Array.from(panel.querySelectorAll(".cdbx-row")).map(function (r) {
     return {
@@ -1776,23 +1787,24 @@ async function cubgPanel(cuItem) {
   ok(!!st2 && /not running/.test(st2.textContent) && /refuses to act/.test(st2.textContent) && st2.classList.contains("cdbx-warn"),
      "on but not running: the status says Computer Use refuses: " + (st2 ? st2.textContent : ""));
 
-  ok(document.querySelector(".cdbx-cubg-back").textContent === "Back to Cowork (Linux)", "the setup page's Back says where it goes");
+  ok(document.querySelector(".cdbx-cubg-back").textContent === "Back to Computer Use", "the setup page's Back says where it goes");
   document.querySelector(".cdbx-cubg-back").click();
   await sleep(40);
-  ok(!!document.querySelector(".cdbx-panel " + SW) && document.querySelector(".cdbx-panel .cdbx-h1").textContent === "Cowork (Linux)",
-     "Back returns to the Cowork (Linux) page");
+  ok(!!document.querySelector(".cdbx-panel " + SW) && document.querySelector(".cdbx-panel .cdbx-h1").textContent === "Computer Use",
+     "Back returns to the Computer Use page");
 }
 
-// Computer Use: its own Extra entry. Pinned here: the page is the status
-// block (no Back, no Details indirection) at the top, then the Options
-// heading with the two switches, every row word comes from the read and an
+// Cowork (Linux) and Computer Use: two Extra entries. Pinned here: each page is
+// its own part of the status block (no Back, no Details indirection), only the
+// Computer Use page has the Options switches, each links to the other, every
+// row word comes from the read and an
 // unknown status never shows as OK, each action appears only when the read
 // offers it, the pkexec actions show main's exact command and what it changes
 // (in a closed "What this does") before anything runs, the actions call their
 // channel with no argument and re-read afterwards, and a failed Enable shows
 // the command to run instead.
 // "Escape stops Computer Use": one setting, two rows - Community Features (its
-// own Computer Use group) and the Cowork (Linux) page's Computer Use Options,
+// own Computer Use group) and the Computer Use page's Options,
 // next to "Ask before Computer Use controls an app". Each page reads it when
 // drawn, so a flip on one page shows on the other.
 async function escTwoPages(featuresItem, cuItem) {
@@ -1808,7 +1820,7 @@ async function escTwoPages(featuresItem, cuItem) {
   const row = sw && sw.closest(".cdbx-row");
   ok(!!row && row.querySelector(".cdbx-id").textContent === "Escape stops Computer Use", "Computer Use page: the Escape row is there, same title");
   ok(!!sw && sw.getAttribute("aria-checked") === "false" && /^off - /.test(row.querySelector(".cdbx-state").textContent), "  off by default");
-  ok(!!sw && sw.closest("[data-cdbx-section]") && sw.closest("[data-cdbx-section]").getAttribute("data-cdbx-section") === "cu" &&
+  ok(!!sw && sw.closest("[data-cdbx-section]") && sw.closest("[data-cdbx-section]").getAttribute("data-cdbx-section") === "options" &&
      before(cu.querySelector(ASK_SW), sw) && before(sw, cu.querySelector(BG_SW)),
      "  under Computer Use -> Options, after the ask switch and before the background display");
   ok(!!row && /Applies live, from the next Computer Use task/.test(row.querySelector(".cdbx-note").textContent), "  the same note (applies live)");
@@ -1833,7 +1845,7 @@ async function escTwoPages(featuresItem, cuItem) {
 }
 
 // "Drawn cursor in the glow": Anthropic's flag 1916550538 as a row of the
-// Cowork (Linux) page's Computer Use section. It must go through the very
+// Computer Use page's Options. It must go through the very
 // channels the Anthropic page uses (flagsSet(id, bool) / flagsUnset(id)),
 // show the same state, delete the key when cleared, and the Anthropic page
 // must show whatever was done on it - and the other way round.
@@ -1872,10 +1884,12 @@ async function drawnCursorRow(cuItem, flagsItem) {
     let cu = await open(cuItem);
     let sw = cu.querySelector(SW);
     let row = sw && sw.closest(".cdbx-row");
-    ok(!!row, "Computer Use section: the drawn-cursor row is there");
+    ok(!!row, "Computer Use page: the drawn-cursor row is there");
     if (!row) return;
-    ok(!!row.closest('[data-cdbx-section="cu"]') && before(cu.querySelector(AX_SW), sw) && before(cu.querySelector(BG_SW), sw),
-       "  inside Computer Use, after our own switches");
+    ok(cu.querySelector(".cdbx-h1").textContent === "Computer Use" && cu.querySelectorAll('[data-cdbx-section="options"] .cdbx-switch').length === 6,
+       "  six switches under Options with it");
+    ok(!!row.closest('[data-cdbx-section="options"]') && before(cu.querySelector(AX_SW), sw) && before(cu.querySelector(BG_SW), sw),
+       "  inside Options, after our own switches");
     ok(row.querySelector(".cdbx-id").textContent === "Drawn cursor in the glowAnthropic flag " + ID, "  titled, with the flag id: " + row.querySelector(".cdbx-id").textContent);
     const notes = Array.from(row.querySelectorAll(".cdbx-note")).map(function (n) { return n.textContent; }).join(" ");
     ok(/GrowthBook flag 1916550538, not a switch of this package/.test(notes) && /the glow also shows an arrow/.test(notes) && /arrow glides to each click target/.test(notes) &&
@@ -2048,6 +2062,216 @@ async function drawnCursorRow(cuItem, flagsItem) {
   }
 }
 
+// "Computer Use in Code sessions": one switch over two Anthropic flags, first
+// under Options. Default off = no override; on = both forced true through
+// flagsSet(id, true); off = flagsUnset(id). Every combination of nothing, true
+// and false from the account, the .json and the .jsonc must read truthfully.
+async function codeSessionsRow(cuItem, flagsItem) {
+  const A = "2461748452", B = "3676943315";
+  const SW = '.cdbx-switch[aria-label="let Code sessions use Computer Use"]';
+  const real = {};
+  ["flagsCatalog", "flagsRead", "flagsSet", "flagsUnset"].forEach(function (k) { real[k] = window.cdbExtra[k]; });
+  let calls = [];
+  let st, failOn, readFails;
+  const cat = function (ids) { return ids.map(function (id) { return { id: id, note: "Computer Use", valueFlag: false, warn: "" }; }); };
+  let catalog = cat([A, B, "1916550538"]);
+  const copy = function (o) { return JSON.parse(JSON.stringify(o)); };
+  const reset = function (over) {
+    calls = []; failOn = {}; readFails = "";
+    st = Object.assign({ seen: true, server: {}, running: null, json: {}, jsonc: {} }, over || {});
+  };
+  const onOff = function (m) { const o = {}; Object.keys(m).forEach(function (k) { o[k] = { on: m[k], value: m[k] }; }); return o; };
+  window.cdbExtra.flagsCatalog = function () { return Promise.resolve({ ok: true, count: catalog.length, entries: catalog }); };
+  window.cdbExtra.flagsRead = function () {
+    calls.push("read");
+    if (readFails) return Promise.resolve({ ok: false, error: readFails });
+    // running: what the store has now; default = the account's own values
+    return Promise.resolve({ ok: true, storeSeen: st.seen, server: onOff(st.server), effective: onOff(st.running || st.server),
+      overridesJson: copy(st.json), overridesJsonc: copy(st.jsonc), builtins: {}, paths: {} });
+  };
+  window.cdbExtra.flagsSet = function (id, value) {
+    calls.push("set:" + id + ":" + typeof value + ":" + value);
+    if (failOn[id]) return failOn[id] === "throw" ? Promise.reject(new Error("ipc gone")) : Promise.resolve({ ok: false, error: failOn[id] });
+    st.json[id] = value;
+    return Promise.resolve({ ok: true });
+  };
+  window.cdbExtra.flagsUnset = function (id) {
+    calls.push("unset:" + id + ":" + arguments.length);
+    if (failOn[id]) return Promise.resolve({ ok: false, error: failOn[id] });
+    delete st.json[id];
+    return Promise.resolve({ ok: true });
+  };
+  const open = async function (item) { document.getElementById("row-account").click(); await sleep(10); (item || cuItem).click(); await sleep(30); return document.querySelector(".cdbx-panel"); };
+  const toastText = function () { const t = document.querySelector(".cdbx-toast"); return t ? t.textContent : ""; };
+  const writes = function () { return calls.filter(function (c) { return c !== "read"; }).join("|"); };
+  const hid = function (n) { return !n || n.classList.contains("cdbx-hide"); };
+  let sw, row;
+  const grab = function (panel) { sw = panel.querySelector(SW); row = sw && sw.closest(".cdbx-row"); };
+  const line = function () { return row.querySelector(".cdbx-state").textContent; };
+  const clear = function () { return row.querySelector(".cdbx-clear"); };
+  const restart = function () { return row.querySelector(".cdbx-row-aside .cdbx-btn"); };
+  const checked = function () { return sw.getAttribute("aria-checked") === "true"; };
+  const FOLLOW = "off - Code sessions follow Anthropic's rollout for your account (" + A + " off for your account, " + B + " off for your account)";
+  const both = function (v) { const o = {}; o[A] = v; o[B] = v; return o; };
+  const one = function (id, v) { const o = {}; o[id] = v; return o; };
+  // [label, state, line, switch on, switch enabled, clear shown, restart shown, writes of a click on the switch]
+  const setAll = "set:" + A + ":boolean:true|set:" + B + ":boolean:true";
+  const unsetAll = "unset:" + A + ":1|unset:" + B + ":1";
+  const cases = [
+    ["nothing overridden, account off", { server: both(false) }, FOLLOW, false, true, false, false, setAll],
+    ["nothing overridden, flags absent from the account", {}, FOLLOW, false, true, false, false, setAll],
+    ["nothing overridden, one on for the account", { server: { [A]: false, [B]: true } },
+      "off - Code sessions follow Anthropic's rollout for your account (" + A + " off for your account, " + B + " on for your account)", false, true, false, false, setAll],
+    ["store not loaded, no override", { seen: false },
+      "off - Code sessions follow Anthropic's rollout for your account (" + A + " not loaded yet, " + B + " not loaded yet)", false, true, false, false, setAll],
+    ["Anthropic has both on", { server: both(true) }, "on - Anthropic has both flags on for your account", true, false, false, false, ""],
+    ["both forced on, applied", { server: both(false), running: both(true), json: both(true) }, "on - your override forces both flags on", true, true, false, false, unsetAll],
+    ["both forced on, not applied", { server: both(false), json: both(true) },
+      "on - your override forces both flags on. Not applied yet, still off right now", true, true, false, true, unsetAll],
+    ["cleared, not applied", { server: both(false), running: both(true) }, FOLLOW + ". Not applied yet, still on right now", false, true, false, true, setAll],
+    ["only " + A + " forced on", { server: both(false), json: one(A, true) },
+      "partly on, Code sessions need both flags: " + A + " your override (true), " + B + " off for your account", false, true, true, false, "set:" + B + ":boolean:true"],
+    ["only " + B + " forced on", { server: both(false), json: one(B, true) },
+      "partly on, Code sessions need both flags: " + A + " off for your account, " + B + " your override (true)", false, true, true, false, "set:" + A + ":boolean:true"],
+    ["one forced on, the other on for the account", { server: { [A]: false, [B]: true }, running: both(true), json: one(A, true) },
+      "on - " + A + " your override (true), " + B + " on for your account", true, true, false, false, "unset:" + A + ":1"],
+    ["one forced off", { server: both(false), json: one(A, false) },
+      "off - forced off: " + A + " your override (false), " + B + " off for your account", false, true, true, false, setAll],
+    ["one forced off, one forced on", { server: both(false), json: { [A]: true, [B]: false } },
+      "off - forced off: " + A + " your override (true), " + B + " your override (false)", false, true, true, false, "set:" + B + ":boolean:true"],
+    ["both forced off over an account that has them on", { server: both(true), running: both(false), json: both(false) },
+      "off - forced off: " + A + " your override (false), " + B + " your override (false)", false, true, true, false, setAll],
+    ["both on in the .jsonc", { server: both(false), running: both(true), jsonc: both(true) },
+      "on - locked, both flags are set in claude-desktop-extra.jsonc", true, false, false, false, ""],
+    ["both on in the .jsonc, a .json leftover underneath", { server: both(false), running: both(true), jsonc: both(true), json: both(false) },
+      "on - locked, both flags are set in claude-desktop-extra.jsonc", true, false, false, false, ""],
+    ["one on in the .jsonc, the other not", { server: both(false), jsonc: one(A, true) },
+      "partly on, Code sessions need both flags: " + A + " set to true in claude-desktop-extra.jsonc, " + B + " off for your account", false, true, false, false, "set:" + B + ":boolean:true"],
+    ["one on in the .jsonc, the other forced on here", { server: both(false), running: both(true), jsonc: one(A, true), json: one(B, true) },
+      "on - " + A + " set to true in claude-desktop-extra.jsonc, " + B + " your override (true)", true, true, false, false, "unset:" + B + ":1"],
+    ["one on in the .jsonc, the other on for the account", { server: { [A]: false, [B]: true }, running: both(true), jsonc: one(A, true) },
+      "on - " + A + " set to true in claude-desktop-extra.jsonc, " + B + " on for your account", true, false, false, false, ""],
+    ["one off in the .jsonc", { server: both(false), jsonc: one(B, false) },
+      "off - locked: " + A + " off for your account, " + B + " set to false in claude-desktop-extra.jsonc", false, false, false, false, ""],
+    ["one off in the .jsonc, the other forced on here", { server: both(false), jsonc: one(B, false), json: one(A, true) },
+      "off - locked: " + A + " your override (true), " + B + " set to false in claude-desktop-extra.jsonc", false, false, true, false, ""],
+    ["both off in the .jsonc", { server: both(true), running: both(false), jsonc: both(false) },
+      "off - locked: " + A + " set to false in claude-desktop-extra.jsonc, " + B + " set to false in claude-desktop-extra.jsonc", false, false, false, false, ""],
+  ];
+  try {
+    // --- the row itself
+    reset({ server: both(false) });
+    let cu = await open();
+    grab(cu);
+    ok(!!row, "Code sessions switch: the row is on the Computer Use page");
+    if (!row) return;
+    const first = cu.querySelector('[data-cdbx-section="options"] .cdbx-row');
+    ok(first === row && row.querySelector(".cdbx-id").textContent === "Computer Use in Code sessions", "  the first Options row, titled: " + row.querySelector(".cdbx-id").textContent);
+    const notes = Array.from(row.querySelectorAll(".cdbx-note")).map(function (n) { return n.textContent; }).join(" ");
+    ok(/where Anthropic has it switched on for chats only/.test(notes) && /"Computer use is not available here right now\. The user's organization may have turned it off/.test(notes), "  the note says what it does and quotes the refusal");
+    ok(/two Anthropic rollout flags: 2461748452 .* and 3676943315 /.test(notes) && /Off follows Anthropic/.test(notes), "  names both flags");
+    ok(/can see the screen and control the apps you approve \(any app while "Ask before Computer Use controls an app" is off\)/.test(notes) &&
+       /organization's Computer use setting, the managed computerUseEnabled setting and that approval still apply/.test(notes), "  the security meaning and what still applies");
+    ok(/also applies to Code sessions that are already open/.test(notes) && /Restart Claude Desktop to apply it now/.test(notes), "  when it applies");
+    ok(!/\u2014/.test(row.textContent), "  no U+2014 dash");
+
+    // --- every state: what it shows, nothing written on open, what one click writes
+    for (const [label, state, want, on, enabled, clr, rst, wrote] of cases) {
+      reset(copy(state));
+      const jsoncBefore = JSON.stringify(st.jsonc);
+      grab(await open());
+      ok(line() === want && checked() === on, label + ": " + line());
+      ok(sw.disabled === !enabled && !hid(clear()) === clr && !hid(restart()) === rst,
+         "  switch " + (enabled ? "enabled" : "locked") + ", clear " + (clr ? "shown" : "hidden") + ", restart " + (rst ? "shown" : "hidden"));
+      ok(writes() === "", "  opening the page writes nothing");
+      sw.click();
+      await sleep(20);
+      ok(writes() === wrote, "  a click writes: " + (writes() || "nothing"));
+      ok(JSON.stringify(st.jsonc) === jsoncBefore, "  the .jsonc is untouched");
+      if (clr) {
+        reset(copy(state));
+        const mine = Object.keys(st.json).sort();
+        grab(await open());
+        clear().click();
+        await sleep(20);
+        ok(writes() === mine.map(function (id) { return "unset:" + id + ":1"; }).join("|") && !Object.keys(st.json).length && hid(clear()),
+           "  clear removes the overrides and goes: " + writes());
+      }
+    }
+
+    // --- on, then off, without leaving the page
+    reset({ server: both(false) });
+    grab(await open());
+    sw.click();
+    await sleep(20);
+    ok(checked() && !sw.disabled && line() === "on - your override forces both flags on. Not applied yet, still off right now" && !hid(restart()) &&
+       /is on - saved, restart to apply it now/.test(toastText()), "switched on: " + line() + " / " + toastText());
+    const arow = Array.from((await open(flagsItem)).querySelectorAll(".cdbx-list .cdbx-row")).filter(function (r) { return r.querySelector(".cdbx-id").textContent === A; })[0];
+    ok(!!arow && arow.querySelector(".cdbx-switch").getAttribute("aria-checked") === "true" && /your override \(true\)/.test(arow.querySelector(".cdbx-state").textContent),
+       "  the Anthropic page shows the override");
+    grab(await open());
+    sw.click();
+    await sleep(20);
+    ok(!checked() && line() === FOLLOW && !Object.keys(st.json).length && /follow Anthropic again/.test(toastText()), "switched off: both overrides gone: " + line());
+    reset({ server: both(true), running: both(true), json: both(true) });
+    grab(await open());
+    sw.click();
+    await sleep(20);
+    ok(checked() && sw.disabled && line() === "on - Anthropic has both flags on for your account" && /Your overrides are removed - Anthropic has both flags on/.test(toastText()),
+       "switched off where Anthropic has both on: says it stays on: " + toastText());
+
+    // --- a write that fails half way ends in what is really saved
+    for (const how of ["cannot write x", "throw"]) {
+      reset({ server: both(false) });
+      grab(await open());
+      calls = [];
+      failOn[B] = how;
+      sw.click();
+      await sleep(30);
+      ok(calls.join("|") === setAll + "|read" && !checked() && !sw.disabled && !hid(clear()) && /^partly on, Code sessions need both flags: 2461748452 your override \(true\)/.test(line()),
+         "second write fails (" + how + "): re-read, shown as partly on: " + line());
+      ok(/^Could not switch on completely - 3676943315: (cannot write x|ipc gone)/.test(toastText()), "  the toast names the flag: " + toastText());
+    }
+    failOn = {};
+    calls = [];
+    sw.click();
+    await sleep(20);
+    ok(writes() === "set:" + B + ":boolean:true" && checked(), "  a second click completes it");
+    reset({ server: both(false) });
+    grab(await open());
+    failOn[A] = "cannot write x";
+    sw.click();
+    await sleep(30);
+    ok(writes() === "set:" + A + ":boolean:true" && !checked() && line() === FOLLOW, "first write fails: the second is not tried, the row stays off");
+    reset({ server: both(false), json: both(true) });
+    grab(await open());
+    failOn[A] = "cannot write x";
+    sw.click();
+    await sleep(30);
+    ok(writes() === unsetAll && !checked() && /^partly on.*2461748452 your override \(true\), 3676943315 off for your account/.test(line()) &&
+       /^Could not switch off completely - 2461748452: cannot write x/.test(toastText()), "switching off: the other override is still removed: " + line());
+    reset({ server: both(false) });
+    grab(await open());
+    failOn[B] = "cannot write x";
+    readFails = "gone";
+    sw.click();
+    await sleep(30);
+    ok(!checked() && /^partly on/.test(line()) && !sw.disabled, "the re-read fails too: the row keeps what was written: " + line());
+
+    // --- no row: a build without one of the flags, or a Linux-only refusal
+    catalog = cat([A]);
+    ok(!(await open()).querySelector(SW), "a catalog without one of the flags leaves no row");
+    catalog = cat([A, B]);
+    readFails = "Linux only";
+    ok(!(await open()).querySelector(SW), "a 'Linux only' answer leaves no row");
+    readFails = "store broke";
+    grab(await open());
+    ok(!!sw && sw.disabled && line() === "Unavailable: store broke", "another failure is shown and locks the switch");
+  } finally {
+    Object.keys(real).forEach(function (k) { window.cdbExtra[k] = real[k]; });
+  }
+}
+
 // "Show the glow while Claude uses the computer": our switch on the Computer
 // Use page, on by default, directly above the drawn-cursor row; off tells the
 // drawn-cursor row it needs the glow; a session line from main's glow fact.
@@ -2073,8 +2297,8 @@ async function cuGlowRow(cuItem) {
     if (!row) return;
     const drawn = cu.querySelector(DSW);
     const nextRow = row.closest(".cdbx-list").nextElementSibling;
-    ok(!!row.closest('[data-cdbx-section="cu"]') && before(cu.querySelector(AX_SW), sw) && before(sw, drawn) && !!nextRow && nextRow.contains(drawn),
-       "  inside Computer Use, directly above the drawn-cursor row");
+    ok(!!row.closest('[data-cdbx-section="options"]') && before(cu.querySelector(AX_SW), sw) && before(sw, drawn) && !!nextRow && nextRow.contains(drawn),
+       "  inside Options, directly above the drawn-cursor row");
     ok(row.querySelector(".cdbx-id").textContent === "Show the glow while Claude uses the computer", "  titled: " + row.querySelector(".cdbx-id").textContent);
     const note = row.querySelector(".cdbx-note").textContent;
     ok(/Off: no glow, rim or drawn cursor; Computer Use itself works the same/.test(note) && /Applies from the next Computer Use task/.test(note) &&
@@ -2131,11 +2355,14 @@ async function cuGlowRow(cuItem) {
   }
 }
 
-async function cusPanel(cuItem) {
-  async function remount() {
+async function cusPanel(coworkItem, cuItem) {
+  // The page the next remount() opens: remount(item) switches it.
+  let at = coworkItem;
+  async function remount(item) {
+    if (item) at = item;
     document.getElementById("row-account").click();
     await sleep(20);
-    cuItem.click();
+    at.click();
     await sleep(60);
     return document.querySelector(".cdbx-panel");
   }
@@ -2158,7 +2385,7 @@ async function cusPanel(cuItem) {
   const BG_SW = '.cdbx-switch[aria-label="let Computer Use work on a background display instead of your desktop"]';
   const AX_SW = '.cdbx-switch[aria-label="let Computer Use read app controls through the accessibility service"]';
 
-  // --- the page: needs TPM access, the pkexec button offered
+  // --- Cowork (Linux): needs TPM access, the pkexec button offered
   window.__cusCalls = { read: 0, enable: 0, disable: 0, reset: 0 };
   window.__cubgState = Object.assign({}, window.__cubgBase);
   setState(window.__cusRows(), { tpmEnable: PK_EN });
@@ -2169,14 +2396,14 @@ async function cusPanel(cuItem) {
   {
     const secs = Array.prototype.map.call(panel.querySelectorAll("[data-cdbx-section]"), function (n) {
       return n.getAttribute("data-cdbx-section") + ":" + n.querySelector(".cdbx-sec-t").textContent; });
-    ok(secs.join("|") === "cloud:Cloud Cowork|local:Local Cowork VM|cu:Computer Use",
-       "three sections in order, each with its heading: " + secs.join("|"));
+    ok(secs.join("|") === "cloud:Cloud Cowork|local:Local Cowork VM",
+       "two sections in order, each with its heading: " + secs.join("|"));
     // "How Cowork chooses where a task runs": closed, above the sections.
     const help = panel.querySelector("details.cdbx-cus-help");
     const firstSec = panel.querySelector("[data-cdbx-section]");
     ok(!!help && help.open === false && help.querySelector("summary").textContent === "How Cowork chooses where a task runs" &&
        !!(help.compareDocumentPosition(firstSec) & Node.DOCUMENT_POSITION_FOLLOWING),
-       "a closed help block 'How Cowork chooses where a task runs' sits above the three sections");
+       "a closed help block 'How Cowork chooses where a task runs' sits above the sections");
     const hl = help ? Array.prototype.map.call(help.querySelectorAll(":scope > div.cdbx-note:not(.cdbx-cus-help-links)"), function (n) { return n.textContent; }) : [];
     ok(hl.length === 5 && /^Cloud: Anthropic's cloud VM/.test(hl[0]) && /device key/.test(hl[0]) && /^Local: the VM on this computer/.test(hl[1]) &&
        /only option in 3P mode/.test(hl[1]) && /"Connected"/.test(hl[2]) && /"Only on this computer"/.test(hl[2]) &&
@@ -2200,8 +2427,11 @@ async function cusPanel(cuItem) {
   }
   {
     const inSec = function (key) { const r = row(key); const w = r && r.closest("[data-cdbx-section]"); return w ? w.getAttribute("data-cdbx-section") : null; };
-    ok(inSec("tpm") === "cloud" && inSec("cloud") === "cloud" && inSec("desktop") === "cu",
-       "device key and cloud rows under Cloud Cowork, this desktop under Computer Use");
+    ok(inSec("tpm") === "cloud" && inSec("cloud") === "cloud" && !row("desktop"),
+       "device key and cloud rows under Cloud Cowork, no This desktop row here");
+    ok(!panel.querySelector(".cdbx-switch") && !/Reset screen sharing|Options/.test(panel.textContent) &&
+       !/Switches you set by hand/.test(panel.textContent),
+       "no Computer Use switch, no Options and no .jsonc footnote on the Cowork (Linux) page");
     ok(!!panel.querySelector('[data-cdbx-section="local"] .cdbx-cus-old'),
        "an older main side without local VM rows: one line saying so, no invented rows");
   }
@@ -2209,12 +2439,11 @@ async function cusPanel(cuItem) {
      "it has Re-check, and no Back or Details button");
   ok(window.__cusCalls.read === 1,
      "opening it reads the status once: " + JSON.stringify(window.__cusCalls));
-  ok(["desktop", "tpm", "cloud"].every(function (k) { return !!row(k); }), "three rows: desktop, TPM, cloud");
-  ok(row("desktop").querySelector(".cdbx-id").firstChild.textContent === "This desktop" &&
-     row("tpm").querySelector(".cdbx-id").firstChild.textContent === "Device key (TPM)" &&
+  ok(["tpm", "cloud"].every(function (k) { return !!row(k); }), "two rows: TPM, cloud");
+  ok(row("tpm").querySelector(".cdbx-id").firstChild.textContent === "Device key (TPM)" &&
      row("cloud").querySelector(".cdbx-id").firstChild.textContent === "Cloud Cowork and Dispatch", "with their titles");
-  ok(word("desktop") === "OK" && word("tpm") === "Needs action" && word("cloud") === "Needs action",
-     "status words from the read: " + [word("desktop"), word("tpm"), word("cloud")].join("|"));
+  ok(word("tpm") === "Needs action" && word("cloud") === "Needs action",
+     "status words from the read: " + [word("tpm"), word("cloud")].join("|"));
   ok(row("tpm").querySelector(".cdbx-cus-fact").textContent === "present, no access for this user (root:tss 660)",
      "the fact line is the main side's");
 
@@ -2264,28 +2493,61 @@ async function cusPanel(cuItem) {
     window.__cusCalls.read = readsBefore;
   }
 
-  // Order: status block, then the one Options heading, then background
-  // display, then read app controls.
-  const heads = Array.prototype.map.call(panel.querySelectorAll(".cdbx-sec-t"), function (n) { return n.textContent; });
-  ok(heads.join("|") === "Cloud Cowork|Local Cowork VM|Computer Use|Options",
-     "the three section headings, then Options: " + heads.join("|"));
+  const headsOf = function () { return Array.prototype.map.call(panel.querySelectorAll(".cdbx-sec-t"), function (n) { return n.textContent; }).join("|"); };
+  const h1 = function () { return document.querySelector(".cdbx-panel .cdbx-h1").textContent; };
+  const readsBeforeAsk = window.__cusCalls.read;
+  ok(headsOf() === "Cloud Cowork|Local Cowork VM", "Cowork (Linux): only its two headings: " + headsOf());
   headlineContract(panel, "Cowork (Linux) page");
+
+  // --- the links between the two pages, by click and landing section
+  const cross = function (kind) { return document.querySelector('.cdbx-panel [data-cdbx-cross="' + kind + '"]'); };
+  ok(!!cross("cu") && cross("cu").textContent === "Computer Use on this desktop and its switches: Settings > Extra > Computer Use." &&
+     cross("cu").querySelectorAll("button.cdbx-link").length === 1, "Cowork (Linux) links to Computer Use: " + (cross("cu") ? cross("cu").textContent : "-"));
+  cross("cu").querySelector(".cdbx-link").click();
+  await sleep(60);
+  ok(h1() === "Computer Use" && !!row("desktop") && !row("tpm"), "the link opens the Computer Use page: " + h1());
+  ok(!!cross("cowork") && cross("cowork").textContent === "Device key for cloud Cowork and Dispatch: Settings > Extra > Cowork (Linux) > Cloud Cowork." &&
+     cross("cowork").querySelectorAll("button.cdbx-link").length === 1, "Computer Use links to Cowork (Linux): " + (cross("cowork") ? cross("cowork").textContent : "-"));
+  cross("cowork").querySelector(".cdbx-link").click();
+  await sleep(60);
+  ok(h1() === "Cowork (Linux)" && !!row("tpm") && !!document.activeElement.closest('[data-cdbx-section="cloud"]'),
+     "the link opens Cowork (Linux) at Cloud Cowork: " + h1());
+
+  // --- Computer Use: Status, then the one Options heading and the switches
+  const readsBeforeCu = window.__cusCalls.read;
+  panel = await remount(cuItem);
+  ok(h1() === "Computer Use" && window.__cusCalls.read === readsBeforeCu + 1, "the Computer Use entry opens a page titled Computer Use, one status read");
+  ok(!!btn(panel, "Re-check") && !panel.querySelector(".cdbx-cubg-back") && !panel.querySelector(".cdbx-cus-help"),
+     "it has Re-check, no Back and no Cowork help block");
+  ok(headsOf() === "Status|Options", "two headings, Status then Options: " + headsOf());
+  headlineContract(panel, "Computer Use page");
+  ok(!!row("desktop") && row("desktop").closest("[data-cdbx-section]").getAttribute("data-cdbx-section") === "status" &&
+     row("desktop").querySelector(".cdbx-id").firstChild.textContent === "This desktop" && word("desktop") === "OK" &&
+     !["tpm", "cloud", "kvm", "vsock", "vmTools", "vm"].some(row) && !panel.querySelector(".cdbx-cus-old"),
+     "This desktop under Status, no Cowork row");
+  {
+    const titles = Array.prototype.map.call(panel.querySelectorAll('[data-cdbx-section="options"] .cdbx-row .cdbx-id'), function (n) { return n.firstChild.textContent; });
+    ok(titles.join("|") === ["Ask before Computer Use controls an app", "Escape stops Computer Use", "Computer Use on a background display",
+      "Computer Use: read app controls (accessibility)", "Show the glow while Claude uses the computer"].join("|"),
+       "our five switches under Options (the two flag rows join them when the flag catalog has their flags, see codeSessionsRow and drawnCursorRow): " + titles.join("|"));
+    ok(/claude-desktop --diagnose/.test(panel.querySelector('[data-cdbx-section="status"] [data-cdbx-diagnose]').textContent), "Status names claude-desktop --diagnose");
+    ok(/Switches you set by hand here win over this page/.test(panel.textContent), "the .jsonc footnote is on this page");
+  }
   const optsHead = Array.prototype.filter.call(panel.querySelectorAll(".cdbx-sec-h"), function (h) { return h.textContent === "Options"; })[0];
   const bg = panel.querySelector(BG_SW);
   const ax = panel.querySelector(AX_SW);
   const before = function (a, b) { return !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); };
-  ok(before(row("cloud"), optsHead) && before(row("desktop"), optsHead) && before(optsHead, bg) && before(bg, ax),
+  ok(before(row("desktop"), optsHead) && before(optsHead, bg) && before(bg, ax),
      "status rows, then Options, then the background display switch, then the read app controls switch");
-  ok(!!optsHead && optsHead.closest("[data-cdbx-section]") && optsHead.closest("[data-cdbx-section]").getAttribute("data-cdbx-section") === "cu" &&
+  ok(!!optsHead && optsHead.closest("[data-cdbx-section]") && optsHead.closest("[data-cdbx-section]").getAttribute("data-cdbx-section") === "options" &&
      !!bg && bg.closest("[data-cdbx-section]") === optsHead.closest("[data-cdbx-section]"),
-     "Options and the switches sit inside the Computer Use section");
+     "Options and the switches sit in one section");
   ok(!!ax && ax.closest(".cdbx-row").querySelector(".cdbx-id .cdbx-exp").textContent === "Experimental",
      "read app controls renders here with its Experimental badge");
 
   // --- "Ask before Computer Use controls an app": first under Options, on by
   // default, no badge; the switch writes a plain boolean. The remounts below
   // read the status again; the read count is restored after them.
-  const readsBeforeAsk = window.__cusCalls.read;
   {
     const ASK_SW = '.cdbx-switch[aria-label="ask before Computer Use controls an app"]';
     let ask = panel.querySelector(ASK_SW);
@@ -2340,10 +2602,10 @@ async function cusPanel(cuItem) {
     ok(shots() === null, "an older main side (no screenshots fact) draws no line");
   }
 
-  // --- policy restrictions at the top of the Computer Use section (main's policy fact)
+  // --- policy restrictions at the top of the Status section (main's policy fact)
   {
-    const cuHost = function () { return document.querySelector('.cdbx-panel [data-cdbx-section="cu"] .cdbx-cus'); };
-    const note = function () { return document.querySelector('.cdbx-panel [data-cdbx-section="cu"] .cdbx-cus-policy'); };
+    const cuHost = function () { return document.querySelector('.cdbx-panel [data-cdbx-section="status"] .cdbx-cus'); };
+    const note = function () { return document.querySelector('.cdbx-panel [data-cdbx-section="status"] .cdbx-cus-policy'); };
     const items = function () { const n = note(); return n ? Array.prototype.map.call(n.querySelectorAll("li"), function (li) { return li.getAttribute("data-policy") + "=" + li.textContent; }) : []; };
     const rowNote = function () { return !!(row("desktop") && row("desktop").querySelector(".cdbx-cus-policy-row")); };
     const N = { state: "none" }, U = { state: "unknown" };
@@ -2356,7 +2618,7 @@ async function cusPanel(cuItem) {
     let it = items();
     ok(!!note() && cuHost().firstChild === note() && note().classList.contains("cdbx-warn") &&
        note().querySelector(".cdbx-cus-policy-lead").textContent === "Computer Use is off on this computer:",
-       "a list: one warning note, the first thing in the Computer Use section, above This desktop");
+       "a list: one warning note, the first thing in the Status section, above This desktop");
     ok(it.length === 1 && it[0].indexOf("allowedApps=Your Claude organization allows Computer Use only for a list of apps (3 apps: org.gnome.Calculator, firefox, " + EVIL + ").") === 0 &&
        /on X11 it enforces the list per app, which this build cannot do yet/.test(it[0]) &&
        /Ask your organization's admin about the list; nothing on this computer changes it\.$/.test(it[0]),
@@ -2428,6 +2690,9 @@ async function cusPanel(cuItem) {
     await sleep(80);
     ok(!note() && !rowNote(), "after the next Re-check: gone again");
   }
+  // Back on Cowork (Linux), with the state it opened with.
+  setState(window.__cusRows(), { tpmEnable: PK_EN });
+  panel = await remount(coworkItem);
   window.__cusCalls.read = readsBeforeAsk;
 
   const sec = row("tpm").querySelector(".cdbx-cus-sec");
@@ -2453,7 +2718,7 @@ async function cusPanel(cuItem) {
      !row("tpm").querySelector('.cdbx-cus-pk[data-verb="disable"]') &&
      Array.prototype.every.call(panel.querySelectorAll(".cdbx-cus .cdbx-cubg-code"), function (c) { return !!c.closest(".cdbx-cus-pk"); }),
      "and nothing the read did not offer");
-  ok(/claude-desktop --diagnose/.test(panel.querySelector(".cdbx-cus-foot").textContent), "the footer names claude-desktop --diagnose");
+  ok(/claude-desktop --diagnose/.test(panel.querySelector("[data-cdbx-diagnose]").textContent), "the footer names claude-desktop --diagnose");
 
   window.__cusEnable = { ok: true, changed: true, message: "cdb-tpm-access: enabled (a -> b)" };
   enable.click();
@@ -2461,7 +2726,7 @@ async function cusPanel(cuItem) {
   ok(window.__cusCalls.enable === 1, "Enable calls cuStatusTpmEnable once, with no argument (" + window.__cusCalls.enable + ")");
   ok(window.__cusCalls.read === 2, "and re-reads afterwards (" + window.__cusCalls.read + ")");
   ok(/cdb-tpm-access: enabled/.test(toastText()), "the toast carries the helper's line: " + toastText());
-  ok(!!panel.querySelector(BG_SW), "a status re-read leaves the switches in place");
+  ok(!!cross("cu"), "a status re-read leaves the link to Computer Use in place");
 
   window.__cusEnable = { ok: false, code: "cancelled", error: "authentication was cancelled", command: null };
   btn(row("tpm"), "Enable TPM access").click();
@@ -2522,7 +2787,7 @@ async function cusPanel(cuItem) {
   window.__cusCalls.disable = 0;
   setState(okRows, { tpmDisable: PK_DIS });
   panel = await remount();
-  ok(word("desktop") === "OK" && word("tpm") === "OK" && word("cloud") === "OK", "all OK when the read says so");
+  ok(word("tpm") === "OK" && word("cloud") === "OK", "all OK when the read says so");
   const dis = btn(row("tpm"), "Disable TPM access");
   ok(!!dis && !btn(panel, "Enable TPM access") && !row("tpm").querySelector(".cdbx-cus-sec"),
      "our link: Disable TPM access, no Enable and no security sentence");
@@ -2595,8 +2860,10 @@ async function cusPanel(cuItem) {
   // --- Restart now and Reset screen sharing
   setState(window.__cusRows({ status: "action", fact: "accessible now - restart Claude to use it", note: "n" }), { restart: true });
   panel = await remount();
-  ok(!!btn(row("tpm"), "Restart now") && !!btn(row("cloud"), "Restart now") && !btn(row("desktop"), "Restart now"),
+  ok(!!btn(row("tpm"), "Restart now") && !!btn(row("cloud"), "Restart now"),
      "restart owed: Restart now on the TPM and cloud rows");
+  panel = await remount(cuItem);
+  ok(!!row("desktop") && !btn(row("desktop"), "Restart now"), "and none on the Computer Use page's This desktop");
   window.__cusCalls.reset = 0;
   setState(okRows, { resetScreenSharing: true });
   panel = await remount();
@@ -2610,10 +2877,15 @@ async function cusPanel(cuItem) {
   setState({ desktop: { status: "unknown", fact: "x11-bridge doctor gave no status (timeout)", note: "n" },
     tpm: { status: "OK", fact: "spoofed", note: "n" } }, {});
   panel = await remount();
-  ok(word("desktop") === "Unknown" && word("tpm") === "Unknown" && word("cloud") === "Unknown",
-     "unknown, unrecognised and missing statuses all render Unknown: " + [word("desktop"), word("tpm"), word("cloud")].join("|"));
+  const deskWord = word("desktop");
+  panel = await remount(coworkItem);
+  ok(deskWord === "Unknown" && word("tpm") === "Unknown" && word("cloud") === "Unknown",
+     "unknown, unrecognised and missing statuses all render Unknown: " + [deskWord, word("tpm"), word("cloud")].join("|"));
   window.__cusState = { ok: false, error: "main.log: EACCES" };
   panel = await remount();
+  ok(!panel.querySelector(".cdbx-cus-row") && /unavailable: main\.log: EACCES/.test(panel.querySelector(".cdbx-cus .cdbx-error").textContent),
+     "Cowork (Linux): a failed read shows the error and no rows");
+  panel = await remount(cuItem);
   ok(!panel.querySelector(".cdbx-cus-row") && /unavailable: main\.log: EACCES/.test(panel.querySelector(".cdbx-cus .cdbx-error").textContent),
      "a failed read shows the error and no rows");
   ok(!!panel.querySelector(BG_SW), "and the switches are still there");
@@ -2622,9 +2894,13 @@ async function cusPanel(cuItem) {
   // --- an older preload: no status block, the switches keep their heading
   const savedRead = window.cdbExtra.cuStatusRead;
   delete window.cdbExtra.cuStatusRead;
-  panel = await remount();
+  panel = await remount(coworkItem);
+  ok(!panel.querySelector(".cdbx-cus") && !btn(panel, "Re-check") && !!cross("cu") &&
+     /does not expose the Cowork and Computer Use status bridge/.test(panel.querySelector(".cdbx-error").textContent),
+     "Cowork (Linux) on an older preload: no status block, no Re-check, says why");
+  panel = await remount(cuItem);
   ok(!panel.querySelector(".cdbx-cus") && !btn(panel, "Re-check") &&
-     /does not expose the Computer Use status bridge/.test(panel.querySelector(".cdbx-error").textContent),
+     /does not expose the Cowork and Computer Use status bridge/.test(panel.querySelector(".cdbx-error").textContent),
      "an older preload: no status block, no Re-check, and says why");
   ok(!!panel.querySelector(BG_SW) && Array.prototype.some.call(panel.querySelectorAll(".cdbx-sec-t"), function (n) { return n.textContent === "Options"; }),
      "and the switches still render under Options");
@@ -2642,7 +2918,7 @@ async function cusPanel(cuItem) {
   const KPK_DIS = window.__cusKvmPkDisable;
   const inLocal = function (key) { const r = row(key); return !!r && !!r.closest('[data-cdbx-section="local"]'); };
   setState(LOCAL(), {});
-  panel = await remount();
+  panel = await remount(coworkItem);
   ok(["kvm", "vsock", "vmTools", "vm"].every(inLocal), "four local VM rows under Local Cowork VM");
   ok(row("kvm").querySelector(".cdbx-id").firstChild.textContent === "KVM (/dev/kvm)" &&
      row("vsock").querySelector(".cdbx-id").firstChild.textContent === "VM socket (/dev/vhost-vsock)" &&
@@ -2744,7 +3020,7 @@ async function cusPanel(cuItem) {
 }
 
 // The deep link (window.__cdbExtraOpen, used by the Cowork header icon): with
-// the settings dialog mounted it opens Cowork (Linux) at the asked section;
+// the settings dialog mounted it opens the asked page (Cowork (Linux) or Computer Use) at the asked section;
 // without it, it asks main to navigate (cdb-extra:open-settings) and the next
 // mount within 10 s finishes the job; a stale pending entry is dropped; a
 // failed navigation says where to go by hand.
@@ -2904,6 +3180,25 @@ async function settingsSearchPanel(items) {
        "search: Deployment filter is pre-filled to 'inferenceProvider'");
   }
 
+  // Cowork and Computer Use rows land on their own page.
+  for (const [q, kind, title, want] of [["vhost-vsock", "cowork", "Local Cowork VM", "Cowork (Linux)"],
+    ["Show the glow while", "cu", "Show the glow while Claude uses the computer", "Computer Use"]]) {
+    setUpstreamEmpty();
+    await typeQuery(q);
+    const opt = Array.from(lb.querySelectorAll(".cdbx-sr-opt")).find(function (b) {
+      return b.getAttribute("data-cdbx-sr-kind") === kind && b.textContent.indexOf(title) >= 0; });
+    ok(!!opt, "search: '" + q + "' finds " + title + " under " + want);
+    if (!opt) continue;
+    opt.click();
+    await sleep(80);
+    const pg = document.querySelector(".cdbx-panel");
+    ok(!!pg && pg.querySelector(".cdbx-h1").textContent === want, "search: it opens " + want);
+    if (kind === "cu") {
+      ok(!!pg && Array.from(pg.querySelectorAll(".cdbx-row.cdbx-flash .cdbx-id")).some(function (n) { return n.textContent.indexOf(title) === 0; }),
+         "search: and flashes the " + title + " row");
+    }
+  }
+
   // 6. No-match query restores upstream empty state cleanly.
   const emNone = setUpstreamEmpty();
   await typeQuery("zzzz_no_such_setting_xyz");
@@ -2927,6 +3222,15 @@ async function settingsSearchPanel(items) {
   }
   ok(missingFeat.length === 0,
      "search: every Community Features row is searchable (missing: " + missingFeat.join(", ") + ")");
+
+  // 8. What a person refused in a Code session types leads to the switch.
+  for (const q of ["not available here right now", "code tab", "code session", "rollout"]) {
+    setUpstreamEmpty();
+    await typeQuery(q);
+    const hit = Array.from(lb.querySelectorAll('.cdbx-sr-opt[data-cdbx-sr-kind="cu"]'))
+      .some(function (b) { return /Computer Use in Code sessions/.test(b.textContent); });
+    ok(hit, "search: '" + q + "' finds Computer Use in Code sessions");
+  }
 
   // Cleanup
   await typeQuery("");
@@ -2952,16 +3256,25 @@ async function deepLink() {
   // mounted: opens at once, scrolled to the section, its heading focused
   document.getElementById("row-account").click();
   await sleep(20);
-  let r = window.__cdbExtraOpen("cu", "local");
+  let r = window.__cdbExtraOpen("cowork", "local");
   await sleep(60);
   ok(r === true && h1() === "Cowork (Linux)" && focusedSection() === "local" && window.__openCalls === 0,
      "mounted: opens Cowork (Linux) at the Local Cowork VM section without asking main: " + [r, h1(), focusedSection(), window.__openCalls].join("|"));
-  r = window.__cdbExtraOpen("cu", "cloud");
+  r = window.__cdbExtraOpen("cowork", "cloud");
   await sleep(60);
   ok(r === true && focusedSection() === "cloud", "and at the Cloud Cowork section: " + focusedSection());
-  r = window.__cdbExtraOpen("cu", "<img src=x>");
+  r = window.__cdbExtraOpen("cowork", "<img src=x>");
   await sleep(60);
   ok(r === true && h1() === "Cowork (Linux)" && focusedSection() === null, "an unknown section opens the page at the top");
+  r = window.__cdbExtraOpen("cu", "options");
+  await sleep(60);
+  ok(r === true && h1() === "Computer Use" && focusedSection() === "options" && window.__openCalls === 0, "cu opens Computer Use at Options: " + [h1(), focusedSection()].join("|"));
+  r = window.__cdbExtraOpen("cu");
+  await sleep(60);
+  ok(r === true && h1() === "Computer Use" && focusedSection() === null, "cu with no section opens the page at the top");
+  r = window.__cdbExtraOpen("cu", "cloud");
+  await sleep(60);
+  ok(r === true && h1() === "Computer Use" && focusedSection() === null, "a section of the other page is ignored");
   ok(window.__cdbExtraOpen("nope", "cu") === false && window.__cdbExtraOpen("", "") === false, "an unknown kind is refused");
 
   // not mounted: main navigates, the next mount opens the section. Upstream
@@ -2981,18 +3294,25 @@ async function deepLink() {
     mount(); // what upstream's settings route does: a settings dialog mounts
     return Promise.resolve({ ok: true });
   };
-  r = window.__cdbExtraOpen("cu", "cu");
-  ok(r === true && !!window.__cdbExtraPending && window.__cdbExtraPending.kind === "cu" && window.__cdbExtraPending.section === "cu",
+  r = window.__cdbExtraOpen("cowork", "cloud");
+  await sleep(400);
+  ok(r === true && window.__openCalls === 1 && h1() === "Cowork (Linux)" && focusedSection() === "cloud" && window.__cdbExtraPending === null,
+     "not mounted, cowork: the mount opens Cowork (Linux) at Cloud Cowork: " + [window.__openCalls, h1(), focusedSection()].join("|"));
+  close();
+  await sleep(40);
+  window.__openCalls = 0;
+  r = window.__cdbExtraOpen("cu", "status");
+  ok(r === true && !!window.__cdbExtraPending && window.__cdbExtraPending.kind === "cu" && window.__cdbExtraPending.section === "status",
      "not mounted: a pending entry is queued");
   await sleep(400);
-  ok(window.__openCalls === 1 && h1() === "Cowork (Linux)" && focusedSection() === "cu" && window.__cdbExtraPending === null,
-     "main is asked once with no argument; the mount opens the Computer Use section and clears the entry: " +
+  ok(window.__openCalls === 1 && h1() === "Computer Use" && focusedSection() === "status" && window.__cdbExtraPending === null,
+     "main is asked once with no argument; the mount opens Computer Use at Status and clears the entry: " +
      [window.__openCalls, h1(), focusedSection()].join("|"));
 
   // a stale pending entry is dropped on the next mount
   close();
   await sleep(40);
-  window.__cdbExtraPending = { kind: "cu", section: "local", at: Date.now() - 20000 };
+  window.__cdbExtraPending = { kind: "cowork", section: "local", at: Date.now() - 20000 };
   mount();
   await sleep(400);
   ok(!!document.querySelector(".cdbx-item") && !document.querySelector(".cdbx-panel") && window.__cdbExtraPending === null,
@@ -3002,12 +3322,13 @@ async function deepLink() {
   close();
   await sleep(40);
   window.cdbExtra.extraOpenSettings = function () { return Promise.resolve({ ok: false, error: "settings navigation unavailable" }); };
-  r = window.__cdbExtraOpen("cu", "local");
+  r = window.__cdbExtraOpen("cowork", "local");
   await sleep(60);
   ok(r === true && toastText() === "Open Settings -> Extra -> Cowork (Linux)" && window.__cdbExtraPending === null,
      "navigation unavailable: the manual path as a toast: " + toastText());
   delete window.cdbExtra.extraOpenSettings;
-  ok(window.__cdbExtraOpen("cu", "local") === false && toastText() === "Open Settings -> Extra -> Cowork (Linux)",
+  ok(window.__cdbExtraOpen("cu") === false && toastText() === "Open Settings -> Extra -> Computer Use", "the manual path names Computer Use for cu: " + toastText());
+  ok(window.__cdbExtraOpen("cowork", "local") === false && toastText() === "Open Settings -> Extra -> Cowork (Linux)",
      "an older preload without the bridge method: false, and the manual path");
   mount();
   await sleep(300);
@@ -3738,10 +4059,16 @@ async function shortcutsPanel(featuresItem, shortcutsItem) {
   const sw = panel.querySelector(".cdbx-sc-status .cdbx-switch");
   ok(!!sw && sw.getAttribute("aria-checked") === "false", "master switch starts off");
   const pills = Array.from(panel.querySelectorAll("[data-keyboard-shortcut-input]"));
-  ok(pills.length === 4, "renders 4 shortcut recorder pills (" + pills.length + ")");
+  ok(pills.length === 5, "renders 5 shortcut recorder pills (" + pills.length + ")");
   ok(!!panel.querySelector(".cdbx-sc-sess") &&
-     panel.querySelectorAll(".cdbx-sc-cli-row code").length === 4,
-     "renders Linux session note and 4 CLI trigger commands");
+     panel.querySelectorAll(".cdbx-sc-cli-row code").length === 5,
+     "renders Linux session note and 5 CLI trigger commands");
+  const cancelRow = panel.querySelector('[data-sc-action="cancelQuickWrite"]');
+  const cancelScope = cancelRow && cancelRow.querySelector(".cdbx-sc-scope");
+  ok(!!cancelScope && cancelScope.disabled && cancelScope.options.length === 1 && cancelScope.value === "global" &&
+     /sway gives apps no Global keys/.test(cancelRow.textContent),
+     "Cancel Quick write offers Global only and shows the desktop's note");
+  ok(panel.querySelector(".cdbx-sc-reset").disabled, "a fixed Global scope alone leaves nothing to reset");
 
   // Click Voice mode pill to enter recording mode and test reserved rejection + valid bind.
   const voiceRow = panel.querySelector('[data-sc-action="voiceMode"]');
@@ -4704,15 +5031,16 @@ async function run() {
     if (kind === "real") {
       await themesPanel(items[0]);
       await featuresPanel(items[1]);
-      await cubgPanel(items[2]);
-      await cusPanel(items[2]);
-      await escTwoPages(items[1], items[2]);
-      await modelsPanel(items[3]);
-      await shortcutsPanel(items[1], items[4]);
-      await flagsPanel(items[5]);
-      await drawnCursorRow(items[2], items[5]);
-      await cuGlowRow(items[2]);
-      await deployPanel(items[6]);
+      await cubgPanel(items[3]);
+      await cusPanel(items[2], items[3]);
+      await escTwoPages(items[1], items[3]);
+      await modelsPanel(items[4]);
+      await shortcutsPanel(items[1], items[5]);
+      await flagsPanel(items[6]);
+      await drawnCursorRow(items[3], items[6]);
+      await cuGlowRow(items[3]);
+      await codeSessionsRow(items[3], items[6]);
+      await deployPanel(items[7]);
       await settingsSearchPanel(items);
       // Last: it re-mounts the nav, so the items above are stale afterwards.
       await deepLink();
@@ -5280,7 +5608,8 @@ window.cdbExtra = {
           { id: "voiceMode", slug: "voice-mode", title: "Voice mode in current chat", description: "Open or exit Voice mode in the chat you have open.", accelerator: "", scope: "app", locked: false, globalStatus: null },
           { id: "newVoiceChat", slug: "new-voice-chat", title: "New voice chat", description: "Open a new chat thread and start Voice mode immediately.", accelerator: "", scope: "app", locked: false, globalStatus: null },
           { id: "readAloud", slug: "read-aloud", title: "Read aloud latest reply", description: "Start, pause, or resume Read Aloud on Claude's newest reply.", accelerator: "", scope: "app", locked: false, globalStatus: null },
-          { id: "sendNow", slug: "send-now", title: "Send queued message now", description: "Click \\"Send now\\" on a queued message so Claude reads it immediately instead of waiting for the current turn.", accelerator: "", scope: "app", locked: false, globalStatus: null }
+          { id: "sendNow", slug: "send-now", title: "Send queued message now", description: "Click \\"Send now\\" on a queued message so Claude reads it immediately instead of waiting for the current turn.", accelerator: "", scope: "app", locked: false, globalStatus: null },
+          { id: "cancelQuickWrite", slug: "cancel-quick-write", title: "Cancel Quick write", description: "Cancel a running Quick write: nothing is typed.", note: "sway gives apps no Global keys.", accelerator: "", scope: "global", globalOnly: true, locked: false, globalStatus: null }
         ]
       };
     }
@@ -5313,7 +5642,7 @@ window.cdbExtra = {
   },
   customShortcutsReset: function () {
     window.cdbExtra.customShortcutsRead();
-    window.__scState.actions.forEach(function (a) { a.accelerator = ""; a.scope = "app"; });
+    window.__scState.actions.forEach(function (a) { a.accelerator = ""; a.scope = a.globalOnly ? "global" : "app"; });
     return window.cdbExtra.customShortcutsRead();
   },
   customShortcutsRecording: function (active) {
@@ -5464,10 +5793,10 @@ for (const [name, fixture] of scenarios) {
   try {
     // Virtual time, so the budget costs no wall clock: it only has to cover the
     // sum of the driver's sleep() calls in the longest scenario.
-    // 30 s: the background-display setup page tests (issue #300), the Models link tests and the drawn-cursor row tests.
+    // 60 s: the background-display setup page tests (issue #300), the Models link tests and the two flag rows of the Computer Use page.
     dump = execFileSync(CHROMIUM, [
       "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
-      "--window-size=1000,700", "--virtual-time-budget=45000",
+      "--window-size=1000,700", "--virtual-time-budget=60000",
       "--dump-dom", "file://" + file
     ], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
   } catch (e) {

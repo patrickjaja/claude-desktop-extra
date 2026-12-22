@@ -31,6 +31,35 @@ In the Code tab, when the transcript tail is mounted, the newest completed reply
 
 Settled wrap-ups become their own transcript rows; older replies keep their action bar inline. Matching is by ownership, not position, so any content in these slots is covered.
 
+## Cancel Quick write (build-time, main process)
+
+Names as of v19.39161.7. Sub-patch B of `add_feature_custom_shortcuts.nim` keeps upstream's Quick write controller in `globalThis.__cdbQuickWriteController` and fails the build when one of these moves. `cancelQuickWrite()` in `js/custom_shortcuts_main.js` uses them.
+
+| Anchor | Upstream shape |
+|--------|----------------|
+| Controller | `n.initSableOtter(o,(async()=>!0))}exports.initSableOtterLinux=rt`: one controller for X11 and Wayland |
+| Cancel | `cancelQuietly(e){let t=this.close();"context"in t&&...emit("outcome",{...,cancelReason:e})}`, with the reason `"escape"` |
+| What it does | `close()`: `toIdle()`, hides the bar or card, gives the focus back. `toIdle()`: stops the request timer and the microphone, `this.state={kind:"idle"},this.away=null,this.stopWatchingForeground(),this.disarm()` (`disarm()` sends `sableOtterSwallowOff`) |
+| Running or not | `this.state.kind` is `"idle"`; `this.hold={key:"talk",from:0,until:null,strayed:!1}`, and per press `{key,from:Date.now(),until:null,strayed:!1}` (`until` is set on release) |
+| A hold not started yet | `nativeEvent(e)`: `e.kind==="stray"?(this.hold.strayed=!0,...)`, and `start(e,t){let n=this.hold;if(n.strayed)return"busy"` |
+
+Not used on purpose: `escapePressed()`. While a dictation is cleaned up it types the raw words (`deliver(...,"stopped")`), and on a consent card it stores `never` for the app and sends the request.
+
+Check: `grep -ao 'initSableOtter([^)]*)=>!0))' tmp/app.asar.contents/.vite/build/index*.js`, then `node scripts/tests/linux/test-quick-write-adapter.mjs` (it cancels on upstream's real controller).
+
+## Stop Computer Use (build-time, main process)
+
+Names as of v19.39161.7. Sub-patch C of `add_feature_custom_shortcuts.nim` adds `globalThis.__cdbCuStopAll=e=>Jwi?rTi(Jwi,e):[];` right after `nTi` and fails the build when one of these moves. `stopComputerUse()` in `js/custom_shortcuts_main.js` calls it with a log prefix and counts the session ids it returns.
+
+| Anchor | Upstream shape |
+|--------|----------------|
+| Escape handler | `function eTi(){if(yI>0){yI--,R.debug("[cu-esc] escape absorbed (model-synthesized)");return}nTi()}` |
+| Its stop | `function nTi(){(!Jwi\|\|rTi(Jwi,"[cu-esc] escape pressed").length===0)&&R.debug("[cu-esc] escape with no holder, dropping")}` |
+| Stop every holder | `function rTi(e,t){let n=eS.currentHolder,r=[];n&&(...e(n),r.push(n));for(let{sessionId:i}of eS.currentAppHolders)...;return r}`: the lock holder, then each session that holds a single app |
+| Stop callback | `function sTi(e){Jwi=e,eS.on("cuLockChanged",oTi),...}`, called once while the main window is set up. The callback stops the session in the local Cowork manager and in the Code manager (each ignores an id it does not know), releases a cloud session's hold with reason `"esc"`, tells the page, and ends the session's Computer Use grants |
+
+Check: `grep -ao 'function [A-Za-z0-9_$]*(){(![^{}]*escape pressed[^{}]*}' tmp/app.asar.contents/.vite/build/index*.js` must print one line.
+
 ## `[cdb-shortcuts]` warning keys
 
 Any of these once-per-page lines in DevTools or `logs/claude-patches.log` indicates an upstream selector/fiber drift worth auditing:

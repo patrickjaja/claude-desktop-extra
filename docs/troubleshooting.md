@@ -152,6 +152,16 @@ No TPM 2.0 on the machine: cloud Cowork and Dispatch cannot use Computer Use the
 
 On a keyless desktop every claude.ai chat and Cowork session header (`/chat/...`, `/cowork/...`) shows a laptop icon with an X ("No device key": no Computer Use for cloud tasks, files and commands still work); clicking it opens the Cloud Cowork section of that page. A keyed desktop whose chat is not linked to it shows an amber dot instead.
 
+## A Code session says "Computer use is not available here right now"
+
+The full sentence goes on with "The user's organization may have turned it off, or its answer could not be checked". It also appears when Anthropic has Computer Use switched on for chats only, so chats can use it and Code sessions cannot.
+
+1. Check: `grep 'chicago_config' ~/.config/Claude/logs/main.log | tail -1`. `"enabled":false` together with `"alsoEnabledFor":["confirmed_chat"]` is the chats-only case.
+2. Fix: switch on Settings -> Extra -> Computer Use -> Options -> **Computer Use in Code sessions** and restart Claude.
+3. Still refused: your organization's Computer use setting is off or could not be read. Ask your organization's admin.
+
+What the switch changes: [Code sessions are refused while chats work](computer-use.md#code-sessions-are-refused-while-chats-work).
+
 ## Cowork has no "run on your computer" option
 
 The local Cowork VM is optional with a claude.ai account: when the app's probe fails it hides the local option and only cloud Cowork is offered (third-party inference has no cloud Cowork, so Cowork is unavailable there). The probe needs `/dev/kvm` and `/dev/vhost-vsock` access plus QEMU, OVMF firmware and virtiofsd, and runs once at app start.
@@ -268,5 +278,5 @@ Switching a running session to the local model while Ollama is still busy with a
 - **No "Claude is using your computer" glow on X11 without a compositing manager** (i3, openbox, xfwm4 with its compositor off) - Electron cannot draw a transparent window there and would black out the screen, so the glow stays off. Turn a compositor on (picom, or xfwm4's own) to get it back from the second Computer Use task after it is on. Teach mode on X11 needs one too: without it the teach overlay covers the screen in black. See [computer-use.md](computer-use.md).
 - **Computer Use targets the primary monitor** - screenshots/clicks can be retargeted with `switch_display`; on X11 the glow and the teach overlay follow the monitor in use (upstream shows neither on Wayland sessions). See [computer-use.md](computer-use.md).
 - **No cover pictures on Design and Slides cards under native Wayland.** Upstream captures the covers only under XWayland and X11 and skips the capture on a native Wayland window. `CLAUDE_USE_XWAYLAND=1` starts the app under XWayland, where upstream runs the capture.
-- **Computer Use is off on Linux for organizations that restrict it to an allowed-apps list.** When the administrator's server-sent list of allowed apps is present, this build turns Computer Use off on every Linux session (upstream does so on Wayland and enforces the list per app on X11). Without such a list nothing changes. While it applies, Settings -> Extra -> Cowork (Linux) -> Computer Use says so, as it does for the other policies that turn Computer Use off ([details](computer-use.md#when-computer-use-is-off-or-does-not-work)).
+- **Computer Use is off on Linux for organizations that restrict it to an allowed-apps list.** When the administrator's server-sent list of allowed apps is present, this build turns Computer Use off on every Linux session (upstream does so on Wayland and enforces the list per app on X11). Without such a list nothing changes. While it applies, Settings -> Extra -> Computer Use says so, as it does for the other policies that turn Computer Use off ([details](computer-use.md#when-computer-use-is-off-or-does-not-work)).
 - **CoworkSpaces are local-only** on every platform (no account-sync) - a set created on macOS/Windows won't transfer to Linux. Upstream behavior.

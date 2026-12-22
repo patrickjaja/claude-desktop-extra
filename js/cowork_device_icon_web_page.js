@@ -194,12 +194,12 @@
     var open = window.__cdbExtraOpen;
     if (typeof open === "function") {
       var handled = false;
-      try { handled = open("cu", section) === true; } catch (e) {
+      try { handled = open("cowork", section) === true; } catch (e) {
         warn("deeplink-error", "window.__cdbExtraOpen threw; opening upstream settings only");
       }
       if (handled) return;
       // false: the page already told the user; settings still help.
-      if (!warned["deeplink-error"]) warn("deeplink-refused", "window.__cdbExtraOpen(\"cu\") returned false; opening upstream settings only");
+      if (!warned["deeplink-error"]) warn("deeplink-refused", "window.__cdbExtraOpen(\"cowork\") returned false; opening upstream settings only");
     } else {
       warn("no-deeplink", "window.__cdbExtraOpen is missing (Extra settings page not installed?); opening upstream settings only");
     }

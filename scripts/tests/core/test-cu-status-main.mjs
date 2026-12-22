@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * test-cu-status-main.mjs - main-process tests for the Computer Use status block
- * (Settings -> Extra -> Cowork (Linux)): the
+ * (Settings -> Extra -> Cowork (Linux) and Computer Use): the
  * cdb-cu-status:* ipcMain handlers in js/extra_settings_main.js, their
  * cuStatus* wrappers in js/extra_settings_bridge.js, and the unprivileged
  * refusals of the root helper they run (packaging/udev/cdb-tpm-access).
@@ -370,7 +370,7 @@ section("registration and source");
   ok(CH.every((c) => typeof m.handlers[c] === "function"), "all four cdb-cu-status channels are registered", CH.filter((c) => !m.handlers[c]).join(","));
   ok(log() === "", "loading the module spawns nothing");
   const src = readFileSync(MAIN_JS, "utf8");
-  const a = src.indexOf("// --- Computer Use status (Settings -> Extra -> Cowork (Linux))");
+  const a = src.indexOf("// --- Cowork and Computer Use status (Settings -> Extra)");
   const b = src.indexOf("// --- handlers ---", a);
   const part = a >= 0 && b > a ? src.slice(a, b) : "";
   ok(part.length > 5000 && !/Sync\(/.test(part), "no sync call in the status helpers", (part.match(/\w*Sync\(/g) || []).join(","));
@@ -380,7 +380,7 @@ section("registration and source");
   ok(helperDecl.test(part), "the helper path comes from process.resourcesPath only");
   ok(!/process\.env\.[A-Z_]*(HELPER|TPM)/.test(part), "no environment variable can name the helper or the device");
   const page = readFileSync(PAGE_JS, "utf8");
-  const pa = page.indexOf("// --- Computer Use (its own Extra entry)");
+  const pa = page.indexOf("// --- Cowork (Linux) and Computer Use (two Extra entries)");
   const pb = page.indexOf("// A copyable command block", pa);
   const ppart = pa >= 0 && pb > pa ? page.slice(pa, pb) : "";
   ok(ppart.length > 3000 && !/\bsetInterval\(/.test(ppart) && (ppart.match(/\bsetTimeout\(/g) || []).length === 1 && /,\s*2000\)/.test(ppart),
