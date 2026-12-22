@@ -879,7 +879,12 @@ function loadMainHarness(opts = {}) {
     await new Promise((r) => srv.listen(join(run, "claude-desktop-qe" + suffix + ".sock"), r));
     servers.push(srv);
   }
-  const env = { ...process.env, HOME: run, XDG_RUNTIME_DIR: run, XDG_CONFIG_HOME: join(run, "config"), XDG_CACHE_HOME: join(run, "cache"), XDG_DATA_HOME: join(run, "data") };
+  // The launcher refuses this subcommand without an app binary, and a CI runner
+  // has no installed package: a stand-in keeps the test off the host's install.
+  const electron = join(run, "tree", "claude");
+  mkdirSync(dirname(electron), { recursive: true });
+  writeFileSync(electron, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const env = { ...process.env, HOME: run, XDG_RUNTIME_DIR: run, XDG_CONFIG_HOME: join(run, "config"), XDG_CACHE_HOME: join(run, "cache"), XDG_DATA_HOME: join(run, "data"), CLAUDE_ELECTRON: electron };
   delete env.CLAUDE_PROFILE;
   const launch = (args, more = {}) => new Promise((done) => {
     const from = Date.now();
