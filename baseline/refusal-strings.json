@@ -201,7 +201,7 @@
       "text": "[sableOtter] Wayland session; not starting",
       "status": "accepted",
       "sites": 1,
-      "reason": "sableOtter (paste helper) skips Wayland upstream by design; log line only."
+      "reason": "Quick Write (sableOtter) start on Wayland; log line only. Not reached on KDE Plasma 6 (fix_quick_write_wayland), true on every other Wayland session."
     },
     {
       "id": "b19d375f7649",

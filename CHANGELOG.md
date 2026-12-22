@@ -2,6 +2,13 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-22
+
+### Quick Write on KDE Plasma 6 Wayland (#394)
+
+- **Dictate into any app on KDE Wayland.** Anthropic's Quick Write (hold Right Ctrl, speak, the text is typed at the cursor) is X11-only upstream. New patch [`fix_quick_write_wayland.nim`](patches/linux/fix_quick_write_wayland.nim): the setting appears under Settings -> Desktop app -> Quick write when Anthropic's beta is on for your account, and stays off until you turn it on. KDE asks once whether Claude may control input.
+- **Dictation only.** The two "Write for me" keys stay off on Wayland, and other Wayland desktops keep Anthropic's refusal. Needs `wl-clipboard`. `CDB_QUICK_WRITE_WAYLAND=0` turns it off. Guide: [docs/quick-write.md](docs/quick-write.md).
+
 ## 2026-12-21
 
 ### Nix: Quick Entry and bundled pages load again (#392)

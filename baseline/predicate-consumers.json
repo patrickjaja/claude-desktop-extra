@@ -81,14 +81,14 @@
       "anchor": "[sableOtter] Wayland session; not starting",
       "consumers": 1,
       "verdict": "intentional",
-      "reason": "sableOtter (paste helper) skips Wayland upstream; not a Computer Use path."
+      "reason": "Quick Write (sableOtter) start: upstream skips Wayland; fix_quick_write_wayland lifts it on KDE Plasma 6, every other Wayland session keeps the skip. Not a Computer Use path."
     },
     {
       "predicate": "isWaylandSession",
       "anchor": "sableOtterAvailable",
       "consumers": 1,
       "verdict": "intentional",
-      "reason": "Feature status of the same sableOtter helper: unavailable on Wayland, matching its Wayland skip."
+      "reason": "Feature status of Quick Write (sableOtter): unavailable on Wayland except where fix_quick_write_wayland supports it, matching its start gate."
     },
     {
       "predicate": "isWaylandSession",
