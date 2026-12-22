@@ -362,21 +362,26 @@ if (process.argv[2] === "--version") {
   if (m === "ignore") fs.writeFileSync(path.join(dir, "ignored"), "1");
   log("start " + m + " args=" + process.argv.slice(2).join(" ") + " pid=" + process.pid + " parent=" + process.env.CLAUDE_CU_PARENT_PID + " profile=" + (process.env.CLAUDE_PROFILE || "") + " config=" + (process.env.CLAUDE_CONFIG_DIR || ""));
   const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+  // Handlers before ANY stdout line: the harness signals as soon as it reads
+  // "ready", and an unhandled SIGUSR1 only opens node's inspector (no abort).
+  process.on("SIGUSR1", () => { log("abort-sent"); out({ event: "abort" }); });
+  process.on("SIGTERM", () => { log("SIGTERM"); if (m !== "ignore") process.exit(0); });
   if (m === "armfail") { out({ event: "error", message: "Escape is already bound in sway's default mode (/home/u/.config/sway/config:12)" }); process.exit(2); }
   if (m === "armfail-silent") process.exit(2);
   const unsafe = m.startsWith("unsafe");
+  // The "alive" marker too is in place before "ready": the next fake reads it.
+  const alive = path.join(dir, "alive-" + process.pid);
+  if (m.endsWith("slowstop")) {
+    if (fs.readdirSync(dir).some((f) => f.startsWith("alive-"))) { out({ event: "error", message: "the holder lock is busy" }); process.exit(2); }
+    fs.writeFileSync(alive, "1");
+  }
   if (m === "garbage") process.stdout.write("this is not json\n");
   else if (m === "oddmech") out({ event: "ready", mechanism: "evdev", syntheticSafe: true });
   else if (m === "oddevent") { out({ event: "ready", mechanism: "xi2", syntheticSafe: true }); out({ event: "hello" }); }
-  else if (m.endsWith("slowstop") && fs.readdirSync(dir).some((f) => f.startsWith("alive-"))) { out({ event: "error", message: "the holder lock is busy" }); process.exit(2); }
   else if (m === "unsafe-slowready") setTimeout(() => { log("ready-sent"); out({ event: "ready", mechanism: "kglobalaccel", syntheticSafe: false }); }, 400);
   else if (m !== "cleanup" && m !== "noready") out({ event: "ready", mechanism: unsafe ? "kglobalaccel" : "xi2", syntheticSafe: !unsafe });
   // A model Escape that lands on a fresh, unsuspended grab.
   if (fs.existsSync(path.join(dir, "escape-now"))) { log("abort-sent (model Escape on a fresh grab)"); out({ event: "abort" }); }
-  const alive = path.join(dir, "alive-" + process.pid);
-  if (m.endsWith("slowstop")) fs.writeFileSync(alive, "1");
-  process.on("SIGUSR1", () => { log("abort-sent"); out({ event: "abort" }); });
-  process.on("SIGTERM", () => { log("SIGTERM"); if (m !== "ignore") process.exit(0); });
   if (m === "runtime") setTimeout(() => { out({ event: "error", message: "sway IPC socket closed" }); process.exit(1); }, 150);
   let buf = "";
   process.stdin.setEncoding("utf8");

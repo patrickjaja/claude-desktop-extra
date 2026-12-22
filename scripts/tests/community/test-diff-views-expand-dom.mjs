@@ -768,9 +768,13 @@ async function run() {
   // The page script owns destroy(); reach it the way the real teardown does.
   var row = document.getElementById("row");
   ok(!!row.__cdbDvUi && !!row.__cdbDvUi.expand, "the install record carries the expand half");
+  // NO await between destroy() and the two assertions on it. Both facts are
+  // synchronous, and the page script's debounced sweep (SWEEP_MS), which may be
+  // pending from an earlier mutation, sees a row without its button and rightly
+  // reinstalls - a second disconnect() and a fresh button.
+  var destroyed = row.__cdbDvUi.expand;
   var before = window.__disconnects;
-  row.__cdbDvUi.expand.destroy();
-  await tick();
+  destroyed.destroy();
   ok(!document.querySelector(".cdb-dv-toggle"), "destroy() removes the button from the row");
   // The call count, not the DOM: refresh()'s own 'destroyed' guard already
   // blocks the repaint, so "a later mutation clicks nothing" stays true even
@@ -778,15 +782,20 @@ async function run() {
   ok(window.__disconnects === before + 1,
      "destroy() really calls MutationObserver.disconnect() (" + before + " -> " +
      window.__disconnects + ")");
+  // From here a reinstall may or may not have happened; a fresh instance is not
+  // armed, so neither assertion below depends on it.
   window.__clicks.length = 0;
   window.__load("f4");
   await tick();
   ok(window.__clicks.length === 0, "and nothing is clicked afterwards");
 
   // Idempotent: the page script can reach destroy() from the prune path, the
-  // feature switch and the reinstall branch, and those can overlap.
-  row.__cdbDvUi.expand.destroy();
-  ok(!document.querySelector(".cdb-dv-toggle"), "a second destroy() is harmless");
+  // feature switch and the reinstall branch, and those can overlap. Call it on
+  // the DESTROYED instance: it must not throw, bring its own button back or
+  // touch a reinstalled one.
+  var shown = toggle();
+  destroyed.destroy();
+  ok(toggle() === shown && !destroyed.button.isConnected, "a second destroy() is harmless");
 }`
 };
 
