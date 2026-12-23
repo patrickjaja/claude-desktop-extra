@@ -4,10 +4,17 @@
 # Enable Code and Cowork features on Linux.
 #
 # Two sub-patches:
-#   3  async feature merger overrides (quietPenguin, louderPenguin, computerUse,
-#      computerUseRollout, plus three inert safety nets - see the comment at
+#   3  async feature merger overrides (louderPenguin, computerUse,
+#      computerUseRollout, plus two inert safety nets - see the comment at
 #      the sub-patch)
-#   4  preferences defaults (quietPenguinEnabled / louderPenguinEnabled)
+#   4  preferences default (louderPenguinEnabled)
+#
+# Retired with v19.56994.1 (AGENTS.md Rule 4, feature removed): the merger keys
+#   quietPenguin (upstream dropped the registry entry, the schema key and the
+#   quietPenguinEnabled preference) and chillingSlothLocal (in neither the
+#   registry nor the schema since v19.39161.7 at the latest). Do not inject a
+#   key upstream's feature schema does not list: upstream packs the features it
+#   hands to the page at start only when every key is in that schema.
 #
 # Retired 2026-09-23 (v2.7032.0, AGENTS.md Rule 4):
 #   1  platform gate on the quietPenguin support function. The registry consumes
@@ -34,7 +41,7 @@
 #
 # This patch targets index.js only.
 
-import std/[os, strformat, strutils]
+import std/[os, sequtils, strformat, strutils]
 import regex
 
 const EXPECTED_PATCHES = 2
@@ -55,9 +62,8 @@ proc apply*(input: string): string =
   # group" message.
   #
   # We override the features we genuinely provide the backend for on Linux.
-  # Four of the seven are LOAD-BEARING and three are inert safety nets
-  # (re-verified v3.1623.0 and v6.28899.2) - keep the distinction honest:
-  #   quietPenguin   NEEDED  registry gives X(fn) -> unavailable when packaged
+  # Three of the five are LOAD-BEARING and two are inert safety nets
+  # (re-verified v19.56994.1) - keep the distinction honest:
   #   louderPenguin  NEEDED  darwin/win32 + flag 4116586025 gated
   #   computerUse    NEEDED  since v2.19675.1 the platform Set includes linux,
   #                          but Wayland is only "supported" when upstream's
@@ -85,18 +91,15 @@ proc apply*(input: string): string =
   #                          computerUseComplianceGate) BEFORE the rollout, so
   #                          an org compliance lock still wins.
   #   chillingSlothFeat  inert  already returns {status:"supported"}
-  #   chillingSlothLocal inert  already returns {status:"supported"}
   #   ccdPlugins         inert  registry value is literally {status:"supported"}
-  # The three inert keys are kept deliberately: they cost nothing, and they keep
+  # The two inert keys are kept deliberately: they cost nothing, and they keep
   # working if upstream ever re-gates them.
   let overrides =
-    ",quietPenguin:{status:\"supported\"},louderPenguin:{status:\"supported\"},chillingSlothFeat:{status:\"supported\"},chillingSlothLocal:{status:\"supported\"},ccdPlugins:{status:\"supported\"},computerUse:{status:\"supported\"},computerUseRollout:{status:\"supported\"}"
-  # The run this patch injected before 2026-10-21 (no computerUseRollout). It is
-  # a strict prefix of `overrides`, so it only counts when the full run is absent;
-  # a bundle carrying it was patched by an older build and is stale input, not a
+    ",louderPenguin:{status:\"supported\"},chillingSlothFeat:{status:\"supported\"},ccdPlugins:{status:\"supported\"},computerUse:{status:\"supported\"},computerUseRollout:{status:\"supported\"}"
+  # The runs this patch injected up to v19.39161.7 opened with this key. A
+  # bundle carrying one was patched by an older build and is stale input, not a
   # patched end-state - never report it as success (AGENTS.md Rule 6).
-  let overridesLegacy =
-    ",quietPenguin:{status:\"supported\"},louderPenguin:{status:\"supported\"},chillingSlothFeat:{status:\"supported\"},chillingSlothLocal:{status:\"supported\"},ccdPlugins:{status:\"supported\"},computerUse:{status:\"supported\"}"
+  let overridesLegacy = ",quietPenguin:{status:\"supported\"},louderPenguin:"
 
   # Idempotency: our overrides are a verbatim literal run, so their presence IS
   # the patched end-state (positive assertion, AGENTS.md Rule 6).
@@ -108,14 +111,15 @@ proc apply*(input: string): string =
     echo &"  [FAIL] feature merger: overrides present {overridesCount} times, expected 1"
     quit(1)
   elif result.count(overridesLegacy) > 0:
-    echo "  [FAIL] feature merger: pre-2026-10-21 override run found without computerUseRollout - stale pre-patched input, re-extract a pristine bundle"
+    echo "  [FAIL] feature merger: override run of an older build found (quietPenguin) - stale pre-patched input, re-extract a pristine bundle"
     quit(1)
   else:
     # The async merger ends `{...STATIC(),...LOCALS}}`: STATIC() is the
     # static feature registry, LOCALS the async-resolved overrides object. We
     # append our overrides LAST so they win over both. Match the merger
     # structurally, then VERIFY the match semantically: the spread callee must
-    # be the static feature registry, i.e. its body lists `quietPenguin:`.
+    # be the static feature registry, i.e. its body lists three of the keys we
+    # override (`chillingSlothFeat:`, `ccdPlugins:`, `computerUseRollout:`).
     # Minified names are only unique per chunk (v2.19675.1 defines `FU` in four
     # chunks), so look the callee up only inside the chunk holding the match.
     # Shapes:
@@ -124,6 +128,7 @@ proc apply*(input: string): string =
     #   (the return became a comma sequence that re-reads the remote-download
     #   policy first, so the object literal now follows a `,`).
     let pattern3 = re2"(?:return|,)\{\.\.\.([\w$]+)\(\),\.\.\.[\w$]+\}\}"
+    const registryKeys = ["chillingSlothFeat:", "ccdPlugins:", "computerUseRollout:"]
     const splitMarker = "/*__CDB_SPLIT__"
     var m3Count = 0
     var m3End = -1
@@ -139,12 +144,13 @@ proc apply*(input: string): string =
         # Bound the look-up to the callee's own body: stop at the next
         # `function ` keyword (the registry body has none, only arrows), so a
         # small spread callee defined right before the registry cannot borrow
-        # the registry's `quietPenguin:`.
+        # the registry's keys.
         var sliceEnd = min(defIdx + 4000, chunkEnd - 1)
         let nextFn = strutils.find(result, "function ", defIdx + 9)
         if nextFn >= 0 and nextFn - 1 < sliceEnd:
           sliceEnd = nextFn - 1
-        if result[defIdx .. sliceEnd].contains("quietPenguin:"):
+        let body = result[defIdx .. sliceEnd]
+        if registryKeys.allIt(body.contains(it)):
           inc m3Count
           m3End = m.boundaries.b
           m3Callee = callee
@@ -156,10 +162,10 @@ proc apply*(input: string): string =
     # Insert immediately before the merger's closing "}}".
     let insertPos = m3End - 1
     result = result[0 ..< insertPos] & overrides & result[insertPos .. ^1]
-    echo &"  [OK] feature merger via {m3Callee}(): 7 features overridden (1 match)"
+    echo &"  [OK] feature merger via {m3Callee}(): 5 features overridden (1 match)"
     inc patchesApplied
 
-  # Patch 4: Change preferences defaults for Code features.
+  # Patch 4: Change the preference default for Code features.
   #
   # CAVEAT (upstream behaviour, not ours): the preferences reader carries a
   # one-shot kill-switch for this key: if `louderPenguinEnabled` is ever
@@ -168,13 +174,15 @@ proc apply*(input: string): string =
   # from the store - which is exactly why this patch changes the DEFAULT rather
   # than writing the preference. Never tell a user to "switch it on in
   # Settings" - doing so persists the key and thereby disables the feature.
-  let pattern4Old = "quietPenguinEnabled:!1,louderPenguinEnabled:!1"
-  let pattern4New = "quietPenguinEnabled:!0,louderPenguinEnabled:!0"
+  # The commas on both sides keep the kill-switch's own `{louderPenguinEnabled:!1}`
+  # objects out.
+  let pattern4Old = ",louderPenguinEnabled:!1,"
+  let pattern4New = ",louderPenguinEnabled:!0,"
   let count4Old = result.count(pattern4Old)
   let count4New = result.count(pattern4New)
   if count4Old == 1 and count4New == 0:
     result = result.replace(pattern4Old, pattern4New)
-    echo "  [OK] Preferences defaults: quietPenguinEnabled + louderPenguinEnabled -> true (1 match)"
+    echo "  [OK] Preferences defaults: louderPenguinEnabled -> true (1 match)"
     inc patchesApplied
   elif count4Old == 0 and count4New == 1:
     echo "  [OK] Preferences defaults: already true (idempotent)"

@@ -446,7 +446,7 @@ if (patchMissing || !existsSync(stubPath)) {
     const findPart = (re) => [...patched.keys()].find((k) => re.test(patched.get(k)));
     const builderChunk = [...pristine.keys()].find((k) => /\.\.\.[\w$]+\.appScoped\?[\w$]+\([\w$]+\.appScoped\.supportsRawInput/.test(pristine.get(k)));
     const keyChunk = findPart(/__cdbAxKey\?\.\(\)/) || [...pristine.keys()].find((k) => /\.adaptiveResolution\}`;/.test(pristine.get(k)));
-    const handlerChunk = [...pristine.keys()].find((k) => /handleToolCall:async\([\w$]+,[\w$]+,[\w$]+,[\w$]+(?:,[\w$]+){0,2}\)=>\{let [\w$]+=[\w$]+\((?:[\w$]+(?:\.[\w$]+)*\.getStore\(\)\?\.name\?\?)?[\w$]+\);(?:if\()?[\w$]+\([\w$]+\.sessionId,[\w$]+\.sessionType\)/.test(pristine.get(k)));
+    const handlerChunk = [...pristine.keys()].find((k) => /handleToolCall:async\([\w$]+,[\w$]+,[\w$]+,[\w$]+(?:,[\w$]+){0,2}\)=>\{let [\w$]+=[\w$]+\((?:[\w$.]+\(\)\?[\w$]+:)?(?:[\w$]+(?:\.[\w$]+)*\.getStore\(\)\?\.name\?\?)?[\w$]+\);(?:if\()?[\w$]+\([\w$]+\.sessionId,[\w$]+\.sessionType\)/.test(pristine.get(k)));
     const bsrc = builderChunk ? pristine.get(builderChunk) : "";
     const coreMissing = bindCoreNames(bsrc);
     check("core-chunk helpers located in the builder chunk", coreMissing.join(","), "");

@@ -139,8 +139,10 @@ if (!missing && !escBinOk) {
     console.log("\n[a1] pristine anchors");
     const reg = P_REG.exec(blob);
     ok(countRe(blob, P_REG) === 1, "upstream's Escape register function exactly once", countRe(blob, P_REG));
-    ok(reg && new RegExp("function " + esc(reg[3]) + "\\(\\)\\{if\\([\\w$]+>0\\)\\{[\\w$]+--,[\\w$]+\\.debug\\([\"'`]\\[cu-esc\\] escape absorbed").test(blob),
-      "its handler is the function with the `[cu-esc] escape absorbed` branch", reg && reg[3]);
+    // v19.56994.1: `function H(){N>0?N--:Z()}` with `function Z(){A&&S(A,"[cu-esc] escape pressed")}`.
+    const pressed = reg && new RegExp("function " + esc(reg[3]) + "\\(\\)\\{([\\w$]+)>0\\?\\1--:([\\w$]+)\\(\\)\\}").exec(blob);
+    ok(pressed && new RegExp("function " + esc(pressed[2]) + "\\(\\)\\{[\\w$]+&&[\\w$]+\\([\\w$]+,\"\\[cu-esc\\] escape pressed\"\\)\\}").test(blob),
+      "its handler absorbs a counted Escape and else is the `[cu-esc] escape pressed` stop", reg && reg[3]);
     ok(countRe(blob, P_SITE) === 1, "`.cuWaylandOnShareEnded?.(F)` once");
     for (const [n, re] of [["17d embed", M_EMBED], ["17a arm", M_ARM], ["17b disarm", M_DISARM], ["17c share", M_SHARE], ["17e expected-Escape", M_EXPECT], ["stop-sharing embed", M_SHARE_EMBED]])
       ok(countRe(blob, re) === 0, `no ${n} marker yet`);
@@ -195,8 +197,8 @@ function upstreamRig(platform, opts = {}) {
   const shareDecl = new RegExp("function " + esc(share) + "\\(\\)\\{[^{}]*\\}process\\.platform===\"linux\"&&\\(globalThis\\.__cdbCuShareEnded=" + esc(share) + "\\);").exec(patchedBlob)[0];
   const abiName = new RegExp("function " + esc(share) + "\\(\\)\\{" + esc(fJ) + "&&([\\w$]+)\\(").exec(patchedBlob)[1];
   const hSrc = fnSrc(patchedBlob, handler);
-  const ibiName = /return\}([\w$]+)\(\)\}$/.exec(hSrc)[1];
-  const logName = /([\w$]+)\.debug\(/.exec(hSrc)[1];
+  const ibiName = /--:([\w$]+)\(\)\}$/.exec(hSrc)[1];
+  const logName = /([\w$]+)\.info\(`/.exec(fnSrc(patchedBlob, abiName))[1];
   const src = `var ${fJ},${pJ}=!1,${yi}=0,${mJ}=0;` + hSrc + fnSrc(patchedBlob, ibiName) + fnSrc(patchedBlob, abiName) +
     shareDecl + (M_EXPECT.exec(patchedBlob) || [""])[0] + fnSrc(patchedBlob, regName) + fnSrc(patchedBlob, unreg) + fnSrc(patchedBlob, lc) + fnSrc(patchedBlob, init) +
     `;globalThis.__t={handler:${handler},init:${init},share:${share},reg:${regName},registered:()=>${pJ},synth:()=>${mJ},setSynth:(v)=>{${mJ}=v}};`;
@@ -294,7 +296,7 @@ if (rigOk) {
     ok(typeof r.ctx.__cdbCuExpectEscape === "function", "globalThis.__cdbCuExpectEscape is upstream's marker (17e)");
     r.ctx.__cdbCuExpectEscape();
     grab();
-    ok(r.aborted.length === 0 && r.logs.some((l) => l.includes("[cu-esc] escape absorbed (model-synthesized)")), "a marked model Escape is absorbed by upstream's real handler (no abort)", JSON.stringify(r.aborted));
+    ok(r.aborted.length === 0, "a marked model Escape is absorbed by upstream's real handler (no abort)", JSON.stringify(r.aborted));
     grab();
     ok(r.aborted.join(",") === "s1", "an unmarked (user) Escape aborts", JSON.stringify(r.aborted));
     r.ctx.__cdbCuExpectEscape();

@@ -137,7 +137,8 @@ try {
     // 10 mentions up to v19.9903.1; v19.28495.1 adds a deps forwarder
     // (buildStartSdkOptions:(...e)=>this.buildStartSdkOptions(...e)) and the
     // warm path calls this.deps.buildStartSdkOptions(..) through it: 12.
-    ok(count(staged, "async buildStartSdkOptions(") === 1 && [10, 12].includes(count(staged, "buildStartSdkOptions")),
+    // v19.56994.1 passes it on through one shared deps object less: 11.
+    ok(count(staged, "async buildStartSdkOptions(") === 1 && [10, 11, 12].includes(count(staged, "buildStartSdkOptions")),
        "census: exactly one buildStartSdkOptions definition in the pristine extract (" + count(staged, "buildStartSdkOptions") + " mentions)");
     const g = /async buildStartSdkOptions\(([\w$]+)\)\{\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.spawnStart\)\|\|function\(\)\{\}\)\(\1\);let\{sessionId:[\w$]+,options:([\w$]+),existingSession:[\w$]+,/.exec(first.text);
     ok(!!g && count(first.text, "globalThis.__cdbCustomModels.spawnStart)") === 1,
@@ -163,7 +164,7 @@ try {
   if (held) {
     const jn = held[2].replace(/\$/g, "\\$");
     const after = first.text.slice(held.index, held.index + 6000);
-    ok(new RegExp("includePartialMessages:!0,env:" + jn + "[,}]").test(after),
+    ok(new RegExp("includePartialMessages:!0,(?:\\.\\.\\.[^{}]{1,80}\\{[^{}]{1,60}\\{[^{}]{1,120}\\}\\},)?env:" + jn + "[,}]").test(after),
        "census: the SDK options built after it carry that same env object (env:" + held[2] + ") - what query() copies");
     // The env is filled by buildSessionEnv (B's site) in the same function.
     const before = first.text.slice(Math.max(0, held.index - 12000), held.index);
@@ -244,12 +245,12 @@ try {
     "H: the constructor site is gone": staged.replace("this.sessionLifecycle=new ", "this.sessionLifecycleX=new "),
     "H: the restart's name is also passed around": staged.replace(/(async function ([\w$]+)\(e,n,r,i\)\{let\{sessionId:a\}=r;if\(r\.query)/, "var zzKeep=$2;$1"),
     // I: the transition's check moved, or the options name is shadowed at its top.
-    "I: whyUnavailable() moved out of the transition": staged.replace(/let ([\w$]+)=this\.whyUnavailable\(e,_,d\);/, "let $1=this.whyUnavailableX(e,_,d);"),
-    "I: the options parameter is shadowed at the site": staged.replace(/(let ([\w$]+)=this\.whyUnavailable\(e,_,d\);)/, "let n=0;$1"),
+    "I: whyUnavailable() moved out of the transition": staged.replace(/let ([\w$]+)=this\.whyUnavailable\((e,[\w$]+,[\w$]+)\);if/, "let $1=this.whyUnavailableX($2);if"),
+    "I: the options parameter is shadowed at the site": staged.replace(/(let ([\w$]+)=this\.whyUnavailable\(e,[\w$]+,[\w$]+\);if)/, "let n=0;$1"),
     // J: the turn's end moved.
     "J: markIdleAndNotify() renamed": staged.replace("markIdleAndNotify(e){", "markIdleAndNotifyX(e){"),
     // K: the result path no longer calls it, or calls it a second time.
-    "K: raiseOwedLapseNotice() no longer called after a successful result": staged.replace("&&this.deps.remoteControlLifecycle().raiseOwedLapseNotice(i)", "&&this.deps.remoteControlLifecycle().raiseOwedLapseNoticeX(i)"),
+    "K: raiseOwedLapseNotice() no longer called after a successful result": staged.replace("||this.deps.remoteControlLifecycle().raiseOwedLapseNotice(i)", "||this.deps.remoteControlLifecycle().raiseOwedLapseNoticeX(i)"),
     "L: handleRemoteControlCommand() reshaped": staged.replace(/async handleRemoteControlCommand\(e,n\)\{if\(/, "async handleRemoteControlCommand(e,n){if(0||"),
     "K: the result handler no longer runs before the Remote Control step": staged.replace(".turnResultHandler().handleResultMessage(", ".turnResultHandlerX().handleResultMessage("),
     "K: raiseOwedLapseNotice() called elsewhere too": staged + "\n;class Zk{q(e){this.deps.remoteControlLifecycle().raiseOwedLapseNotice(e)}}\n",
@@ -327,13 +328,14 @@ try {
         .map((h) => method(patchedChunk.text, h) || "").join("\n");
       const N = "([\\w$]+(?:\\.[\\w$]+)?)";
       const shapes = [
-        [["connectedNow", "timedCall"], "performance\\.now\\(\\)\\+[\\w$]+,[\\w$]+=\\(\\)=>[\\w$]+&&!" + N + "\\(\\)\\?[\\w$]+\\([\\w$]+,[\\w$]+,[\\w$]+\\):" + N + "\\("],
+        [["connectedNow", "timedCall"], "performance\\.now\\(\\)\\+[\\w$]+,[\\w$]+=\\(\\)=>(?:[\\w$]+&&){1,2}!" + N + "\\(\\)\\?[\\w$]+\\([\\w$]+,[\\w$]+,[\\w$]+\\):" + N + "\\("],
         [["sleep"], "await Promise\\.race\\(\\[[\\w$]+," + N + "\\(100\\)\\]\\)"],
         [["checkToggle"], "try\\{" + N + "\\(\"remote_control_toggle\"\\)"],
         [["coverage"], "if\\(" + N + "\\([\\w$]+\\(e\\)\\)!==\"covered\"\\)"],
         [["lapseCaptions"], "\\)\\?" + N + "\\[[\\w$]+\\]:void 0;if\\([\\w$]+\\)return [\\w$]+\\|\\|this\\.deps\\.emitTranscriptCaption"],
         [["stopLines"], "let [\\w$]+=" + N + "\\[[\\w$]+\\?\"retry\":\"process_stopped\"\\]"],
-        [["ban"], "await " + N + "\\.thisComputersRemoteControlBan\\(\\)"],
+        // Up to v19.39161.7 `await Ft.thisComputersRemoteControlBan()`; the name is minified since.
+        [["ban"], "if\\(![\\w$]+\\|\\|\\([\\w$]+=await " + N + "\\(\\),![\\w$]+\\(\\)\\)\\)break"],
         [["sessionUrl"], "let [\\w$]+=" + N + "\\([\\w$]+\\?\\.session_url\\);if\\(!"],
         [["bridgeProcess"], "[\\w$]+&&[\\w$]+\\?" + N + "\\(e\\):void 0;[\\w$]+&&e\\.remoteControlProcess"],
         [["signedIn"], "e\\.remoteControlAwaitsSignIn!==void 0&&" + N + "\\(\\)&&"],
@@ -345,7 +347,6 @@ try {
         const m = new RegExp(rx).exec(T);
         roles.forEach((role, k) => { answerNames[role] = m ? m[k + 1] : "missing:" + role; });
       }
-      answerNames.ban += ".thisComputersRemoteControlBan";
     }
     const missingAnswers = Object.values(answerNames).filter((n) => /^missing:/.test(n));
     ok(patchedChunk && missingAnswers.length === 0, "rc: every upstream helper the rig answers is found by shape: " + JSON.stringify(answerNames));
@@ -379,7 +380,7 @@ try {
       const code = vm.runInContext(src, ctx)(stub);
       // The stream's result path as patched: our call (sub-patch K) and
       // upstream's success-only Remote Control step after it.
-      const rx = /(?:[\w$]+\.type==="result"&&![\w$]+\.parent_tool_use_id&&![\w$]+\([\w$]+\)&&[\w$]+\.query===[\w$]+&&\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.turnResult\)\|\|function\(\)\{\}\)\([\w$]+\),)?([\w$]+)\.type==="result"&&[\w$]+\.subtype==="success"&&![\w$]+\.is_error&&![\w$]+\.parent_tool_use_id&&!([\w$]+)\([\w$]+\)&&!([\w$]+)\.isRunning&&[\w$]+\.query===([\w$]+)&&this\.deps\.remoteControlLifecycle\(\)\.raiseOwedLapseNotice\([\w$]+\)/.exec(chunkText);
+      const rx = /(?:[\w$]+\.type==="result"&&![\w$]+\.parent_tool_use_id&&![\w$]+\([\w$]+\)&&[\w$]+\.query===[\w$]+&&\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.turnResult\)\|\|function\(\)\{\}\)\([\w$]+\),)?([\w$]+)\.type!=="result"\|\|[\w$]+\.subtype!=="success"\|\|[\w$]+\.is_error\|\|[\w$]+\.parent_tool_use_id\|\|([\w$]+)\([\w$]+\)\|\|([\w$]+)\.isRunning\|\|[\w$]+\.query!==([\w$]+)\|\|this\.deps\.remoteControlLifecycle\(\)\.raiseOwedLapseNotice\([\w$]+\)/.exec(chunkText);
       code.resultPath = rx ? vm.runInContext("(function(" + [rx[1], rx[3], rx[4], rx[2]].join(",") + "){return " + rx[0] + "})", ctx) : null;
       return code;
     }

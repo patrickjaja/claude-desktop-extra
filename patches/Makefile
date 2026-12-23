@@ -48,6 +48,7 @@ linux/fix_computer_use_linux: \
   ../js/cu_ax_tools.js \
   ../js/cu_session_check.js \
   ../js/cu_display_target.js \
+  ../js/cu_exec_ids.js \
   ../js/cu_consent.js \
   ../js/cu_share_stop.js \
   ../js/cu_wl_glow.js \

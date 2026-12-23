@@ -131,8 +131,8 @@ const SCREEN_REF_RE = /\{bundleId:([\w$]+)\.([\w$]+),displayName:"Screen"\}/;
 const DENIED_RE = /this\.isUserDenied=([\w$]+)\.([\w$]+)\(/;
 // Upstream's own Wayland executor: what ours mirrors.
 const UP_WL_FRONT_RE = /async getFrontmostApp\(\)\{return ([\w$]+)\.([\w$]+)\(\)\?\{bundleId:([\w$]+)\+\1\.([\w$]+),displayName:`\$\{[\w$]+\.app\.getName\(\)\} dialog`\}:[\w$]+\.BrowserWindow\.getFocusedWindow\(\)\?\{bundleId:\3,displayName:[\w$]+\.app\.getName\(\)\}:\{bundleId:\1\.([\w$]+),displayName:"Screen"\}\},async getKeyFocusApp\(\)\{return this\.getFrontmostApp\(\)\}/;
-const CTX_RE = /\{sessionId:[\w$]+,skipFirstRequestWarnings:!0,getAllowedApps:\(\)=>([\w$]+)\(([\w$]+)\.grants\),getGrantFlags:/;
-const PATCHED_CTX_RE = /getAllowedApps:\(\)=>process\.platform==="linux"&&typeof globalThis\.__cdbCuWithScreenGrant=="function"\?globalThis\.__cdbCuWithScreenGrant\(([\w$]+)\(([\w$]+)\.grants\),([\w$]+)\.([\w$]+)\(\),([\w$]+)\.([\w$]+),\5\.([\w$]+),([\w$]+)\.([\w$]+),([\w$]+)\.([\w$]+)\(\)\.getHoldRemoteDesktops\?\.\(\)\):\1\(\2\.grants\),/;
+const CTX_RE = /\{sessionId:[\w$]+,skipFirstRequestWarnings:!0,getAllowedApps:\(\)=>([\w$]+)\(([\w$]+)\),getGrantFlags:/;
+const PATCHED_CTX_RE = /getAllowedApps:\(\)=>process\.platform==="linux"&&typeof globalThis\.__cdbCuWithScreenGrant=="function"\?globalThis\.__cdbCuWithScreenGrant\(([\w$]+)\(([\w$]+)\),([\w$]+)\.([\w$]+)\(\),([\w$]+)\.([\w$]+),\5\.([\w$]+),([\w$]+)\.([\w$]+),([\w$]+)\.([\w$]+)\(\)\.getHoldRemoteDesktops\?\.\(\)\):\1\(\2\),/;
 const PATCHED_STORE_RE = /([\w$]+)\.apps=process\.platform==="linux"\?\[\.\.\.([\w$]+)\]\.filter\(__cuScr=>__cuScr\.bundleId!==([\w$]+)\.([\w$]+)\):\[\.\.\.\2\],\1\.flags=/;
 const DIALOG_FN_RE = /function [\w$]+\(\)\{if\(([\w$]+)(?:>0|\.size>0|\(\))\)throw Error\("A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\."\)\}(?:function ([\w$]+)\(\)\{return \1>0\})?/;
 const PATCHED_DIALOG_RE = /\{return (?:[\w$]+>0|[\w$]+\.size>0)\}process\.platform==="linux"&&\(globalThis\.__cdbCuDialogOpen=([\w$]+)\);/;
@@ -200,7 +200,7 @@ if (bundle) {
       const dfm = DIALOG_FN_RE.exec(bundle.blob);
       ok(!!dfm && (dfm[2] || dfm[1]) === dlgLocal, "its dialog check is the predicate 17f exposes", dlgLocal + " vs " + (dfm && (dfm[2] || dfm[1])));
     }
-    ok(countRe(bundle.blob, CTX_RE) === 1, "the cloud dispatch context reads its grants once (`getAllowedApps:()=>G(i.grants)`)");
+    ok(countRe(bundle.blob, CTX_RE) === 1, "the cloud dispatch context reads its grants once (`getAllowedApps:()=>G(i)`)");
     disp = { name: d.name, body: d.body, fn: fm && fm[1], nsName: sm && sm[1], nsFile, screenAlias: sm && sm[2], deniedNs: dm && dm[1], deniedAlias: dm && dm[2] };
   }
 }
@@ -247,7 +247,7 @@ if (bundle) {
       ok(!!sm && sm[3] === pm[3] && sm[4] === pm[9], "the store filter drops that same id");
       // v6.28899.2: the hold-remote-desktops answer is read from the same chunk
       // export upstream's local rule reads it from (`i.t().getHoldRemoteDesktops?.()`).
-      const LOCAL_HOLD_RE = /getAllowedApps:\(\)=>[\w$]+\([\w$]+\.getCuAllowedApps\?\.\(\)\?\?\[\],[\w$]+\.[\w$]+\(\),([\w$]+)\.([\w$]+)\(\)\.getHoldRemoteDesktops\?\.\(\)\)/;
+      const LOCAL_HOLD_RE = /getAllowedApps:\(\)=>[\w$]+\(\([\w$]+\.getCuAllowedApps\?\.\(\)\?\?\[\]\)\.filter\([\w$]+\),[\w$]+\.[\w$]+\(\),([\w$]+)\.([\w$]+)\(\)\.getHoldRemoteDesktops\?\.\(\)\)/;
       const li = after.bodies.findIndex((b) => LOCAL_HOLD_RE.test(b));
       const lm = li >= 0 && LOCAL_HOLD_RE.exec(after.bodies[li]);
       ok(!!lm && requiredChunk(after.bodies[li], lm[1]) === requiredChunk(cb, pm[10]) && lm[2] === pm[11],

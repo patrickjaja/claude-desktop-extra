@@ -564,8 +564,9 @@ if (patchMissing || !existsSync(stub)) {
     // always loaded its own Linux executor module on Linux, whose unhide only
     // knows windows upstream's executor hid, so KWin capture exclusions stayed.
     console.log("\n[7] 4h routes upstream's turn-end unhide to the Linux executor");
+    // v19.56994.1: one if / else-if chain, no early returns.
     const UNHIDE_RE =
-      /async function ([\w$]+)\(([\w$]+)\)\{if\(\2\.length!==0\)\{if\(process\.platform===(["`])win32\3\)\{(?:(?!\}if\(process\.platform===)[\s\S])*?unhideComputerUseAppsWin32(?:(?!\}if\(process\.platform===)[\s\S])*?return\}if\(process\.platform===\3linux\3\)\{let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \4\(\2\);return\}/g;
+      /async function ([\w$]+)\(([\w$]+)\)\{if\(\2\.length!==0\)\{if\(process\.platform===(["`])win32\3\)\{(?:(?!\}else if\(process\.platform===)[\s\S]){1,1500}?unhideComputerUseAppsWin32(?:(?!\}else if\(process\.platform===)[\s\S]){1,300}?\}else if\(process\.platform===\3linux\3\)\{let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \4\(\2\)\}else await\(/g;
     const ROUTE = 'if(typeof globalThis.__linuxExecutor?.__unhideApps==="function"){await globalThis.__linuxExecutor.__unhideApps(';
     const unhidePristine = [...blob.matchAll(UNHIDE_RE)];
     check("pristine unhide function present once", unhidePristine.length, 1);
@@ -612,7 +613,7 @@ if (patchMissing || !existsSync(stub)) {
     const r4m = spawnSync(PATCH_BIN, [moved4h], { encoding: "utf8" });
     const out4m = String(r4m.stdout || "") + String(r4m.stderr || "");
     check("moved Linux arm: exits non-zero", r4m.status !== 0, true);
-    check("moved Linux arm: [FAIL] 4h with 0 matches", /\[FAIL\] 4h unhide routing: 0 matches of upstream's unhide function, expected 1/.test(out4m), true);
+    check("moved Linux arm: [FAIL] 4h with 0 matches", /\[FAIL\] 4h unhide routing: 0 matches of upstream's Linux arm, expected 1/.test(out4m), true);
     check("moved Linux arm: never reported [PASS]", /\[PASS\]/.test(out4m), false);
 
     // The patched function in a vm sandbox.
@@ -637,12 +638,13 @@ if (patchMissing || !existsSync(stub)) {
           Promise,
           require: (id) => {
             calls.push(["require", id]);
-            return {
-              n: {
+            // The module's namespace export (`e.n`, `e.Yn` in v19.56994.1): any name.
+            return new Proxy({}, {
+              get: (_, k) => typeof k !== "string" || k === "then" ? undefined : {
                 unhideComputerUseAppsLinux: async (x) => calls.push(["upstream-linux", [...x]]),
                 unhideComputerUseAppsWin32: async (x) => calls.push(["upstream-win32", [...x]]),
               },
-            };
+            });
           },
         };
         ctx[e3Name || "e3"] = async () => ({ apps: { unhide: async (x) => calls.push(["upstream-darwin", [...x]]) } });
@@ -706,7 +708,7 @@ if (patchMissing || !existsSync(stub)) {
     // (`let o=r==="idle"||r==="stopping"||r==="archived"...if(o&&(gc(n,this,...),...,U.ot(n)`).
     let turnEnds = gated.length >= 3 ? "inline, " + gated.length + " sites" : null;
     if (!turnEnds && gated.length === 2) {
-      const HELPER_RE = /function ([\w$]+)\(([\w$]+)\)\{let ([\w$]+)=\2\.cuHiddenDuringTurn;\2\.cuHiddenDuringTurn=void 0,\2\.cuHiddenPendingNote=void 0,\3&&\3\.size>0&&[\w$]+\.[\w$]+\((["`])chicagoAutoUnhide\4\)&&[\w$]+\.[\w$]+\(\[\.\.\.\3\]\)/;
+      const HELPER_RE = /function ([\w$]+)\(([\w$]+)\)\{(?:[\w$]+\.[\w$]+\(\2\.sessionId\);)?let ([\w$]+)=\2\.cuHiddenDuringTurn;\2\.cuHiddenDuringTurn=void 0,\2\.cuHiddenPendingNote=void 0,\3&&\3\.size>0&&[\w$]+\.[\w$]+\((["`])chicagoAutoUnhide\4\)&&[\w$]+\.[\w$]+\(\[\.\.\.\3\]\)/;
       const hIdx = pristine.bodies.findIndex((b) => HELPER_RE.test(b));
       const hm = hIdx >= 0 ? HELPER_RE.exec(pristine.bodies[hIdx]) : null;
       const hBody = hIdx >= 0 ? pristine.bodies[hIdx] : "";

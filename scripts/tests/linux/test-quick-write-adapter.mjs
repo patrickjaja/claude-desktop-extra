@@ -144,7 +144,7 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
     watchVoiceoverStart: note("watchVoiceoverStart", Promise.resolve(true)), watchVoiceoverStop: note("watchVoiceoverStop"), watchVoiceoverSubscribePcm: note("watchVoiceoverSubscribePcm"),
     sableOtterAnnounce: note("sableOtterAnnounce", true), sableOtterScreenReaderRunning: note("sableOtterScreenReaderRunning", false), somethingElse: note("somethingElse", 7),
   };
-  for (const k of ["sableOtterAvailable", "sableOtterStart", "sableOtterSetKeys", "sableOtterStop", "sableOtterProbe", "sableOtterPaste", "sableOtterCopy", "sableOtterSwallow", "sableOtterSwallowOff", "focusWindow", "getActiveWindowHandle", "sableOtterLastResultBeforeCaret", "sableOtterTrimSelection", "sableOtterReadWindow", "sableOtterAttachHud"]) w.native[k] = note(k);
+  for (const k of ["sableOtterAvailable", "sableOtterReportTaps", "sableOtterStart", "sableOtterSetKeys", "sableOtterStop", "sableOtterProbe", "sableOtterPaste", "sableOtterCopy", "sableOtterSwallow", "sableOtterSwallowOff", "focusWindow", "getActiveWindowHandle", "sableOtterLastResultBeforeCaret", "sableOtterTrimSelection", "sableOtterReadWindow", "sableOtterAttachHud"]) w.native[k] = note(k);
   // A frozen helper that nobody replaces must fail a check, not hang the harness.
   w.sync = () => (w.kid ? Promise.race([w.kid.send({}), sleep(20000)]) : null);
   w.ops = () => w.reqs.map((r) => r.op);
@@ -177,7 +177,7 @@ async function main() {
     ok(w.qw.isWayland() && Object.isFrozen(w.qw), "Wayland session, frozen interface");
     // This release: sway, Hyprland and KDE Plasma 6.6+. Everything else is refused
     // before any process starts, bridges installed or not, and says why unasked.
-    const all = { __cuWlrootsBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE }, not = (d) => new RegExp("^Quick write does not support " + d + "( on Wayland)? yet$"), old = /^Quick write needs KDE Plasma 6\.6 or newer$/, nix = /^Quick write on KDE Plasma does not work on NixOS: the helper it needs, kwin-portal-bridge, cannot run there$/;
+    const all = { __cuWlrootsBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE }, not = (d) => new RegExp("^(Quick write does not support " + d + " yet|Claude Desktop Extra adds no Quick write helper on " + d + ")$"), old = /^Quick write needs KDE Plasma 6\.6 or newer$/, nix = /^Quick write on KDE Plasma does not work on NixOS: the helper it needs, kwin-portal-bridge, cannot run there$/;
     for (const [label, env, globals, why] of [
       ["GNOME", { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, all, not("GNOME")],
       ["GNOME, bridge cannot run", { XDG_CURRENT_DESKTOP: "GNOME" }, { __cuBridgeFail: { "gnome-portal-bridge": { cause: "GLIBC_2.39 not found" } } }, not("GNOME")],
@@ -195,6 +195,7 @@ async function main() {
       const said = x.qw.status();
       eq(label + ": refused", [x.qw.native(x.native), await x.qw.available(), (await x.qw.recheck()).usable, said.provided, x.kids.length], [null, false, false, false, 0]);
       ok(why.test(said.reason), "... and says why", said.reason);
+      eq("... left to upstream", [x.qw.provides(), said.upstream, x.qw.clipboard(x.electron) === x.electron.clipboard], [false, /GNOME|KDE/.test(label), true]);
     }
     // The release switch for sway, both ways (the default serves it: everything below).
     const off = await world({ start: false, sway: false });
@@ -458,11 +459,13 @@ async function main() {
     w.events.length = 0;
     send({ ev: "hold", key: "dictate", down: true }); send({ ev: "locked", locked: true }); send({ ev: "hold", key: "dictate", down: false }); send({ ev: "hold", key: "talk", down: true });
     await until(() => w.logged(/ignored: the screen is locked/));
-    eq("the screen lock cancels a hold and blocks new ones", w.events, [{ kind: "hold", key: "dictate", down: true }, { kind: "stray" }, { kind: "hold", key: "dictate", down: false }]);
-    await w.sync();
+    eq("the screen lock cancels a hold and blocks new ones", w.events, [{ kind: "hold", key: "dictate", down: true }, { kind: "screen-locked" }, { kind: "stray" }, { kind: "hold", key: "dictate", down: false }]);
+    await w.sync(); w.events.length = 0;
     for (let i = 0; i < 2; i++) send({ ev: "locked", locked: false });
     ok(await until(() => w.logged(/session unlocked/) === 1), "unlocked, reported once");
     send({ ev: "locked", locked: true }); await until(() => w.logged(/session locked/) === 2);
+    send({ ev: "locked", locked: true }); await w.sync();
+    eq("a lock without a hold reaches upstream too, once; an unlock is not an event", w.events, [{ kind: "screen-locked" }]);
     eq("... no probe, no paste while locked", [(await w.a.sableOtterProbe()).verdict, await w.a.sableOtterPaste(w.a.getActiveWindowHandle()), w.ops().includes("probe")], ["unreadable", false, false]);
   });
 
@@ -952,7 +955,7 @@ async function patchedBundle() {
   if (process.env.CDB_QW_UNPATCHED) return { pristine, parts: pristine };
   const run = (text) => { writeFileSync(staged, text); const r = spawnSync(PATCH_BIN, [staged], { encoding: "utf8" }); return { code: r.status, out: r.stdout + r.stderr, text: readFileSync(staged, "utf8") }; };
   const first = run(blob);
-  ok(first.code === 0 && /7\/7/.test(first.out), "the compiled patch applies to the extract, 7/7", first.out);
+  ok(first.code === 0 && /9\/9/.test(first.out), "the compiled patch applies to the extract, 9/9", first.out);
   const again = run(first.text);
   ok(again.code === 0 && again.text === first.text && /idempotent/.test(again.out), "a second run changes nothing", again.out);
   const parts = split(first.text);
@@ -961,17 +964,22 @@ async function patchedBundle() {
   for (const [f, c] of changed) { writeFileSync(staged, c); const r = spawnSync(process.execPath, ["--check", staged], { encoding: "utf8" }); ok(r.status === 0, "node --check " + f.replace(/-.*/, "-*"), r.stderr); }
   const refuse = (label, text, re) => { const r = run(text); ok(r.code === 1 && re.test(r.out) && r.text === text, "refused, file untouched: " + label, r.out); };
   const swap = (a, b, from = blob) => { if (from.split(a).length !== 2) throw new Error("fixture anchor " + a); return from.replace(a, () => b); };
-  refuse("a 13th clipboard call", swap("exports.initSableOtterLinux=", "i.clipboard.clear();exports.initSableOtterLinux="), /D clipboard: .*clear x2/);
-  refuse("a clipboard method we do not know", swap("exports.initSableOtterLinux=", 'i.clipboard.writeBuffer("x",e);exports.initSableOtterLinux='), /still used: i\.clipboard\.writeBuffer/);
-  refuse("Electron's clipboard under another name", swap("exports.initSableOtterLinux=", "var zz=i.clipboard;exports.initSableOtterLinux="), /still used: i\.clipboard;/);
+  refuse("a fifth use of Electron's clipboard", swap("exports.initSableOtterLinux=", "i.clipboard.clear();exports.initSableOtterLinux="), /D clipboard: 5 uses/);
+  refuse("a clipboard method we do not know", swap("exports.initSableOtterLinux=", 'i.clipboard.writeBuffer("x",e);exports.initSableOtterLinux='), /D clipboard: 5 uses/);
+  refuse("Electron's clipboard under another name", swap("exports.initSableOtterLinux=", "var zz=i.clipboard;exports.initSableOtterLinux="), /D clipboard: 5 uses/);
+  refuse("Electron's clipboard behind another spelling", swap("exports.initSableOtterLinux=", 'i["clipboard"].clear();exports.initSableOtterLinux='), /still used: i\["clipboard"\]/);
+  refuse("a clipboard method the module does not have", swap("await this.clipboard.readText()!==", "await this.clipboard.readHTML()!=="), /D clipboard: upstream's calls changed: .*readHTML/);
   refuse("a native method nobody has read", swap("exports.initSableOtterLinux=", "this.native.sableOtterTeleport(1);exports.initSableOtterLinux="), /new in the controller: \[sableOtterTeleport\]/);
   refuse("our local's name is taken", swap("exports.initSableOtterLinux=", "var cdbQwNative;exports.initSableOtterLinux="), /cdbQwNative is already used/);
-  refuse("the init gate moved", swap("[sableOtter] Wayland session; not starting", "[sableOtter] not here"), /A init gate/);
-  refuse("the Settings gate moved", swap("sableOtterAvailable?.()", "sableOtterAvailable()"), /B Settings gate/);
+  const ONWL = /&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:/.exec(blob);
+  refuse("the init gate moved", swap(ONWL[0], ONWL[0].replace("onWayland", "onWay")), /A init gate/);
+  refuse("the rollout check moved", swap('("3834698282"))}', '("3834698282",1))}'), /R rollout/);
+  refuse("the double tap gate moved", swap('("4059587315")||void 0', '("4059587315",1)||void 0'), /H double tap/);
+  refuse("the Settings gate moved", swap("?.sableOtterAvailable?.()", "?.sableOtterAvailable()"), /B Settings gate/);
   refuse("the key hint moved", swap("Hold {keys} to change it", "Hold {keys} to edit it"), /F key hint/);
   refuse("a second key hint", swap("exports.initSableOtterLinux=", "q('ok','Press {keys}');exports.initSableOtterLinux="), /G key hints/);
   refuse("the HUD options moved", swap('title:"Claude",webPreferences', 'title:"HUD",webPreferences'), /E HUD window/);
-  refuse("half patched", swap("globalThis.__cdbQuickWrite.clipboard(i).clear(", "i.clipboard.clear(", first.text), /D clipboard: half patched/);
+  refuse("half patched", swap("globalThis.__cdbQuickWrite.clipboard(i).readText(", "i.clipboard.readText(", first.text), /D clipboard: Electron's clipboard is still used/);
   refuse("an older module at the head", first.text.replace("Quick write on Wayland (issue", "Quick write (issue"), /C module/);
   return { pristine, parts: process.env.CDB_QW_PATCHED ? load(join(process.env.CDB_QW_PATCHED, ".vite", "build")) : parts };
 }
@@ -986,41 +994,77 @@ async function realController() {
   const esc = (n) => n.replaceAll("$", "\\$");
   const one2 = (text, re, what) => { const m = [...text.matchAll(new RegExp(re, "g"))]; if (m.length !== 1) throw new Error((what || re) + ": " + m.length + " matches"); return m[0]; };
   const one = (re, what) => one2(code, re, what);
-  const gate = /if\(([\w$]+)\.([\w$]+)\(\)\)\{\1\.([\w$]+)\.info\("\[sableOtter\] Wayland session; not starting"\);return\}let ([\w$]+)=\1\.([\w$]+)\(\),/;
+  const gate = /async function [\w$]+\(\)\{([\w$]+)\.([\w$]+)\(\)&&await ([\w$]+)\(\);let ([\w$]+)=\1\.([\w$]+)\(\),[\w$]+=\4\?\.sableOtterPaste;if\(!\4\?\.sableOtterStart\|\|![\w$]+\)\{\1\.([\w$]+)\.info\(/;
   // The names this version gave to what the controller takes from other chunks.
-  const M = one(gate, "init gate")[1], isWl = one(gate, "init gate")[2], logger = one(gate, "init gate")[3], getNative = one(gate, "init gate")[5];
+  const G = one(gate, "init gate"), M = G[1], isWl = G[2], getNative = G[5], logger = G[6];
+  // Upstream's own Wayland route: the wait for its rollout flag, the desktops it serves, its chunk.
+  const wait = one(new RegExp("async function " + esc(G[3]) + "\\(\\)\\{for\\(;!" + esc(M) + "\\.([\\w$]+)\\(" + esc(M) + "\\.([\\w$]+)\\);\\)\\{let [\\w$]+=Promise\\.withResolvers\\(\\),[\\w$]+=" + esc(M) + "\\.([\\w$]+)\\("), "the wait for the rollout flag");
+  const theirs = one(/else if\(await [\w$]+\.([\w$]+)\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:[\w$]+\}=await Promise\.resolve\(\)\.then\(\(\(\)=>require\("([^"]+)"\)\)\)/, "upstream's Wayland route");
   const main = one(new RegExp("[\\s,;]" + esc(M) + '=require\\("([^"]+)"\\)'), "main chunk")[1];
-  const glue = one(/([\w$]+)\.initSableOtter\(/, "glue")[1], gluePath = one(new RegExp("[\\s,;]" + esc(glue) + '=require\\("([^"]+)"\\)'), "glue chunk")[1];
+  const glue = one(/([\w$]+)\.initSableOtter\(new /, "glue")[1], gluePath = one(new RegExp("[\\s,;]" + esc(glue) + '=require\\("([^"]+)"\\)'), "glue chunk")[1];
   const name = { sleep: one(/this\.native\.focusWindow\([\w$.]+\),await [\w$]+\.([\w$]+)\(60\)/, "sleep")[1], bridge: one(/=[\w$]+\.([\w$]+)\([\w$]+,"SableOtterHud"/, "page bridge")[1], creds: one(/let ([\w$]+)=await [\w$]+\.([\w$]+)\([\w$]+\);if\([\w$]+!==[\w$]+\)return null;if\(!\1\)/, "speech credentials")[2], speech: one(/\.socket=await [\w$]+\.([\w$]+)\(\{/, "speech socket")[1] };
   code = parts.get(file);
   eq("the bundle head carries this very module", parts.get("index.js").split(readFileSync(MODULE_FILE, "utf8")).length, 2);
 
-  // B: upstream's Settings function, cut out of the patched main chunk.
+  // B, R: upstream's Settings function with the account and desktop checks it
+  // calls, cut out of the patched main chunk and run together.
   const mainCode = [...parts.values()].find((c) => c.includes("sableOtterAvailable?.()"));
-  const at = mainCode.indexOf("sableOtterAvailable?.()"), from = mainCode.lastIndexOf("async function ", at);
-  let end = mainCode.indexOf("{", from), depth = 0;
-  do { depth += { "{": 1, "}": -1 }[mainCode[end]] || 0; end++; } while (depth > 0);
-  const fn = mainCode.slice(from, end);
-  const pick = (re) => re.exec(fn)[1];
-  const wl = /sableOtterAvailable/.test(fn) && one2(pristineMain, /return\{status:"unavailable"\};\{if\(([\w$]+)\(\)\)return\{status:"unavailable"\};let [\w$]+=await [\w$]+\([\w$]+\);return [\w$]+\.status==="supported"\?await\([\w$]+\(\)\?\.sableOtterAvailable/)[1];
-  const settings = (w, account = "supported") => new Function(pick(/\{if\(([\w$]+)\(\)\)/), wl, pick(/=await ([\w$]+)\(/), pick(/=await [\w$]+\(([\w$]+)\)/), pick(/([\w$]+)\(\)\?\.sableOtterAvailable/), "globalThis", "return " + fn)(() => false, w.qw.isWayland, async () => ({ status: account }), null, () => w.native, w.global)();
+  const fnAt = (from) => { let end = mainCode.indexOf("{", from), depth = 0; do { depth += { "{": 1, "}": -1 }[mainCode[end]] || 0; end++; } while (depth > 0); return mainCode.slice(from, end); };
+  const fnOf = (n, kind = "function ") => { const at = [...mainCode.matchAll(new RegExp("(?:async )?function " + esc(n) + "\\(", "g"))]; if (at.length !== 1) throw new Error("function " + n + ": " + at.length); return fnAt(at[0].index); };
+  const fn = fnAt(mainCode.lastIndexOf("async function ", mainCode.indexOf("sableOtterAvailable?.()")));
+  const pick = (re, text = fn) => { const m = re.exec(text); if (!m) throw new Error("not found: " + re); return m[1]; };
+  const isWl2 = pick(/\(!([\w$]+)\(\)\|\|await /), desk = pick(/\|\|await ([\w$]+)\(\)\)/), account = pick(/=await [\w$]+\(([\w$]+)\)/), nativeOf = pick(/([\w$]+)\(\)\?\.sableOtterAvailable/);
+  const accountFn = fnOf(account), deskFn = fnOf(desk);
+  const versions = pick(/&&([\w$]+)\.includes\(/, deskFn), VERSIONS = one2(mainCode, new RegExp("[ ,;]" + esc(versions) + "=(\\[[^\\]]*\\])"), "GNOME versions")[1];
+  // rolledOut: is upstream's Wayland flag on for the account. pre: its older checks.
+  const settings = async (w, { rolledOut = false, pre = true, gnome = null, portals = true } = {}) => {
+    w.asked = [];
+    const native = Object.assign(Object.create(w.native), { sableOtterGnomeVersion: async () => { w.asked.push("gnome version"); return gnome; } });
+    const scope = {
+      [pick(/\{if\(([\w$]+)\(\)\)/)]: () => false, [isWl2]: w.qw.isWayland, [nativeOf]: () => native, [pick(/=await ([\w$]+)\(/)]: async (f) => ({ status: f() ? "supported" : "unavailable" }),
+      [pick(/\{return ([\w$]+)\(\)&&/, accountFn)]: () => pre, [pick(/&&!([\w$]+)\(\)&&/, accountFn)]: () => false, [pick(/&&([\w$]+)\(\)!==null/, accountFn)]: () => ({}),
+      [pick(/([\w$]+)\("3834698282"\)/, accountFn)]: (id) => { w.asked.push("flag " + id); return rolledOut; },
+      [pick(/if\(([\w$]+)\(\)==="kde"\)/, deskFn)]: () => (/kde/i.test(w.env.XDG_CURRENT_DESKTOP) ? "kde" : /gnome/i.test(w.env.XDG_CURRENT_DESKTOP) ? "gnome" : "other"),
+      [pick(/==="kde"\)return ([\w$]+)\(\)/, deskFn)]: async () => { w.asked.push("portals"); return portals; }, globalThis: w.global,
+    };
+    return new Function("scope", "with(scope){" + accountFn + ";" + deskFn + ";var " + versions + "=" + VERSIONS + ";return (" + fn + ")()}")(scope);
+  };
+  const GN = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, KD = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "KDE" }, KWIN = { __cuWlrootsBridgeBin: "", __cuKwinBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE };
+  const yes = { status: "supported" }, no = { status: "unavailable" };
   {
     const w = await world({ start: false });
-    eq("Settings, Wayland with a backend", [await settings(w), w.kids.length], [{ status: "supported" }, 1]);
-    eq("... claude-native is not asked", w.real, []);
-    eq("... not rolled out to the account: upstream's answer, helper not asked", [await settings(await world({ start: false }), "unavailable"), worlds.at(-1).kids.length], [{ status: "unavailable" }, 0]);
-    eq("Settings, Wayland without a backend", await settings(await world({ start: false, env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "COSMIC" } })), { status: "unavailable" });
-    eq("Settings, a step for the user is open: shown", await settings(await world({ start: false, fake: { hello: { ev: "unavailable", reason: "x", setup: [{ id: "s", for: ["keys"], text: "Do.", run: true }] } } })), { status: "supported" });
-    eq("Settings, helper cannot serve the desktop", await settings(await world({ start: false, fake: { hello: { ev: "unavailable", reason: "x" } } })), { status: "unavailable" });
+    eq("Settings, Wayland with a backend", [await settings(w), w.kids.length], [yes, 1]);
+    eq("... claude-native, upstream's Wayland flag and its desktop check are not asked", [w.real, w.asked], [[], []]);
+    eq("... not offered to the account: upstream's answer, helper not asked", [await settings(await world({ start: false }), { pre: false }), worlds.at(-1).kids.length], [no, 0]);
+    eq("Settings, Wayland without a backend", await settings(await world({ start: false, env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "COSMIC" } }), { rolledOut: true }), no);
+    eq("Settings, a step for the user is open: shown", await settings(await world({ start: false, fake: { hello: { ev: "unavailable", reason: "x", setup: [{ id: "s", for: ["keys"], text: "Do.", run: true }] } } })), yes);
+    eq("Settings, helper cannot serve the desktop", await settings(await world({ start: false, fake: { hello: { ev: "unavailable", reason: "x" } } })), no);
     for (const answer of [true, false]) {
       const x = await world({ start: false, env: { XDG_SESSION_TYPE: "x11" } });
       x.native.sableOtterAvailable = async () => { x.real.push(["sableOtterAvailable"]); return answer; };
-      eq("Settings, X11: claude-native says " + answer, [await settings(x), x.real, x.kids.length], [{ status: answer ? "supported" : "unavailable" }, [["sableOtterAvailable"]], 0]);
+      eq("Settings, X11: claude-native says " + answer, [await settings(x), x.real, x.kids.length, x.asked], [{ status: answer ? "supported" : "unavailable" }, [["sableOtterAvailable"]], 0, []]);
     }
+    // Upstream's own Wayland route: ours on KDE whatever its flag says, theirs on GNOME.
+    for (const rolledOut of [true, false]) {
+      const k = await world({ start: false, env: KD, globals: KWIN });
+      eq("Settings, KDE 6.6 with upstream's flag " + (rolledOut ? "on" : "off") + ": the helper answers, upstream's portals are not asked", [await settings(k, { rolledOut }), k.kids.length, k.asked, k.real], [yes, 1, [], []]);
+    }
+    const gnome = async (o, env = GN) => { const g = await world({ start: false, env, globals: { __cuGnomeBridgeBin: BRIDGE, __cuWlrootsBridgeBin: "" } }); g.native.sableOtterAvailable = async () => { g.real.push(["sableOtterAvailable"]); return true; }; return [await settings(g, o), g.kids.length, g.asked, g.real]; };
+    eq("Settings, GNOME 48 with the flag on: upstream's own answer, nothing of ours", await gnome({ rolledOut: true, gnome: "48.4" }), [yes, 0, ["flag 3834698282", "gnome version"], [["sableOtterAvailable"]]]);
+    eq("... GNOME 45: upstream's own refusal", await gnome({ rolledOut: true, gnome: "45.1" }), [no, 0, ["flag 3834698282", "gnome version"], []]);
+    eq("... flag off: upstream's own refusal", await gnome({ rolledOut: false, gnome: "48.4" }), [no, 0, ["flag 3834698282"], []]);
+    eq("Settings, KDE below 6.6 with the flag on: upstream's own answer", await gnome({ rolledOut: true }, KD), [yes, 0, ["flag 3834698282", "portals"], [["sableOtterAvailable"]]]);
+    eq("Settings, KDE 6.6 with CDB_QUICK_WRITE_WAYLAND=0: upstream's own answer", await gnome({ rolledOut: true }, { ...KD, CDB_QUICK_WRITE_WAYLAND: "0" }), [yes, 0, ["flag 3834698282", "portals"], [["sableOtterAvailable"]]]);
+    // H: "double tap to keep dictating".
+    const latch = new Function("globalThis", pick(/"sableOtterCanLatch",\(\(\)=>[^)]*\)&&([\w$]+)\("4059587315"/, mainCode), "return " + /"sableOtterCanLatch",\(\(\)=>(.*?\|\|void 0)\)/.exec(mainCode)[1]);
+    const lw = await world({ start: false }), lx = await world({ start: false, env: { XDG_SESSION_TYPE: "x11" } }), lg = await world({ start: false, env: GN });
+    eq("double tap: not offered on our route, upstream's flag decides on X11 and GNOME", [lw, lx, lg].map((x) => [latch(x.global, () => true), latch(x.global, () => false)]), [[undefined, undefined], [true, undefined], [true, undefined]]);
   }
 
   async function app(opts = {}, config = {}) {
     const w = await world({ ...opts, start: false }), x11 = opts.env?.XDG_SESSION_TYPE === "x11";
+    w.route = [];
+    if (opts.rolledOut) w.native.sableOtterAvailable = async () => true;
     w.x11clip = "x11 before"; w.out = []; w.said = ["hello world"]; w.render = [];
     if (x11) {
       Object.assign(w.native, { sableOtterStart: (cb) => { w.cb = cb; }, sableOtterPaste: (h) => { w.real.push(["sableOtterPaste", h]); w.xtext = w.x11clip; return true; }, sableOtterCopy: (t) => { w.x11clip = t; w.real.push(["sableOtterCopy"]); return true; }, getActiveWindowHandle: () => 77, focusWindow: (h) => w.real.push(["focusWindow", h]), sableOtterLastResultBeforeCaret: async () => false,
@@ -1029,17 +1073,19 @@ async function realController() {
     const loose = (fixed) => new Proxy(fixed, { get: (t, k) => (k in t ? t[k] : () => undefined) });
     const chunks = {
       [main]: loose({
-        [isWl]: w.qw.isWayland, [getNative]: () => w.native, [logger]: { info: (...a) => w.log.push("up: " + a.join(" ")), warn: (...a) => w.log.push("up: " + util.format(...a)) }, [name.sleep]: sleep,
+        [isWl]: w.qw.isWayland, [getNative]: () => w.native,
+        [wait[1]]: () => opts.rolledOut === true, [wait[2]]: "3834698282", [wait[3]]: (id) => { w.route.push("waits for flag " + id); return () => {}; }, [theirs[1]]: async () => { w.route.push("desktop asked"); return opts.theirDesktop !== false; }, [logger]: { info: (...a) => w.log.push("up: " + a.join(" ")), warn: (...a) => w.log.push("up: " + util.format(...a)) }, [name.sleep]: sleep,
         [name.bridge]: () => ({ getDispatcher: () => loose({ dispatchRender: (c) => w.render.push(c) }), for: () => ({ setImplementation: (i) => { w.page = i; } }) }),
         [name.creds]: async () => ({}), [name.speech]: async (o) => ({ sendPcm() {}, abort() {}, requestClose: () => { o.onTranscript(w.said.join(" ")); o.onClosed(false); } }),
       }),
       [gluePath]: { initSableOtter: (c) => { w.c = c; } },
+      [theirs[2]]: { onWayland: (native, platform) => { w.route.push("onWayland"); w.theirs = { native, platform }; return [native, { ...platform, clipboard: { theirs: true } }]; } },
     };
     const exports = {};
     new Function("require", "globalThis", "process", "__filename", code.replace(/^\(function \([^)]*\) \{/, "(function (exports, module) {").replace(/\}\)\.apply\(this,\s*arguments\);\s*(\/\/.*\s*)*$/, "})(this.e, {});")).call({ e: exports },
       (n) => (n === "electron" ? w.electron : n in chunks ? chunks[n] : n.startsWith("./") ? loose({ a: (x) => ({ default: x }) }) : require(n)), w.global, { ...process, env: w.env }, "x.js");
-    exports.initSableOtterLinux();
-    if (!w.c) return w;
+    await Promise.race([exports.initSableOtterLinux(), sleep(150)]);
+    if (!w.c || opts.idle) return w;
     w.c.on("outcome", (o) => w.out.push(o)); w.c.on("transformRequested", (r) => { w.asked = r; });
     // What upstream's glue chunk does with a hold.
     w.c.on("hold", ({ key, down }) => { if (key === "card") { if (down) w.c.compose(false, void 0, void 0); } else if (down) w.going = w.gap ? w.gap.then(() => w.c.start(void 0, void 0)) : w.c.start(void 0, void 0); else w.going?.then(() => w.c.stop()); });
@@ -1050,6 +1096,24 @@ async function realController() {
     w.dictate = async () => { w.hold("dictate", true); await until(() => w.c.state.kind === "listening" && w.c.state.speech); for (let i = 0; i < 4; i++) w.pcm(Buffer.alloc(1920, 9)); await sleep(720); w.hold("dictate", false); // upstream holds the audio back for 700 ms
       await until(() => w.out.length > 0, 30000); };
     return w;
+  }
+  // One route at a time, on the real init function.
+  for (const rolledOut of [true, false]) {
+    const w = await app({ env: KD, globals: KWIN, rolledOut, idle: true });
+    eq("KDE 6.6 with upstream's flag " + (rolledOut ? "on" : "off") + ": our adapter, upstream's Wayland route never entered", [!!w.c, w.route, w.logged(/^\[quick-write\] init: Wayland, kwin-portal-bridge/)], [true, [], 1]);
+    ok(w.c.native !== w.native && w.c.native.sableOtterPaste !== w.native.sableOtterPaste, "... the controller has our native object");
+  }
+  for (const [label, env, opts, route] of [
+    ["GNOME, flag on", GN, { rolledOut: true }, ["desktop asked", "onWayland"]],
+    ["GNOME, flag on, a version upstream does not serve", GN, { rolledOut: true, theirDesktop: false }, ["desktop asked"]],
+    ["GNOME, flag off", GN, {}, ["waits for flag 3834698282"]],
+    ["COSMIC, flag on", { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "COSMIC" }, { rolledOut: true, theirDesktop: false }, ["desktop asked"]],
+    ["KDE below 6.6, flag on", KD, { rolledOut: true }, ["desktop asked", "onWayland"]],
+  ]) {
+    const x = await app({ env, globals: { __cuGnomeBridgeBin: BRIDGE, __cuWlrootsBridgeBin: "" }, ...opts, idle: true });
+    const reached = route.includes("onWayland");
+    eq(label + ": upstream's code decides, nothing of ours started", [x.route, !!x.c, x.kids.length], [route, reached, 0]);
+    if (reached) ok(x.theirs.native === x.native && x.c.clipboard.theirs === true && x.qw.clipboard(x.electron) === x.electron.clipboard && !Object.hasOwn(x.qw.hudWindow(x.electron, {}), "getNativeWindowHandle") && x.qw.keyHint("talk", "K") === "K", "... with upstream's native object, clipboard, window and key names");
   }
   {
     const w = await app();
@@ -1380,6 +1444,30 @@ async function realController() {
       await works(w, "with a card");
     }
   }
+  // The screen locks: upstream's own cancel, at every stage. Nothing is typed,
+  // copied or left on a card, a late answer included, and a hold after the unlock works.
+  for (const [label, kind, config, begin, answer] of [
+    ["during a hold", "listening", {}, async (w) => { w.hold("dictate", true); await until(() => w.c.state.kind === "listening" && w.c.state.speech); }],
+    ["during the clean-up", "requesting", { cleanUpDictation: true }, async (w) => { w.said = ["um so hello there world this is a test"]; await w.speak(); await until(() => w.asked); }, "Hello there, world."],
+    ["while Claude writes", "requesting", {}, async (w) => { await w.card(); await w.page.submit("write a haiku"); await until(() => w.asked); }, "one two"],
+    ["with a request card open", "composing", {}, async (w) => { await w.card(); w.page.fieldChanged("half a request"); }],
+    ["with a draft card open", "previewing", {}, async (w) => { await w.card(); await w.page.submit("write a haiku"); await until(() => w.asked); await w.c.completeRequest(w.asked.requestId, "write", "one\ntwo"); await until(() => w.c.state.kind === "previewing"); }],
+  ]) {
+    const w = await app({}, config);
+    w.speak = async () => { w.hold("dictate", true); await until(() => w.c.state.kind === "listening" && w.c.state.speech); for (let i = 0; i < 4; i++) w.pcm(Buffer.alloc(1920, 9)); await sleep(720); w.hold("dictate", false); };
+    w.card = async () => { w.hold("card", true); await until(() => w.c.state.kind === "composing"); w.hold("card", false); await until(() => w.win?.focused); };
+    await begin(w);
+    const was = w.c.state.kind; await w.kid.send({ emit: { ev: "locked", locked: true } }); await until(() => w.c.state.kind === "idle", 5000);
+    eq("screen lock " + label + ": upstream's own cancel and reason", [was, w.c.state.kind, w.out.map((o) => [o.outcome, o.cancelReason]), w.c.dropped?.reason], [kind, "idle", [["cancelled", "screen_locked"]], "screen_locked"]);
+    if (answer) { await w.c.completeRequest(w.asked.requestId, "write", answer); await w.c.failRequest(w.asked.requestId, ""); }
+    if (label === "during a hold") w.hold("dictate", false);
+    await sleep(300); await w.sync();
+    eq("... nothing typed, copied or kept", [w.ops().filter((o) => o === "paste" || o === "clip-write"), w.field, w.c.state.kind, await until(() => !w.win?.isVisible(), 2000), w.out.length], [[], "", "idle", true, 1]);
+    await w.kid.send({ emit: { ev: "locked", locked: false } }); w.out.length = 0; w.asked = null; w.said = ["hello world"];
+    await w.speak(); if (config.cleanUpDictation && await until(() => w.asked, 20000)) await w.c.completeRequest(w.asked.requestId, "write", "hello world");
+    await until(() => w.out.length > 0);
+    eq("... the next hold after the unlock works", [w.out[0]?.outcome, w.field], ["inserted", "hello world"]);
+  }
   for (const hudFlag of [false, true]) {
     const w = await app({ fake: { hudFlag } }); w.hold("card", true);
     await until(() => w.c.state.kind === "composing"); w.hold("card", false);
@@ -1432,12 +1520,12 @@ async function realController() {
   }
   {
     const w = await app({ env: { CDB_QUICK_WRITE_WAYLAND: "0" } });
-    ok(!w.c && w.logged(/up: \[sableOtter\] Wayland session; not starting/) === 1, "switched off: upstream's own refusal, not started");
+    eq("switched off: left to upstream, which waits for its own flag; nothing of ours started", [!!w.c, w.route, w.kids.length], [false, ["waits for flag 3834698282"], 0]);
     eq("... and Settings says unavailable", await settings(w), { status: "unavailable" });
   }
   {
-    const w = await app({ env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "COSMIC" } });
-    ok(!w.c && w.logged(/up: \[sableOtter\] Wayland session; not starting/) === 1, "no backend: upstream's own refusal, not started");
+    const w = await app({ env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "COSMIC" }, rolledOut: true, theirDesktop: false });
+    ok(!w.c && w.logged(/up: \[sableOtter\] unsupported Wayland desktop; not starting/) === 1, "no backend: upstream's own refusal, not started");
   }
 }
 

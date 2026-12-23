@@ -3,13 +3,19 @@
   // ── Quick write on Wayland (issue #394) ───────────────────────────────────
   // Upstream's Quick write (internal name sableOtter) talks to ONE native
   // object, @ant/claude-native, whose sableOtter* half is an X11 client, and
-  // refuses to start on a Wayland session. On Wayland this module supplies
+  // cannot serve a Wayland session. Where this module has a bridge for the
+  // desktop (provides(): sway, Hyprland, KDE Plasma 6.6+) it supplies
   // that object instead (native()): the X11-bound calls go to one long-lived
   // bridge child, `<bridge> quick-write` (one JSON object per line, protocol
   // version 1); microphone, announcements and the screen-reader check stay
   // with claude-native. Embedded at the bundle head by
   // patches/linux/fix_quick_write_wayland.nim, which also routes upstream's
   // init gate, its Settings gate, its clipboard calls and its HUD window here.
+  //
+  // Every other Wayland desktop is upstream's: since v19.56994.1 it has a route of
+  // its own (GNOME 46 to 50 and KDE, behind its rollout flag). There native()
+  // gives null, and clipboard(), hudWindow() and keyHint() answer as on X11. The
+  // choice is made once per run, in native(): never two routes at a time.
   //
   // X11 session: clipboard() is Electron's own object, hudWindow() is upstream's
   // own window with its own options, native() returns the real module, and no
@@ -115,7 +121,7 @@
   function msgOf(e) { return String(e && e.message ? e.message : e).slice(0, 300); }
 
   var S = {
-    child: null, gen: 0, nextId: 0, ending: null, kids: [], waiters: [], lookers: [], capsWait: [], loanAt: 0,
+    ours: null, child: null, gen: 0, nextId: 0, ending: null, kids: [], waiters: [], lookers: [], capsWait: [], loanAt: 0,
     launching: false, started: false, cb: null, keys: null, swallow: null, held: null, strayed: false, locked: false,
     active: 0, activeHud: false, ids: new Map(), outer: new Map(), nextOuter: HUD_HANDLE,
     fails: 0, parked: false, could: false, retryAt: 0, retrying: null, known: null, adopt: null, inner: 0, restart: null, linger: null, hooks: false,
@@ -140,7 +146,7 @@
   // background display does not move Quick write; the preamble skips the KDE
   // bridge then, so that one case resolves the file here.
   // -> {name, bin, why}; bin "" = no backend, why says it in plain words.
-  // CDB_QUICK_WRITE_WAYLAND=0 is the way back to upstream's own refusal.
+  // CDB_QUICK_WRITE_WAYLAND=0 is the way back to what upstream does by itself.
   function switchedOff() { return process.env.CDB_QUICK_WRITE_WAYLAND === "0"; }
   function backend() {
     if (switchedOff()) return { name: "", bin: "", why: "switched off by CDB_QUICK_WRITE_WAYLAND" };
@@ -155,7 +161,7 @@
     else if (desk.indexOf("gnome") >= 0) name = "gnome-portal-bridge";
     else return { name: "", bin: "", why: "Quick write has no support for this Wayland desktop" + (desk ? " (" + desk + ")" : "") };
     // No helper is started for it: a step of the user's could not help either.
-    if (HUDS.indexOf(BINS[name][2]) < 0) return { name: name, bin: "", why: "Quick write does not support " + BINS[name][3][0] + " on Wayland yet" };
+    if (HUDS.indexOf(BINS[name][2]) < 0) return { name: name, bin: "", why: "Claude Desktop Extra adds no Quick write helper on " + BINS[name][3][0] };
     var bin = globalThis[BINS[name][1]];
     if (bin) return { name: name, bin: bin, why: "" };
     var fail = globalThis.__cuBridgeFail && globalThis.__cuBridgeFail[name];
@@ -440,7 +446,9 @@
         if (S.locked === (o.locked === true)) break;
         S.locked = !S.locked;
         log("session " + (S.locked ? "locked" : "unlocked"));
-        if (S.locked) endHold();
+        // Upstream drops everything on a lock, untyped text included. Told first:
+        // the stray that ends a held key can send a spoken request instead.
+        if (S.locked) { send({ kind: "screen-locked" }); endHold(); }
         break;
       case "error": S.error = clean(o.msg || "").slice(0, 500); log(c.name + " reports: " + S.error); break;
       default: once("ev:" + String(o.ev).slice(0, 40), "unknown event from " + c.name + " ignored (" + String(o.ev).slice(0, 40) + ")");
@@ -889,17 +897,24 @@
         return r && typeof r.text === "string" ? { title: str(r.title), text: r.text } : null;
       }, function (e) { log("read-window failed: " + e.message); return null; });
     },
+    // Double tap to keep dictating. The helpers report holds, not taps, so on
+    // this route it is not offered (sub-patch H of the patch) and never happens.
+    sableOtterReportTaps: function () {},
     // Called right before the HUD is shown; hudWindow() sends the owner along.
     sableOtterAttachHud: function (hud, owner) { S.owner = Number(owner); },
   };
+  // Does this module serve the session? Decided for good by native().
+  function provides() { return isWayland() && (S.ours === null ? !!backend().bin : S.ours); }
   // Upstream's init gate. Wayland: METHODS plus the REAL ones of claude-native,
-  // or null when nothing here can serve this desktop. X11: the real module.
+  // or null when nothing here can serve this desktop (upstream then goes its own
+  // way). X11: the real module.
   // A claude-native method on neither list (new in an upstream release) throws:
   // it may be X11 code, and a silent call into that would look like success.
   function native(real) {
     var wl = isWayland(), b = wl ? backend() : null;
-    log("init: " + (wl ? "Wayland, " + (b.bin ? b.name : "no backend: " + b.why) : "X11, upstream's own native module"));
+    log("init: " + (wl ? "Wayland, " + (b.bin ? b.name : "left to upstream: " + b.why) : "X11, upstream's own native module"));
     if (!wl) return real;
+    S.ours = !!b.bin && !!real && typeof real.watchVoiceoverStart === "function";
     if (!b.bin) { S.reason = b.why; return null; }
     if (!real || typeof real.watchVoiceoverStart !== "function") { S.reason = "claude-native has no microphone functions"; log(S.reason); return null; }
     var o = Object.assign({}, METHODS);
@@ -1135,7 +1150,7 @@
     clear: function () { return clip(function () { return clipAsk({ op: "clip-clear" }); }).then(function () {}, function () {}); },
   });
   function clipboard(electron) {
-    var wl = isWayland();
+    var wl = provides();
     once("clip", "clipboard: " + (wl ? "through the helper" : "Electron's own"));
     if (!wl) return electron.clipboard;
     S.electron = electron;
@@ -1148,7 +1163,7 @@
   // = do not name it: keys picked in the desktop's own dialog, refused, no
   // helper.
   function keyHint(role, upstreamText) {
-    if (!isWayland()) return upstreamText;
+    if (!provides()) return upstreamText;
     var ok = !!S.caps && S.caps.keys === "modifier" && S.bound.indexOf(role) >= 0;
     if (!ok) once("hint:" + role, "no key hint for " + role + " on this desktop");
     return ok ? upstreamText : "";
@@ -1159,7 +1174,7 @@
   // desktop that needs another kind of window returns it from here, with the
   // members upstream's HUD class uses.
   function hudWindow(electron, options) {
-    var wl = isWayland();
+    var wl = provides();
     log("HUD window: " + (wl ? "title \"" + HUD_TITLE + "\"" : "upstream's own"));
     if (!wl) return new electron.BrowserWindow(options);
     var w = new electron.BrowserWindow(Object.assign({}, options, { title: HUD_TITLE }));
@@ -1221,7 +1236,7 @@
   // to status(), also when nothing could be found out; then it is the old one.
   async function recheck() {
     log("recheck");
-    if (!isWayland()) return status();
+    if (!provides()) return status();
     var c = S.child;
     S.yesAt = 0; S.noAt = 0;
     if (!c || !c.greeted || c.unavailable) {
@@ -1240,7 +1255,7 @@
     var list = S.caps && Array.isArray(S.caps.setup) ? S.caps.setup : [];
     var known = typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id) && list.some(function (s) { return !!s && s.id === id && s.run === true; });
     log("setup-run " + (known ? id : "refused: not a step that can be run now"));
-    if (!known || !isWayland()) return { done: false, message: "This step cannot be run from here.", status: status() };
+    if (!known || !provides()) return { done: false, message: "This step cannot be run from here.", status: status() };
     if (S.setupBusy) return { done: false, message: "Another step is still running.", status: status() };
     S.setupBusy = true;
     var done = false, message = "";
@@ -1278,11 +1293,15 @@
     if (!SWAY) supported = supported.filter(function (d) { return d !== "sway"; });
     // provided: this module, not upstream's native code, serves the session.
     // usable: null = no helper has looked yet.
-    var b = backend(), served = isWayland() && !!b.bin;
-    return { provided: served, usable: !served || (S.parked && S.usable === null) ? false : S.usable, supported: supported, wayland: isWayland(), switchedOff: switchedOff(), backend: b.name, desktop: clean(S.desktop), started: S.started, running: !!(c && c.ready), active: !!(c && c.active), failed: S.parked, temporary: served && S.could && !S.parked && !(c && c.ready) && S.usable !== true, reason: clean(isWayland() && !b.bin ? b.why : S.reason), bound: S.bound.slice(), refused: Object.assign({}, S.refused), error: S.error, axLease: AX_LEASE, locked: S.locked, caps: S.caps ? tidy(S.caps) : null };
+    // upstream: Anthropic's own route is the one that can run here. Whether it does
+    // is Anthropic's answer (its rollout, the desktop's version), not known here.
+    var b = backend(), served = provides() && !!b.bin;
+    var up = isWayland() && !provides() && /(^|:)(gnome|kde)(:|$)/i.test(process.env.XDG_CURRENT_DESKTOP || "");
+    return { provided: served, upstream: up, usable: !served || (S.parked && S.usable === null) ? false : S.usable, supported: supported, wayland: isWayland(), switchedOff: switchedOff(), backend: b.name, desktop: clean(S.desktop), started: S.started, running: !!(c && c.ready), active: !!(c && c.active), failed: S.parked, temporary: served && S.could && !S.parked && !(c && c.ready) && S.usable !== true, reason: clean(isWayland() && !b.bin ? b.why : S.reason), bound: S.bound.slice(), refused: Object.assign({}, S.refused), error: S.error, axLease: AX_LEASE, locked: S.locked, caps: S.caps ? tidy(S.caps) : null };
   }
 
   globalThis.__cdbQuickWrite = Object.freeze({
+    provides: provides,
     native: native,
     available: available,
     clipboard: clipboard,

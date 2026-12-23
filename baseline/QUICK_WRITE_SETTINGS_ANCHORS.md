@@ -120,3 +120,22 @@ load, until the next page load or feature refresh.
 
 On X11 `state()` says `watching: false` and nothing is drawn. The harness
 `scripts/tests/linux/test-quick-write-settings-icon.mjs` models the shape above.
+
+## Build-time anchors of `fix_quick_write_wayland.nim`
+
+**Re-checked on v19.56994.1 (2026-12-23), from the bundle; the run-time part above was not re-measured.** The local
+SPA (`assets/v1/c71860c77-*.js`) still has the section and the three key rows. A moved anchor fails the build; the
+shapes are in the patch header.
+
+| What | v19.39161.7 | v19.56994.1 |
+|---|---|---|
+| Init gate | `if(Wayland){log;return}` | upstream waits for flag `3834698282`, then X11 start or its own Wayland route (`onWayland` chunk) |
+| Settings gate | `if(Wayland)return unavailable` | `(!Wayland\|\|await <GNOME 46 to 50 or KDE portals>)&&await sableOtterAvailable()` |
+| Rollout | none | `(!Wayland\|\|flag("3834698282"))` in the account gate that every Quick write consumer asks |
+| Clipboard | 12 direct Electron calls | the controller's own field (`this.clipboard=<platform>.clipboard??<electron>.clipboard`) plus 3 direct uses |
+| HUD window | `new BrowserWindow({...})` | `let n={...},a=this.platform.createWindow?.(n)??new BrowserWindow(n)`, same options |
+| Key hint | `[holdTalk,holdCard].find(...)` | unchanged |
+| Native methods | 19 | 21: `sableOtterAvailable`, `sableOtterReportTaps` (double tap, flag `4059587315`) |
+
+Upstream's page shows the section with `sableOtter.needs` `"login"` or `"extension"` as a hint under "Dictate anywhere"
+(texts `needs_login`, `needs_extension`). Only upstream's own Wayland route sets it; ours never does.

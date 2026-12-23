@@ -43,7 +43,8 @@ It cancels at every stage: while you speak, while Claude cleans up or writes, an
 | sway | Add the bind below: sway gives apps no Global keys |
 | Hyprland | Add the bind below: a Global key fires there only through a bind of your own |
 | Any of these Wayland desktops with `CLAUDE_USE_XWAYLAND=1` | Bind the command in the desktop: a Global key fires only while an X11 window has the focus |
-| GNOME Wayland, KDE Plasma below 6.6, niri, Umbriel, COSMIC, others | Nothing: [Quick write is not available there](quick-write.md#where-it-works), and the action does nothing |
+| GNOME Wayland and KDE Plasma below 6.6, where [Anthropic's own Quick write](quick-write.md#gnome) runs | Record a key in the settings row; the desktop may ask once |
+| niri, Umbriel, COSMIC, others | Nothing: [Quick write is not available there](quick-write.md#where-it-works), and the action does nothing |
 
 **sway** (`~/.config/sway/config`):
 

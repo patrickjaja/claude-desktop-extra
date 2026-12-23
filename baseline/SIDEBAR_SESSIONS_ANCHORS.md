@@ -6,6 +6,8 @@ The patch's only build-time anchor is the bundle's `"use strict";` prologue (fal
 
 **Last checked:** 2026-12-10 against v18.57950.2, from the local `ion-dist` copy of the claude.ai SPA (3P) and the 1P sidebar notes in [JIRA_TRACKER_ANCHORS.md](JIRA_TRACKER_ANCHORS.md). Names are minified and version-specific.
 
+**Local SPA re-checked on v19.56994.1 (2026-12-23), not live:** both recipes below give the same result as on v19.39161.7 (`"/epitaxy/sessions"` 2 hits, `path:"sessions",component:Qe("EpitaxySessionsRoute")` 1 hit); `path:"recents"`, `data-nav-item`, `data-code-list`, `frameMode` and `__TSR_index` are present. The router fiber walk and the 1P row labels need a signed-in claude.ai page.
+
 ## Route
 
 | Anchor | v18.35363.2 evidence | Used as |

@@ -155,11 +155,11 @@
     },
     {
       "predicate": "isWaylandSession",
-      "anchor": "[cu] app enumeration failed, tool description will omit list",
+      "anchorRegex": "\\.platform,[\\w$]+\\.executor\\.capabilities\\.hostBundleId\\)",
       "via": "PLATFORM_CAPABILITIES",
       "consumers": 1,
       "verdict": "upstream-ok",
-      "reason": "Reads only PLATFORM_CAPABILITIES.platform, which is 'linux' in every Linux preset."
+      "reason": "Installed-apps list for the tool description: reads only PLATFORM_CAPABILITIES.platform, which is 'linux' in every Linux preset. (Anchor until v19.39161.7: the log line '[cu] app enumeration failed, tool description will omit list', dropped upstream.)"
     },
     {
       "predicate": "isWaylandSession",
@@ -433,7 +433,7 @@
     },
     {
       "predicate": "isOzoneWayland",
-      "anchor": "[QuickEntry] Processing quick entry payload",
+      "anchor": "desktop_quick_entry_submit",
       "consumers": 1,
       "verdict": "intentional",
       "reason": "Quick Entry submit handler (new in v18.57950.2): uses deferred hide Pnl() instead of immediate Nnl() under Ozone Wayland so main-window focus transfer settles first."
@@ -587,6 +587,28 @@
       "consumers": 1,
       "verdict": "upstream-ok",
       "reason": "New in v19.39161.1: the design/slides system-prompt guidance (the builder that also says the Live Artifact viewer \"cannot show an artifact made from a type\") drops the bullet \"Always check a new design or slide deck before you reply ...\" on native Wayland, where the look-at-artifact tool it names is not offered (see the cannotLook / frameTools entries). Text only, consistent with the tool set. The census lexer scopes this site to the template hole itself (`t.G8t()?\"\":`- ${_}\\n``), hence the shape anchor; consumers:1 keeps a second such hole from riding on it."
+    },
+    {
+      "predicate": "desktopEnvironment",
+      "anchor": "sableOtterGnomeVersion",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.56994.1: which Wayland desktops upstream's own Quick write serves (KDE with fitting portals, GNOME Shell 46 to 50). Asked only where our helper does not serve the session (fix_quick_write_wayland A and B)."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "anchor": "sableOtterGnomeVersion",
+      "via": "derived",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.56994.1: the RemoteDesktop/Clipboard portal probe as the KDE answer of the same check; reached only where our helper does not serve the session."
+    },
+    {
+      "predicate": "desktopEnvironment",
+      "anchor": "sableOtterWaylandStop",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v19.56994.1: upstream's own Wayland Quick write picks its KDE (portals) or GNOME (shell extension) half. The function is entered only where our helper does not serve the session."
     }
   ],
   "coveredSites": [
@@ -641,15 +663,27 @@
     },
     {
       "predicate": "isWaylandSession",
-      "shape": "if\\(@@\\(\\)&&!cdbQwNative\\)\\{[\\w$]+\\.[\\w$]+\\.info\\([\"`]\\[sableOtter\\] Wayland session; not starting[\"`]\\);return\\}",
+      "shape": "\\):null;@@\\(\\)&&!cdbQwNative&&await [\\w$]+\\(\\);let ",
       "consumers": 1,
-      "reason": "Issue #394 (fix_quick_write_wayland A): on Wayland Quick write starts on our native object (js/quick_write_wayland.js); upstream's refusal stays only for a desktop without a usable bridge, where it is true."
+      "reason": "Issue #394 (fix_quick_write_wayland A): upstream waits here for the rollout flag of its own Wayland Quick write (3834698282). With our native object (sway, Hyprland, KDE Plasma 6.6+) the wait does not apply; everywhere else it stays."
     },
     {
       "predicate": "isWaylandSession",
-      "shape": "[\"`]supported[\"`]\\?await\\(@@\\(\\)\\?globalThis\\.__cdbQuickWrite\\.available\\(\\):[\\w$]+\\(\\)\\?\\.sableOtterAvailable\\?\\.\\(\\)\\)",
+      "shape": "if\\(cdbQwNative\\|\\|!@@\\(\\)\\)[\\w$]+\\.initSableOtter\\(",
       "consumers": 1,
-      "reason": "Issue #394 (fix_quick_write_wayland B): on Wayland the Settings status asks our helper, on X11 claude-native; upstream's account and rollout checks run first."
+      "reason": "Issue #394 (fix_quick_write_wayland A): with our native object the controller starts here, so upstream's own Wayland branch (GNOME Shell extension, KDE portals) is not entered; without it upstream decides."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "shape": "\\(globalThis\\.__cdbQuickWrite\\.provides\\(\\)\\?await globalThis\\.__cdbQuickWrite\\.available\\(\\):\\(!@@\\(\\)\\|\\|await [\\w$]+\\(\\)\\)&&await\\([\\w$]+\\(\\)\\?\\.sableOtterAvailable\\?\\.\\(\\)\\)\\)",
+      "consumers": 1,
+      "reason": "Issue #394 (fix_quick_write_wayland B): the Settings status asks our helper where it serves the session; on X11 and on every other Wayland desktop upstream's own check runs unchanged."
+    },
+    {
+      "predicate": "isWaylandSession",
+      "shape": "!==null&&\\(!@@\\(\\)\\|\\|globalThis\\.__cdbQuickWrite\\.provides\\(\\)\\|\\|[\\w$]+\\([\\\"`]3834698282[\\\"`]\\)\\)\\}",
+      "consumers": 1,
+      "reason": "Issue #394 (fix_quick_write_wayland R): upstream's rollout flag of its own Wayland Quick write, inside the account gate every Quick write consumer asks. It does not apply where our helper serves the session; elsewhere upstream's answer stays. The flag is not forced."
     }
   ],
   "envSites": [
@@ -671,7 +705,7 @@
       "token": "WAYLAND_DISPLAY",
       "anchor": "VSCODE_GIT_ASKPASS_MAIN",
       "scope": "function",
-      "count": 2,
+      "count": 1,
       "reason": "Env-var schema registry (WAYLAND_DISPLAY: string); names only, no test."
     },
     {

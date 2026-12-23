@@ -274,17 +274,17 @@ Global hotkey popup (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>) on the mon
 
 ## Quick write
 
-Hold a key in any app, speak, and Claude types the text at your cursor. Anthropic's build offers it on X11 only; here all three modes (Dictate, Speak, Type) also work on Wayland:
+Hold a key in any app, speak, and Claude types the text at your cursor. Anthropic offers it on X11, and on some Wayland desktops only to accounts it has switched it on for. Here all three modes (Dictate, Speak, Type) also work on these Wayland desktops:
 
 | Session | Quick write |
 |---------|-------------|
 | X11 | as Anthropic ships it |
 | Wayland: KDE Plasma 6.6+ | supported; Plasma asks once for keyboard control |
 | Wayland: sway, Hyprland | supported |
-| Wayland: GNOME | not yet |
+| Wayland: GNOME 46 to 50 | Anthropic's own version, when Anthropic has switched it on for your account; it installs a GNOME Shell extension |
 | Wayland: niri, COSMIC, others | not supported |
 
-Turn it on in Settings → Desktop app → Quick write. On Wayland a small rainbow **Extra** button beside that section opens a panel made for your desktop: what differs from X11 there, any key that could not be set, and the setup steps still open on this machine, each with the command to copy, a **Run** button where Claude can do the step for you, and **Check again**.
+Turn it on in Settings → Desktop app → Quick write. On KDE Plasma, sway and Hyprland a small rainbow **Extra** button beside that section opens a panel made for your desktop: what differs from X11 there, any key that could not be set, and the setup steps still open on this machine, each with the command to copy, a **Run** button where Claude can do the step for you, and **Check again**.
 
 When another app has taken Escape, give **Cancel Quick write** a key of your own under Settings → Extra → [Custom Shortcuts](docs/custom-shortcuts.md#cancel-quick-write). `claude-desktop --diagnose` has a Quick write section. Setup and limits: [docs/quick-write.md](docs/quick-write.md).
 

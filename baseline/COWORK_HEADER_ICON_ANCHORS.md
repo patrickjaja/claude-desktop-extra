@@ -4,6 +4,13 @@
 package v4.23118.0-4) with DevTools in the main view. The keyless store shape is from the 2026-11-03/04
 connect logs, not measured in the page.
 
+**Re-checked statically on v19.56994.1 (2026-12-23), not live:** the local SPA's `c21f11e6d-*` still holds
+`cowork-computer-link-indicator`, `-indicator-slot`, `-manage`, `cowork-local-session-indicator` and
+`"Only on this computer"`; `session-title-split`, `workspaceDeviceBound` and `deviceLinkStore` are present. The literal
+`cowork-computer-link-status-detail` is not in the SPA (it was not in v19.39161.7 either; `cowork-computer-link-status` is), so the
+mode line's anchor needs a live look. `WindowState_$_deviceLink_$store$_getStateSync` is still in `mainView.js`, and both
+core captures (`__cdbNavigation`, `__cdbCoworkVmProbe`) apply.
+
 This covers [`fix_cowork_device_icon_web.nim`](../patches/linux/fix_cowork_device_icon_web.nim), which injects
 [`cowork_device_icon_web_main.js`](../js/cowork_device_icon_web_main.js); main inserts the stylesheet and runs
 [`cowork_device_icon_web_page.js`](../js/cowork_device_icon_web_page.js) in every https claude.ai / claude.com

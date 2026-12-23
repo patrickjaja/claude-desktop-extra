@@ -334,7 +334,7 @@ proc apply*(input: string): string =
       ValueError, "session-start: native rule matcher is not exported from " & apiChunk
     )
   let startGates = input.findAll(
-    re2"""function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(![\w$]+\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|(?:[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)\|\|)?[\w$]+\([\w$]+,[\w$]+,[\w$]+\)(?:\+[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)>10|>=10)\}"""
+    re2"""function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(![\w$]+(?:\.[\w$]+)?\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|(?:[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)\|\|)?[\w$]+\([\w$]+,[\w$]+,[\w$]+\)(?:\+[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)>10|>=10)\}"""
   )
   if startGates.len != 1:
     raise newException(
@@ -350,21 +350,39 @@ proc apply*(input: string): string =
   # The card sink. v19.28495.1: after every pre-card answer and refusal the
   # prompter builds the card and raises it,
   # `let O=mf(s,n),k=this.refusalWhereNobodyAnswers(b,E,O);if(k)return k;let A=this.cardOfAsk(b,r,x,C);return this.raiseCard(b,A,{signal:a,...`
+  # v19.56994.1 wraps the raise, `return t.gMt(this.raiseCard(y,te,{signal:a,...}))`:
+  # the wrapper notes when the person answered, so the native dialog goes through it too.
   # (up to v19.9903.1 inline: `let F=(0,Q.randomUUID)(),I=t.Ut(),oe=ES(s?.toolUseID),...`).
   let anchors = input.findAll(
-    re2"let ([\w$]+)=this\.cardOfAsk\(([\w$]+),([\w$]+),[\w$]+,[\w$]+\);return this\.raiseCard\(([\w$]+),([\w$]+),\{signal:([\w$]+),"
+    re2"let ([\w$]+)=this\.cardOfAsk\(([\w$]+),([\w$]+),[\w$]+,[\w$]+\);return (?:([\w$]+)\.([\w$]+)\()?this\.raiseCard\(([\w$]+),([\w$]+),\{signal:([\w$]+),"
   )
   var hits = 0
   var anchor = ""
   var anchorAt = -1
+  var answerNote = ""
   for a in anchors:
-    if input[a.group(2)] == data and input[a.group(5)] == signal and
-        input[a.group(3)] == input[a.group(1)] and input[a.group(4)] == input[
+    if input[a.group(2)] == data and input[a.group(7)] == signal and
+        input[a.group(5)] == input[a.group(1)] and input[a.group(6)] == input[
         a.group(0)
     ] and a.boundaries.a > h.boundaries.a and a.boundaries.b < brokerPart.b:
       inc hits
       anchor = input[a.boundaries]
       anchorAt = a.boundaries.a
+      let ns = input[a.group(3)]
+      if ns.len > 0:
+        let local = exportTarget(apiSrc, input[a.group(4)])
+        if ns != api or
+            apiSrc.findAll(
+              re2(
+                """function """ & escapeRe(local) &
+                  """\([\w$]+\)\{let [\w$]+=[\w$]+\.getStore\(\);if\([\w$]+\)\{let [\w$]+=\(\)=>\{[\w$]+\.answeredAt=Date\.now\(\)\}"""
+              )
+            ).len != 1:
+          raise newException(
+            ValueError,
+            "session-start: the call around raiseCard is not upstream's answer-time note",
+          )
+        answerNote = ns & "." & input[a.group(4)]
   if hits != 1:
     raise newException(ValueError, "session-start native card sink must match once")
   if broker.count(prompterAssign) != 1:
@@ -481,16 +499,17 @@ proc apply*(input: string): string =
     ) & "return true}"
   let injected =
     marker &
-    "if(process.platform===\"linux\"&&globalThis.__cdbSessionStartDialogEnabled?.()===true){let __cdbStartDeps=this.__cdbSessionStartDeps,__cdbStartResult=await (" &
-    helper & ")(" & data & "," & signal & "," & eligibility & ",{session:" & session &
-    ",sessionId:" & sid & ",mainWindow:()=>" & api & "." & mainExport &
-    ",place:()=>__cdbStartDeps.starts.firstUseSidePlace(" & sid & "," & tool & "," & data &
-    "),onApproved:__cdbResult=>__cdbStartDeps.answers.allowedOnCardJustNow.add(__cdbResult)});if(__cdbStartResult!==undefined)return __cdbStartResult}"
+    "if(process.platform===\"linux\"&&globalThis.__cdbSessionStartDialogEnabled?.()===true){let __cdbStartDeps=this.__cdbSessionStartDeps,__cdbStartResult=await " &
+    answerNote & "((" & helper & ")(" & data & "," & signal & "," & eligibility &
+    ",{session:" & session & ",sessionId:" & sid & ",mainWindow:()=>" & api & "." &
+    mainExport & ",place:()=>__cdbStartDeps.starts.firstUseSidePlace(" & sid & "," & tool &
+    "," & data &
+    "),onApproved:__cdbResult=>__cdbStartDeps.answers.allowedOnCardJustNow.add(__cdbResult)}));if(__cdbStartResult!==undefined)return __cdbStartResult}"
   # The hook sits after upstream's last pre-card refusal, right before the card.
   proc guarded(text: string): bool =
     var m: RegexMatch2
     text.find(
-      re2"[,\s]([\w$]+)=this\.refusalWhereNobodyAnswers\([\w$]+,[\w$]+,[\w$]+\);if\(([\w$]+)\)return ([\w$]+);$",
+      re2"[,\s]([\w$]+)=this\.refusalWhereNobodyAnswers\([\w$]+,[\w$]+,[\w$]+(?:,[^(){};]*)?\);if\(([\w$]+)\)return ([\w$]+);$",
       m,
     ) and text[m.group(0)] == text[m.group(1)] and text[m.group(0)] == text[m.group(2)]
 

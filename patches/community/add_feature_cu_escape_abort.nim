@@ -6,9 +6,10 @@
 # Use" (key `computerUseEscapeAbort`, read at every arm through
 # globalThis.__cdbCuEscapeAbortEnabled(), defined by js/extra_settings_main.js).
 #
-# Upstream (4.23118.1, index.chunk-k6x_9PBk.js; `zU` is the CU lock):
-#   function nbi(){if(mJ>0){mJ--,P.debug("[cu-esc] escape absorbed
-#     (model-synthesized)");return}ibi()}
+# Upstream (4.23118.1, index.chunk-k6x_9PBk.js; `zU` is the CU lock; the
+# handler nbi and ibi as of 19.56994.1, which dropped its debug log lines):
+#   function nbi(){mJ>0?mJ--:ibi()}
+#   function ibi(){fJ&&abi(fJ,"[cu-esc] escape pressed")}
 #   function obi(){if(!(pJ||WO())){mJ=0;try{if(!u.globalShortcut.register(
 #     "Escape",nbi)){...}pJ=!0,...}catch(e){...}}}
 #   function sbi(){pJ&&(u.globalShortcut.unregister("Escape"),pJ=!1,mJ=0,...)}
@@ -34,8 +35,8 @@
 #        upstream's body runs untouched - OFF is exactly upstream.
 #   17b  sbi: disarm the watcher first (silent no-op when none), then
 #        upstream's body, so a grab upstream registered is still dropped.
-# Pre-asserts (fail loud): the handler passed to register is the function with
-# the `[cu-esc] escape absorbed` branch; the lock-change function calls obi and
+# Pre-asserts (fail loud): the handler passed to register absorbs a counted
+# (model-made) Escape and else calls the `[cu-esc] escape pressed` function; the lock-change function calls obi and
 # sbi and is the cuLockChanged listener; sbi drops "Escape".
 #
 # Applied before fix_computer_use_linux (basename order); that patch's markers
@@ -94,16 +95,31 @@ proc apply*(input: string): string =
   let handlerHits = count(
     s,
     re2(
-      "function " & esc(handler) & "\\(\\)\\{if\\(" & esc(synth) & ">0\\)\\{" &
-        esc(synth) & "--,[\\w$]+\\.debug\\([\"'`]\\[cu-esc\\] escape absorbed"
+      "function " & esc(handler) & "\\(\\)\\{" & esc(synth) & ">0\\?" & esc(synth) &
+        "--:([\\w$]+)\\(\\)\\}"
     ),
   )
-  if handlerHits != 1:
+  var pressedHits = 0
+  if handlerHits == 1:
+    let hm = s.findAll(
+      re2(
+        "function " & esc(handler) & "\\(\\)\\{" & esc(synth) & ">0\\?" & esc(synth) &
+          "--:([\\w$]+)\\(\\)\\}"
+      )
+    )[0]
+    pressedHits = count(
+      s,
+      re2(
+        "function " & esc(s[hm.group(0)]) &
+          "\\(\\)\\{[\\w$]+&&[\\w$]+\\([\\w$]+,[\"'`]\\[cu-esc\\] escape pressed[\"'`]\\)\\}"
+      ),
+    )
+  if handlerHits != 1 or pressedHits != 1:
     raise newException(
       ValueError,
       "  [FAIL] 17a Escape handler " & handler &
-        ": not the function with the `[cu-esc] escape absorbed` branch (" & $handlerHits &
-        " matches, expected 1) - re-audit",
+        ": not the function that absorbs a counted Escape and else stops the holders (" &
+        $handlerHits & " and " & $pressedHits & " matches, expected 1 each) - re-audit",
     )
   let lcs = s.findAll(
     re2(

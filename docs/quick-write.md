@@ -1,6 +1,6 @@
 # Quick write
 
-Hold a key in any app, speak, and Claude types the text at your cursor. Quick write is Anthropic's feature. This package makes it work on Wayland, where the official build supports X11 only.
+Hold a key in any app, speak, and Claude types the text at your cursor. Quick write is Anthropic's feature. This package makes it work on Wayland with KDE Plasma, sway and Hyprland. On other Wayland desktops Anthropic's own version is used where there is one.
 
 Turn it on in **Settings -> Desktop app -> Quick write -> Dictate anywhere**. It is off by default.
 
@@ -20,12 +20,23 @@ The keys are chosen in the same settings section, as on X11.
 | Wayland: sway | supported |
 | Wayland: Hyprland | supported: 0.56.2 or newer 0.56 (`hyprland.conf` or Lua), 0.57.2 or newer 0.57 (Lua) |
 | Wayland: KDE Plasma | supported from Plasma 6.6 |
-| Wayland: GNOME | not yet |
-| Wayland: niri, COSMIC, others | not supported |
+| Wayland: GNOME 46 to 50 | Anthropic's own version, when Anthropic has switched it on for your account. See [GNOME](#gnome) |
+| Wayland: KDE Plasma below 6.6 | the same, through the desktop's portals |
+| Wayland: niri, COSMIC, others | not supported, by Anthropic either |
 
 An XWayland window inside a Wayland session does not change this: the session counts as Wayland.
 
-`claude-desktop --diagnose` has a **Quick write** section. It says whether your desktop is offered Quick write, and why not.
+`claude-desktop --diagnose` has a **Quick write** section. It says who serves Quick write on your desktop, and why not.
+
+Only one version runs at a time: where this package serves the desktop, Anthropic's Wayland version is not started.
+
+## GNOME
+
+This package adds nothing to Quick write on GNOME. Since 19.56994.1 Anthropic has a version of its own for GNOME Shell 46 to 50. Anthropic switches it on per account; until then the section is missing in the settings.
+
+When you turn it on, Claude installs and enables a GNOME Shell extension, **Claude Dictation** (`dictation+local@claude.com`, in `~/.local/share/gnome-shell/extensions/`). GNOME reads a new extension only at login, so the settings can ask you to log out and in once. The extension listens for the hold keys (right Ctrl, right Shift, right Alt), presses the paste keys and reads the clipboard for Claude.
+
+This package has not tested that version yet. Problems with it on GNOME are Anthropic's to fix.
 
 ## How it works per desktop
 
@@ -65,7 +76,7 @@ This lets Claude type into Qt apps, Firefox and VS Code, where the official X11 
 
 ## The "Extra" mark
 
-On Wayland, a small rainbow **Extra** button sits beside the heading of the Quick write settings. It is not there on X11. Click it to open a panel with:
+On KDE Plasma, sway and Hyprland, a small rainbow **Extra** button sits beside the heading of the Quick write settings. It is not there on X11 and GNOME, where Anthropic's own version runs. Click it to open a panel with:
 
 - what differs on your desktop,
 - problems, such as a key that could not be set,
@@ -100,7 +111,8 @@ Claude never types into a password field. If the cursor or the window changed wh
 
 **All desktops**
 
-- Nothing is typed while the screen is locked.
+- Nothing is typed while the screen is locked, and a Quick write that is running when it locks is discarded.
+- Anthropic's "tap twice to keep dictating" is not offered on KDE Plasma, sway and Hyprland: the helpers report held keys, not taps.
 
 The limits on sway are in [Quick write on sway](#quick-write-on-sway).
 
@@ -138,7 +150,7 @@ Limits:
 
 ## Turning the Wayland support off
 
-Start Claude with `CDB_QUICK_WRITE_WAYLAND=0`. Quick write is then not offered on Wayland, as in the official build. See [Environment variables](environment-variables.md).
+Start Claude with `CDB_QUICK_WRITE_WAYLAND=0`. Then only Anthropic's own version is left, as in the official build: on GNOME and KDE Plasma when Anthropic has switched it on for your account, and none on sway and Hyprland. See [Environment variables](environment-variables.md).
 
 ## Troubleshooting
 

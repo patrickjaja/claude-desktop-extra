@@ -989,7 +989,9 @@
     // Still held: upstream may not have started on this hold yet (it is idle for a
     // moment then). A stray key makes it refuse to, and ignore the rest of the hold.
     if (c.hold.from > 0 && c.hold.until === null && !c.hold.strayed) {
-      c.nativeEvent({ kind: "stray" });
+      // Kept on by a double tap: upstream ignores stray keys then, so end it here.
+      if (c.hold.latched) { c.hold.strayed = true; c.unlatch(); }
+      else c.nativeEvent({ kind: "stray" });
       if (was === "idle") was = "starting";
     }
     return was === "idle" ? "" : was;
@@ -1023,7 +1025,7 @@
     if (act.id === "cancelQuickWrite") {
       var st = null;
       try { st = globalThis.__cdbQuickWrite.status(); } catch (e) {}
-      if (st && st.wayland && !st.provided) {
+      if (st && st.wayland && !st.provided && !st.upstream) {
         return "Quick write is not available on this desktop, so this action does nothing here.";
       }
     }

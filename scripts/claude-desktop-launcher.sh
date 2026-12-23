@@ -2774,7 +2774,7 @@ _diag_quick_write() {
     desk="$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
     label="${XDG_CURRENT_DESKTOP:-this Wayland desktop}"
     if [[ "${CDB_QUICK_WRITE_WAYLAND:-}" == '0' ]]; then
-        echo 'switched off by CDB_QUICK_WRITE_WAYLAND=0: Quick write is not offered on this Wayland session.'
+        echo "switched off by CDB_QUICK_WRITE_WAYLAND=0: this package adds no Quick write here. Anthropic's own version, for GNOME 46 to 50 and KDE Plasma, runs when Anthropic has switched it on for your account."
         return 0
     fi
     # Desktop choice, in the adapter's order: KWin 6.6+ with a runnable bridge,
@@ -2796,12 +2796,12 @@ _diag_quick_write() {
         else label=niri; fi
     elif [[ "$desk" == *kde* ]]; then
         if [[ -z "${CLAUDE_CU_MODE:-}" ]]; then
-            echo "not available on KDE Plasma ${kv:-(version unknown)}: Quick write needs KDE Plasma 6.6 or newer."
+            echo "KDE Plasma ${kv:-(version unknown)}: this package's Quick write needs KDE Plasma 6.6 or newer. Anthropic's own version is used here when Anthropic has switched it on for your account."
             return 0
         fi
         name=kwin-portal-bridge; label="KDE Plasma ${kv:-(version unknown)}"
     elif [[ "$desk" == *gnome* ]]; then
-        echo 'not available on GNOME: there is no Quick write backend for it yet. It is planned for a later release.'
+        echo "GNOME: this package adds nothing to Quick write here. Anthropic's own version is used on GNOME 46 to 50 when Anthropic has switched it on for your account; it installs a GNOME Shell extension (dictation+local@claude.com)."
         return 0
     else
         echo "not available on $label: this package has no Quick write backend for this desktop."

@@ -71,22 +71,23 @@ for (const bin of [PATCH_CS, PATCH_QE]) {
   }
 }
 
-// The parts of upstream's Quick write controller chunk (v19.39161.7) that
+// The parts of upstream's Quick write controller chunk (v19.56994.1) that
 // sub-patch B reads. Never called here.
 const CONTROLLER_CHUNK = `
-function __qwChunk(n,Re,exports){class C{constructor(){this.hold={key:"talk",from:0,until:null,strayed:!1}}
-nativeEvent(e){e.kind==="hold"&&e.key==="talk"?e.down===!0?this.hold={key:e.key,from:Date.now(),until:null,strayed:!1}:(this.hold.until=Date.now(),this.x()):e.kind==="stray"?(this.hold.strayed=!0,this.y()):this.z()}
+function __qwChunk(n,t,ze,exports){class C{constructor(){this.hold={key:"talk",from:0,until:null,strayed:!1}}
+nativeEvent(e){if(e.kind==="tap"||e.kind==="second-tap")this.tapped(e.kind==="second-tap");else if(e.kind==="hold"&&e.key==="talk"){if(e.down===!0){if(this.platform.keyMayBeInjected?.())return;this.hold={key:e.key,from:Date.now(),until:null,strayed:!1}}else this.hold.until=Date.now(),this.x()}else e.kind==="stray"?(this.hold.strayed=!0,this.y()):this.z()}
+get isLatched(){return this.hold.latched===!0&&this.hold.until===null}tapped(e){this.hold={key:"dictate",from:Date.now(),until:null,strayed:!1,latched:!0},this.x()}unlatch(){this.isLatched&&(this.hold.until=Date.now(),this.emit("hold",{key:"dictate",down:!1}))}
 async start(e,t){let n=this.hold;if(n.strayed)return"busy"}
 toIdle(){this.state.kind==="requesting"&&clearTimeout(this.state.timeout),this.state={kind:"idle"},this.away=null,this.stopWatchingForeground(),this.disarm()}
 close(){let e=this.state,t=this.hud.focused;return this.toIdle(),this.clearPendingEdit(),this.hud.hide(),e}
 cancelQuietly(e){let t=this.close();"context"in t&&this.emit("outcome",{cancelReason:e})}}
-function rt(){let o=new Re;n.initSableOtter(o,(async()=>!0))}exports.initSableOtterLinux=rt;}
+async function ot(e,o){if(!t.zcn())n.initSableOtter(new ze(e,o),(async()=>!0));else if(await t.pot()&&await e.sableOtterAvailable()){let{onWayland:t}=await Promise.resolve().then((()=>require("./index.chunk-x.js"))),r=new ze(...t(e,o));n.initSableOtter(r,(async()=>!0))}else t.ykn.info("[sableOtter] unsupported Wayland desktop; not starting")}exports.initSableOtterLinux=ot,exports.n=me;}
 `;
 
-// Upstream's Computer Use stop (v19.39161.7, names as shipped) that sub-patch C
+// Upstream's Computer Use stop (v19.56994.1, names as shipped) that sub-patch C
 // reads. mk() runs it on its own to see what the export does.
 const CU_CHUNK = `
-function __cuChunk(eS,R){var Jwi,yI=0;function eTi(){if(yI>0){yI--,R.debug("[cu-esc] escape absorbed (model-synthesized)");return}nTi()}function tTi(){Jwi&&rTi(Jwi,"[cu-wayland] user stopped sharing")}function nTi(){(!Jwi||rTi(Jwi,"[cu-esc] escape pressed").length===0)&&R.debug("[cu-esc] escape with no holder, dropping")}function rTi(e,t){let n=eS.currentHolder,r=[];n&&(R.info(\`\${t}, stopping \${n}\`),e(n),r.push(n));for(let{sessionId:i}of eS.currentAppHolders)i===n||r.includes(i)||(R.info(\`\${t}, stopping \${i} (app-mode)\`),e(i),r.push(i));return r}function oTi(){}function sTi(e){Jwi=e,eS.on("cuLockChanged",oTi),oTi()}return{sTi,eTi,tTi}}
+function __cuChunk(eS,R){var Jwi,yI=0;function eTi(){yI>0?yI--:nTi()}function tTi(){Jwi&&rTi(Jwi,"[cu-wayland] user stopped sharing")}function nTi(){Jwi&&rTi(Jwi,"[cu-esc] escape pressed")}function rTi(e,t){let n=eS.currentHolder,r=[];n&&(R.info(\`\${t}, stopping \${n}\`),e(n),r.push(n));for(let{sessionId:i}of eS.currentAppHolders)i===n||r.includes(i)||(R.info(\`\${t}, stopping \${i} (app-mode)\`),e(i),r.push(i));return r}function oTi(){}function sTi(e){Jwi=e,eS.on("cuLockChanged",oTi),oTi()}return{sTi,eTi,tTi}}
 `;
 const CU_EXPORT = "globalThis.__cdbCuStopAll=e=>Jwi?rTi(Jwi,e):[];";
 const cuPatched = (text) => text.replace("function rTi(", () => CU_EXPORT + "function rTi(");
@@ -104,9 +105,8 @@ const csModFile = join(csModDir, "bundle.cjs");
      out1.includes('globalThis.__cdbCustomShortcuts = Object.freeze('),
      "injected output contains required positive markers");
   ok(/3\/3/.test(r1.stdout) &&
-     out1.split("n.initSableOtter(globalThis.__cdbQuickWriteController=o,(async()=>!0))}exports.initSableOtterLinux=rt").length === 2 &&
-     out1.endsWith(CONTROLLER_CHUNK.replace("initSableOtter(o,", "initSableOtter(globalThis.__cdbQuickWriteController=o,")),
-     "sub-patch B keeps a reference to the Quick write controller and changes nothing else in its chunk");
+     out1.endsWith(CONTROLLER_CHUNK.replace("initSableOtter(new ze(", "initSableOtter(globalThis.__cdbQuickWriteController=new ze(").replace("initSableOtter(r,", "initSableOtter(globalThis.__cdbQuickWriteController=r,")),
+     "sub-patch B keeps a reference to the Quick write controller at both starts and changes nothing else in its chunk");
   ok(out1.includes(cuPatched(CU_CHUNK)) && out1.split("globalThis.__cdbCuStopAll=").length === 2,
      "sub-patch C adds the reference to upstream's Computer Use stop once and changes nothing else there");
   {
@@ -143,15 +143,17 @@ const csModFile = join(csModDir, "bundle.cjs");
   ok(r3.status !== 0, "partial injection is rejected (exit " + r3.status + ")");
   for (const [what, from, to] of [
     ["the init call moved", "(async()=>!0)", "(async()=>!1)"],
+    ["upstream's own Wayland route is gone", "onWayland:", "onWay:"],
+    ["a double tap that keeps the hold differently", "strayed:!1,latched:!0", "strayed:!1,kept:!0"],
     ["a renamed key event", 'e.kind==="stray"', 'e.kind==="other"'],
     ["another cancelQuietly", "cancelQuietly(e){let t=this.close();", "cancelQuietly(e){let t=this.deliver();"],
     ["close() keeps the card", "this.hud.hide(),e}", "e}"],
     ["a stray hold starts anyway", 'if(n.strayed)return"busy"', ""],
     ["a hold without a start time", "from:Date.now()", "at:Date.now()"],
     ["a renamed state", "this.away=null", "this.gone=null"],
-    ["Computer Use: Escape falls through elsewhere", "return}nTi()}", "return}tTi()}"],
+    ["Computer Use: Escape falls through elsewhere", "yI--:nTi()}", "yI--:tTi()}"],
     ["Computer Use: the Escape stop moved", "[cu-esc] escape pressed", "[cu-esc] escape"],
-    ["Computer Use: the stop checks another callback", "(!Jwi||", "(!eS||"],
+    ["Computer Use: the stop checks another callback", "nTi(){Jwi&&", "nTi(){eS&&"],
     ["Computer Use: single-app holders are no longer stopped", "eS.currentAppHolders", "eS.others"],
     ["Computer Use: the stop callback is set elsewhere", "{Jwi=e,eS.on(", "{Jwi=e;eS.on("],
     ["Computer Use: an export of ours in another place", "function eTi(", "globalThis.__cdbCuStopAll=0;function eTi("],
@@ -753,6 +755,12 @@ function loadMainHarness(opts = {}) {
   c = globalThis.__cdbQuickWriteController = controller("idle");
   const early = await h.api.trigger("cancel-quick-write", "socket");
   ok(early.cancelled === true && sameJson(c.events, ["stray"]) && /was starting\)/.test(cancels().at(-1)), "a hold upstream has not started on yet: dropped");
+  // Kept on by a double tap (v19.56994.1): upstream ignores a stray key then.
+  c = globalThis.__cdbQuickWriteController = controller("idle");
+  c.hold.latched = true;
+  c.unlatch = function () { this.events.push("unlatch"); this.hold.until = 9; };
+  await h.api.trigger("cancel-quick-write", "socket");
+  ok(sameJson(c.events, ["unlatch"]) && c.hold.strayed === true, "a double tap upstream has not started on yet: ended and dropped", JSON.stringify(c.events));
   c = globalThis.__cdbQuickWriteController = controller("idle");
   c.hold.from = 0;
   await h.api.trigger("cancel-quick-write", "socket");
@@ -770,7 +778,7 @@ function loadMainHarness(opts = {}) {
   // What the row says per session. status() is the Wayland adapter's.
   const prev = { APPIMAGE: process.env.APPIMAGE, CLAUDE_PROFILE: process.env.CLAUDE_PROFILE };
   const cli = "claude-desktop --trigger-shortcut cancel-quick-write";
-  for (const [label, opts, provided, want, env = {}] of [
+  for (const [label, opts, provided, want, env = {}, upstream = false] of [
     ["sway", { desktop: "sway" }, true, ["bindsym Ctrl+F9 exec " + cli]],
     ["Hyprland", { desktop: "Hyprland", portalVersion: 1 }, true, ["bind = CTRL, F9, exec, " + cli, 'hl.bind("CTRL + F9", hl.dsp.exec_cmd("' + cli + '"))']],
     ["KDE Plasma 6.6+", { desktop: "KDE", portalVersion: 1 }, true, null],
@@ -778,14 +786,14 @@ function loadMainHarness(opts = {}) {
     ["sway, a named profile", { desktop: "sway" }, true, ["exec claude-desktop --profile=work --trigger"], { CLAUDE_PROFILE: "work" }],
     ["sway, an AppImage", { desktop: "sway" }, true, ["exec '/opt/my apps/Claude.AppImage' --trigger"], { APPIMAGE: "/opt/my apps/Claude.AppImage" }],
     ["sway, an AppImage with a comma in its path", { desktop: "sway" }, true, ["exec '/opt/a,b/Claude.AppImage' --trigger"], { APPIMAGE: "/opt/a,b/Claude.AppImage" }],
-    ["KDE below 6.6", { desktop: "KDE", portalVersion: 1 }, false, ["not available on this desktop"]],
-    ["GNOME", { desktop: "GNOME", portalVersion: 1 }, false, ["not available on this desktop"]],
+    ["KDE below 6.6 (Anthropic's own route)", { desktop: "KDE", portalVersion: 1 }, false, null, {}, true],
+    ["GNOME (Anthropic's own route)", { desktop: "GNOME", portalVersion: 1 }, false, null, {}, true],
     ["niri", { desktop: "niri" }, false, ["not available on this desktop"]],
     ["COSMIC", { desktop: "COSMIC" }, false, ["not available on this desktop"]]
   ]) {
     delete process.env.APPIMAGE; delete process.env.CLAUDE_PROFILE;
     Object.assign(process.env, env);
-    globalThis.__cdbQuickWrite = { isWayland: () => true, status: () => ({ wayland: true, provided }) };
+    globalThis.__cdbQuickWrite = { isWayland: () => true, status: () => ({ wayland: true, provided, upstream }) };
     const w = loadMainHarness({ sessionType: "wayland", waylandDisplay: "wayland-1", ...opts });
     await w.flush();
     const note = row(w.ipcHandlers["cdb-shortcuts:pref-read"](w.trustedEv())).note;

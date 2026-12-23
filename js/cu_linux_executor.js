@@ -577,7 +577,9 @@ function _readDesktopEntries(dirs){
       if(files[i].indexOf(".desktop")===-1||seenIds[files[i]])continue;
       seenIds[files[i]]=1;
       try{
-        var fp=_path.join(dirs[d],files[i]);
+        var fp=_path.join(dirs[d],files[i]),st=_fs.statSync(fp);
+        // A named pipe would block the main process for good, junk would stall it.
+        if(!st.isFile()||st.size>1048576)continue;
         var e=_parseDesktopEntry(_fs.readFileSync(fp,"utf-8"),fp,files[i]);
         if(!e)continue;
         if(e.tryExec&&!_execResolvable(e.tryExec,null,true))continue;
@@ -835,8 +837,14 @@ function _aRawFirst(w){var o=_aOwnIds(w);if(o.length)return _araw(o[0]);return w
 function _acanon(raw){var r=_arec(_appIndex(),raw);return r?r.id:_araw(raw)||null}
 // The host: Claude's own desktop id (Electron exports desktopName as CHROME_DESKTOP).
 function _hostId(){return _acanon(String(process.env.CHROME_DESKTOP||"").trim()||"com.anthropic.Claude.desktop")||"com.anthropic.Claude"}
-// Window -> {id, rec, host?} or null.
+// Window -> {id, rec, host?} or null. Its executable is noted under that id for
+// upstream's denied-app checks (js/cu_exec_ids.js).
 function _aWin(w){
+  var r=_aWinId(w);
+  if(r&&!r.host&&globalThis.__cdbCuExecIds)globalThis.__cdbCuExecIds.seen(r.id,w.pid);
+  return r;
+}
+function _aWinId(w){
   if(!w||typeof w!=="object")return null;
   var idx=_appIndex(),i,r;
   if(w.pid===process.pid){var h=_hostId();return{id:h,rec:idx.byId[_akey(h)]||null,host:!0}}

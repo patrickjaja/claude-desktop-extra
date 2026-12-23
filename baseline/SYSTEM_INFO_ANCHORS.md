@@ -6,6 +6,8 @@ The patch's only build-time anchor is the bundle's `"use strict";` prologue (fal
 
 **Last checked:** 2026-12-17 against v19.28495.1, live in the 1P claude.ai view through the eval hook. Class names are utility classes and may change.
 
+**Local SPA re-checked on v19.56994.1 (2026-12-23), not live:** `data-rail-card`, `data-rail-section`, `data-rail-slot-off`, `data-rail-panel`, `data-rail-grip`, `data-rail-grab`, the `[data-session-rail-flat]` separator rule and the card ids `environment`, `pullRequests`, `connectors`, `outputs`, `servers`, `backgroundTasks` are all in the rail chunk `cf74bc599-*`. The rendered header, folder row and colours need a signed-in claude.ai page.
+
 | Anchor | v19.28495.1 evidence | Used as | Warning key |
 |---|---|---|---|
 | Section title | `section[data-rail-section]` > header `button[aria-expanded]` > `span.shrink-0` with the text `Environment`, `Changes`, `Connectors`, `Outputs` | `railSection(card, title)`: the card id first (`[data-rail-card="environment"] section[data-rail-section]`), the English title only as a fallback | - |

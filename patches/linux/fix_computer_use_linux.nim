@@ -95,6 +95,7 @@ const KWIN_EXECUTOR_SOURCE = staticRead("../../js/executor_linux.js")
 const AX_TOOLS_JS = staticRead("../../js/cu_ax_tools.js")
 const SESSION_CHECK_JS = staticRead("../../js/cu_session_check.js")
 const DISPLAY_TARGET_JS = staticRead("../../js/cu_display_target.js")
+const EXEC_IDS_JS = staticRead("../../js/cu_exec_ids.js")
 const CONSENT_JS = staticRead("../../js/cu_consent.js")
 const SHARE_STOP_JS = staticRead("../../js/cu_share_stop.js")
 const WL_GLOW_JS = staticRead("../../js/cu_wl_glow.js")
@@ -164,40 +165,6 @@ proc countOccurrences(content, needle: string): int =
       break
     inc result
     idx = found + needle.len
-
-proc findStringMarker(content: string, messages: varargs[string]): int =
-  ## Mirrors find_string_marker from the Python source.
-  for message in messages:
-    for quote in ["\"", "'"]:
-      let needle = quote & message & quote
-      let idx = content.find(needle)
-      if idx != -1:
-        return idx
-    let idx = content.find(message)
-    if idx != -1:
-      return idx
-  return -1
-
-type FunctionInfo = object
-  headerEnd: int
-  header: string
-  body: string
-
-proc findFunctionBeforeMarker(content: string, markerIndex: int): Option[FunctionInfo] =
-  ## Mirrors find_function_before_marker.
-  let fnIdx = content.rfind("function ", last = markerIndex - 1)
-  if fnIdx == -1:
-    return none(FunctionInfo)
-  let headerEnd = content.find('{', start = fnIdx, last = markerIndex - 1)
-  if headerEnd == -1:
-    return none(FunctionInfo)
-  return some(
-    FunctionInfo(
-      headerEnd: headerEnd,
-      header: content[fnIdx .. headerEnd],
-      body: content[headerEnd + 1 ..< markerIndex],
-    )
-  )
 
 # ─── kwin-wayland executor transformation ───────────────────────────────────
 
@@ -495,6 +462,19 @@ proc endStateMarkers(): seq[EndStateMarker] =
       """\{return ([\w$]+)\(([\w$]+)\)!==null\|\|process\.platform==="linux"&&\(globalThis\.__cdbCuAppIds\?\.aliasesOf\?\.\(\2\)\|\|\[\]\)\.some\(__cdbS=>\1\(__cdbS\)!==null\)\}""",
     ),
     rx(
+      # js/cu_exec_ids.js embedded by Patch 1: its one definition.
+      "1 exec ids embed",
+      """globalThis\.__cdbCuExecIds=execIds;""",
+    ),
+    rx(
+      "6d refused apps by program",
+      """function ([\w$]+)\(([\w$]+),([\w$]+)\)\{if\(process\.platform==="linux"&&\(globalThis\.__cdbCuExecIds\?\.\(\2\)\|\|\[\]\)\.some\(__cdbP=>\1\(__cdbP,\3\)\)\)return!0;if\([^\n;{}]{0,300}\)return!0;let [\w$]+=[\w$]+\(\)\?\.refused;""",
+    ),
+    rx(
+      "6e denied-apps matcher",
+      """let __cdbDenied=[\w$]+=>[^\n]{0,400}?;return process\.platform==="linux"\?__cdbId=>__cdbDenied\(__cdbId\)\|\|[\w$]+\.size>0&&\(globalThis\.__cdbCuExecIds\?\.\(__cdbId\)\|\|\[\]\)\.some\(__cdbDenied\):__cdbDenied\}""",
+    ),
+    rx(
       "2 CU platform gate",
       "function [\\w$]+\\(\\)\\{if\\(process\\.platform===\"linux\"\\)return!0;" &
         CU_PLATFORM_FN_BODY,
@@ -536,7 +516,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
     ),
     rx(
       "4h unhide routing",
-      """if\(process\.platform===["`]linux["`]\)\{if\(typeof globalThis\.__linuxExecutor\?\.__unhideApps==="function"\)\{await globalThis\.__linuxExecutor\.__unhideApps\(([\w$]+)\);return\}let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \2\(\1\);return\}""",
+      """if\(process\.platform===["`]linux["`]\)\{if\(typeof globalThis\.__linuxExecutor\?\.__unhideApps==="function"\)\{await globalThis\.__linuxExecutor\.__unhideApps\(([\w$]+)\);return\}let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \2\(\1\)\}else await\(""",
     ),
     rx(
       "5b screenshot intro note (decl)",
@@ -792,7 +772,7 @@ proc apply*(input: string): string =
   let original = input
   var patchesApplied = 0
   var changes = 0
-  const EXPECTED_PATCHES = 59
+  const EXPECTED_PATCHES = 61
 
   let gateSet = cuPlatformSetName(content)
   if gateSet == "":
@@ -856,6 +836,9 @@ proc apply*(input: string): string =
     # globalThis.__cdbCuDisplayTarget from resolvePrepareCapture and
     # findWindowDisplays at run time.
     let displayTargetJs = DISPLAY_TARGET_JS.strip()
+    # The executable paths behind our app ids, for upstream's denied-app checks (6d, 6e);
+    # both executors report window processes to it.
+    let execIdsJs = EXEC_IDS_JS.strip()
     # The consent module ("Ask before Computer Use controls an app") goes last:
     # it reads the executor and the app-id helper only at call time.
     let consentJs = CONSENT_JS.strip()
@@ -892,7 +875,7 @@ proc apply*(input: string): string =
     let at = rps + defs[0].matchBounds.b + 1
     content =
       content[0 ..< at] & "if(process.platform===\"linux\"){" & MODE_PREAMBLE_JS &
-      sessionJs & "\n" & shareStopJs & "\n" & displayTargetJs & "\n" &
+      sessionJs & "\n" & shareStopJs & "\n" & displayTargetJs & "\n" & execIdsJs & "\n" &
       "if(globalThis.__cuKwinMode){" & kwinJs & "}else{" & regularJs & "}" & axJs & "\n" &
       wlGlowJs & "\n" & consentJs & "}" & content[at ..^ 1]
     let n = (if readyInjectionInLaunchFn(content): 1 else: 0)
@@ -1090,8 +1073,9 @@ proc apply*(input: string): string =
     # v4.29.0 added a take counter between the assignment and the emit:
     # `return this.exclusiveHolder=e,this.exclusiveTakes++,this.emit(...)`.
     # Allow (and keep verbatim) zero or more `this.<field>++,` steps there.
+    # v19.56994.1 adds `this.noteGivenBack(e,!1),` there: same rule.
     let pat =
-      re"""(return this\.exclusiveHolder=([\w$]+),(?:this\.[\w$]+\+\+,)*)(this\.emit\(["`]cuLockChanged["`],\{holder:\2\}\),[\w$]+(?:\.[\w$]+)*\(\),!0)"""
+      re"""(return this\.exclusiveHolder=([\w$]+),(?:this\.[\w$]+(?:\+\+|\(\2,!1\)),)*)(this\.emit\(["`]cuLockChanged["`],\{holder:\2\}\),[\w$]+(?:\.[\w$]+)*\(\),!0)"""
     let hits = countMatches(content, pat)
     var n = 0
     if hits == 1:
@@ -1385,36 +1369,48 @@ proc apply*(input: string): string =
   # (Every turn end also lifts them on the CU lock release, regardless of
   # chicagoAutoUnhide: js/executor_linux.js __setLockHeld(false).)
   #
-  # v6.28899.2 reshaped the win32 arm to `{await qQt(Promise.resolve()...
-  # .then((({unhideComputerUseAppsWin32:t})=>t(e))));return}`: the win32 arm is
-  # matched loosely (one nested brace level, must name unhideComputerUseAppsWin32).
-  # Anchor: the function whose body is `if(P.length!==0){if(process.platform==="win32")
-  # {let{unhideComputerUseAppsWin32:..}=...}if(process.platform==="linux"){
-  # let{unhideComputerUseAppsLinux:X}=...;await X(P);return}`, exactly once (the
-  # export names are the stable part).
+  # v19.56994.1 turned the early returns into one chain:
+  #   async function H4c(e){if(e.length!==0){if(process.platform==="win32"){...}
+  #   else if(process.platform==="linux"){let{unhideComputerUseAppsLinux:t}=...;
+  #   await t(e)}else await(await F4()).apps.unhide(e)}}
+  # Anchor: that Linux arm, exactly once (the export names are the stable part).
+  # The function head and the win32 arm are found in front of it with plain
+  # searches, not in the pattern: the win32 arm has nested braces of its own, and a
+  # pattern that skips them exhausted PCRE's JIT stack.
   block:
+    const HEAD_WINDOW = 1500
     let pat =
-      re"""(async function ([\w$]+)\(([\w$]+)\)\{if\(\3\.length!==0\)\{if\(process\.platform===(["`])win32\4\)\{(?:(?!\}if\(process\.platform===)[\s\S])*?unhideComputerUseAppsWin32(?:(?!\}if\(process\.platform===)[\s\S])*?return\}if\(process\.platform===\4linux\4\)\{)(let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \6\(\3\);return\})"""
+      re"""(\}else if\(process\.platform===["`]linux["`]\)\{)(let\{unhideComputerUseAppsLinux:([\w$]+)\}=[^{}]{0,300}await \3\(([\w$]+)\)\}else await\()"""
     let hits = countMatches(content, pat)
     if hits != 1:
-      echo &"  [FAIL] 4h unhide routing: {hits} matches of upstream's unhide function, expected 1"
+      echo &"  [FAIL] 4h unhide routing: {hits} matches of upstream's Linux arm, expected 1"
     else:
-      let fnName = content.find(pat).get().captures[1]
-      let n = replaceFirst(
-        content,
-        pat,
-        proc(m: RegexMatch): string =
-          m.captures[0] &
-            "if(typeof globalThis.__linuxExecutor?.__unhideApps===\"function\"){" &
-            "await globalThis.__linuxExecutor.__unhideApps(" & m.captures[2] &
-            ");return}" & m.captures[4],
+      let m = content.find(pat).get()
+      let at = m.matchBounds.a
+      let param = m.captures[3]
+      let before = content[max(0, at - HEAD_WINDOW) ..< at]
+      let headPat = re(
+        """async function ([\w$]+)\(""" & escapeRe(param) & """\)\{if\(""" &
+          escapeRe(param) &
+          """\.length!==0\)\{if\(process\.platform===["`]win32["`]\)\{"""
       )
-      if n == 1:
-        echo &"  [OK] 4h unhide routing: {fnName}'s Linux arm calls the Linux executor's __unhideApps when present (1 match)"
-        inc changes, n
-        inc patchesApplied
+      var fnName = ""
+      var arm = ""
+      for h in before.findIter(headPat):
+        fnName = h.captures[0]
+        arm = before[h.matchBounds.b + 1 .. ^1]
+      if fnName.len == 0 or "unhideComputerUseAppsWin32" notin arm or "function " in arm:
+        echo "  [FAIL] 4h unhide routing: the Linux arm is not in upstream's unhide function (no `async function F(P){if(P.length!==0){if(process.platform===\"win32\")` with the win32 unhide before it)"
       else:
-        echo "  [FAIL] 4h unhide routing: replacement did not apply"
+        let cut = m.captureBounds[0].b + 1
+        content =
+          content[0 ..< cut] &
+          "if(typeof globalThis.__linuxExecutor?.__unhideApps===\"function\"){" &
+          "await globalThis.__linuxExecutor.__unhideApps(" & param & ");return}" &
+          content[cut .. ^1]
+        echo &"  [OK] 4h unhide routing: {fnName}'s Linux arm calls the Linux executor's __unhideApps when present (1 match)"
+        inc changes
+        inc patchesApplied
 
   # ── Patch 5b (kwin-wayland): screenshot intro note workaround ──────────
   block:
@@ -1732,32 +1728,102 @@ proc apply*(input: string): string =
     inc changes
     inc patchesApplied
 
+  # ── Patches 6d / 6e: apps Computer Use must not touch, under our app ids ─
+  # Upstream's Linux app ids are paths ("/usr/lib/steam/steam", "/var/lib/flatpak/
+  # exports/bin/com.valvesoftware.Steam"); ours are desktop ids, kept because the
+  # user's grants store them. The two functions that refuse an app (v19.56994.1)
+  # look at the file name inside such an id:
+  #   function TCr(e,t){if(yCr(e,t)||...)return!0;let n=lCr()?.refused;if(e&&(...
+  #     ||bO(e).some((e=>iCr.has(e)||...||n?.linuxNames.has(e)))||...
+  #   Anthropic's built-in and server-sent denied apps.
+  #   function xO(e){let t=new Set,n=new Set;for(let r of e){...}return e=>e===void 0?
+  #     !1:t.has(...)?!0:n.size>0&&BCr.test(e)&&UCr(e).some((e=>n.has(e)))}
+  #   the user's and the organization's denied apps, by path or by name.
+  # Both ask the same question again for each path behind a desktop id
+  # (js/cu_exec_ids.js). They can only refuse more, never grant.
+  # The name helper itself (bO) stays as it is: it also feeds upstream's access levels
+  # (browser and trading apps look only, terminals click only), and in KDE mode those
+  # would then drop for apps the user has already approved.
+  block:
+    let refusedPat =
+      re"""(function ([\w$]+)\(([\w$]+),([\w$]+)\)\{)(if\([^\n;{}]{0,300}\)return!0;let ([\w$]+)=[\w$]+\(\)\?\.refused;if\(\3&&\([^\n;]{0,400}?\6\?\.linuxNames\.has\()"""
+    let found = countMatches(content, refusedPat)
+    if found != 1:
+      echo &"  [FAIL] 6d refused apps (`function F(e,t){{if(...)return!0;let n=L()?.refused;if(e&&(...n?.linuxNames.has(`): {found} matches, expected 1 - re-audit"
+    else:
+      let n = replaceFirst(
+        content,
+        refusedPat,
+        proc(m: RegexMatch): string =
+          let c = m.captures
+          c[0] & "if(process.platform===\"linux\"&&(globalThis.__cdbCuExecIds?.(" & c[2] &
+            ")||[]).some(__cdbP=>" & c[1] & "(__cdbP," & c[3] & ")))return!0;" & c[4],
+      )
+      if n == 1:
+        echo "  [OK] 6d refused apps: Anthropic's denied apps also match the program behind a desktop id on Linux (1 match)"
+        inc changes
+        inc patchesApplied
+      else:
+        echo &"  [FAIL] 6d refused apps: {n} rewrites, expected 1"
+
+  block:
+    let deniedPat =
+      re"""(function [\w$]+\([\w$]+\)\{let ([\w$]+)=new Set,([\w$]+)=new Set;for\(let [\w$]+ of [\w$]+\)\{[^\n]{0,500}?\})return (([\w$]+)=>\5===void 0\?!1:\2\.has\([^\n;{}]{0,80}?\)\?!0:\3\.size>0&&[\w$]+\.test\(\5\)&&[\w$]+\(\5\)\.some\(\(?\(?([\w$]+)\)?=>\3\.has\(\6\)\)?\))\}"""
+    let found = countMatches(content, deniedPat)
+    if found != 1:
+      echo &"  [FAIL] 6e denied-apps matcher (`function F(e){{let t=new Set,n=new Set;...return e=>e===void 0?!1:t.has(...)?!0:n.size>0&&...}}`): {found} matches, expected 1 - re-audit"
+    else:
+      let n = replaceFirst(
+        content,
+        deniedPat,
+        proc(m: RegexMatch): string =
+          m.captures[0] & "let __cdbDenied=" & m.captures[3] &
+            ";return process.platform===\"linux\"?__cdbId=>__cdbDenied(__cdbId)||" &
+            m.captures[1] &
+            ".size>0&&(globalThis.__cdbCuExecIds?.(__cdbId)||[]).some(__cdbDenied):__cdbDenied}",
+      )
+      if n == 1:
+        echo "  [OK] 6e denied-apps matcher: the user's and the organization's denied apps also match an app's executable on Linux (1 match)"
+        inc changes
+        inc patchesApplied
+      else:
+        echo "  [FAIL] 6e denied-apps matcher: replacement did not apply"
+
   # ── Patch 7c (kwin-wayland): side-panel bridge-backed init ─────────────
   block:
-    let markerIdx = findStringMarker(content, "[cu-side-panel] initialized")
-    if markerIdx == -1:
-      echo "  [FAIL] cu side-panel controller marker: not found"
+    # The controller's init (v19.56994.1 `e8c(e)`; its "[cu-side-panel]
+    # initialized" log line, the former anchor, is gone):
+    #   function e8c(e){e!==B4&&(...,e.on("leave-full-screen",...)),B4=e,z6c||(
+    #   z6c=!0,bS.on("cuLockChanged",(({holder:e})=>{B4&&!B4.isDestroyed()&&
+    #   (e?q6c(B4,e):Q6c(B4))})))}
+    # Q6c is the function that logs "[cu-side-panel] restored".
+    let initPat =
+      re"""(function ([\w$]+)\(([\w$]+)\)\{)\3!==([\w$]+)&&\([^\n]{0,400}?["`]leave-full-screen["`][^\n]{0,200}?,\4=\3,([\w$]+)\|\|\(\5=!0,[\w$]+\.on\(["`]cuLockChanged["`],\(\(\{holder:([\w$]+)\}\)=>\{\4&&!\4\.isDestroyed\(\)&&\(\6\?[\w$]+\(\4,\6\):([\w$]+)\(\4\)\)\}\)\)\)\}"""
+    var inits: seq[RegexMatch] = @[]
+    for m in content.findIter(initPat):
+      inits.add m
+    if inits.len != 1:
+      echo &"  [FAIL] cu side-panel controller init (`function I(e){{e!==W&&(...),W=e,D||(D=!0,lock.on(\"cuLockChanged\",...`): {inits.len} matches, expected 1"
     else:
-      let fnInfoOpt = findFunctionBeforeMarker(content, markerIdx)
-      if fnInfoOpt.isNone:
-        echo "  [FAIL] cu side-panel controller init header: not found"
-      else:
-        let fnInfo = fnInfoOpt.get
-        let headerPat = re"""^function [\w$]+\(([\w$]+)\)\{$"""
-        let headerMatch = fnInfo.header.find(headerPat)
-        let bodyOK = fnInfo.body.contains(re"""\.on\(["`]cuLockChanged["`]""")
-        if headerMatch.isNone or not bodyOK:
-          echo "  [FAIL] cu side-panel controller init function shape: unexpected"
+      let m = inits[0]
+      let restore = m.captures[6]
+      let at = content.find("async function " & restore & "(")
+      let next =
+        if at < 0:
+          -1
         else:
-          let mainWindow = headerMatch.get().captures[0]
-          let injected =
-            &"if(process.platform===\"linux\"&&globalThis.__linuxExecutor?.__initDockController){{globalThis.__linuxExecutor.__initDockController({mainWindow});return;}}"
-          content =
-            content[0 .. fnInfo.headerEnd] & injected &
-            content[fnInfo.headerEnd + 1 ..^ 1]
-          echo "  [OK] cu side-panel: Linux bridge-backed init"
-          inc changes
-          inc patchesApplied
+          content.find("function ", start = at + 16)
+      if at < 0 or next < 0 or "[cu-side-panel] restored" notin content[at ..< next]:
+        echo &"  [FAIL] cu side-panel controller init {m.captures[1]}: its release arm {restore} is not the function that restores the side panel"
+      else:
+        let bodyAt = m.captureBounds[0].b + 1
+        content =
+          content[0 ..< bodyAt] &
+          &"if(process.platform===\"linux\"&&globalThis.__linuxExecutor?.__initDockController){{globalThis.__linuxExecutor.__initDockController({m.captures[2]});return;}}" &
+          content[bodyAt ..^ 1]
+        echo "  [OK] cu side-panel: Linux bridge-backed init"
+        inc changes
+        inc patchesApplied
 
   # ── Patches 10b1-10b5: the selected display reaches upstream as an Electron id
   # (10b3/10b4 removed with Teach Mode in v18.19841.1.)
@@ -2184,8 +2250,8 @@ proc apply*(input: string): string =
           let releaseCall = countMatches(
             content,
             re(
-              "\\}else " & escapeRe(hideFn) &
-                """\(\)\}\)\),[\w$]+\.info\(["'`]\[cu-glow\] initialized"""
+              """["'`]\[cu-glow\] showGlow failed["'`],[\w$]+\)\}\)\)\}else """ &
+                escapeRe(hideFn) & """\(\)\}\)\)\}"""
             ),
           )
           if callers(content, hideFn) != 1 or releaseCall != 1:
@@ -3635,6 +3701,9 @@ proc apply*(input: string): string =
   # 16f: the "Entire screen" pseudo-grant for cloud sessions (issue #326).
   # Upstream's cloud Cowork / Dispatch dispatch context (4.23118.1
   # d__15XcO) reads the session's grants as `getAllowedApps:()=>G(i.grants)`
+  # (since v19.56994.1 `At(a)`: the same list, less browsers the "full tier in the
+  # browser" mode took over; its user-denied list may lift those the same way. The
+  # helper gets the plain list, as upstream's local rule does)
   # and never adds the pseudo-grant: its cloud Computer Use does not run on
   # Wayland. Our executors do, and on a backend without a hit test upstream's
   # whole-screen rules need it (the shared screen is the app in front while
@@ -3651,7 +3720,7 @@ proc apply*(input: string): string =
     let yePat =
       re"""function ([\w$]+)\(([\w$]+),([\w$]+),[\w$]+\)\{if\((?:process\.platform==="linux"&&globalThis\.__cdbCuNoScreenGrant\?\.\(\)===!0\|\|)?[\w$]+\.[\w$]+!==[\w$]+\.[\w$]+\|\|\2\.some\(\(?([\w$]+)=>\4\.bundleId===(["'`])com\.anthropic\.cu\.screen\5\)\)?\)return \2;let ([\w$]+)=new ([\w$]+)\.([\w$]+)\(\2,\3,\{holdRemoteDesktops:[\w$]+\}\)\.explicitGrants;if\(\6\.length===0\)return \2;let ([\w$]+)=\6\.map\(\(?([\w$]+)=>\10\.tier\?\?(["'`])full\11\)\)?\.reduce\(\(?\(([\w$]+),([\w$]+)\)=>\7\.([\w$]+)\[\12\]>=\7\.\14\[\13\]\?\12:\13\)\)?;return\[\.\.\.\2,\{bundleId:([\w$]+)\.([\w$]+),displayName:(["'`])Entire screen\17"""
     let ctxPat =
-      re"""(\{sessionId:[\w$]+,skipFirstRequestWarnings:!0,getAllowedApps:\(\)=>)(([\w$]+)\(([\w$]+)\.grants\))(,getGrantFlags:\(\)=>\4\.grants\.flags,getUserDeniedBundleIds:\(\)=>(([\w$]+)\.([\w$]+)\(\)),)"""
+      re"""(\{sessionId:[\w$]+,skipFirstRequestWarnings:!0,getAllowedApps:\(\)=>)(([\w$]+)\(([\w$]+)\))(,getGrantFlags:\(\)=>\4\.grants\.flags,getUserDeniedBundleIds:\(\)=>(([\w$]+)\.([\w$]+)\([\w$]+\(\4\)\)),)"""
     var yeHits: seq[RegexMatch] = @[]
     for m in content.findIter(yePat):
       yeHits.add m
@@ -3661,7 +3730,7 @@ proc apply*(input: string): string =
     if yeHits.len != 1:
       echo &"  [FAIL] 16f upstream's local pseudo-grant rule (`function F(e,r){{if(...)return e;let i=new N.C(e,r).explicitGrants;...displayName:\"Entire screen\"`): {yeHits.len} matches, expected 1 - re-audit"
     elif ctxHits.len != 1:
-      echo &"  [FAIL] 16f cloud dispatch context (`{{sessionId:r,skipFirstRequestWarnings:!0,getAllowedApps:()=>G(i.grants),getGrantFlags:...,getUserDeniedBundleIds:()=>e.D(),`): {ctxHits.len} matches, expected 1 - re-audit"
+      echo &"  [FAIL] 16f cloud dispatch context (`{{sessionId:r,skipFirstRequestWarnings:!0,getAllowedApps:()=>G(i),getGrantFlags:...,getUserDeniedBundleIds:()=>e.D(L(i)),`): {ctxHits.len} matches, expected 1 - re-audit"
     else:
       let y = yeHits[0]
       let fnName = y.captures[0]
@@ -3678,7 +3747,7 @@ proc apply*(input: string): string =
       # (v6.28899.2 adds a third arg, `i.t().getHoldRemoteDesktops?.()`).
       let yeCall = re(
         """getAllowedApps:\(\)=>""" & escapeRe(fnName) &
-          """\([\w$]+\.getCuAllowedApps\?\.\(\)\?\?\[\],([\w$]+)\.([\w$]+)\(\),([\w$]+)\.([\w$]+)\(\)\.getHoldRemoteDesktops\?\.\(\)\)"""
+          """\(\([\w$]+\.getCuAllowedApps\?\.\(\)\?\?\[\]\)\.filter\([\w$]+\),([\w$]+)\.([\w$]+)\(\),([\w$]+)\.([\w$]+)\(\)\.getHoldRemoteDesktops\?\.\(\)\)"""
       )
       var deniedLocal = ""
       var callHits = 0
@@ -3785,11 +3854,10 @@ proc apply*(input: string): string =
           let ctxNew =
             c.captures[0] &
             "process.platform===\"linux\"&&typeof globalThis.__cdbCuWithScreenGrant==\"function\"?globalThis.__cdbCuWithScreenGrant(" &
-            c.captures[1] & "," & c.captures[5] & "," & gNs & "." & y.captures[7] & "," &
-            gNs & "." & y.captures[13] & "," & screenExpr & "," & holdNs[0] & "." &
-            holdMember & "().getHoldRemoteDesktops?.()):" & c.captures[1] & c.captures[
-              4
-            ]
+            c.captures[1] & "," & deniedNs & "." & c.captures[7] & "()," & gNs & "." &
+            y.captures[7] & "," & gNs & "." & y.captures[13] & "," & screenExpr & "," &
+            holdNs[0] & "." & holdMember & "().getHoldRemoteDesktops?.()):" &
+            c.captures[1] & c.captures[4]
           let n1 = replaceLiteralFirst(content, storeOld, storeNew)
           let n2 = replaceLiteralFirst(content, ctxOld, ctxNew)
           if n1 == 1 and n2 == 1:
@@ -3844,8 +3912,9 @@ proc apply*(input: string): string =
               svEsc & """\.set\(([\w$]+),[\w$]+\[0\]\),[\w$]+\.finally\(\(?\(\)=>\{""" &
               svEsc & """\.delete\(\2\)|""" &
               """([\w$]+)\([\w$]+\[0\],[\w$]+\.apply\([\w$]+\.dialog,[\w$]+\)\)\}\}function \3\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\+\+[\w$]+;return """ &
-              svEsc & """\.set\(\6,\4\),\5\.finally\(\(\(\)=>\{""" & svEsc &
-              """\.delete\(\6\))"""
+              svEsc &
+              """\.set\(\6,\4\),(?:queueMicrotask\([\w$]+\.notify\),)?\5\.finally\(\(\(\)=>\{""" &
+              svEsc & """\.delete\(\6\))"""
           ),
         )
         if wrapHits != 1:
@@ -3866,7 +3935,7 @@ proc apply*(input: string): string =
   # on Wayland sessions only, a guard on every webContents created after it
   # (xxi: `before-mouse-event` / `before-input-event` / `input-event`) that
   # discards input of a kind while Claude itself is injecting that kind:
-  #   function Exi(){Txi||!WO()||(Txi=!0,xxi(),Sxi(),...)}
+  #   function Exi(){!Txi&&WO()&&(Txi=!0,xxi(),Sxi(),...)}
   #   async function gxi(e,t){MJ[e].inFlight++;try{return await t()}finally
   #     {MJ[e].inFlight--,MJ[e].until=performance.now()+mxi}}
   #   function _xi(e){...let t=MJ[e];return t.inFlight>0||performance.now()<t.until}
@@ -3882,7 +3951,7 @@ proc apply*(input: string): string =
   # marker counts the map the guard's predicate reads.
   block:
     let instPat =
-      re"""(function [\w$]+\(\)\{([\w$]+)\|\|![\w$]+\(\)\|\|\(\2=!0,)(([\w$]+)\(\),[\w$]+\(\),)"""
+      re"""(function [\w$]+\(\)\{!([\w$]+)&&[\w$]+\(\)&&\(\2=!0,)(([\w$]+)\(\),[\w$]+\(\),)"""
     let markPat =
       re"""async function ([\w$]+)\(([\w$]+),([\w$]+)\)\{([\w$]+)\[\2\]\.inFlight\+\+;try\{return await \3\(\)\}finally\{\4\[\2\]\.inFlight--,\4\[\2\]\.until=performance\.now\(\)\+[\w$]+\}\}"""
     var inst: seq[RegexMatch] = @[]
@@ -3918,7 +3987,7 @@ proc apply*(input: string): string =
       if predHits != 1:
         echo &"  [FAIL] 17g own-input marker {markFn}: the guard's predicate does not read {mapName} ({predHits} matches, expected 1) - re-audit"
       elif inst.len != 1 or guardOk != 1:
-        echo &"  [FAIL] 17g guard install branch (`function F(){{T||!W()||(T=!0,guard(),dialogs(),...`): {inst.len} matches, {guardOk} with the webContents guard, expected 1 - re-audit"
+        echo &"  [FAIL] 17g guard install branch (`function F(){{!T&&W()&&(T=!0,guard(),dialogs(),...`): {inst.len} matches, {guardOk} with the webContents guard, expected 1 - re-audit"
       else:
         let n = replaceFirst(
           content,
@@ -3982,16 +4051,16 @@ proc apply*(input: string): string =
   # Upstream (4.23118.1, index.chunk-k6x_9PBk.js):
   #   var mJ=0;function ebi(){mJ++,setTimeout((()=>{mJ>0&&mJ--}),100)}
   #   async function tbi(){return ebi(),()=>void 0}
-  #   function nbi(){if(mJ>0){mJ--,P.debug("[cu-esc] escape absorbed
-  #     (model-synthesized)");return}ibi()}
+  #   function nbi(){mJ>0?mJ--:ibi()}    (19.56994.1; before, with a debug log)
+  #   function ibi(){fJ&&abi(fJ,"[cu-esc] escape pressed")}
   #   async function bbi(e,t){let n=vbi(e)?await tbi():()=>void 0;...}
   # Upstream's own executor wraps each key / holdKey whose keys are exactly
   # one Escape in bbi, which bumps mJ for 100 ms, so its X11 Escape grab (nbi)
   # absorbs that press. Our executors bypass that wrapper: ebi is exposed as
   # globalThis.__cdbCuExpectEscape right after its declaration (Linux only)
   # and the executors call it right before they inject a lone Escape. Nothing
-  # is called here. Pre-assert: the grab handler with the `[cu-esc] escape
-  # absorbed` branch decrements the same counter.
+  # is called here. Pre-assert: the grab handler, whose other branch
+  # is the `[cu-esc] escape pressed` function, decrements the same counter.
   block:
     let pat =
       re"""(?<=[;}])(function ([\w$]+)\(\)\{([\w$]+)\+\+,setTimeout\(\(?\(\)=>\{\3>0&&\3--\}\)?,100\)\})"""
@@ -4006,12 +4075,13 @@ proc apply*(input: string): string =
       let absorbHits = countMatches(
         content,
         re(
-          """function [\w$]+\(\)\{if\(""" & escapeRe(counter) & """>0\)\{""" &
-            escapeRe(counter) & """--,[\w$]+\.debug\((["'`])\[cu-esc\] escape absorbed"""
+          """function [\w$]+\(\)\{""" & escapeRe(counter) & """>0\?""" &
+            escapeRe(counter) &
+            """--:([\w$]+)\(\)\}(?=[\s\S]{0,400}?function \1\(\)\{[\w$]+&&[\w$]+\([\w$]+,["'`]\[cu-esc\] escape pressed)"""
         ),
       )
       if absorbHits != 1:
-        echo &"  [FAIL] 17e expected-Escape marker {fn}: the `[cu-esc] escape absorbed` handler does not read {counter} ({absorbHits} matches, expected 1) - re-audit"
+        echo &"  [FAIL] 17e expected-Escape marker {fn}: the `[cu-esc] escape pressed` handler does not read {counter} ({absorbHits} matches, expected 1) - re-audit"
       else:
         let n = replaceFirst(
           content,

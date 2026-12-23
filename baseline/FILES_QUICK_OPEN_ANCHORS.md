@@ -77,6 +77,16 @@ implements `fetchMentionOptions:(e,t)=>Taa(e,t??void 0)`; `mainView.js` invokes
 The DOM/fiber rows were not re-measured live (upstream's v6.28899.2 note "Fixed Terminal, Changes, Files
 and Rewind keyboard shortcuts doing nothing in a session opened in its own window" touches the same panes).
 
+**Local rows re-verified statically on v19.56994.1 (2026-12-23, pristine extract):** the fork is behind a
+wrapper since before v19.39161.7: `function T2n(e,t,n,{exitsOnSigterm:r=!1}={}){return u.utilityProcess.fork(e,t,n)}`, called
+by the generic worker host as `T2n(r,[],{serviceName:t,stdio:"pipe",...this.opts.env&&{env:this.opts.env()},...this.opts.disclaim&&!1},n)`
+(one site), so the `utilityProcess.fork(` grep below prints the wrapper only; grep `serviceName:t,stdio:"pipe"` for the
+host. Sub-patch B applies. `fetchMentionOptions:(e,t)=>Gdo(e,t??void 0)` in main, `Resources_$_fetchMentionOptions` once in
+`mainView.js`. The worker reads `of r.search(e,t)` once (`of this.index.search(` 0 hits, as since v6.28899.2); both scorer
+shapes are in its sibling `sdk-*.js`, unchanged, and the worker patch applies to the staged worker + siblings (run on
+`fileIndexWorker.js` alone it fails, on v19.39161.7 too). The local SPA carries `"Filter files` 4, `"Show file tree"` 3,
+`"Hide file tree"` 1, `data-perf-screen` 9, `"More options for ` 41, `onPreview:` 31. DOM/fiber rows not re-measured live.
+
 ## Anchors
 
 | Anchor | Used for | Measured value | If it moves |

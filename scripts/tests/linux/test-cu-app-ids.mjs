@@ -36,12 +36,24 @@
 //   [12] named profile with its own identity (CHROME_DESKTOP=
 //        com.anthropic.Claude-work.desktop): own pid and -work windows are the
 //        host, the default profile's com.anthropic.Claude window is not
+//   [14] apps Computer Use must not touch, under our ids: upstream's real
+//        matchers cut from the bundle (tmp/app.asar.contents or CDB_BUNDLE_DIR;
+//        skipped without one), pristine and with sub-patches 6d and 6e, fed by
+//        js/cu_exec_ids.js: flatpak, snap, AppImage, launcher script, a desktop id
+//        that differs from the program, an app without a .desktop file; both
+//        executors; ids and stored grants unchanged, upstream's access levels
+//        (browser, terminal, trading) and card warnings the same with and without
+//   [15] js/cu_exec_ids.js itself: named pipe, folder, dangling link, device and
+//        60 MB files among the .desktop files, launcher scripts by upstream's
+//        rule, and the time bound with 5000 entries
 //
 // Exit codes follow the repo convention: 0 = PASS, other = FAIL.
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, symlinkSync, rmSync } from "node:fs";
 import * as realFs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import vm from "node:vm";
+import { spawnSync } from "node:child_process";
 import util from "node:util";
 import { fileURLToPath } from "node:url";
 
@@ -59,6 +71,8 @@ console.debug = () => {};
 const TMP = mkdtempSync(path.join(os.tmpdir(), "cdb-cu-appids-"));
 process.on("exit", () => { try { rmSync(TMP, { recursive: true, force: true }); } catch {} });
 const HOME = path.join(TMP, "home"), BIN = path.join(TMP, "bin"), OPT = path.join(TMP, "opt");
+// A compiled program (a script is never what a launcher script starts).
+function bin(f) { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, "\x7fELF\n"); chmodSync(f, 0o755); }
 function exe(f) { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, "#!/bin/sh\nexit 0\n"); chmodSync(f, 0o755); }
 mkdirSync(HOME, { recursive: true });
 for (const n of ["setsid", "env", "flatpak", "mousepad", "gnome-text-editor", "gnome-terminal", "xfce4-terminal", "konsole", "firefox", "claude-desktop", "slack"]) exe(path.join(BIN, n));
@@ -183,6 +197,8 @@ function makeRig({ session = "x11", desktop = "XFCE", bridges = { x11: true }, d
   Object.assign(process.env, { HOME, USER: "tester", PATH: BIN, XDG_CURRENT_DESKTOP: desktop, XDG_SESSION_TYPE: session, XDG_RUNTIME_DIR: TMP, XDG_DATA_HOME: path.join(TMP, "nohome"), XDG_DATA_DIRS: data.join(":"), CHROME_DESKTOP: "com.anthropic.Claude.desktop" });
   if (session === "wayland") process.env.WAYLAND_DISPLAY = "wayland-0"; else delete process.env.WAYLAND_DISPLAY;
   if (desktop === "sway") process.env.SWAYSOCK = "/run/user/1000/sway.sock";
+  // Its clock stands still: the time budget is [15]'s subject, and a loaded machine must not use it up here.
+  new Function("require", "process", "performance", read("cu_exec_ids.js"))(req, process, { now: () => 0 });
   new Function("require", "process", read("cu_linux_executor.js"))(req, process);
   const ex = globalThis.__linuxExecutor;
   diag.length = 0; calls.length = 0; spawns.length = 0;
@@ -589,6 +605,221 @@ fi
   const inst = (await rig.ex.listInstalledApps()).map((a) => a.displayName);
   ok(!inst.includes("TUI.float") && !inst.some((n) => /^chrome-/.test(n)), "the derived classes are not request_access names", J(inst));
 }
+
+// ── [14] denied apps under desktop ids; the access levels stay ─────────────
+console.log("\n[14] upstream's denied-app checks and access levels on our ids");
+await (async () => {
+  const BUILD = path.join(process.env.CDB_BUNDLE_DIR || path.join(ROOT, "tmp", "app.asar.contents"), ".vite", "build");
+  const PATCH = path.join(ROOT, "patches", "linux", "fix_computer_use_linux");
+  if (!realFs.existsSync(BUILD)) { console.log("  SKIP no extract under " + BUILD); return; }
+  if (!realFs.existsSync(PATCH)) { console.log("  SKIP patch not compiled: " + PATCH); return; }
+  const files = realFs.readdirSync(BUILD).filter((f) => /^index.*\.chunk-.*\.js$/.test(f)).sort();
+  let blob = readFileSync(path.join(BUILD, "index.js"), "utf8");
+  for (const f of files) blob += "\n/*__CDB_SPLIT__" + f + "__*/\n" + readFileSync(path.join(BUILD, f), "utf8");
+  const staged = path.join(TMP, "staged.js"); writeFileSync(staged, blob);
+  const run = spawnSync(PATCH, [staged], { encoding: "utf8", maxBuffer: 64 << 20 });
+  ok(run.status === 0 && /\[OK\] 6d refused apps/.test(run.stdout) && /\[OK\] 6e denied-apps matcher/.test(run.stdout), "the compiled patch applies, 6d and 6e among it", run.stdout.slice(-300));
+  const part = (text) => text.split(/\n\/\*__CDB_SPLIT__[^*\n]+?__\*\/\n/).find((b) => /\?\.linuxNames\.has\(/.test(b));
+  // A definition of the chunk: a whole function, or a variable's initializer.
+  const lift = (src, name) => {
+    const esc = name.replace(/\$/g, "\\$"), f = new RegExp("(?<![\\w$.])function " + esc + "\\(").exec(src);
+    const v = !f && new RegExp("(?<=[,; ])" + esc + "=(?![=>])").exec(src);
+    if (!f && !v) throw new Error("no definition of " + name);
+    let i = f ? f.index : v.index, depth = 0, q = "", prev = "";
+    const from = i;
+    if (f) i = src.indexOf("{", i);
+    for (; i < src.length; i++) {
+      const c = src[i];
+      if (q) { if (c === "\\") i++; else if (q === "/" && c === "[") { while (src[++i] !== "]") if (src[i] === "\\") i++; } else if (c === q) q = ""; prev = c; continue; }
+      if (c === '"' || c === "'" || c === "`" || (c === "/" && /[(,=:[!&|?{};]/.test(prev))) { q = c; prev = ""; continue; }
+      if ("([{".includes(c)) depth++; else if (")]}".includes(c)) { depth--; if (f && depth === 0) return src.slice(from, i + 1); }
+      if (!f && depth <= 0 && /[,;]/.test(c)) return "globalThis." + src.slice(from, i);
+      prev = c;
+    }
+    throw new Error("unbalanced: " + name);
+  };
+  const asked = [];
+  // Upstream's matchers of one chunk text, with the names it needs lifted on demand.
+  const matchers = (src) => {
+    const find = (re, what) => { const m = re.exec(src); if (!m) throw new Error("not found: " + what); return m; };
+    const refused = find(/function ([\w$]+)\(([\w$]+),([\w$]+)\)\{if\([^{}]{0,300}\)return!0;let [\w$]+=([\w$]+)\(\)\?\.refused;/, "refused apps");
+    const kind = find(/function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+=!1\)\{if\([^{}]{0,120}\)return"remote_desktop";/, "app kind")[1];
+    const denied = find(/function ([\w$]+)\([\w$]+\)\{let [\w$]+=new Set,[\w$]+=new Set;for\(let [\w$]+ of [\w$]+\)\{let [\w$]+=[\w$]+\.trim\(\)/, "denied ids")[1];
+    const level = find(/function ([\w$]+)\(([\w$]+),[\w$]+,[\w$]+=!1,[\w$]+\)\{return \2!==void 0&&\(\2\.startsWith\(/, "access level")[1];
+    const sentinel = find(/return"system_settings"\}return null\}function ([\w$]+)\(/, "sentinel")[1];
+    const ctx = vm.createContext({ process: { platform: "linux" }, __cdbCuExecIds: (id) => { if (typeof id === "string" && !id.includes("/")) asked.push(id); return globalThis.__cdbCuExecIds(id); }, get __cdbCuAppIds() { return globalThis.__cdbCuAppIds; } });
+    const call = (name, ...args) => heal(() => vm.runInContext(name, ctx)(...args));
+    const heal = (f) => {
+      for (let i = 0; i < 300; i++) {
+        try { return f(); }
+        catch (e) { const m = /^([\w$]+) is not defined$/.exec(e.message); if (!m) throw e; vm.runInContext(lift(src, m[1]), ctx); }
+      }
+      throw new Error("too many names");
+    };
+    try { call(refused[4]); } catch {}
+    vm.runInContext(refused[4] + "=()=>globalThis.__list", ctx);
+    const set = (...l) => vm.runInContext("new Set(" + J(l) + ")", ctx), none = () => ({ bundleIds: set(), exeNames: set(), linuxNames: set(), nameSubstrings: vm.runInContext("[]", ctx) });
+    return {
+      list: ({ refused: a = [], trading: b = [] } = {}) => { ctx.__list = { refused: { ...none(), linuxNames: set(...a) }, trading: { ...none(), linuxNames: set(...b) } }; },
+      refused: (id, name = "Some App") => call(refused[1], id, name), kind: (id, name = "Some App") => call(kind, id, name, true),
+      level: (id, name = "Some App", remote = false) => call(level, id, name, remote),
+      denied: (list, id) => heal(() => vm.runInContext(denied, ctx)(vm.runInContext(J(list), ctx))(id)), sentinel: (id) => call(sentinel, id),
+    };
+  };
+  const old = matchers(part(blob)), now = matchers(part(readFileSync(staged, "utf8")));
+
+  const LIB = path.join(OPT, "steamlib/steam"), APPS = path.join(HOME, "Apps"), ODD = path.join(OPT, "odd/oddprog");
+  bin(LIB); exe(ODD); for (const f of ["Steam-1.0.0.85-x86_64.AppImage", "Harmless-2.1.AppImage"]) exe(path.join(APPS, f));
+  writeFileSync(path.join(BIN, "game-launcher"), "#!/bin/sh\nLANG=C exec " + LIB + ' "$@"\n'); chmodSync(path.join(BIN, "game-launcher"), 0o755);
+  for (const n of ["nautilus", "steam", "tws-gui", "harmless", "python3", "dolphin", "kate", "epiphany", "systemsettings"]) exe(path.join(BIN, n));
+  const FLAT = path.join(TMP, "flat/exports");
+  dataDir("flat/exports/share", { "com.valvesoftware.Steam": "Name=Steam\nExec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/steam-wrapper --file-forwarding com.valvesoftware.Steam @@u %U @@\n", "org.example.Harmless": "Name=Harmless\nExec=flatpak run org.example.Harmless\n",
+    "net.example.Web": "Name=Web\nExec=/usr/bin/flatpak run --command=chromium org.chromium.Chromium %U\n", "net.example.Term": "Name=Term\nExec=/usr/bin/flatpak run org.kde.konsole\n" });
+  const DEN = dataDir("denied", {
+    "steam_steam": "Name=Steam Snap\nExec=env BAMF_DESKTOP_FILE_HINT=/x/steam_steam.desktop /snap/bin/steam %U\n",
+    "steam_launcher": "Name=Steam Snap Launcher\nExec=/snap/bin/steam.launcher\n",
+    "appimagekit_1a2b": "Name=Play Store\nExec=\"" + path.join(APPS, "Steam-1.0.0.85-x86_64.AppImage") + "\" %U\n",
+    "org.gnome.Nautilus": "Name=Files\nExec=nautilus --new-window %U\nDBusActivatable=true\n",
+    "org.example.Games": "Name=Games\nExec=game-launcher %U\n",
+    "com.example.Desk": "Name=Trader Desk\nExec=@BIN@/tws-gui\n",
+    "my-web": "Name=My Web\nExec=firefox --new-window\n",
+    "harmless": "Name=Harmless\nExec=" + path.join(APPS, "Harmless-2.1.AppImage") + "\n",
+    "org.kde.dolphin": "Name=Dolphin\nExec=dolphin %u\n", "org.kde.kate": "Name=Kate\nExec=kate -b %U\n", "org.gnome.Epiphany": "Name=Web\nExec=epiphany --new-window %U\n",
+    "chrome-fmgjjmmmlfnkbppncabfkddbjimcfncm-Default": "Name=Gmail\nExec=@BIN@/google-chrome-stable --profile-directory=Default --app-id=fmgjjmmmlfnkbppncabfkddbjimcfncm\nStartupWMClass=crx_fmgjjmmmlfnkbppncabfkddbjimcfncm\n",
+    "systemsettings": "Name=System Settings\nExec=systemsettings\n",
+    "org.example.PyTool": "Name=Py Tool\nExec=python3 /opt/pytool/steamless.py\n",
+  });
+  const win = x11Win("Oddity", "oddity", R(0, 0, 10, 10), { pid: 6001 }); PROC[6001] = { exe: ODD, cmdline: [ODD] };
+  const interp = x11Win("Interp", "interp", R(0, 0, 10, 10), { pid: 6002 }); PROC[6002] = { exe: path.join(BIN, "python3"), cmdline: ["python3"] };
+  const rig = makeRig({ data: [DEN, path.join(FLAT, "share"), SYS], br: { windows: [win, interp] } });
+  const LIST = { refused: ["steam", "nautilus", "oddprog"], trading: ["tws-gui"] };
+  old.list(LIST); now.list(LIST);
+  const FLATPAK = "/var/lib/flatpak/exports/bin/com.valvesoftware.Steam";
+  ok(J([FLATPAK, "com.valvesoftware.Steam", "steam"].map((x) => old.refused(x))) === J([true, false, true]), "upstream as shipped: its own flatpak path and a plain name are refused, our desktop id is not (the defect)");
+  ok(J([FLATPAK, "com.valvesoftware.Steam", "steam"].map((x) => now.refused(x))) === J([true, true, true]), "patched: all three refused");
+  for (const [id, why] of [["steam_steam", "snap"], ["steam_launcher", "a snap's second program"], ["appimagekit_1a2b", "AppImage"], ["org.gnome.Nautilus", "desktop id differs from the program"], ["org.example.Games", "launcher script"]])
+    ok(old.refused(id) === false && now.refused(id) === true, "denied app refused: " + why + " (" + id + ")", J([old.refused(id), now.refused(id), globalThis.__cdbCuExecIds(id)]));
+  ok(["org.example.Harmless", "harmless", "org.xfce.mousepad", "google-chrome", "org.example.PyTool", "com.anthropic.Claude", "nope"].every((id) => now.refused(id) === false), "apps that are not on the list stay allowed", J(["org.example.Harmless", "harmless", "org.xfce.mousepad", "google-chrome", "org.example.PyTool", "com.anthropic.Claude", "nope"].filter((id) => now.refused(id))));
+  // An app without a .desktop file: known by its process once it is listed.
+  ok(now.refused("Oddity") === false, "a running app without a .desktop file: unknown before it is listed");
+  const running = (await rig.ex.listRunningApps()).map((a) => a.bundleId);
+  ok(running.includes("Oddity") && now.refused("Oddity") === true && now.refused("Interp") === false && globalThis.__cdbCuExecIds("Interp").length === 0, "... refused by its program once listed; an interpreter says nothing", J([running, globalThis.__cdbCuExecIds("Oddity")]));
+  // Access levels (browser and trading: look only, terminal: click only) and the card's
+  // warning go by the id alone, as released: an approved app keeps its level on KDE.
+  const LEVELS = ["org.kde.dolphin", "org.kde.kate", "org.kde.konsole", "chrome-fmgjjmmmlfnkbppncabfkddbjimcfncm-Default", "org.gnome.Epiphany", "org.mozilla.firefox", "net.example.Web", "net.example.Term", "com.example.Desk", "my-web", "google-chrome", "com.google.Chrome", "org.gnome.Terminal", "org.gnome.Nautilus", "systemsettings", "org.xfce.mousepad", "steam_steam", "Oddity"];
+  const answers = (m, id) => J([m.level(id), m.level(id, "Some App", true), m.kind(id)]);
+  const levelsAreUpstreams = (where) => {
+    asked.length = 0;
+    const moved = LEVELS.filter((id) => answers(old, id) !== answers(now, id));
+    ok(moved.length === 0 && asked.length === 0, where + ": the access level of " + LEVELS.length + " ids is upstream's own, no program is looked up for it", J([moved, asked]));
+  };
+  levelsAreUpstreams("regular mode");
+  // The test has teeth: by their programs, these would get a lower level.
+  const byProgram = LEVELS.filter((id) => now.level(id) === "full" && globalThis.__cdbCuExecIds(id).some((p) => now.level(p) !== "full"));
+  ok(["org.kde.dolphin", "org.kde.kate", "org.kde.konsole", "chrome-fmgjjmmmlfnkbppncabfkddbjimcfncm-Default", "org.gnome.Epiphany", "net.example.Web", "net.example.Term", "com.example.Desk"].every((id) => byProgram.includes(id)), "... which by program would be lower for the file manager, editor, terminals, web app, browsers and trading app", J(byProgram));
+  ok(now.level(path.join(BIN, "tws-gui")) === "read" && now.refused(path.join(BIN, "tws-gui")) === false && now.refused("com.example.Desk") === false, "the trading list is an access level (look only), not a refusal");
+  // The user's and the organization's denied apps: by name, by path, and our own ids as stored.
+  for (const [list, id, want] of [[["steam"], "com.valvesoftware.Steam", true], [["nautilus"], "org.gnome.Nautilus", true], [[path.join(FLAT, "bin/com.valvesoftware.Steam")], "com.valvesoftware.Steam", true], [["org.gnome.Nautilus"], "org.gnome.Nautilus", true], [["steam"], "org.xfce.mousepad", false], [[], "steam_steam", false]])
+    ok(now.denied(list, id) === want, "denied list " + J(list.map((x) => path.basename(x))) + " and " + id + ": " + want);
+  ok(old.denied(["steam"], "com.valvesoftware.Steam") === false && now.denied(["steam"], undefined) === false, "... which upstream's alone missed; no id is no match");
+  // Ids and grants: nothing is renamed.
+  ok(rig.ids.canon("com.valvesoftware.Steam") === "com.valvesoftware.Steam" && (await rig.ex.listInstalledApps()).some((a) => a.bundleId === "org.gnome.Nautilus") && !(await rig.ex.listInstalledApps()).some((a) => a.bundleId.startsWith("/")), "the reported ids stay desktop ids, so stored grants keep matching");
+  ok(J([FLATPAK, "", null, 7].map((x) => globalThis.__cdbCuExecIds(x))) === "[[],[],[],[]]", "a path, an empty or a non-string id: no extra names");
+  // KDE: the module without the regular executor's index, and that executor's own windows.
+  delete globalThis.__cdbCuAppIds;
+  ok(now.refused("com.valvesoftware.Steam") && now.refused("org.gnome.nautilus"), "KDE mode (no app index of the regular executor): denied apps refused");
+  levelsAreUpstreams("KDE mode");
+  asked.length = 0;
+  ok(LEVELS.every((id) => now.sentinel(id) === old.sentinel(id)) && asked.length === 0, "KDE mode: the card's warnings are upstream's own");
+  PROC[6003] = { exe: ODD, cmdline: [ODD] };
+  const windows = [kwinWin("oddkde", "oddkde", R(0, 0, 800, 600), "DP-1", { pid: 6003 })];
+  const cpStub = { execFile(bin, args, opts, cb) { if (typeof opts === "function") cb = opts; setImmediate(() => cb(null, { stdout: args[0] === "windows" ? J(windows) : "[]", stderr: "" })); }, spawnSync() { return { status: 0 }; } };
+  const src = read("executor_linux.js").replace("import { execFile as execFileCb, spawnSync } from 'node:child_process'", "const { execFile: execFileCb, spawnSync } = __cp").replace("import { screen as electronScreen } from 'electron'", "const electronScreen = { getAllDisplays: () => [], getPrimaryDisplay: () => ({}) }").replace("import { promisify } from 'node:util'", "const { promisify } = __util").replace(/^export /gm, "");
+  globalThis.__cuKwinBridgeBin = "/res/kwin-portal-bridge"; globalThis.__cuKwinMode = true;
+  const kx = new Function("__cp", "__util", src + "\nreturn { createLinuxExecutor };")(cpStub, util).createLinuxExecutor({ hostBundleId: "com.anthropic.claude" });
+  ok(now.refused("oddkde") === false && (await kx.listRunningApps())[0].bundleId === "oddkde" && now.refused("oddkde") === true, "KDE executor: a listed window's program counts too");
+  globalThis.__cuKwinMode = false;
+})();
+
+// ── [15] js/cu_exec_ids.js: hostile files, launcher scripts, bounded work ──
+console.log("\n[15] programs behind an id: hostile files, launcher scripts, bounded work");
+await (async () => {
+  const SRC = read("cu_exec_ids.js");
+  // One module instance on its own data dir; clock: a fake one that every file call advances by `cost` ms.
+  const load = (data, cost) => {
+    let t = 0, calls = 0; const queue = [];
+    const fsx = new Proxy(procFs, { get: (o, p) => { const v = o[p]; return typeof v === "function" ? (...a) => { t += cost || 0; calls++; return v.apply(realFs, a); } : v; } });
+    const g = {}, env = { HOME, XDG_DATA_HOME: path.join(HOME, "none"), XDG_DATA_DIRS: data, PATH: BIN };
+    new Function("require", "process", "globalThis", "performance", "setImmediate", SRC)((n) => (n === "fs" ? fsx : n === "os" ? { homedir: () => HOME } : path), { env, pid: process.pid }, g, cost ? { now: () => t } : performance, cost ? (f) => queue.push(f) : setImmediate);
+    return { ids: g.__cdbCuExecIds, queue, time: () => t, calls: () => calls, wait: (ms) => { t += ms; } };
+  };
+  const names = (l) => [...new Set(l.map((p) => path.basename(p)))].join(",");
+  // Hostile files. A blocking read would hang this harness, so it runs in a child with a deadline.
+  const BAD = dataDir("bad", { "good": "Name=Good\nExec=@BIN@/steam\nStartupWMClass=GoodWin\n" }), BA = path.join(BAD, "applications");
+  spawnSync("mkfifo", [path.join(BA, "pipe.desktop"), path.join(BIN, "pipeprog")], { env: { PATH: "/usr/bin:/bin:/run/current-system/sw/bin" } }); chmodSync(path.join(BIN, "pipeprog"), 0o755);
+  mkdirSync(path.join(BA, "folder.desktop")); symlinkSync(path.join(BA, "gone"), path.join(BA, "dangling.desktop"));
+  symlinkSync("/dev/zero", path.join(BA, "device.desktop"));
+  writeFileSync(path.join(BA, "runspipe.desktop"), HDR + "Name=P\nExec=" + path.join(BIN, "pipeprog") + "\n");
+  writeFileSync(path.join(BA, "big.desktop"), HDR + "Name=Big\nExec=" + path.join(BIN, "nautilus") + "\n[Junk]\n"); realFs.truncateSync(path.join(BA, "big.desktop"), 60 << 20);
+  writeFileSync(path.join(BA, "junk.desktop"), ""); realFs.truncateSync(path.join(BA, "junk.desktop"), 60 << 20);
+  const child = (body) => spawnSync(process.execPath, ["-e", body], { encoding: "utf8", timeout: 20000, env: { ...process.env, HOME, XDG_DATA_HOME: path.join(HOME, "none"), XDG_DATA_DIRS: BAD, PATH: BIN + ":" + process.env.PATH } });
+  const c1 = child(`new Function("require",${J(SRC)})(require);const f=__cdbCuExecIds,t=performance.now();const o={};for(const k of ["pipe","folder","dangling","device","junk","runspipe","big","good","goodwin","nobody"])o[k]=[...new Set(f(k).map(p=>p.split("/").pop()))].join();console.log(JSON.stringify(o));console.error(performance.now()-t)`);
+  ok(c1.status === 0 && c1.stdout.trim() === J({ pipe: "", folder: "", dangling: "", device: "", junk: "", runspipe: "pipeprog", big: "nautilus", good: "steam", goodwin: "steam", nobody: "" }), "named pipe, folder, dangling link, device, 60 MB junk: skipped at once; a readable entry in a large file still counts", J([c1.status, c1.signal, c1.stdout, c1.stderr.slice(-300)]));
+  const reader = /^function _readDesktopEntries\(dirs\)\{[\s\S]*?^\}/m.exec(read("cu_linux_executor.js"))[0];
+  const c2 = child(`const _fs=require("fs"),_path=require("path");const _execResolvable=()=>true;const _parseDesktopEntry=(c,p,f)=>({f,n:c.length});${reader};console.log(_readDesktopEntries([${J(BA)}]).map(e=>e.f).sort().join())`);
+  ok(c2.status === 0 && c2.stdout.trim() === "good.desktop,runspipe.desktop", "the executor's own .desktop reader skips the same files", J([c2.status, c2.signal, c2.stdout, c2.stderr.slice(-300)]));
+
+  // Launcher scripts: upstream's rule.
+  const prog = (n) => { const f = path.join(OPT, "libexec", n); bin(f); return f; };
+  const GOOD = prog("goodapp"), OTHER = prog("otherapp"), STEAM = prog("steam"); bin(path.join(BIN, "konsole-real"));
+  const RUN = ["python3", "sh", "bash", "env", "java", "electron", "electron44", "wine", "flatpak", "snap", "systemd-run", "gtk-launch"].map(prog);
+  exe(path.join(OPT, "libexec", "script")); writeFileSync(path.join(OPT, "libexec", "notexec"), "\x7fELF"); prog("nextdoor");
+  const scripts = {
+    plain: ["#!/bin/sh\nexec " + GOOD + ' "$@"\n', "goodapp"],
+    fallback: ["#!/bin/sh\nif [ -x " + GOOD + " ]; then\n  exec " + GOOD + ' "$@"\nfi\nexec ' + OTHER + " -e x\n", "goodapp"],
+    lastbranch: ["#!/bin/sh\nexec " + GOOD + "\nif false; then\n  exec " + STEAM + "\nfi\n", "goodapp"],
+    missingfirst: ["#!/bin/sh\nexec /nowhere/x\nexec " + GOOD + "\n", "goodapp"],
+    scriptfirst: ["#!/bin/sh\nexec " + path.join(OPT, "libexec/script") + "\nexec " + path.join(OPT, "libexec/notexec") + "\nexec " + GOOD + "\n", "goodapp"],
+    bare: ["#!/bin/sh\nexec konsole -e " + STEAM + "\n", ""],
+    argzero: ['#!/bin/bash\nHERE=x\nexec -a "$0" "$HERE/nextdoor" "$@"\n', ""],
+    comment: ["#!/bin/sh\n# exec " + STEAM + "\necho exec " + STEAM + "\n", ""],
+    python: ["#!/usr/bin/env python3\nexec " + STEAM + "\n", ""],
+    noscript: ["exec " + STEAM + "\n", ""],
+    ...Object.fromEntries(RUN.map((f) => ["run-" + path.basename(f), ["#!/bin/sh\nexec " + f + " " + STEAM + "\n", ""]]))
+  };
+  const SD = dataDir("scripts", Object.fromEntries(Object.keys(scripts).map((n) => ["s-" + n, "Name=S\nExec=@OPT@/sbin/w-" + n + " %U\n"])));
+  mkdirSync(path.join(OPT, "sbin"), { recursive: true });
+  for (const [n, [text]] of Object.entries(scripts)) { writeFileSync(path.join(OPT, "sbin/w-" + n), text); chmodSync(path.join(OPT, "sbin/w-" + n), 0o755); }
+  bin(path.join(OPT, "nextdoor"));
+  scripts.argzero[1] = "nextdoor";
+  const sm = load(SD, 0);
+  for (const [n, [, want]] of Object.entries(scripts)) { const got = names(sm.ids("s-" + n)); ok(got === ["w-" + n, want].filter(Boolean).join(), "launcher script " + n + ": " + (want || "only itself"), got); }
+
+  // Bounded work: 5000 apps asked in one go, each file call 0.1 ms on a fake clock.
+  const N = 5000, many = {};
+  for (let i = 0; i < N; i++) many["app" + i] = "Name=App" + i + "\nExec=" + (i % 50 ? path.join(BIN, "firefox") : path.join(OPT, "sbin/w-fallback")) + "\nStartupWMClass=Win" + i + "\n";
+  const MANY = dataDir("many", many), all = Object.keys(many), m = load(MANY, 0.1);
+  const run = () => { const t = m.time(); const n = all.filter((id) => m.ids(id).length).length; return [m.time() - t, n]; };
+  const [t1, n1] = run(), [t2] = run();
+  ok(t1 > 20 && t1 < 30 && n1 > 0 && n1 < N, "5000 apps in one go: about 25 ms of file work, the rest left for later", J([t1, n1]));
+  ok(t2 === 0, "asked again at once: no more work in the same second", t2);
+  let slices = 0, longest = 0;
+  while (m.queue.length && slices < 1e5) { const t = m.time(); m.queue.shift()(); longest = Math.max(longest, m.time() - t); slices++; }
+  const left = all.filter((id) => !names(m.ids(id)).match(/^(firefox|w-fallback,goodapp)$/));
+  ok(slices > 10 && longest < 8 && left.length === 0, "the background finishes every asked app in slices of about 5 ms", J([slices, longest, left.length]));
+  m.wait(31000);
+  const [t3, n3] = run();
+  ok(t3 < 30 && n3 === N, "answers older than 30 s still count while they are renewed within the same bound", J([t3, n3]));
+  // A window's name needs the whole folder read: bounded too, and answered on a later call.
+  const w = load(MANY, 0.1), a1 = w.ids("win7"), tw = w.time();
+  while (w.queue.length) w.queue.shift()();
+  ok(tw < 30 && names(w.ids("win7")) === "firefox", "a window name claimed by one of 5000 entries: bounded, then known", J([tw, a1]));
+  // One app asked on its own costs a handful of file calls, whatever is installed.
+  const o = load(MANY, 0.1); o.ids("app4999");
+  ok(o.calls() < 40 && names(o.ids("app4999")) === "firefox", "one app asked on its own: only its entry is read", o.calls());
+  const real = load(MANY, 0), t0 = performance.now(); all.forEach((id) => real.ids(id));
+  console.log("  (real clock, 5000 entries, cold: " + (performance.now() - t0).toFixed(1) + " ms)");
+})();
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

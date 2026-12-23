@@ -21,7 +21,8 @@
 #      IdleAction and hypridle, not by plain swayidle timeouts).
 #   B. wrap the start call: UV=globalThis.__cdbKeepAwake.start(<start call>)
 #      (pass-through; upstream's blocker id is returned unchanged)
-#   C. wrap the stop call: (globalThis.__cdbKeepAwake.stop(),<stop call>)
+#   C. wrap the stop call of that same blocker id:
+#      (globalThis.__cdbKeepAwake.stop(),<stop call>)
 
 import std/[os, strutils]
 import regex
@@ -33,10 +34,16 @@ const EXPECTED_PATCHES = 3
 const StartPattern =
   re2"""([\w$]+)=([\w$]+)\.powerSaveBlocker\.start\((["`])prevent-app-suspension["`]\)"""
 const StartApplied =
-  re2"""[\w$]+=globalThis\.__cdbKeepAwake\.start\([\w$]+\.powerSaveBlocker\.start\(["`]prevent-app-suspension["`]\)\)"""
+  re2"""([\w$]+)=globalThis\.__cdbKeepAwake\.start\([\w$]+\.powerSaveBlocker\.start\(["`]prevent-app-suspension["`]\)\)"""
 const StopPattern = re2"""([\w$]+)\.powerSaveBlocker\.stop\(([\w$]+)\)"""
 const StopApplied =
-  re2"""\(globalThis\.__cdbKeepAwake\.stop\(\),[\w$]+\.powerSaveBlocker\.stop\([\w$]+\)\)"""
+  re2"""\(globalThis\.__cdbKeepAwake\.stop\(\),[\w$]+\.powerSaveBlocker\.stop\(([\w$]+)\)\)"""
+
+proc countStops(s: string, p: Regex2, idGroup: int, id: string): int =
+  ## Stop calls that release the blocker held in `id`.
+  for m in s.findAll(p):
+    if s[m.group(idGroup)] == id:
+      inc result
 
 proc countOf(s: string, p: Regex2): int =
   for _ in s.findAll(p):
@@ -85,8 +92,13 @@ proc apply*(input: string): string =
       $startRaw & " wrapped=" & $startDone
 
   # --- C: wrap powerSaveBlocker.stop(id) ---
-  let stopDone = countOf(result, StopApplied)
-  let stopTotal = countOf(result, StopPattern)
+  # Only the stop of the blocker B wrapped: upstream may hold others (since
+  # v19.56994.1 one with "prevent-display-sleep"), and those are not keep-awake.
+  var blockerId = ""
+  for m in result.findAll(StartApplied):
+    blockerId = result[m.group(0)]
+  let stopDone = countStops(result, StopApplied, 0, blockerId)
+  let stopTotal = countStops(result, StopPattern, 1, blockerId)
   if stopDone == 1 and stopTotal == 1:
     echo "  [OK] C: stop site already wrapped (idempotent)"
     inc patchesApplied
@@ -94,16 +106,19 @@ proc apply*(input: string): string =
     result = result.replace(
       StopPattern,
       proc(m: RegexMatch2, s: string): string =
+        if s[m.group(1)] != blockerId:
+          return s[m.boundaries]
         "(globalThis.__cdbKeepAwake.stop()," & s[m.group(0)] & ".powerSaveBlocker.stop(" &
           s[m.group(1)] & "))",
     )
-    if countOf(result, StopApplied) == 1:
+    if countStops(result, StopApplied, 0, blockerId) == 1 and
+        countOf(result, StopApplied) == 1:
       echo "  [OK] C: stop site wrapped"
       inc patchesApplied
     else:
       echo "  [FAIL] C: stop wrap did not land"
   else:
-    echo "  [FAIL] C: expected exactly 1 powerSaveBlocker.stop(...), found total=" &
+    echo "  [FAIL] C: expected exactly 1 powerSaveBlocker.stop(<keep-awake id>), found total=" &
       $stopTotal & " wrapped=" & $stopDone
 
   if patchesApplied < EXPECTED_PATCHES:

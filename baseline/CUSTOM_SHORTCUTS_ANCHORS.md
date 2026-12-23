@@ -4,6 +4,8 @@ Anchors relied upon by [`js/custom_shortcuts_page.js`](../js/custom_shortcuts_pa
 
 Remember: `claude.ai` itself is remote web code and can change independently of a `.deb` release. Every missing anchor in `custom_shortcuts_page.js` degrades to a short toast notice plus a deduped `[cdb-shortcuts]` warning line in DevTools and `claude-patches.log`.
 
+**Local SPA re-checked on v19.56994.1 (2026-12-23), not live:** all test ids and attributes of the table below are present (`action-bar-read-aloud` in `ca7219689-*`, `epitaxy-read-aloud` in `cc341cf64-*`, `transcript-tail-actions` in `cd220076c-*`, `awaiting-turn-send-now` in `c211aacaf-*`), except `new-chat-trigger`, which v19.39161.7 did not have either.
+
 ## Page-side anchors (`ion-dist.asar` / `claude.ai`)
 
 | Action | Selector / Fiber Prop | Upstream Source (`5.11492.5`) | Fallback / Guard |
@@ -33,32 +35,33 @@ Settled wrap-ups become their own transcript rows; older replies keep their acti
 
 ## Cancel Quick write (build-time, main process)
 
-Names as of v19.39161.7. Sub-patch B of `add_feature_custom_shortcuts.nim` keeps upstream's Quick write controller in `globalThis.__cdbQuickWriteController` and fails the build when one of these moves. `cancelQuickWrite()` in `js/custom_shortcuts_main.js` uses them.
+Names as of v19.56994.1. Sub-patch B of `add_feature_custom_shortcuts.nim` keeps upstream's Quick write controller in `globalThis.__cdbQuickWriteController` and fails the build when one of these moves. `cancelQuickWrite()` in `js/custom_shortcuts_main.js` uses them.
 
 | Anchor | Upstream shape |
 |--------|----------------|
-| Controller | `n.initSableOtter(o,(async()=>!0))}exports.initSableOtterLinux=rt`: one controller for X11 and Wayland |
+| Controller | two starts in `initSableOtterLinux`: `n.initSableOtter(new ze(e,o),(async()=>!0))` (X11, and Wayland served by `fix_quick_write_wayland.nim`) and `r=new ze(...t(e,o));n.initSableOtter(r,(async()=>!0))` (upstream's own Wayland route, KDE and GNOME). The same class, so one shortcut code for all |
 | Cancel | `cancelQuietly(e){let t=this.close();"context"in t&&...emit("outcome",{...,cancelReason:e})}`, with the reason `"escape"` |
 | What it does | `close()`: `toIdle()`, hides the bar or card, gives the focus back. `toIdle()`: stops the request timer and the microphone, `this.state={kind:"idle"},this.away=null,this.stopWatchingForeground(),this.disarm()` (`disarm()` sends `sableOtterSwallowOff`) |
 | Running or not | `this.state.kind` is `"idle"`; `this.hold={key:"talk",from:0,until:null,strayed:!1}`, and per press `{key,from:Date.now(),until:null,strayed:!1}` (`until` is set on release) |
-| A hold not started yet | `nativeEvent(e)`: `e.kind==="stray"?(this.hold.strayed=!0,...)`, and `start(e,t){let n=this.hold;if(n.strayed)return"busy"` |
+| Kept on by a double tap | `tapped(e)`: `this.hold={key:"dictate",from:Date.now(),until:null,strayed:!1,latched:!0}`. `nativeEvent()` ignores a stray key then, so `cancelQuickWrite()` sets `strayed` itself and calls `unlatch()` (`this.hold.until=Date.now(),this.emit("hold",{key:"dictate",down:!1})`) |
+| A hold not started yet | `nativeEvent(e)` starts with `if(e.kind==="tap"\|\|e.kind==="second-tap")this.tapped(...)`; `e.kind==="stray"?(this.hold.strayed=!0,...)`, and `start(e,t){let n=this.hold;if(n.strayed)return"busy"` |
 
 Not used on purpose: `escapePressed()`. While a dictation is cleaned up it types the raw words (`deliver(...,"stopped")`), and on a consent card it stores `never` for the app and sends the request.
 
-Check: `grep -ao 'initSableOtter([^)]*)=>!0))' tmp/app.asar.contents/.vite/build/index*.js`, then `node scripts/tests/linux/test-quick-write-adapter.mjs` (it cancels on upstream's real controller).
+Check: `grep -ao 'initSableOtter([^;]*)=>!0))' tmp/app.asar.contents/.vite/build/index*.js`, then `node scripts/tests/linux/test-quick-write-adapter.mjs` (it cancels on upstream's real controller).
 
 ## Stop Computer Use (build-time, main process)
 
-Names as of v19.39161.7. Sub-patch C of `add_feature_custom_shortcuts.nim` adds `globalThis.__cdbCuStopAll=e=>Jwi?rTi(Jwi,e):[];` right after `nTi` and fails the build when one of these moves. `stopComputerUse()` in `js/custom_shortcuts_main.js` calls it with a log prefix and counts the session ids it returns.
+Names as of v19.56994.1. Sub-patch C of `add_feature_custom_shortcuts.nim` adds `globalThis.__cdbCuStopAll=e=>Uwr?Qwr(Uwr,e):[];` right after `Zwr` and fails the build when one of these moves. `stopComputerUse()` in `js/custom_shortcuts_main.js` calls it with a log prefix and counts the session ids it returns.
 
 | Anchor | Upstream shape |
 |--------|----------------|
-| Escape handler | `function eTi(){if(yI>0){yI--,R.debug("[cu-esc] escape absorbed (model-synthesized)");return}nTi()}` |
-| Its stop | `function nTi(){(!Jwi\|\|rTi(Jwi,"[cu-esc] escape pressed").length===0)&&R.debug("[cu-esc] escape with no holder, dropping")}` |
-| Stop every holder | `function rTi(e,t){let n=eS.currentHolder,r=[];n&&(...e(n),r.push(n));for(let{sessionId:i}of eS.currentAppHolders)...;return r}`: the lock holder, then each session that holds a single app |
-| Stop callback | `function sTi(e){Jwi=e,eS.on("cuLockChanged",oTi),...}`, called once while the main window is set up. The callback stops the session in the local Cowork manager and in the Code manager (each ignores an id it does not know), releases a cloud session's hold with reason `"esc"`, tells the page, and ends the session's Computer Use grants |
+| Escape handler | `function Ywr(){TO>0?TO--:Zwr()}` |
+| Its stop | `function Zwr(){Uwr&&Qwr(Uwr,"[cu-esc] escape pressed")}` |
+| Stop every holder | `function Qwr(e,t){let n=bS.currentHolder,r=[];n&&(...e(n),r.push(n));for(let{sessionId:i}of bS.currentAppHolders)...;return r}`: the lock holder, then each session that holds a single app |
+| Stop callback | `function nTr(e){Uwr=e,bS.on("cuLockChanged",tTr),tTr()}`, called once while the main window is set up. The callback stops the session in the local Cowork manager and in the Code manager (each ignores an id it does not know), releases a cloud session's hold with reason `"esc"`, tells the page, and ends the session's Computer Use grants |
 
-Check: `grep -ao 'function [A-Za-z0-9_$]*(){(![^{}]*escape pressed[^{}]*}' tmp/app.asar.contents/.vite/build/index*.js` must print one line.
+Check: `grep -ao 'function [A-Za-z0-9_$]*(){[^{}]*escape pressed[^{}]*}' tmp/app.asar.contents/.vite/build/index*.js` must print one line.
 
 ## `[cdb-shortcuts]` warning keys
 

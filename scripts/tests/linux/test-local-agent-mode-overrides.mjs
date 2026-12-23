@@ -59,17 +59,18 @@ function check(label, actual, expected) {
 
 // --- fixtures (v3.1623.0, verbatim) -----------------------------------------
 // The static feature registry dW(): the patch verifies the merger's spread
-// callee by finding `quietPenguin:` inside its body.
+// callee by finding `chillingSlothFeat:`, `ccdPlugins:` and `computerUseRollout:`
+// inside its body.
 const REGISTRY = "function dW(){let e=Wjr();return{launch:tW,coworkBrowser:mMr(),artifactsPane:uW(),nativeQuickEntry:djr(),quickEntryDictation:eW(),quickEntryGlobalShortcut:fjr(),trayIcon:tW,customQuickEntryDictationShortcut:tW,ultrareviewErrorCategories:tW,spawnTaskPendingPop:tW,spawnTaskInFlightIds:tW,folderWorktrees:tW,folderWorktreesRemote:tW,folderWorktreesListedDiscard:tW,sableOtter:{status:\"unavailable\"},telescopeBridge:{status:\"unavailable\"},mcpFinishInApp:{status:\"unavailable\"},copperLarkA:gjr(),copperLarkB:gjr(),copperLarkC:{status:\"unavailable\"},copperLarkD:{status:\"unavailable\"},copperLarkH:{status:\"unavailable\"},quietPenguin:$U(iMr),rubberDuck:fMr(),chillingSlothFeat:nW(),chillingSlothSshShell:nW(),terminalShellReported:tW,sshBrowserPane:{status:\"unavailable\"},chillingSlothSshWorktreeLocation:yjr(),chillingSlothSshPuttyKeyConversion:{status:\"unavailable\"},chillingSlothRemoteFilePreview:nW(),chillingSlothEnterprise:_jr(),chillingSlothLocal:bjr(),yukonSilver:e,yukonSilverGems:e,yukonSilverGemsCache:e,wakeScheduler:$U(SMr),keepAwake:$H()?tW:{status:\"unavailable\"},codeSessionKeepAwake:DU()?tW:{status:\"unavailable\"},ccdPromptSuggestionsSetting:hW(\"ccdPromptSuggestionsSetting\",(()=>uy(\"2120747855\")?.on===!0))?tW:{status:\"unavailable\"},ccdLandingTools:hW(\"ccdLandingTools\",vjr)?tW:{status:\"unavailable\"},ccdMcpVerbsMidTurn:tW,ccdMcpTurnOnSshHost:tW,ccdRestartRemoteClaudeCode:tW,ccdSshStartsWithoutBlockedPlugins:tW,openWithConsentAnyLanding:tW,desktopTopBar:oMr(),ccdPlugins:tW,ccdPluginSourceRouting:tW,computerUse:cMr(),computerUseRollout:lMr(),computerUseComplianceGate:tW,computerUseAppScoped:fW(),computerUsePerAppAccess:rA()?{status:\"unsupported\",reason:\"A Wayland session shares the whole screen\",unsupportedCode:\"unknown\"}:tW,coworkWatchRecord:uMr(AV),coworkCopperHeron:uMr(jV),coworkWatchers:{status:\"unavailable\"},coworkKappa:CMr(),coworkArtifacts:wMr(),trustedFolderSettingsConsent:{status:\"unavailable\"},coworkAutoModeAlwaysAllowOverride:{status:\"unavailable\"},framebufferPreview:pMr(),iosSimulator:vMr(),androidEmulator:yMr(),iosSimulatorH264:vMr(),iosSimulatorAccessibilityReader:vMr(),iosSimulatorDuo:{status:\"unavailable\"},simulatorScreenshotEditor:{status:\"unavailable\"},simulatorMiniView:{status:\"unavailable\"},grandPrix:bMr(),chromeExtensionInstall:{status:\"unsupported\",reason:\"No per-user Chrome extension install mechanism\",unsupportedCode:\"unsupported_platform\"},ccdGitEngine:{status:\"unavailable\"},sessionPrOwnership:{status:\"unavailable\"},sessionFolderFileAccess:tW,conversationFolderGrants:tW,localSessionsWithoutGit:tW,tearOffHalo:_Mr(),coworkArtifactPopout:tW,sidePanePopoutNativeViews:tW,simulatorNativeViewPopout:tW,simulatorPopoutShortcuts:tW,simulatorNativeViewPerPane:tW,popoutZoom:tW,popoutTitleBarOverlay:gMr(),filePreviewNativeViewRouting:tW,claudeDesignWindow:tW,coworkRemoteSessionSpaces:tW,spaceMemoryBridge:my(\"1197768857\")?tW:{status:\"unavailable\"},multiAccount:!K().authentication.disableMultiAccount&&my(\"96101707\")?tW:{status:\"unavailable\"},grandPrixRequest:xMr(),bootPlaceholder:tW,coworkBranchSession:tW,coworkScheduledTaskProjects:tW,coworkLocalSessionProjects:tW,coworkScheduledTaskRepoint:tW,sshAttachmentTransport:tW,coworkSeededSummon:tW,seededKind:tW,coworkTextNotTyped:{status:\"unavailable\"},sendNowEscalation:tW,steerDetachField:tW,sessionMentions:tW,inlinePastes:tW,turnDiscardedEvent:tW,turnBoxAtReplies:tW,wslForkSession:{status:\"unavailable\"},wslTerminal:{status:\"unavailable\"},wslMcp:{status:\"unavailable\"},wslPreview:{status:\"unavailable\"},wslLocalFiles:{status:\"unavailable\"},wslRoutines:{status:\"unavailable\"},humbleSky:{status:\"unavailable\"},violinBow:{status:\"unavailable\"},violinBowHomeSettings:{status:\"unavailable\"},coworkThinkingInSend:tW,bootstrapConfig:tW,chatIn3p:tW,chatTab:dPe(K())&&mC(\"chat\",sW).allows(\"device\")?tW:{status:\"unavailable\"},selfHostedSessions:vC(sW)?tW:{status:\"unavailable\"},selfHostedCowork:cW()?tW:{status:\"unavailable\"},desktopHome:PMe(K())===void 0?{status:\"unavailable\"}:tW,chatCodeExecution:qjr()?tW:{status:\"unavailable\"},mcpPersistentAlwaysAllow:G().type===\"3p\"&&!mNe(K())?{status:\"unavailable\"}:tW,mcpScheduledTaskAlwaysAllow:G().type===\"3p\"&&!xEr()?{status:\"unavailable\"}:tW,mcpScheduledTaskApprovalLifetime:G().type===\"3p\"&&CEr()?tW:{status:\"unavailable\"},epitaxyMcpApps:tW,sideSessionProposalPicks:tW,sideSessionProposalWorktreePick:tW,sideSessionOfferCloudStart:tW,sideSessions:H7n()?tW:{status:\"unavailable\"},btwChildSessions:{status:\"unavailable\"},nestedArchiveKeepsFamily:{status:\"unavailable\"},epitaxyMcpAppPane:{status:\"unavailable\"},ccdConnectorTools:{status:\"unavailable\"},ccdTeleportSnapshot:{status:\"unavailable\"}}}";
 // The async feature merger WMr(e), ending in the anchor `return{...dW(),...me}}`.
 const MERGER = "async function WMr(e){let[t,n,r,i,a,o,s,c,l,u,d,f,p,m,h,g,_,v,y,b,x,S,C,w,T,ee,te,ne,re,ie,ae,oe,se,ce,le,ue,de,fe,pe]=await Promise.all([sMr(),TMr((()=>my(\"123929380\"))),TMr((()=>my(\"2940196192\"))),TMr((()=>my(\"4200321681\"))),vW((()=>hW(\"sideSessions\",(()=>my(\"2371478310\"))))),vW((()=>hW(\"btwChildSessions\",nOr))),vW((()=>hW(\"nestedArchiveKeepsFamily\",lOr))),vW((()=>hW(\"epitaxyMcpAppPane\",tOr))),dMr(AV),dMr(jV),MMr(),vW(pU),vW(fkr),DMr(),kMr(),OMr(),FMr(),vW(eU),vW(AOr),vW((()=>hW(\"wslTerminal\",UTr))),vW((()=>hW(\"wslMcp\",jOr))),vW((()=>hW(\"wslPreview\",NOr))),vW((()=>hW(\"wslLocalFiles\",HTr))),vW((()=>hW(\"wslRoutines\",ADr))),vW(NDr),vW((()=>hW(\"ccdTeleportSnapshot\",FOr))),AMr(),jMr(),aMr(),UMr(e?.webContents),Promise.resolve(void 0),Promise.resolve(void 0),pjr(),vW((()=>hW(\"iosSimulatorDuo\",Wkr))),vW((()=>hW(\"trustedFolderSettingsConsent\",NEr))),vW((()=>hW(\"simulatorScreenshotEditor\",bAr))),vW((()=>hW(\"simulatorMiniView\",SAr))),Promise.resolve(void 0),Promise.resolve(void 0),iW(),e?.primeManagedPreviewPolicy?cN():void 0,e?.primeManagedPreviewPolicy?qDr():void 0]),me={telescopeBridge:v,louderPenguin:t,coworkKappa:n,coworkArtifacts:r,coworkAutoModeAlwaysAllowOverride:i,sideSessions:a,btwChildSessions:o,nestedArchiveKeepsFamily:s,epitaxyMcpAppPane:c,coworkWatchRecord:l,coworkCopperHeron:u,coworkWatchers:d,ccdGitEngine:f,sessionPrOwnership:f,violinBow:p,violinBowHomeSettings:m,coworkTextNotTyped:g,sableOtter:re,computerUseAppScoped:_,wslForkSession:y,wslTerminal:b,wslMcp:x,wslPreview:S,sshBrowserPane:hW(\"sshBrowserPane\",_N)?tW:{status:\"unavailable\"},wslLocalFiles:C,wslRoutines:w,ccdConnectorTools:T,ccdTeleportSnapshot:ee,chillingSlothSshPuttyKeyConversion:te,humbleSky:ne,mcpFinishInApp:ie,trayIcon:se,iosSimulatorDuo:ce,trustedFolderSettingsConsent:le,simulatorScreenshotEditor:ue,simulatorMiniView:de};return{...dW(),...me}}";
 // The preferences defaults line Patch 4 flips.
-const PREFS = 'var prefs={sableOtterTerms:[],quietPenguinEnabled:!1,louderPenguinEnabled:!1,rubberDuckEnabled:!1};';
+const PREFS = 'var prefs={sableOtterTerms:[],louderPenguinEnabled:!1,rubberDuckEnabled:!1};';
 
 const FIXTURE = REGISTRY + "\n" + MERGER + "\n" + PREFS + "\n";
 
 const OVERRIDES =
-  ',quietPenguin:{status:"supported"},louderPenguin:{status:"supported"},chillingSlothFeat:{status:"supported"},chillingSlothLocal:{status:"supported"},ccdPlugins:{status:"supported"},computerUse:{status:"supported"},computerUseRollout:{status:"supported"}';
+  ',louderPenguin:{status:"supported"},chillingSlothFeat:{status:"supported"},ccdPlugins:{status:"supported"},computerUse:{status:"supported"},computerUseRollout:{status:"supported"}';
 const LEGACY_OVERRIDES =
   ',quietPenguin:{status:"supported"},louderPenguin:{status:"supported"},chillingSlothFeat:{status:"supported"},chillingSlothLocal:{status:"supported"},ccdPlugins:{status:"supported"},computerUse:{status:"supported"}';
 const ANCHOR = "return{...dW(),...me}}";
@@ -95,7 +96,7 @@ const scratch = join(tmpdir(), `cdb-local-agent-mode-${process.pid}`);
 mkdirSync(scratch, { recursive: true });
 try {
   check("fixture holds the merger anchor once", count(FIXTURE, ANCHOR), 1);
-  check("fixture registry lists quietPenguin: once", count(REGISTRY, "quietPenguin:"), 1);
+  check("fixture registry lists chillingSlothFeat: once", count(REGISTRY, "chillingSlothFeat:"), 1);
   check("fixture registry has upstream's computerUseRollout entry", count(REGISTRY, "computerUseRollout:lMr()"), 1);
 
   let patchMissing = false;
@@ -118,13 +119,13 @@ try {
     check("exit 0", r1.status, 0);
     check("no [FAIL] line", /\[FAIL\]/.test(r1.out), false);
     check(
-      "merger override reported via dW() with 7 keys",
-      r1.out.includes("[OK] feature merger via dW(): 7 features overridden (1 match)"),
+      "merger override reported via dW() with 5 keys",
+      r1.out.includes("[OK] feature merger via dW(): 5 features overridden (1 match)"),
       true
     );
     check(
       "preference defaults flipped",
-      r1.out.includes("[OK] Preferences defaults: quietPenguinEnabled + louderPenguinEnabled -> true (1 match)"),
+      r1.out.includes("[OK] Preferences defaults: louderPenguinEnabled -> true (1 match)"),
       true
     );
     patched = readFileSync(file, "utf8");
@@ -138,7 +139,7 @@ try {
     check("upstream anchor no longer present verbatim", patched.includes(ANCHOR), false);
     check(
       "preference defaults now true",
-      count(patched, "quietPenguinEnabled:!0,louderPenguinEnabled:!0"),
+      count(patched, ",louderPenguinEnabled:!0,"),
       1
     );
     check(
@@ -169,13 +170,13 @@ try {
     const legacyFile = join(scratch, "index-legacy.js");
     const legacyFixture = FIXTURE.replace(ANCHOR, "return{...dW(),...me" + LEGACY_OVERRIDES + "}}");
     check("legacy fixture carries the six-key run", count(legacyFixture, LEGACY_OVERRIDES), 1);
-    check("...and not the seven-key run", count(legacyFixture, OVERRIDES), 0);
+    check("...and not the current run", count(legacyFixture, OVERRIDES), 0);
     writeFileSync(legacyFile, legacyFixture);
     const r3 = runPatch(legacyFile);
     check("exit 1", r3.status, 1);
     check(
       "names the stale six-key run",
-      r3.out.includes("[FAIL] feature merger: pre-2026-10-21 override run found without computerUseRollout"),
+      r3.out.includes("[FAIL] feature merger: override run of an older build found (quietPenguin)"),
       true
     );
     check("does not claim idempotency", r3.out.includes("already present (idempotent)"), false);
@@ -196,7 +197,7 @@ try {
     writeFileSync(v6File, v6Fixture);
     const r5 = runPatch(v6File);
     check("exit 0", r5.status, 0);
-    check("reported via Cz()", r5.out.includes("[OK] feature merger via Cz(): 7 features overridden (1 match)"), true);
+    check("reported via Cz()", r5.out.includes("[OK] feature merger via Cz(): 5 features overridden (1 match)"), true);
     const v6Patched = readFileSync(v6File, "utf8");
     check("override run sits last in the v6 merger", count(v6Patched, "{...Cz(),...we" + OVERRIDES + "}}"), 1);
     check("decoy spread untouched", count(v6Patched, "return{...H(),...x}}"), 1);

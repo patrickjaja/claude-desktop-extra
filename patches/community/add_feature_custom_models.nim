@@ -525,7 +525,8 @@ proc reAll(s: string, r: Regex2): seq[RegexMatch2] =
 
 # H. Hand the Code session manager and upstream's restart function to the
 # module, once, in the manager's constructor (`...,this.sessionLifecycle=new
-# X({startSession:(...e)=>this.startSession(...e),warmSession:...`). The
+# X({...this.commonDeps,startSession:(...e)=>this.startSession(...e),teardownSession:...`;
+# up to v19.39161.7 without commonDeps). The
 # restart function is upstream's own: `async function Sg(e,n,r,i){let
 # {sessionId:a}=r;if(r.query&&(t.ghn.info(`[CCD] Restarting session
 # ${a}'s Claude Code ...`),await e.stopSession(a,i,{stopsShells:!0})),
@@ -538,7 +539,7 @@ const HOST_CALL =
 let restartDefRe =
   re2"""async function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{let\{sessionId:([\w$]+)\}=([\w$]+);if\(([\w$]+)\.query&&\([\w$]+\.[\w$]+\.info\(`\[CCD\] Restarting session \$\{([\w$]+)\}'s Claude Code"""
 let hostSiteRe =
-  re2"""this\.sessionLifecycle=new [\w$]+\(\{startSession:\(\.\.\.([\w$]+)\)=>this\.startSession\(\.\.\.([\w$]+)\),warmSession:"""
+  re2"""this\.sessionLifecycle=new [\w$]+\(\{\.\.\.this\.commonDeps,startSession:\(\.\.\.([\w$]+)\)=>this\.startSession\(\.\.\.([\w$]+)\),teardownSession:"""
 
 proc hostSites(s: string): seq[RegexMatch2] =
   ## The constructor sites whose arrow forwards its own rest parameter.
@@ -547,7 +548,7 @@ proc hostSites(s: string): seq[RegexMatch2] =
       result.add m
 
 let hostEndStateRe =
-  re2"""\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.sessionHost\)\|\|function\(\)\{\}\)\(this,([\w$]+)\),this\.sessionLifecycle=new [\w$]+\(\{startSession:"""
+  re2"""\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.sessionHost\)\|\|function\(\)\{\}\)\(this,([\w$]+)\),this\.sessionLifecycle=new [\w$]+\(\{\.\.\.this\.commonDeps,startSession:"""
 const RESTART_BODY_WINDOW = 700
 
 proc restartFns(s: string): seq[tuple[name: string, at: int]] =
@@ -689,8 +690,8 @@ proc noClassBetween(s: string, a, b: int): bool =
 
 # K. The turn's result, whatever its subtype: the stream's result path ends
 # its message with upstream's own after-turn Remote Control step
-# (`..,g.type==="result"&&g.subtype==="success"&&!g.is_error&&
-# !g.parent_tool_use_id&&!uC(g)&&!i.isRunning&&i.query===e&&
+# (`..,g.type!=="result"||g.subtype!=="success"||g.is_error||
+# g.parent_tool_use_id||uC(g)||i.isRunning||i.query!==e||
 # this.deps.remoteControlLifecycle().raiseOwedLapseNotice(i)}`), after
 # `turnResultHandler().handleResultMessage(o,g)` closed the turn's cycle.
 # Right before it we add the same test without the success and not-running
@@ -701,7 +702,7 @@ proc noClassBetween(s: string, a, b: int): bool =
 const RESULT_CALL =
   "((globalThis.__cdbCustomModels&&globalThis.__cdbCustomModels.turnResult)||function(){})"
 let resultCallerRe =
-  re2"""([\w$]+)\.type==="result"&&([\w$]+)\.subtype==="success"&&!([\w$]+)\.is_error&&!([\w$]+)\.parent_tool_use_id&&!([\w$]+)\(([\w$]+)\)&&!([\w$]+)\.isRunning&&([\w$]+)\.query===([\w$]+)&&this\.deps\.remoteControlLifecycle\(\)\.raiseOwedLapseNotice\(([\w$]+)\)"""
+  re2"""([\w$]+)\.type!=="result"\|\|([\w$]+)\.subtype!=="success"\|\|([\w$]+)\.is_error\|\|([\w$]+)\.parent_tool_use_id\|\|([\w$]+)\(([\w$]+)\)\|\|([\w$]+)\.isRunning\|\|([\w$]+)\.query!==([\w$]+)\|\|this\.deps\.remoteControlLifecycle\(\)\.raiseOwedLapseNotice\(([\w$]+)\)"""
 let resultEndStateRe =
   re2"""([\w$]+)\.type==="result"&&!([\w$]+)\.parent_tool_use_id&&!([\w$]+)\(([\w$]+)\)&&([\w$]+)\.query===([\w$]+)&&\(\(globalThis\.__cdbCustomModels&&globalThis\.__cdbCustomModels\.turnResult\)\|\|function\(\)\{\}\)\(([\w$]+)\),"""
 const RESULT_HANDLER_WINDOW = 8000
@@ -1106,7 +1107,7 @@ proc apply*(input: string): string =
     elif result.count("globalThis.__cdbCustomModels.sessionHost)") > 0:
       echo "  [FAIL] custom models: a sessionHost() call is present but not in the session manager's constructor - re-audit sub-patch H"
     elif pristine != 1:
-      echo "  [FAIL] custom models: expected exactly 1 `this.sessionLifecycle=new X({startSession:(...e)=>this.startSession(...e),warmSession:`, found " &
+      echo "  [FAIL] custom models: expected exactly 1 `this.sessionLifecycle=new X({...this.commonDeps,startSession:(...e)=>this.startSession(...e),teardownSession:`, found " &
         $pristine & " - the session manager's constructor moved; re-audit sub-patch H"
     else:
       let at = hostSites(result)[0].boundaries.a

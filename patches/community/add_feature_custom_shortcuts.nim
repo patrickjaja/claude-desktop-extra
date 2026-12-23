@@ -5,29 +5,31 @@
 # now on queued messages (issues #350, #352), Cancel Quick write (#394), and
 # Stop Computer Use.
 #
-# Sub-patches (names as of v19.39161.7):
+# Sub-patches (names as of v19.56994.1):
 #   A  injects js/custom_shortcuts_main.js (with js/custom_shortcuts_page.js
 #      embedded) after the bundle's "use strict"; prologue (at the head if absent).
-#   B  Cancel Quick write: upstream's Quick write controller (class `Re`, X11 and
-#      Wayland alike) is kept where the action finds it:
-#        n.initSableOtter(o,(async()=>!0))}exports.initSableOtterLinux=rt
-#        -> n.initSableOtter(globalThis.__cdbQuickWriteController=o,(async()=>!0))
+#   B  Cancel Quick write: upstream's Quick write controller (class `ze`) is kept
+#      where the action finds it, at both places upstream starts one: on X11 (and
+#      on the Wayland desktops fix_quick_write_wayland serves), and on upstream's
+#      own Wayland route:
+#        n.initSableOtter(new ze(e,o),(async()=>!0))
+#        -> n.initSableOtter(globalThis.__cdbQuickWriteController=new ze(e,o),...)
+#        n.initSableOtter(r,(async()=>!0))
+#        -> n.initSableOtter(globalThis.__cdbQuickWriteController=r,...)
 #      A reference, nothing else: only the action reads it, so with the switch
 #      off or no key set upstream runs as before. B also asserts the members of
 #      that controller the action relies on (ENGINE); a renamed one stops the
 #      build instead of leaving a shortcut that does nothing.
 #   C  Stop Computer Use: upstream's "stop every holder" is kept where the action
-#      finds it, as a statement right after `nTi`, the way its Escape goes:
-#        function eTi(){if(yI>0){yI--,R.debug("[cu-esc] escape absorbed
-#          (model-synthesized)");return}nTi()}
-#        function nTi(){(!Jwi||rTi(Jwi,"[cu-esc] escape pressed").length===0)
-#          &&R.debug("[cu-esc] escape with no holder, dropping")}
-#        -> globalThis.__cdbCuStopAll=e=>Jwi?rTi(Jwi,e):[];
-#      rTi(stop, why) stops the lock holder and every single-app holder and
-#      returns their session ids; Jwi is the stop callback, unset until the main
+#      finds it, as a statement right after `Zwr`, the way its Escape goes:
+#        function Ywr(){TO>0?TO--:Zwr()}
+#        function Zwr(){Uwr&&Qwr(Uwr,"[cu-esc] escape pressed")}
+#        -> globalThis.__cdbCuStopAll=e=>Uwr?Qwr(Uwr,e):[];
+#      Qwr(stop, why) stops the lock holder and every single-app holder and
+#      returns their session ids; Uwr is the stop callback, unset until the main
 #      window is up. Nothing calls the export but the action, so upstream runs as
-#      before. C asserts that eTi falls through to nTi, that rTi walks both kinds
-#      of holders, and that Jwi is set together with the cuLockChanged listener.
+#      before. C asserts that Ywr falls through to Zwr, that Qwr walks both kinds
+#      of holders, and that Uwr is set together with the cuLockChanged listener.
 #      Independent of add_feature_cu_escape_abort (runs before) and
 #      fix_computer_use_linux (runs after): neither touches these functions.
 #
@@ -56,13 +58,17 @@ const MARKERS =
 
 const
   CONTROLLER = "globalThis.__cdbQuickWriteController="
-  # Groups: 0 the glue chunk, 1 the controller, 2 what follows.
+  # Groups: 0 the call, 1 the controller, 2 what follows.
   INIT_OLD =
-    re2"""([\w$]+)\.initSableOtter\(([\w$]+)(,\(async\(\)=>!0\)\)\}exports\.initSableOtterLinux=)"""
+    re2"""([\w$]+\.initSableOtter\()(new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+)(,\(async\(\)=>!0\)\))"""
   INIT_NEW =
-    re2"""[\w$]+\.initSableOtter\(globalThis\.__cdbQuickWriteController=[\w$]+,\(async\(\)=>!0\)\)\}exports\.initSableOtterLinux="""
+    re2"""[\w$]+\.initSableOtter\(globalThis\.__cdbQuickWriteController=(?:new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+),\(async\(\)=>!0\)\)"""
+  INIT_SITES = 2
+  # The function both sites are in, up to its export.
+  INIT_TAIL =
+    re2"""\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(.{0,100}\)\{let\{onWayland:[^;]*;[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\)\}else [^;]*;[^;]*\}exports\.initSableOtterLinux="""
   ENGINE = [
-    ("nativeEvent()", re2"""nativeEvent\([\w$]+\)\{[\w$]+\.kind===["`]hold["`]"""),
+    ("nativeEvent()", re2"""nativeEvent\([\w$]+\)\{if\([\w$]+\.kind===["`]tap["`]"""),
     ("a stray key", re2"""\.kind===["`]stray["`]\?\(this\.hold\.strayed=!0,"""),
     (
       "a stray hold is not started",
@@ -70,7 +76,15 @@ const
     ),
     (
       "a hold begins and ends",
-      re2"""this\.hold=\{key:[\w$]+\.key,from:Date\.now\(\),until:null,strayed:!1\}:\(this\.hold\.until=Date\.now\(\),""",
+      re2"""this\.hold=\{key:[\w$]+\.key,from:Date\.now\(\),until:null,strayed:!1\}\}else this\.hold\.until=Date\.now\(\),""",
+    ),
+    (
+      "a hold kept on by a double tap",
+      re2"""this\.hold=\{key:["`]dictate["`],from:Date\.now\(\),until:null,strayed:!1,latched:!0\}""",
+    ),
+    (
+      "unlatch()",
+      re2"""unlatch\(\)\{this\.isLatched&&\(this\.hold\.until=Date\.now\(\),this\.emit\(["`]hold["`]""",
     ),
     (
       "cancelQuietly()",
@@ -93,9 +107,9 @@ proc esc(name: string): string =
 
 const
   STOP_MARKER = "globalThis.__cdbCuStopAll="
-  # Groups: 0 nTi, 1 the stop callback, 2 rTi, 3 the callback again.
+  # Groups: 0 Zwr, 1 the stop callback, 2 Qwr, 3 the callback again.
   ESC_STOP =
-    re2"""function ([\w$]+)\(\)\{\(!([\w$]+)\|\|([\w$]+)\(([\w$]+),["'`]\[cu-esc\] escape pressed["'`]\)\.length===0\)&&[\w$]+\.debug\(["'`]\[cu-esc\] escape with no holder, dropping["'`]\)\}"""
+    re2"""function ([\w$]+)\(\)\{([\w$]+)&&([\w$]+)\(([\w$]+),["'`]\[cu-esc\] escape pressed["'`]\)\}"""
 
 proc injection(): string =
   if MAIN_JS.count(PLACEHOLDER) != 1 or MAIN_JS.count(MARKER) != 1 or
@@ -125,23 +139,29 @@ proc keepController(s: string): string =
       )
   let ours = s.findAll(INIT_NEW).len
   let old = s.findAll(INIT_OLD)
-  if ours == 1 and old.len == 0:
-    echo "  [OK] B Quick write controller: already kept (idempotent)"
-    return s
-  if ours != 0 or old.len != 1:
+  if s.findAll(INIT_TAIL).len != 1:
     raise newException(
       ValueError,
-      "B Quick write controller: expected 1 upstream site, found " & $old.len & " (and " &
-        $ours & " patched)",
+      "B Quick write controller: the two starts (X11, upstream's Wayland route) are not in initSableOtterLinux as expected",
     )
-  let m = old[0]
-  result =
-    s[0 ..< m.boundaries.a] & s[m.group(0)] & ".initSableOtter(" & CONTROLLER &
-    s[m.group(1)] & s[m.group(2)] & s[m.boundaries.b + 1 .. ^1]
-  if result.findAll(INIT_NEW).len != 1 or result.findAll(INIT_OLD).len != 0:
+  if ours == INIT_SITES and old.len == 0:
+    echo "  [OK] B Quick write controller: already kept (idempotent)"
+    return s
+  if ours != 0 or old.len != INIT_SITES:
+    raise newException(
+      ValueError,
+      "B Quick write controller: expected " & $INIT_SITES & " upstream sites, found " &
+        $old.len & " (and " & $ours & " patched)",
+    )
+  result = s.replace(
+    INIT_OLD,
+    proc(m: RegexMatch2, s: string): string =
+      s[m.group(0)] & CONTROLLER & s[m.group(1)] & s[m.group(2)],
+  )
+  if result.findAll(INIT_NEW).len != INIT_SITES or result.findAll(INIT_OLD).len != 0:
     raise
       newException(ValueError, "B Quick write controller: not there after the rewrite")
-  echo "  [OK] B Quick write controller: kept (1 site)"
+  echo "  [OK] B Quick write controller: kept (2 sites)"
 
 proc keepStopAll(s: string): string =
   proc once(what: string, pat: Regex2) =
@@ -165,11 +185,7 @@ proc keepStopAll(s: string): string =
     )
   once(
     "the Escape handler that falls through to " & fn,
-    re2(
-      "\\[cu-esc\\] escape absorbed \\(model-synthesized\\)[\"'`]\\);return\\}" & esc(
-        fn
-      ) & "\\(\\)\\}"
-    ),
+    re2("function [\\w$]+\\(\\)\\{[\\w$]+>0\\?[\\w$]+--:" & esc(fn) & "\\(\\)\\}"),
   )
   once(
     all & "(stop, why) over both kinds of holders",

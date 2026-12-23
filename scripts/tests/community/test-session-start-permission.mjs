@@ -593,6 +593,7 @@ try {
       ["broker method missing", original.replace("async forceAskVerdict(", "async forceAskVerdictX(")],
       ["org-policy call site missing", original.replace('"org_requires_approval"', '"org_other"')],
       ["own-ask-rules call site missing", original.replace('"desktop_ccd_own_ask_rules_read"', '"desktop_other"')],
+      ["raiseCard wrapped by something else", original.replace("return this.raiseCard(s,A,{signal:o,keeps:!1})", "return t.TF(this.raiseCard(s,A,{signal:o,keeps:!1}))")],
       ["unattended call site missing", original.replace("||t.qn(e,(e=>this.config", "||t.qx(e,(e=>this.config")]
     ];
     for (const [label, text] of broken) {
@@ -655,7 +656,7 @@ try {
     const wiring = brokerSrc.match(/\.__cdbSessionStartDeps=\{starts:this\.[\w$]+,forceAsk:this\.[\w$]+,lookups:this\.[\w$]+,answers:this\.[\w$]+\}/g);
     assert.equal(wiring?.length, 1, "real broker constructor wires the prompter once");
     assert.ok(method.includes("__cdbStartDeps=this.__cdbSessionStartDeps"), "the hook reads the wiring");
-    const gate = brokerSrc.match(/function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(!([\w$]+)\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|(?:[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)\|\|)?[\w$]+\([\w$]+,[\w$]+,[\w$]+\)(?:\+[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)>10|>=10)\}/);
+    const gate = brokerSrc.match(/function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+,[\w$]+\)\{if\(!(?:([\w$]+)\.)?([\w$]+)\.has\([\w$]+\)[^{}]*;return [\w$]+\.[\w$]+\([\w$]+\)\|\|[\w$]+\([\w$]+,[\w$]+,[\w$]+\)\|\|(?:[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)\|\|)?[\w$]+\([\w$]+,[\w$]+,[\w$]+\)(?:\+[\w$]+\.[\w$]+\([\w$]+,[\w$]+\)>10|>=10)\}/);
     assert.ok(gate && method.includes(gate[1] + "("), "real start gate found and called by the hook");
     const apiChunk = brokerSrc.match(new RegExp(`(?:^|[^\\w$.])${api.replace(/\$/g, "\\$")}=require\\("\\./(index[\\w.-]*\\.js)"\\)`))[1];
     const apiSrc = parts.get(apiChunk);
@@ -678,13 +679,18 @@ try {
     const soft = obj => new Proxy(obj, { get: (t, k) => (k in t ? t[k] : (k === "then" || typeof k === "symbol") ? undefined : stub) });
     const realWin = new FakeWin();
     let mainWin = realWin;
-    const nsOverrides = { [tfName]: () => false, [hmName]: () => false, [qnName]: () => false, [kName]: async () => false,
+    // v19.56994.1 raises the card through its answer-time note, `t.gMt(this.raiseCard(...))`.
+    const noteName = method.match(/;return [\w$]+\.([\w$]+)\(this\.raiseCard\(/)?.[1];
+    let noted = 0;
+    if (noteName) assert.ok(method.includes(`__cdbStartResult=await ${api}.${noteName}((`), "the dialog goes through the answer-time note");
+    const nsOverrides = { ...(noteName ? { [noteName]: p => { noted++; return p; } } : {}), [tfName]: () => false, [hmName]: () => false, [qnName]: () => false, [kName]: async () => false,
       ...(planNs ? { [planNs]: { Plan: "plan", Auto: "auto", Bypass: "bypassPermissions" } } : {}) };
     Object.defineProperty(nsOverrides, mainExport, { get: () => mainWin });
     const passthrough = new Set(["Promise", "Object", "Array", "JSON", "Date", "Error", "TypeError", "Set", "Map", "WeakMap", "String", "Number",
       "Boolean", "Symbol", "Math", "RegExp", "undefined", "NaN", "Infinity", "globalThis", "process", "require", "isFinite", "parseInt", "Reflect"]);
     const explicit = { [api]: soft(nsOverrides), ...(uuidNs ? { [uuidNs]: { randomUUID: () => "req-" + Math.random() } } : {}), [identity]: x => x, ...(suggestionFilter ? { [suggestionFilter]: (_s, _t, x) => x } : {}),
-      [gate[2]]: new Set([START]), setTimeout: () => ({ unref() {} }), clearTimeout() {} };
+      // The start tools' set: a local, or (v19.56994.1) an export of a sibling chunk.
+      ...(gate[2] ? { [gate[2]]: soft({ [gate[3]]: new Set([START]) }) } : { [gate[3]]: new Set([START]) }), setTimeout: () => ({ unref() {} }), clearTimeout() {} };
     const scope = new Proxy({}, {
       has: (t, k) => typeof k !== "symbol" && !passthrough.has(k),
       get: (t, k) => typeof k === "symbol" ? undefined : Object.hasOwn(explicit, k) ? explicit[k] : stub
@@ -739,6 +745,7 @@ try {
       ipc(R.handlers, "cdb-session-start:set", true);
       dialogAnswer = async () => ({ response: 0 });
       assert.equal((await ask()).behavior, "deny");
+      if (noteName) assert.ok(noted > 0, "upstream's note saw the dialog's answer");
       assert.equal(realCalls.at(-1).w, realWin); assert.equal(realCalls.at(-1).options.defaultId, 0); assert.equal(realCalls.at(-1).options.cancelId, 0);
     });
     await test("real release: Allow always stores the project key; the next ask in it is auto-allowed", async () => {

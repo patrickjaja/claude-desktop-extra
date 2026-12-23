@@ -48,6 +48,8 @@ With approval on, Computer Use refuses:
 
 Apps are matched by their app id (the .desktop id and its aliases), never by a window title or display name. Where the session has a hit test, a click on one of Claude's own windows is refused as well.
 
+Apps on Anthropic's list of apps Computer Use must not touch, and apps you or your organization denied, are refused on every session, also by the program they start: a flatpak, a snap, an AppImage or an app whose .desktop file has another name counts as the app on the list. An app you had approved is refused from the next tool call on once it is on such a list. This changes nothing about what Claude may do in the other apps you approved.
+
 What screenshots show and how input is checked depends on the session:
 
 | Session | Screenshots | Input check |

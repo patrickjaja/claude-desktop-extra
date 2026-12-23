@@ -186,6 +186,7 @@ function makeRig(host, files = {}, opts = {}) {
         state.stats++;
         return { ino: 7, size: t.length, mtimeMs: h, isSocket: () => false, isDirectory: () => false };
       }
+      if (path.dirname(String(p)) === "/usr/share/applications" && path.basename(String(p)) in APPS) return { size: String(APPS[path.basename(String(p))]).length, isFile: () => true, isSocket: () => false, isDirectory: () => false };
       const r = realpath(p);
       if (r in SOCKETS) return { dev: 1, ino: SOCKETS[r], isSocket: () => true, isDirectory: () => false };
       if (r === "/tmp/cutest/plainfile") return { dev: 1, ino: 99, isSocket: () => false, isDirectory: () => false };

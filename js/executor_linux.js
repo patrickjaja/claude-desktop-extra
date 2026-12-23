@@ -1702,6 +1702,8 @@ export function createRustLinuxBackend() {
       for (const window of windows) {
         if (!visibleForHitTest(window)) continue
         const bundleId = normalizeBundleIdFromWindow(window)
+        // For upstream's denied-app checks (js/cu_exec_ids.js).
+        if (bundleId) globalThis.__cdbCuExecIds?.seen(bundleId, window.pid)
         if (!bundleId || byBundleId.has(bundleId)) continue
         byBundleId.set(bundleId, {
           bundleId,

@@ -1,5 +1,7 @@
 # Built-in MCP Servers - Claude Desktop v1.13576.0
 
+> **Roster re-verified against v19.56994.1** (2026-12-23; bump v19.39161.7 -> v19.56994.1, Electron 45.7.0 -> 45.8.2, diffed against a pristine v19.39161.7 extract): **one server added: `ccd_cloud_tasks`** (see "CCD Cloud Tasks" below). `registerInternalMcpServer` still exported once, now `registerInternalMcpServer:()=>Vze` (was `WVe`). Server-uuid map 30 -> 31 entries (`ccd_cloud_tasks:"0fd15d15-bc5f-45ae-815a-4979e3c8b35c"`; the separate small map lists it as `null`, like `office` and `"remote-devices"`). Tools: `ccd_session` lost **`mark_chapter`** (the session start now passes `toolAliases:{mcp__ccd_session__mark_chapter:"MarkChapter"}`, so an old call goes to a `MarkChapter` tool outside this server); `session_info` gained **`conversation_search`, `recent_chats`, `read_conversation`**. `mcp__<server>__<tool>` literals `157/96 -> 157/93`, `serverName:` `191 -> 192`, `{name:"...",description:` sweep `200 -> 183` (most of the difference is schema text of `bash`, `edit`, `glob`, `grep`, `read` and `write`, which no longer appear). `@anthropic-ai/claude-agent-sdk` `0.3.355` (was `0.3.354`; 1 copy). Bundled MCP files unchanged in size: `github-mcp-server` 25,866,400 B, `office365-mcp-stdio.mjs` 7,491,649 B, `pdfExtractorProcess.mjs` 466,960 B, `pdf.worker.mjs` 1,089,813 B.
+>
 > **Roster re-verified against v19.28495.1** (2026-12-16; bump v19.9903.1 -> v19.28495.1, Electron unchanged, diffed against a pristine v19.9903.1 extract): **one server added: `claude-app-views`** (a per-session SDK-type server, see "App views (`claude-app-views`)" under the SDK-type section; no platform check seen on its registration path). No server removed or renamed. `registerInternalMcpServer` still exported once, now `registerInternalMcpServer:()=>WVe` (was `mVe`). Server-uuid map (30 entries around `ccd_turn`) unchanged; the new server's data-flow id sits in a separate small map (`"claude-app-views":"1dfb2255-5363-4028-b956-75f8087e2ce0"`, next to `"claude-in-chrome"`, `"computer-use"`, `visualize`, `memory`, `office:null`, `"remote-devices":null`). `mcp__<server>__<tool>` literals `166/94 -> 167/94` (unique set identical: the new tools are built from template literals `` `mcp__${hrr}__${grr}` ``, so they are not plain literals). `serverName:` `183 -> 189`, `{name:"...",description:` sweep `189/173` (identical set). `@anthropic-ai/claude-agent-sdk` `0.3.347` (was `0.3.345`; 1 copy). Bundled MCP files (v19.9903.1 -> v19.28495.1): `github-mcp-server` 24,936,610 B -> 25,866,400 B, `office365-mcp-stdio.mjs` 7,234,070 B -> 7,625,536 B, `pdfExtractorProcess.mjs` 457,601 B -> 457,896 B, `pdf.worker.mjs` 1,089,813 B (unchanged).
 >
 > **Roster re-verified against v19.9903.0** (2026-12-10; major bump v18.57950.2 -> v19.9903.0, Electron 45.6.1 -> 45.7.0, diffed against a pristine v18.57950.2 extract): **no server added, removed or renamed.** `registerInternalMcpServer` still exported once, now `registerInternalMcpServer:()=>hVe`. Server-uuid map unchanged (`30` entries). `mcp__<server>__<tool>` literals: `162/91 -> 166/94` (**+3 unique**: `mcp__Claude_Browser__computer`, `mcp__claude-code-remote__list_events`, `mcp__memory__marker_only_not_a_tool_call`; 0 removed). `serverName:` -> **183** (181). `{name:"...",description:` sweep -> `189/173` (unchanged). `@anthropic-ai/claude-agent-sdk` `0.3.341` (unchanged; 1 copy). Bundled MCP files: `github-mcp-server` 24,936,610 B (unchanged), `office365-mcp-stdio.mjs` 7,234,070 B (was 7,171,712 B), `pdfExtractorProcess.mjs` 457,601 B (was 451,728 B), `pdf.worker.mjs` 1,089,813 B (unchanged).
@@ -411,7 +413,7 @@ An AI-powered inbox scanner that reads from user's remote MCP servers (Gmail, Sl
 |------|-------------|
 | `spawn_task` | Spin off a parallel task into a separate Claude Code Desktop session |
 | `dismiss_task` | Dismiss a spawned task (present since at least v1.40609.0; was missing from this table) |
-| `mark_chapter` | Flag an out-of-scope issue for a separate background task |
+| `mark_chapter` | **Removed in v19.56994.1** (aliased to `MarkChapter`). Was: flag an out-of-scope issue for a separate background task |
 | `start_session` | Start a separate Claude Code session for a task while staying with the user; `initiation` says who wants it (`user_asked` starts it now and returns its id, `own_initiative` only proposes it and the card expires after `__` days). Flag `2371478310` |
 | `hand_off_to_session` | Hand the current conversation off to another session. Flag `2371478310` |
 | `list_start_targets` | List the targets a new session can be started on (local, remote/SSH, cloud), with the `cwd`, `environment`, `sourceBranch`, `branchName` and `preset` each one accepts |
@@ -644,6 +646,21 @@ Lets a Code session read and change the user's Code-tab preferences. Every write
 | `get_settings` | Read the Code-tab preferences: session auto-archiving, branch prefix, notifications, keep-awake, the Remote Control default for new sessions, default output style. Each key comes back with its current value, the values `set_setting` accepts, one line of purpose, and a reason when it is locked |
 | `set_setting` | Change exactly one settable key by its `get_settings` name (for example `auto_archive_on_pr_close`). Applied via `c.apply(value,{applyInRenderer})`, and the reply tells the user where to change it back |
 
+### 30. CCD Cloud Tasks
+
+| Field | Value |
+|-------|-------|
+| Server name | `"ccd_cloud_tasks"` |
+| Gating | `isEnabled`: Code session whose CLI runs on the SSH host (`cliOnSshHost===!0`), with claude.ai product features; calls are answered only with GrowthBook `3321222311` on (`be()` in v19.56994.1) |
+| Platform | All - no platform check in `isEnabled` or `be()`; not verified at run time |
+
+**New in v19.56994.1.** Carries Claude Code's own `RemoteTrigger` tool for sessions on an SSH host: the app sends the request to claude.ai with the session's sign-in, so cloud scheduled tasks (claude.ai/code/routines) work there. The tools are marked `keptFromClaude:!0`, so the model does not see them.
+
+| Tool | Description |
+|------|-------------|
+| `read` | `list`, `get`, `list_runs`, `get_run_log`, `list_environments`, `list_self_hosted_environments` (GET requests) |
+| `write` | `create`, `update`, `run`, `create_webhook_trigger` (POST requests) |
+
 ## Per-Session Dynamic MCP Servers (SDK-type)
 
 Claude Desktop creates 4 additional MCP servers **dynamically per cowork/dispatch session** (5 for first-party cowork sessions since v1.49585.0, which also get the `memory` cloud-memory relay described below). These are NOT registered via `LYA()` - they are created inline in the session manager and passed to the Claude Code CLI via `sdkMcpServers` in `--mcp-config`.
@@ -714,6 +731,9 @@ Claude Desktop creates 4 additional MCP servers **dynamically per cowork/dispatc
 |------|----------|-------------|
 | `list_sessions` | `qdt` | List child sessions and all sessions |
 | `read_transcript` | `zdt` | Read transcript of a session |
+| `conversation_search` | `VKn` | Search past chats, or one chat with `within_conversation_id`. **New in v19.56994.1**, with the two below; added only when past chats are offered to the session (`pastChatsSwitch()`) |
+| `recent_chats` | `HKn` | List recent chats |
+| `read_conversation` | `UKn` | Read a chat page by page (`page_token`) |
 
 ### 16. Workspace
 

@@ -176,7 +176,7 @@ const OUR_LOST = (/var __LK_LOST=("(?:[^"\\]|\\.)*")/.exec(handlerSrc) || [])[1]
 console.log("\n[B] upstream's dispatcher, session context and lock users (pristine bundle)");
 const LOCK_BRANCH_RE = /else if\(([\w$]+)\.checkCuLock\)\{let ([\w$]+)=await\(\1\.checkExclusiveLock\?\.\(\)\?\?\1\.checkCuLock\(\)\);if\(\2\.holder!==void 0&&!\2\.isSelf\)return\{content:\[\{type:"text",text:\1\.formatLockHeldMessage\?\.\(\2\.holder\)\?\?([\w$]+)\}\],isError:!0,telemetry:\{error_kind:"cu_lock_held"\}\}/;
 // v6.28899.2 stores the app-scoped test first: `let D=Bs(d);if(D&&r.checkCuLock){`.
-const APP_BRANCH_RE = /(?:if\(|let [\w$]+=)([\w$]+)\(([\w$]+)\)(?:&&|;if\([\w$]+&&)([\w$]+)\.checkCuLock\)\{let ([\w$]+)=await\(\3\.checkExclusiveLock\?\.\(\)\?\?\3\.checkCuLock\(\)\);if\(\2!=="app_release"&&\4\.holder!==void 0&&!\4\.isSelf\)return\{content:\[\{type:"text",text:\3\.formatLockHeldMessage\?\.\(\4\.holder\)\?\?([\w$]+)\}\],isError:!0,telemetry:\{error_kind:"cu_lock_held"\}\}/;
+const APP_BRANCH_RE = /(?:if\(|let [\w$]+=)([\w$]+)\(([\w$]+)\)(?:&&|(?:,[^;]{0,200})?;if\([\w$]+&&)([\w$]+)\.checkCuLock\)\{let ([\w$]+)=await\(\3\.checkExclusiveLock\?\.\(\)\?\?\3\.checkCuLock\(\)\);if\(\2!=="app_release"&&\4\.holder!==void 0&&!\4\.isSelf\)return\{content:\[\{type:"text",text:\3\.formatLockHeldMessage\?\.\(\4\.holder\)\?\?([\w$]+)\}\],isError:!0,telemetry:\{error_kind:"cu_lock_held"\}\}/;
 const EXEMPT_RE = /let ([\w$]+)=([\w$]+)\(([\w$]+),([\w$]+)\),([\w$]+)=([\w$]+)\(\3\)\|\|\3==="wait"\|\|\3==="switch_display"\|\|\1,/;
 const ACQUIRE_RE = /if\(([\w$]+)\)\{await\(([\w$]+)\.acquireCuLock\?\.\(\)\);let ([\w$]+)=await \2\.checkCuLock\(\);if\(!\3\.isSelf\)return [\w$]+\(\{content:\[\{type:"text",text:\(\3\.holder===void 0\?void 0:\2\.formatLockHeldMessage\?\.\(\3\.holder\)\)\?\?([\w$]+)\}\],isError:!0,telemetry:\{error_kind:"cu_lock_held"\}\},[\w$]+,"lock_lost"\)/;
 const disp = partOf(P, (b) => LOCK_BRANCH_RE.test(b));
@@ -378,7 +378,7 @@ if (coworkPart && /\.[\w$]+\.release\(([\w$]+)\.sessionId\),(?:[\w$.]+\(\1\.sess
 } else ok(false, "local Cowork: turn completion releases the lock");
 // The Escape stop handler upstream passes to its Escape and Stop sharing aborts.
 // v6.28899.2 notes the stop time first (`Dya(e),`). v18.19841.1 passes `(e,t)=>{...}` and `{interruptedBy:t}`.
-const STOP_RE = /let ([\w$]+)=((?:\([\w$]+,[\w$]+\)|[\w$]+)=>\{)(?:[\w$]+\([\w$]+\),)?([\w$]+)\(\)\?\.stopSession\([\w$]+\),([\w$]+)\(\)\?\.stopSession\([\w$]+(?:,[^)]*)?\),([\w$]+)\([\w$]+,"esc"\);/;
+const STOP_RE = /let ([\w$]+)=((?:\([\w$]+,[\w$]+\)|[\w$]+)=>\{)(?:[\w$]+\([\w$]+\),){0,3}([\w$]+)\(\)\?\.stopSession\([\w$]+\),([\w$]+)\(\)\?\.stopSession\([\w$]+(?:,[^)]*)?\),([\w$]+)\([\w$]+,"esc"\);/;
 const stopPart = partOf(Q, (b) => STOP_RE.test(b));
 const sm = stopPart && STOP_RE.exec(stopPart.body);
 ok(!!sm && countRe(stopPart.body, STOP_RE) === 1, "the Escape stop handler stops the id in both session managers", sm && sm[3] + "() / " + sm[4] + "()");
@@ -421,8 +421,8 @@ function escapeRig(lock, opts) {
   const shareDecl = new RegExp("function " + esc(share) + "\\(\\)\\{[^{}]*\\}process\\.platform===\"linux\"&&\\(globalThis\\.__cdbCuShareEnded=" + esc(share) + "\\);").exec(patched)[0];
   const abiName = new RegExp("function " + esc(share) + "\\(\\)\\{" + esc(fJ) + "&&([\\w$]+)\\(").exec(patched)[1];
   const hSrc = fnSrc(patched, handler);
-  const ibiName = /return\}([\w$]+)\(\)\}$/.exec(hSrc)[1];
-  const logName = /([\w$]+)\.debug\(/.exec(hSrc)[1];
+  const ibiName = /--:([\w$]+)\(\)\}$/.exec(hSrc)[1];
+  const logName = /([\w$]+)\.info\(`/.exec(fnSrc(patched, abiName))[1];
   const calls = [], logs = [];
   const map = {};
   map[u] = { globalShortcut: { register: (k, f) => { calls.push(["register", k, f]); return opts.regOk ? opts.regOk() : true; }, unregister: (k) => calls.push(["unregister", k]) } };
@@ -899,7 +899,7 @@ ok(J(clickTools) === J(["double_click", "left_click", "middle_click", "right_cli
 // Our block keeps the stricter rule (session.isAborted() || timeLimitPassed): an
 // after-turn call is refused / its glide aborted, never acted on (see the INFO line).
 const ADAPTER_AFTER_TURN = /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0&&\1\.agentActsAfterTurn\?\.\([\w$]+\(\)\)!==!0\|\|/;
-const adapterPart = partOf(P, (b) => /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0(?:&&\1\.agentActsAfterTurn\?\.\([\w$]+\(\)\)!==!0)?\|\|([\w$]+)\.timeLimitPassed,(?:stopCount:[^,]+,)?(?:(?!isAborted:|isUnattended:|getPointerActionsBackToBack:)[\w$]+:[^,{}]*,){0,8}isUnattended:(?:\1\.isUnattendedSession|\(\)=>\1\.isUnattendedSession\?\.\(\)===!0[^,]*),(?:onAppCapture:[\w$]+=>\{\},)?getPointerActionsBackToBack:\(\)=>\2\.anyRunning[,}]/.test(b));
+const adapterPart = partOf(P, (b) => /isAborted:\(\)=>([\w$]+)\.isAborted\?\.\(\)===!0(?:&&\1\.agentActsAfterTurn\?\.\([\w$]+\(\)\)!==!0)?\|\|([\w$]+)\.timeLimitPassed,(?:stopCount:[^,]+,)?(?:(?!isAborted:|isUnattended:|getPointerActionsBackToBack:)[\w$]+:[^,{}]*,){0,8}isUnattended:(?:\1\.isUnattendedSession|\(\)=>\1\.isUnattendedSession\?\.\(\)===!0[^,]*),(?:phoneMayAnswer:\1\.phoneMayAnswer,)?(?:onAppCapture:[\w$]+=>\{\},)?getPointerActionsBackToBack:\(\)=>\2\.anyRunning[,}]/.test(b));
 // v19.39161.1 adds the card-return fields between stopCount and isUnattended
 // (`goesOnAfterOsPermissions:()=>..,bringsCardBack:()=>..,onAllowedOnCardBroughtBack:X,onWentOnAfterOsPermissions:Y,`).
 // v6.28899.2: the adapter takes the whole state and destructures it (`function ht(e,r){let{altToolModeCalls:a}=r,...`).

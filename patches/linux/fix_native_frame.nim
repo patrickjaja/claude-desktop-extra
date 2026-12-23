@@ -169,7 +169,7 @@ proc overlayRe(gate: string): Regex2 =
   re2(
     r"""(([\w$]+)=[\w$]+===[\w$]+\?(?:[\w$]+===["`]main["`]&&[\w$]+===void 0&&[\w$]+&&[\w$]+\(\)\|\|)?[\w$]+\(\)\|\|[\w$]+\(\):[\w$]+\[[\w$]+\?["`]dark["`]:["`]light["`]\],([\w$]+)=[\w$]+\?[\w$]+\?["`]#[0-9a-fA-F]+["`]:["`]#[0-9a-fA-F]+["`]:)""" &
       gate & r"""([\w$]+\?[\w$]+\(([\w$]+)\):)(?:""" & gate &
-      r"""([\w$]+)\?[\w$]+\(([\w$]+),([\w$]+)\):)?(([\w$]+);return [\w$]+\?\{color:([\w$]+),)"""
+      r"""([\w$]+)\?[\w$]+\(([\w$]+),([\w$]+)\):)?(([\w$]+)(?:;return [\w$]+\?|,\[[\w$]+,[\w$]+\]=[^;{}]*;return)\{color:([\w$]+),)"""
   )
 
 proc overlayOk(s: string, m: RegexMatch2): bool =
@@ -404,6 +404,12 @@ proc apply*(input: string): string =
   #   through the same blend function). Both are gated, so in Linux integrated
   #   mode every bar keeps the plain background:
   #   `!(G)&&i?qli(c):!(G)&&n?Gli(c,n):c`.
+  #
+  # v19.56994.1 (helper `V9i(e,t,n,r)`, `r` = the window is inactive) picks the
+  # symbol colors in one more declarator and returns a single object:
+  #   d=i?c?"#efefef":"#0b0b0b":a?N9i(l):n?j9i(l,n):l,
+  #   [f,p]=r?[...]:i?[...]:[...];return{color:d,symbolColor:c===i?f:p,height:o}
+  # The color chain is unchanged.
   #
   # nim-regex has no backreferences: the plain-color captures (declarator,
   # blend arguments, else branch), the tint captures and the `{color:` captures

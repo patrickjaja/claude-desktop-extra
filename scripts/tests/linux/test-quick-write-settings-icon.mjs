@@ -105,6 +105,8 @@ const CASES = {
   refused: st({ ...KDE, refused: { card: "Right Alt is already used", bogus: "x" } }),
   error: st({ ...KDE, error: "the key watcher restarted" }),
   unavailable: st({ provided: false, usable: false, backend: "", desktop: "", running: false, reason: "Quick write has no support for this Wayland desktop (cosmic)", caps: null, supported: ["sway", "Hyprland", "KDE Plasma 6.6 or newer"] }),
+  // GNOME since v19.56994.1: Anthropic's own version, whatever this build has.
+  upstream: st({ provided: false, upstream: true, usable: false, backend: "gnome-portal-bridge", desktop: "", running: false, reason: "Claude Desktop Extra adds no Quick write helper on GNOME", caps: null, supported: ["sway"] }),
   unlisted: st({ provided: false, usable: false, backend: "", desktop: "", running: false, reason: "", caps: null }),
   dead: st({ running: false, failed: true, reason: "wlroots-bridge failed 3 times (exit 1)" }),
   notnow: st({ running: false, usable: false, temporary: true, reason: "the Quick write keys cannot be set right now", caps: { keys: "none" }, refused: { dictate: "The desktop did not take the key." } }),
@@ -125,10 +127,11 @@ await runSuite(async () => {
   const v = views;
   const said = (o) => [].concat(o.problems, o.help, o.lines);
   r.ok(v.x11.ok === true && v.x11.state === "x11" && v.x11.icon === false && !said(v.x11).length && !Object.keys(v.x11.marks).length, "X11: no icon, nothing to say");
-  const INTRO = "Quick write on Wayland is provided by Claude Desktop Extra. Anthropic's build supports it on X11 only.";
+  const INTRO = "Quick write on this desktop is provided by Claude Desktop Extra, not by Anthropic.";
   r.ok(v.bare.state === "running" && v.bare.icon && !said(v.bare).length && v.bare.intro === INTRO && !v.bare.attention, "a helper with nothing to report: the mark, the constant line, no invented one");
-  r.ok(Object.values(v).every((x) => x.icon === (x.intro === INTRO) && (x.icon || [v.x11, v.unavailable, v.unlisted].includes(x))) && !v.unavailable.icon && !v.unlisted.icon && !v.unavailable.intro,
+  r.ok(Object.values(v).every((x) => x.icon === (x.intro === INTRO) && (x.icon || [v.x11, v.unavailable, v.unlisted, v.upstream].includes(x))) && !v.unavailable.icon && !v.unlisted.icon && !v.unavailable.intro,
     "marked exactly where the adapter serves the session, with the constant line");
+  r.ok(v.upstream.ok === true && v.upstream.state === "upstream" && !v.upstream.icon && !v.upstream.intro && !said(v.upstream).length && !v.upstream.recheck && !v.upstream.attention, "Anthropic's own version serves the desktop: no mark and nothing said", JSON.stringify(v.upstream));
   for (const p of [undefined, false, "yes", 1]) r.ok((await rig({ qw: { status: () => st({ provided: p }) } }).api.quickWriteStatus()).icon === false, "provided " + JSON.stringify(p) + ": no mark");
   r.ok(v.blocked.state === "idle" && v.blocked.icon && v.blocked.attention === "A step is needed on this desktop." && v.blocked.setup.length === 1 && v.blocked.recheck && !v.blocked.problems.length && !v.blocked.help.length,
     "usable:false with an open step: the step is the message, not an off reason", JSON.stringify(v.blocked));
@@ -144,11 +147,11 @@ await runSuite(async () => {
   r.ok(Object.keys(v.refused.marks).join() === "card" && /Right Alt is already used\.$/.test(v.refused.marks.card) && v.refused.problems.join() === "Type key does not work: Right Alt is already used.", "a refused key marks only its row");
   r.ok(v.error.problems.join() === "Last problem: the key watcher restarted.", "the last error is shown");
   r.ok(v.unavailable.state === "unavailable" && !v.unavailable.recheck && v.unavailable.problems[0] === "Quick write has no support for this Wayland desktop (cosmic)." &&
-    v.unavailable.help[0] === "It works on sway, Hyprland and KDE Plasma 6.6 or newer, and in X11 sessions." && /--diagnose$/.test(v.unavailable.help[1]), "unsupported desktop: the reason, the adapter's own list, the report command", JSON.stringify(v.unavailable.help));
-  r.ok(v.unlisted.help.length === 1 && !/works on/.test(JSON.stringify(v.unlisted)), "without that list no desktop is claimed to work");
+    v.unavailable.help[0] === "Claude Desktop Extra serves it on sway, Hyprland and KDE Plasma 6.6 or newer, and in X11 sessions." && /--diagnose$/.test(v.unavailable.help[1]), "unsupported desktop: the reason, the adapter's own list, the report command", JSON.stringify(v.unavailable.help));
+  r.ok(v.unlisted.help.length === 1 && !/serves it on/.test(JSON.stringify(v.unlisted)), "without that list no desktop is claimed to work");
   r.ok(v.dead.state === "unavailable" && v.dead.recheck && /^Quick write is off: wlroots-bridge failed/.test(v.dead.problems[0]) && /off and on again/.test(v.dead.help[0]) && !v.dead.lines.length, "a helper that gave up: the reason and what to do");
   r.ok(v.notnow.state === "unavailable" && v.notnow.recheck && v.notnow.problems[0] === "Quick write is off: the Quick write keys cannot be set right now." && /tries again when you open these settings/.test(v.notnow.help[0]) &&
-    !/works on/.test(JSON.stringify(v.notnow)) && /did not take the key/.test(v.notnow.marks.dictate), "keys refused for now: the reason, that it is tried again, no list of other desktops", JSON.stringify(v.notnow));
+    !/serves it on/.test(JSON.stringify(v.notnow)) && /did not take the key/.test(v.notnow.marks.dictate), "keys refused for now: the reason, that it is tried again, no list of other desktops", JSON.stringify(v.notnow));
   r.ok(v.nokeys.state === "unavailable" && /held key/.test(v.nokeys.problems[0]), "no hold key: unavailable");
   const dots = Object.keys(v).filter((k) => v[k].attention).sort().join();
   r.ok(dots === "blocked,dead,kdeStep,nokeys,notnow,oneStep,refused,unavailable,unlisted" && v.kdeStep.attention === "A step is needed on this desktop." && v.refused.attention === "A key does not work here." && v.dead.attention === "Quick write is off here.",

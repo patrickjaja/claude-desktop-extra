@@ -4,6 +4,19 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-23
 
+### Upstream v19.56994.1
+
+- **Quick write on GNOME: Anthropic's own version.** Anthropic now has its own Quick write for Wayland, on GNOME 46 to 50 and KDE Plasma, and switches it on per account. On GNOME, and on KDE Plasma below 6.6, this package now leaves Quick write to it; the version for GNOME installs a GNOME Shell extension ([details](docs/quick-write.md#gnome)). KDE Plasma 6.6+, sway and Hyprland keep the version of this package, also when Anthropic's is switched on for you: only one of the two ever starts. `claude-desktop --diagnose` says which one serves your desktop.
+- **Double tap to keep dictating** (new from Anthropic, switched on per account) is offered on X11 and in Anthropic's own version, not on KDE Plasma 6.6+, sway and Hyprland.
+- **Cancel Quick write** also works in Anthropic's version for GNOME and KDE, and ends a dictation kept on by a double tap.
+- **Patches re-fitted** for the new build: Computer Use, Escape stops Computer Use, Quick write on Wayland, Custom Shortcuts, custom models, Auto-fix authors, session-start dialog, title bar, keep awake, local agent mode and the exit fix for built-in MCP servers.
+- **Apps Computer Use must not touch are also recognised by the program they start.** Anthropic's list (part of it now comes from its servers) and the apps you or your organization denied name programs, so flatpaks, snaps, AppImages and apps whose desktop entry has another name were missed. Apps you allowed stay allowed unless they are on such a list; one that is gets refused from Claude's next action on. What Claude may do in an allowed app does not change.
+- **Quick write drops everything when the screen locks** (KDE Plasma, sway, Hyprland), as Anthropic's own version does: a request in progress or an open card is discarded, not only a held key.
+- **Two forced feature keys dropped** (`quietPenguin`, `chillingSlothLocal`): upstream removed both features.
+- **Extra -> Deployment** lists nine new managed-settings keys, among them `strictPluginOnlyCustomization` and `screenThemesEnabled`, and no longer the three upstream removed (`allowOptionalClientAuth`, `chatAdvancedFileAnalysisEnabled`, `sessionRetentionHold`).
+- **GrowthBook catalog** in the `.jsonc` template: 1,761 flags (94 new, 116 gone).
+- **Not on Linux (compiled out upstream):** keeping the display awake and locking the screen while Claude works, and screen themes.
+
 ### NixOS: the KDE and GNOME bridges run
 
 - **Computer Use and Quick write on NixOS with KDE Plasma 6.6+, and Computer Use on NixOS with GNOME Wayland, use the bundled bridges.** `kwin-portal-bridge` and `gnome-portal-bridge` asked for a system loader NixOS does not have, so KDE fell back to `spectacle` screenshots, Quick write on KDE was refused and GNOME needed a bridge of your own. The Nix package now gives both the store's loader and libraries, including the ones `kwin-portal-bridge` only opens when a subcommand needs them. `.override { gnome-portal-bridge = ...; }` stays as an option for your own build.

@@ -7,18 +7,19 @@
 # after SIGTERM timeout sends another SIGTERM instead of SIGKILL,
 # causing the process to remain alive and preventing app exit.
 #
-# Note: "utiltiy" and "proccess" are typos in the original Anthropic code.
+# Note: "utiltiy" and "proccess" (log lines quoted below) are typos in the
+# original Anthropic code.
 
 import std/[os, strutils]
 import regex
 
 # Positive end-state assertions (Rule 6): our signal parameter threaded through
 # the kill helper, and our "SIGKILL" argument at the timeout-fallback call site
-# that the `Killing utiltiy proccess again` log pins.
+# that the `did not exit gracefully, killing...` warning pins.
 const AppliedDefPattern =
   re2"""killOrDeferToSpawn\([\w$]+,__cdbSig\)\{return [\w$]+\.kill\(__cdbSig\)"""
 const AppliedCallPattern =
-  re2"""killOrDeferToSpawn\([\w$]+,"SIGKILL"\),[\w$]+(?:\.[\w$]+)*\.info\(`Killing utiltiy proccess again"""
+  re2"""UtilityProcess did not exit gracefully, killing\.\.\. id=\$\{this\.transportId\}`\),this\.killOrDeferToSpawn\([\w$]+,"SIGKILL"\),"""
 
 const ExpectedPatches = 2
 
@@ -45,7 +46,9 @@ proc apply*(input: string): string =
   #        (one-arg callers pass undefined -> default graceful kill, unchanged;
   #        the deferred-to-spawn retry inside the method stays graceful too)
   #     2. pass "SIGKILL" at the timeout-fallback call site only, pinned by the
-  #        adjacent `Killing utiltiy proccess again` log call.
+  #        `did not exit gracefully, killing...` warning right before it.
+  #   v19.56994.1: the `Killing utiltiy proccess again` log after the call (the
+  #   former pin) is gone; the kill is still a plain SIGTERM.
   var patchesApplied = 0
 
   # --- Sub-patch 1: signal parameter on the kill helper ---
@@ -73,7 +76,7 @@ proc apply*(input: string): string =
 
   # --- Sub-patch 2: SIGKILL at the timeout-fallback call site ---
   let callPattern =
-    re2"""(this\.killOrDeferToSpawn\()([\w$]+)\)(,[\w$]+(?:\.[\w$]+)*\.info\(`Killing utiltiy proccess again)"""
+    re2"""(UtilityProcess did not exit gracefully, killing\.\.\. id=\$\{this\.transportId\}`\),this\.killOrDeferToSpawn\()([\w$]+)\)(,)"""
   var callCount = 0
   result = result.replace(
     callPattern,
@@ -85,8 +88,8 @@ proc apply*(input: string): string =
     echo "  [OK] fallback call site SIGKILL: 1 match"
     inc patchesApplied
   else:
-    if "Killing utiltiy proccess again" in input:
-      echo "  [INFO] Found 'Killing utiltiy proccess again' string in file"
+    if "UtilityProcess did not exit gracefully" in input:
+      echo "  [INFO] Found the 'did not exit gracefully' warning in file"
     echo "  [FAIL] UtilityProcess fallback kill pattern: " & $callCount &
       " matches, expected 1"
 

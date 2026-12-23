@@ -611,9 +611,10 @@ console.log("\n[I] Claude's glow / teach overlay: --ignore-window");
     // Every unfocusable (override-redirect on X11) window upstream creates, as
     // of v18.19841.1 (Teach Mode removed, SableOtterHud / Artifact Apps added):
     // glow, SableOtter HUD, cu-overlay label, watch-record pill, 2 BaseWindows,
-    // artifact-app materialize overlay.
+    // artifact-app materialize overlay. v19.56994.1 adds the screen cover of
+    // "linenTower" (awake and locked while Code works), which its Linux build never offers.
     const unfocusable = (src.match(/focusable:!1/g) || []).length;
-    ok(unfocusable === 7, "upstream creates 7 unfocusable windows - re-audit #327 if this changes", unfocusable);
+    ok(unfocusable === 8, "upstream creates 8 unfocusable windows - re-audit #327 if this changes", unfocusable);
   }
 }
 

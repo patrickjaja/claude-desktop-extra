@@ -12,7 +12,16 @@ there is the console recipes below. In 3P mode the main window (`app://localhost
 grep -ao 'sidePanelTabbed:[^,]*,sidePanelServed:[^,]*' <extract>/usr/lib/claude-desktop/resources/ion-dist.asar
 # 18.19841.1, 2 hits: sidePanelTabbed:C,sidePanelServed:S and the store initialiser
 # sidePanelTabbed:e?.sidePanelTabbed??!1,sidePanelServed:e?.sidePanelServed??!1
+# 19.56994.1, 3 hits: the defaults sidePanelTabbed:!1,sidePanelServed:!1, the store factory's
+# sidePanelTabbed:r,sidePanelServed:i and its caller sidePanelTabbed:m,sidePanelServed:p
 ```
+
+**Local ion-dist re-checked statically on v19.56994.1 (2026-12-23), not live:** the store factory now takes both
+values as arguments (`function tq({host:e,persistKey:t,hasSidePanes:n=!0,sidePanelTabbed:r=!1,sidePanelServed:i=!1,...})`).
+It still copies them into the store state once, and consumers still read the state (`function l2(e){return e.sidePanelServed}`).
+The caller also passes `mountedSidePanel:{tabbed:m}`, fixed when the panel mounts: check live that `setState` still
+switches the mode. `epitaxy.sidePaneStore.v1`, `data-pane-root`, `data-route-scope`, `data-code-theme-ground`,
+`data-pane-strip-ground`, `data-pane-corner-row` and the gate name `__gb__2285377532` are all still there.
 
 ## Mode switch (`js/panel_tabs_upstream.js`)
 

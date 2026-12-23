@@ -756,7 +756,7 @@
     };
   }
 
-  // The managed-config key catalog of Claude Desktop v18.19841.1 (245 keys), read out of the
+  // The managed-config key catalog of Claude Desktop v19.56994.1 (293 keys), read out of the
   // bundle's own schema (flat key, zod leaf type, scopes, title). Upstream drives
   // its 3P Setup wizard from that schema; we cannot reach it from here (it is
   // module-scoped in managedConfigSchemas.js since v18.19841.1), so this is a PINNED COPY and is therefore
@@ -801,6 +801,9 @@
     { key: "alwaysStartWithDefaultModel", kind: "bool", group: "connection", scope: "3p",
       label: "Always start with the default model",
       note: "New conversations open on the first model in the list and at the default effort, instead of remembering the user's last choice." },
+    { key: "modelAutoPickEnabled", kind: "bool", group: "connection", scope: "3p", dflt: false,
+      label: "Auto in the model menu",
+      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
     { key: "modelCatalogEnabled", kind: "bool", group: "connection", scope: "3p",
       label: "Model catalog metadata", dflt: true,
       note: "Fetches display names and capability metadata for the configured models. Off keeps the built-in labels and makes no catalog request." },
@@ -923,8 +926,6 @@
       label: "Re-run helper for silent refresh" },
     { key: "inferenceSessionLifetimeSec", kind: "int", group: "connection", scope: "3p",
       label: "Sign-in session lifetime (s)" },
-    { key: "allowOptionalClientAuth", kind: "bool", group: "connection", scope: "3p",
-      label: "Allow optional client-certificate fallback" },
     { key: "userContentRendererUrl", kind: "text", group: "connection", scope: "3p",
       label: "Artifact preview iframe origin" },
     { key: "loginSsoOrgDomain", kind: "text", group: "connection", scope: "1p",
@@ -985,6 +986,9 @@
     { key: "downloadsMirrorUrl", kind: "text", group: "connection", scope: "3p",
       label: "Trusted mirror for updates and files",
       lock: "upstream marks it public-undocumented and hidden in its own wizard (predicates.show returns false, added in v18.19841.1, availableInVersion @next), so this page never writes it" },
+    { key: "keepMirrorPreviews", kind: "bool", group: "connection", scope: "3p",
+      label: "File previews from the trusted mirror",
+      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) and hidden in upstream's own setup window, so this page never writes it" },
 
     // --- usage limits -------------------------------------------------------
     { key: "inferenceMaxTokensPerWindow", kind: "int", group: "limits", scope: "3p",
@@ -1007,9 +1011,6 @@
     { key: "codeSessionRetentionIncludeSshAndWsl", kind: "bool", group: "limits", scope: "3p",
       label: "Delete idle SSH and WSL Code sessions",
       note: "Deletes idle SSH and WSL sessions from this computer 7 days past the Code retention period (added in v18.19841.1, availableInVersion @next)." },
-    { key: "sessionRetentionHold", kind: "bool", group: "limits", scope: "3p",
-      label: "Suspend session deletion",
-      note: "Legal hold: pauses all three retention periods without clearing them." },
 
     // --- surfaces, sandbox & tools -----------------------------------------
     { key: "chatTabEnabled", kind: "bool", group: "sandbox", scope: "3p", label: "Chat tab" },
@@ -1042,8 +1043,6 @@
     { key: "quickEntryFileSharingEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
       label: "Allow Quick Entry sharing of files open in other apps",
       note: "macOS-only upstream (finds the file through the Accessibility permission); no effect on Linux (available since v3.6556.1)." },
-    { key: "chatAdvancedFileAnalysisEnabled", kind: "bool", group: "sandbox", scope: "3p",
-      label: "Advanced file analysis in Chat" },
     { key: "autoModeEnabled", kind: "bool", group: "sandbox", scope: "3p", label: "Cowork Auto mode" },
     { key: "autoModeClassifierModel", kind: "text", group: "sandbox", scope: "3p",
       label: "Auto mode classifier model",
@@ -1130,6 +1129,9 @@
     { key: "overrideClaudeCodeSettings", kind: "json", group: "sandbox", scope: "3p",
       label: "Override Claude Code settings",
       lock: "public-undocumented and hidden in upstream's own wizard (availableInVersion @next, added in v18.35363.2) - sets aside managed settings on the person's computer" },
+    { key: "allowUncheckedShellCommands", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Reserved setting 44 (allow unchecked shell commands)",
+      lock: "upstream titles it \"Reserved setting 44\" (public-undocumented, availableInVersion @next, added in v19.56994.1), so this page never writes it" },
     { key: "autoModeRules", kind: "json", group: "sandbox", scope: "3p",
       label: "Auto mode rules",
       note: "JSON object { allow, soft_deny, hard_deny, environment, classifyAllShell } for Auto mode: rule lists for what it allows, blocks unless asked, always blocks and trusts, plus whether it checks every shell command; at most 16,384 characters (added in v6.28899.2, availableInVersion @next)." },
@@ -1300,6 +1302,9 @@
     { key: "voiceModeEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow voice mode",
       lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "voiceModeDefaultSpeed", kind: "enum", group: "sandbox", scope: "3p",
+      label: "Default voice speed", options: ["slow", "normal", "fast"],
+      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
     { key: "duetEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow Claude Duet",
       lock: "public-undocumented (availableInVersion @next, added in v19.28495.1) for self-hosted sessions, so this page never writes it" },
@@ -1318,6 +1323,9 @@
     { key: "artifactsCertifiedQueriesPlugin", kind: "text", group: "sandbox", scope: "3p",
       label: "Certified queries plugin (name@marketplace)",
       lock: "public-undocumented (availableInVersion @next, added in v19.39161.1) for self-hosted sessions, so this page never writes it" },
+    { key: "artifactsLiveSharingEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Live sharing",
+      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
     { key: "skillScanningAllowedFingerprints", kind: "lines", group: "sandbox", scope: "3p",
       label: "Reserved setting 28 (skill scanning allowed fingerprints)",
       lock: "upstream titles it \"Reserved setting 28\" (public-undocumented, availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
@@ -1345,6 +1353,9 @@
     { key: "iosSimulatorEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow the iOS Simulator",
       note: "macOS 15 or later with Xcode only; no effect on Linux (added in v19.9903.0)." },
+    { key: "deviceSharingEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Allow sharing simulators with phones",
+      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
     { key: "ExtensionSettings", kind: "json", group: "sandbox", scope: "both",
       label: "Administrator setting (browser extension policy)",
       lock: "internal-only upstream (hidden in its own wizard, read from the device's own configuration, availableInVersion @next in v5.1231.0), so this page never writes it" },
@@ -1371,6 +1382,9 @@
       lock: "an MCP server entry can start a process, so it is read-only here - deploy it through /etc/claude-desktop/managed-settings.json" },
     { key: "isLocalDevMcpEnabled", kind: "bool", group: "connectors", scope: "both",
       label: "Allow user-added MCP servers", dflt: true },
+    { key: "strictPluginOnlyCustomization", kind: "lines", group: "connectors", scope: "3p",
+      label: "Block MCP servers from users' and repositories' Claude Code files",
+      note: "One name per line; upstream accepts skills, agents, hooks and mcp, but only mcp has an effect (added in v19.56994.1, availableInVersion @next)." },
     { key: "allowedPluginMcpServers", kind: "json", group: "connectors", scope: "3p",
       label: "Allowed plugin MCP servers",
       note: "JSON array of { serverUrl } patterns, with * wildcards, that a plugin's remote MCP server must match. Up to 100 entries; an empty array blocks them all." },
@@ -1382,6 +1396,10 @@
     { key: "mcpWriteToolsAlwaysAllowEnabled", kind: "bool", group: "connectors", scope: "3p", dflt: true,
       label: "Allow persistent approvals for write tools",
       note: "When false, users cannot choose Always allow outside Code for connector tools not marked read-only (added in v19.9903.0)." },
+    { key: "mcpAlwaysAllowOnToolChange", kind: "json", group: "connectors", scope: "3p",
+      label: "Always allow when a tool changes",
+      note: "JSON object of MCP server name to \"keep\" or \"ask\".",
+      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
     { key: "mcpScheduledTaskApprovalLifetimeDays", kind: "int", group: "connectors", scope: "3p", max: 3650,
       label: "Scheduled-task tool approval lifetime (days)",
       note: "How many days a scheduled task may reuse a lasting MCP-tool approval before it asks again; blank changes nothing. Upstream also accepts 0 to remove the lasting option, which this page cannot write (available since v2.7032.0)." },
@@ -1525,6 +1543,9 @@
     { key: "windowTitleNamesEnabled", kind: "bool", group: "appearance", scope: "1p", dflt: true,
       label: "Show names in window titles",
       note: "Off keeps conversation and session names out of window titles (signed-in claude.ai installs only; added in v19.28495.1, availableInVersion @next)." },
+    { key: "screenThemesEnabled", kind: "bool", group: "appearance", scope: "1p", dflt: false,
+      label: "Allow screen themes",
+      note: "Lets people turn on a theme that records this computer's screen to redraw it; signed-in claude.ai installs only (added in v19.56994.1, availableInVersion @next)." },
     { key: "deploymentLogo", kind: "text", group: "appearance", scope: "3p",
       label: "Deployment logo",
       note: "PNG image as a data:image/png;base64,... URI (at most 32,768 characters) shown beside the Organization announcement (added in v5.11492.0, availableInVersion @next)." },
@@ -2898,7 +2919,10 @@
     v.desktop = name;
     v.running = st.running === true;
     v.icon = st.provided === true;
-    if (v.icon) v.intro = "Quick write on Wayland is provided by Claude Desktop Extra. Anthropic's build supports it on X11 only.";
+    // Anthropic's own Wayland version is the one that can run here (GNOME, KDE
+    // Plasma below 6.6): nothing of ours, so nothing to mark or to explain.
+    if (!v.icon && st.upstream === true) { v.state = "upstream"; v.running = false; return v; }
+    if (v.icon) v.intro = "Quick write on this desktop is provided by Claude Desktop Extra, not by Anthropic.";
 
     // The reason of an earlier try means nothing once a helper runs.
     var off = st.failed === true || st.usable === false || !backend || (!!caps && caps.keys === "none") || (!!why && !v.running);
@@ -2932,7 +2956,7 @@
       else if (!backend || (caps && caps.keys === "none")) {
         // Only what the adapter says it can serve; without that list, no claim.
         var on = __cdbEx_qwTexts(st.supported, 12);
-        if (on.length) v.help.push("It works on " + (on.length > 1 ? on.slice(0, -1).join(", ") + " and " + on[on.length - 1] : on[0]) + ", and in X11 sessions.");
+        if (on.length) v.help.push("Claude Desktop Extra serves it on " + (on.length > 1 ? on.slice(0, -1).join(", ") + " and " + on[on.length - 1] : on[0]) + ", and in X11 sessions.");
       } else if (st.failed === true) v.help.push("Turn Dictate anywhere off and on again, or restart Claude.");
       if (!v.setup.length) v.help.push("For a report, run in a terminal: claude-desktop --diagnose");
     }

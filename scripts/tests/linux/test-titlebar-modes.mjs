@@ -1695,6 +1695,45 @@ try {
     check("a tint blend of another argument fails the patch", odd.status !== 0 && /captured locals disagree/.test(odd.out), true);
   }
 
+  // -------------------------------------------------------------- [18b] v19.56994.1
+  // The helper gained a fourth parameter (the window is inactive: dimmed button
+  // symbols) and one more declarator between the color chain and the return.
+  // Verbatim upstream shape (`u.` renamed to the sandbox's `EL.`).
+  section("[18b] v19.56994.1 overlay helper: inactive windows, one return object");
+  {
+    const V19B_HELPER =
+      'function V9i(e,t,n,r){let i=e==="main"&&f9i,a=e==="main"&&x9i,o=Math.max(F9i,Math.round((i?P9i:e==="main"?VQi:HQi)*t)),s=EL.nativeTheme.shouldUseDarkColors,c=e==="main"&&yc!==void 0?s:v9i(),l=c===s?e==="main"&&yc===void 0&&h9i&&M9i()||u$i()||$R():XR[c?"dark":"light"],d=i?c?"#efefef":"#0b0b0b":a?N9i(l):n?j9i(l,n):l,[f,p]=r?["rgba(11, 11, 11, 0.35)","rgba(255, 255, 255, 0.35)"]:i?["#000","#fff"]:["#383838","#c2c2c2"];return{color:d,symbolColor:c===i?f:p,height:o}}';
+    const src = fixture("!0").replace(/function a0n\(e,t\)\{[^\n]*\n/, V19B_HELPER + "\n");
+    check("the v19.56994.1 fixture replaced the old helper", src.includes("function V9i(") && !src.includes("function a0n("), true);
+    const p = runPatch(scratch, "index-v19b.js", src);
+    execFileSync("node", ["--check", p.file]);
+    const evalV19b = (platform, env) => {
+      const sb = {
+        process: { platform, env },
+        EL: { nativeTheme: { shouldUseDarkColors: true } },
+        f9i: false, x9i: true, F9i: 24, P9i: 44, VQi: 36, HQi: 30,
+        yc: undefined, v9i: () => true, h9i: false, M9i: () => "#SIDEBAR-BLEND",
+        u$i: () => WINDOW_BG, $R: () => "#THEME", XR: { dark: "#R-DARK", light: "#R-LIGHT" },
+        N9i: BLENDED, j9i: (c) => "#TINT(" + c + ")",
+        require: () => ({ nativeTheme: { shouldUseDarkColors: true } }),
+      };
+      vm.runInNewContext(p.patched + "\n;globalThis.__EUI=V9i;", vm.createContext(sb));
+      const tint = { red: 0, green: 0, blue: 0, alpha: 0.4 };
+      return { main: sb.__EUI("main", 1, null, false), popout: sb.__EUI("popout", 1, tint, false), inactive: sb.__EUI("popout", 1, tint, true) };
+    };
+    const integ = evalV19b("linux", {});
+    check("integrated: main window, pop-out and inactive pop-out keep the plain background",
+      JSON.stringify([integ.main.color, integ.popout.color, integ.inactive.color]), JSON.stringify([WINDOW_BG, WINDOW_BG, WINDOW_BG]));
+    check("integrated: upstream's symbol colors, dimmed when inactive",
+      JSON.stringify([integ.main.symbolColor, integ.inactive.symbolColor]), JSON.stringify(["#c2c2c2", "rgba(255, 255, 255, 0.35)"]));
+    const native = evalV19b("linux", { CLAUDE_NATIVE_TITLEBAR: "1" });
+    check("native: upstream's scrim blend and pop-out tint", JSON.stringify([native.main.color, native.popout.color]), JSON.stringify([BLENDED(WINDOW_BG), "#TINT(" + WINDOW_BG + ")"]));
+    const again = execFileSync(PATCH_BIN, [p.file], { encoding: "utf8" });
+    check("second run on the v19.56994.1 shape is idempotent", /\[INFO\] already patched/.test(again) && readFileSync(p.file, "utf8") === p.patched, true);
+    const half = runPatchExpectingFailure(scratch, "index-v19b-half.js", p.patched.replace(/!\(process\.platform==="linux"[^;]*?\)&&n\?j9i/, "n?j9i"));
+    check("already patched with the pop-out tint ungated fails loudly", half.status !== 0 && /overlay-color gate \(patch 2\) is missing/.test(half.out), true);
+  }
+
   // ------------------------------------- [19] the second Claude window (sub-patch 4)
   // v19.28495.1 builds the own-page window with titleBarStyle:"hidden" and the
   // pop-out overlay style on every platform. Native mode (and a transparent

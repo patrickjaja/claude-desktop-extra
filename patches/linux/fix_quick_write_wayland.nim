@@ -3,28 +3,39 @@
 #
 # Quick write on Wayland (issue #394).
 #
-# Upstream's Quick write (internal name sableOtter) starts on X11 only: its
-# native half is an X11 client. On a Wayland session this patch hands its
-# controller js/quick_write_wayland.js instead (a `<bridge> quick-write` child
-# for keys, focus, field probe, paste and clipboard; microphone and speech stay
-# with claude-native). Upstream's own Wayland test stays the condition
-# everywhere, so an X11 session runs upstream's code with upstream's objects.
+# Upstream's Quick write (internal name sableOtter) is an X11 client. Since
+# v19.56994.1 it also has a Wayland route of its own (chunk `onWayland`: GNOME 46
+# to 50 through a GNOME Shell extension, KDE through the desktop portals), which
+# waits for the rollout flag 3834698282. sway and Hyprland are not served by it.
+# On the desktops where js/quick_write_wayland.js has a bridge (provides(): sway,
+# Hyprland, KDE Plasma 6.6+) this patch hands the controller that module's native
+# object instead (a `<bridge> quick-write` child for keys, focus, field probe,
+# paste and clipboard; microphone and speech stay with claude-native). Exactly
+# one route runs: the module decides once, in native(). Everywhere else - X11,
+# GNOME, any other desktop - upstream's code runs with upstream's objects.
 #
-# Sub-patches (names as of v19.39161.7):
+# Sub-patches (names as of v19.56994.1):
 #   A  init gate, controller chunk, initSableOtterLinux:
-#        if(t.Lnn()){<log "Wayland session; not starting">;return}let e=t.aSn(),
-#      On Wayland the native object is __cdbQuickWrite.native(<claude-native>);
-#      null (no backend for this desktop) keeps upstream's refusal.
-#   B  Settings gate, main chunk: `if(Sv())return{status:"unavailable"};` goes;
-#      after upstream's account and rollout checks the answer comes from
-#      __cdbQuickWrite.available() on Wayland, from claude-native on X11.
+#        async function ot(){t.zcn()&&await at();let e=t.LDn(),r=e?.sableOtterPaste;
+#        ... if(!t.zcn())n.initSableOtter(new ze(e,o),...);
+#        else if(await t.pot()&&await e.sableOtterAvailable()){let{onWayland:t}=...
+#      zcn = "Wayland session", at() waits for the rollout flag, pot = "a desktop
+#      upstream serves". On Wayland the native object is
+#      __cdbQuickWrite.native(<claude-native>); with one, neither the wait nor
+#      upstream's Wayland branch is reached. null = upstream's code, unchanged.
+#   B  Settings gate, main chunk: `(!X_()||await P0a())&&await(<claude-native>
+#      .sableOtterAvailable())` becomes __cdbQuickWrite.available() where the module
+#      serves the session. Upstream's account checks stay in front of it.
+#   R  the rollout check inside those account checks, `(!X_()||Y("3834698282"))`:
+#      it is the rollout of upstream's own Wayland route, so it does not apply
+#      where the module serves the session. The flag itself is never forced.
 #   C  the module, at the bundle head.
-#   D  the controller's 12 Electron clipboard calls go through
-#      __cdbQuickWrite.clipboard(<electron>): Electron's own object on X11.
-#      Unfocused Wayland apps cannot use Electron's (a write reaches nobody and
-#      its read-back still succeeds).
+#   D  the controller's four uses of Electron's clipboard go through
+#      __cdbQuickWrite.clipboard(<electron>): Electron's own object unless the
+#      module serves. Unfocused Wayland apps cannot use Electron's (a write reaches
+#      nobody and its read-back still succeeds).
 #   E  the HUD's `new BrowserWindow(` becomes __cdbQuickWrite.hudWindow(...):
-#      upstream's plain window on X11.
+#      upstream's plain window unless the module serves.
 #   F  the one place that names a hold key in the HUD ("Hold <key> to change it"
 #      after a dictation): the role is asked through __cdbQuickWrite.keyHint();
 #      a role without a working key on this desktop is skipped, and with none
@@ -32,6 +43,9 @@
 #   G  no rewrite: the native methods the controller uses are exactly the ones
 #      the module knows. A new one is X11 code until somebody has read it; the
 #      module refuses it at run time, this stops the build and names it.
+#   H  "double tap to keep dictating" (flag 4059587315) needs a native half that
+#      reports taps. The bridges report holds only, so Settings does not offer it
+#      where the module serves.
 #
 # D, E, F and G look at the controller chunk only: the text between the
 # orchestrator's split markers around `exports.initSableOtterLinux=`.
@@ -40,28 +54,24 @@ import std/[algorithm, os, sequtils, sets, strformat, strutils]
 import regex
 
 const
-  EXPECTED_PATCHES = 7
+  EXPECTED_PATCHES = 9
   MODULE_JS = staticRead("../../js/quick_write_wayland.js")
   MARKER = "globalThis.__cdbQuickWrite = Object.freeze({"
   STRICT = "\"use strict\";"
   SPLIT = "\n/*__CDB_SPLIT__"
   CHUNK_ANCHOR = "exports.initSableOtterLinux="
   LOCAL = "cdbQwNative"
-  CLIP_CALLS = [
-    ("clear", 1),
-    ("has", 3),
-    ("read", 2),
-    ("readText", 2),
-    ("write", 2),
-    ("writeText", 2),
-  ]
+  # The methods of the clipboard object the module implements.
+  CLIP_METHODS = ["clear", "has", "read", "readText", "write", "writeText"]
+  CLIP_USES = 4
   NATIVE_METHODS = [
     "focusWindow", "getActiveWindowHandle", "sableOtterAnnounce", "sableOtterAttachHud",
-    "sableOtterCopy", "sableOtterLastResultBeforeCaret", "sableOtterPaste",
-    "sableOtterProbe", "sableOtterReadWindow", "sableOtterScreenReaderRunning",
-    "sableOtterSetKeys", "sableOtterStart", "sableOtterStop", "sableOtterSwallow",
-    "sableOtterSwallowOff", "sableOtterTrimSelection", "watchVoiceoverStart",
-    "watchVoiceoverStop", "watchVoiceoverSubscribePcm",
+    "sableOtterAvailable", "sableOtterCopy", "sableOtterLastResultBeforeCaret",
+    "sableOtterPaste", "sableOtterProbe", "sableOtterReadWindow",
+    "sableOtterReportTaps", "sableOtterScreenReaderRunning", "sableOtterSetKeys",
+    "sableOtterStart", "sableOtterStop", "sableOtterSwallow", "sableOtterSwallowOff",
+    "sableOtterTrimSelection", "watchVoiceoverStart", "watchVoiceoverStop",
+    "watchVoiceoverSubscribePcm",
   ]
 
 static:
@@ -69,28 +79,42 @@ static:
   doAssert MODULE_JS.startsWith(";(function () {")
 
 const
-  # Groups: 0 module, 1 Wayland test, 2 module, 3 logger, 4 quote, 5 native
-  # local, 6 module, 7 native getter, 8 paste local, 9 native local.
+  # Groups: 0 head, 1 module, 2 Wayland test, 3 the wait, 4 native local,
+  # 5 module, 6 native getter, 7 rest up to the branch, 8 module, 9 Wayland test,
+  # 10 the X11 start, 11 upstream's own Wayland branch.
   GATE_OLD =
-    re2"""if\(([\w$]+)\.([\w$]+)\(\)\)\{([\w$]+)\.([\w$]+)\.info\((["`])\[sableOtter\] Wayland session; not starting["`]\);return\}let ([\w$]+)=([\w$]+)\.([\w$]+)\(\),([\w$]+)=([\w$]+)\?\.sableOtterPaste;"""
+    re2"""(async function [\w$]+\(\)\{)([\w$]+)\.([\w$]+)\(\)&&(await [\w$]+\(\);)let ([\w$]+)=([\w$]+)\.([\w$]+)\(\)(,[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;)if\(!([\w$]+)\.([\w$]+)\(\)\)([\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);)(else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:)"""
   GATE_NEW =
-    re2"""let cdbQwNative=[\w$]+\.[\w$]+\(\)\?globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;if\([\w$]+\.[\w$]+\(\)&&!cdbQwNative\)\{[\w$]+\.[\w$]+\.info\(["`]\[sableOtter\] Wayland session; not starting["`]\);return\}let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;"""
-  # Groups: 0 Wayland test, 1 answer, 2 account check, 3 its argument,
-  # 4 answer, 5 native getter, 6 answer, 7 answer.
+    re2"""async function [\w$]+\(\)\{let cdbQwNative=[\w$]+\.[\w$]+\(\)\?globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;[\w$]+\.[\w$]+\(\)&&!cdbQwNative&&await [\w$]+\(\);let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;if\(cdbQwNative\|\|![\w$]+\.[\w$]+\(\)\)[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:"""
+  # Groups: 0 head, 1 answer, 2 answer, 3 upstream's checks, 4 Wayland test,
+  # 5 answer, 6 answer.
   SETTINGS_OLD =
-    re2"""if\(([\w$]+)\(\)\)return\{status:["`]unavailable["`]\};let ([\w$]+)=await ([\w$]+)\(([\w$]+)\);return ([\w$]+)\.status===["`]supported["`]\?await\(([\w$]+)\(\)\?\.sableOtterAvailable\?\.\(\)\)\?([\w$]+):\{status:["`]unavailable["`]\}:([\w$]+)\}"""
+    re2"""(let ([\w$]+)=await [\w$]+\([\w$]+\);return ([\w$]+)\.status===["`]supported["`]\?)(\(!([\w$]+)\(\)\|\|await [\w$]+\(\)\)&&await\([\w$]+\(\)\?\.sableOtterAvailable\?\.\(\)\))\?([\w$]+):\{status:["`]unavailable["`]\}:([\w$]+)\}"""
   SETTINGS_NEW =
-    re2"""let [\w$]+=await [\w$]+\([\w$]+\);return [\w$]+\.status==="supported"\?await\([\w$]+\(\)\?globalThis\.__cdbQuickWrite\.available\(\):[\w$]+\(\)\?\.sableOtterAvailable\?\.\(\)\)\?[\w$]+:\{status:"unavailable"\}:[\w$]+\}"""
-  CLIP_OLD =
-    re2"""(^|[^\w$.])([\w$]+)\.clipboard\.(has|read|readText|write|writeText|clear)\("""
+    re2"""let [\w$]+=await [\w$]+\([\w$]+\);return [\w$]+\.status===["`]supported["`]\?\(globalThis\.__cdbQuickWrite\.provides\(\)\?await globalThis\.__cdbQuickWrite\.available\(\):\(![\w$]+\(\)\|\|await [\w$]+\(\)\)&&await\([\w$]+\(\)\?\.sableOtterAvailable\?\.\(\)\)\)\?[\w$]+:\{status:["`]unavailable["`]\}:[\w$]+\}"""
+  # Groups: 0 head, 1 Wayland test, 2 the flag.
+  ROLLOUT_OLD =
+    re2"""(!==null&&\(!([\w$]+)\(\)\|\|)([\w$]+\(["`]3834698282["`]\)\)\})"""
+  ROLLOUT_NEW =
+    re2"""!==null&&\(![\w$]+\(\)\|\|globalThis\.__cdbQuickWrite\.provides\(\)\|\|[\w$]+\(["`]3834698282["`]\)\)\}"""
+  # Groups: 0 head, 1 the flag.
+  LATCH_OLD =
+    re2"""(["`]sableOtterCanLatch["`],\(\(\)=>)([\w$]+\(["`]4059587315["`]\)\|\|void 0\))"""
+  LATCH_NEW =
+    re2"""["`]sableOtterCanLatch["`],\(\(\)=>!globalThis\.__cdbQuickWrite\.provides\(\)&&[\w$]+\(["`]4059587315["`]\)\|\|void 0\)"""
+  # The controller's own clipboard: the platform's, else Electron's (group 0).
+  CLIP_FIELD = re2"""this\.clipboard=[\w$]+\.clipboard\?\?([\w$]+)\.clipboard[;},]"""
+  CLIP_FIELD_NEW =
+    re2"""this\.clipboard=[\w$]+\.clipboard\?\?globalThis\.__cdbQuickWrite\.clipboard\(([\w$]+)\)[;},]"""
   CLIP_ANY = re2"""(^|[^\w$.])([\w$]+)(?:\??\.clipboard\b|\[["`]clipboard["`]\])"""
-  CLIP_NEW =
-    re2"""globalThis\.__cdbQuickWrite\.clipboard\(([\w$]+)\)\.(has|read|readText|write|writeText|clear)\("""
-  # Groups: 0 electron, 1 the options up to the title.
+  CLIP_CALL =
+    re2"""(?:this\.clipboard|globalThis\.__cdbQuickWrite\.clipboard\([\w$]+\))\.([\w$]+)"""
+  CLIP_NEW = re2"""globalThis\.__cdbQuickWrite\.clipboard\(([\w$]+)\)"""
+  # Groups: 0 the options and the platform's own window, 1 electron, 2 options.
   HUD_OLD =
-    re2"""new ([\w$]+)\.BrowserWindow\((\{width:this\.size\.width,height:this\.size\.height,show:!1,frame:!1,transparent:!0,[^{}]*title:["`]Claude["`],webPreferences:\{)"""
+    re2"""(let [\w$]+=\{width:this\.size\.width,height:this\.size\.height,show:!1,frame:!1,transparent:!0,[^{}]*title:["`]Claude["`],webPreferences:\{[^{}]*\}\},[\w$]+=this\.platform\.createWindow\?\.\([\w$]+\)\?\?)new ([\w$]+)\.BrowserWindow\(([\w$]+)\);"""
   HUD_NEW =
-    re2"""globalThis\.__cdbQuickWrite\.hudWindow\([\w$]+,\{width:this\.size\.width,height:this\.size\.height,show:!1,frame:!1,transparent:!0,[^{}]*title:["`]Claude["`],webPreferences:\{"""
+    re2"""let [\w$]+=\{width:this\.size\.width,height:this\.size\.height,show:!1,frame:!1,transparent:!0,[^{}]*title:["`]Claude["`],webPreferences:\{[^{}]*\}\},[\w$]+=this\.platform\.createWindow\?\.\([\w$]+\)\?\?globalThis\.__cdbQuickWrite\.hudWindow\([\w$]+,[\w$]+\);"""
   # Groups: 0 key param, 1 key param, 2 what follows.
   HINT_OLD =
     re2"""\[this\.config\.holdTalk,this\.config\.holdCard\]\.find\(\(([\w$]+)=>([\w$]+)!==["`]off["`]\)\)(;this\.hud\.show\([\w$]+\?\{\.\.\.[\w$]+\(["`]ok["`],["`]Hold \{keys\} to change it["`]\),caps:)"""
@@ -157,53 +181,52 @@ proc nativeMethods(chunk: string) =
     )
   echo &"  [OK] G native methods: the {known.len} known ones, 1 key hint"
 
-proc clipboardCalls(chunk: var string) =
-  proc tally(s: string, re: Regex2, el, fn: int): string =
-    var electron: HashSet[string]
-    for (name, want) in CLIP_CALLS:
-      var n = 0
-      for m in s.findAll(re):
-        electron.incl s[m.group(el)]
-        if s[m.group(fn)] == name:
-          inc n
-      if n != want:
-        return &"{name} x{n} (expected {want})"
-    if electron.len != 1:
-      return "more than one electron variable: " & toSeq(electron).join(", ")
-
-  let ours = chunk.hits(CLIP_NEW)
-  let old = chunk.hits(CLIP_OLD)
-  if ours == 0:
-    let bad = tally(chunk, CLIP_OLD, 1, 2)
-    if bad.len > 0:
-      fail("D clipboard: upstream's calls changed: " & bad)
-    chunk = chunk.replace(
-      CLIP_OLD,
-      proc(m: RegexMatch2, s: string): string =
-        s[m.group(0)] & "globalThis.__cdbQuickWrite.clipboard(" & s[m.group(1)] & ")." &
-          s[m.group(2)] & "(",
+proc clipboardUses(chunk: var string) =
+  ## Every use of Electron's clipboard in the controller chunk, whatever is done
+  ## with it: the controller's field, and the reads of an attached clipboard.
+  let fresh = chunk.hits(CLIP_NEW) == 0
+  let field = chunk.findAll(if fresh: CLIP_FIELD else: CLIP_FIELD_NEW)
+  if field.len != 1:
+    fail(
+      &"D clipboard: the controller's clipboard field: {field.len} sites, expected 1"
     )
-  elif old != 0:
-    fail(&"D clipboard: half patched ({ours} of ours, {old} of upstream's)")
-  let bad = tally(chunk, CLIP_NEW, 0, 1)
-  if bad.len > 0 or chunk.hits(CLIP_OLD) != 0:
-    fail("D clipboard: not all calls go through the module: " & bad)
-  # Whatever else is done with Electron's clipboard (a new method, an alias)
-  # would work on the wrong clipboard on Wayland. `<name>.clipboard!==void 0` is a
-  # field of the controller's own context object under the same short name.
-  var electron = ""
-  for m in chunk.findAll(CLIP_NEW):
-    electron = chunk[m.group(0)]
+  let electron = chunk[field[0].group(0)]
+  proc isElectrons(s: string, m: RegexMatch2): bool =
+    # `<name>.clipboard!==void 0` is a field of the controller's own context
+    # object under the same short name.
+    s[m.group(1)] == electron and not s.continuesWith("!==void 0", m.boundaries.b + 1)
+
+  if fresh:
+    chunk = chunk.replace(
+      CLIP_ANY,
+      proc(m: RegexMatch2, s: string): string =
+        if not s.isElectrons(m) or s[m.boundaries.b] == ']' or s[m.group(1).b + 1] == '?':
+          return s[m.boundaries]
+        s[m.group(0)] & "globalThis.__cdbQuickWrite.clipboard(" & electron & ")",
+    )
   for m in chunk.findAll(CLIP_ANY):
-    if chunk[m.group(1)] == electron:
-      let rest = chunk[m.boundaries.b + 1 ..< min(chunk.len, m.boundaries.b + 41)]
-      if not rest.startsWith("!==void 0"):
-        fail(
-          "D clipboard: Electron's clipboard is still used: " & electron & ".clipboard" &
-            rest
-        )
-  echo "  [OK] D clipboard: 12 calls " &
-    (if ours == 0: "patched" else: "already patched")
+    if chunk.isElectrons(m):
+      fail(
+        "D clipboard: Electron's clipboard is still used: " &
+          chunk[m.group(1).a ..< min(chunk.len, m.boundaries.b + 41)]
+      )
+  var ours = 0
+  for m in chunk.findAll(CLIP_NEW):
+    if chunk[m.group(0)] != electron:
+      fail("D clipboard: more than one electron variable")
+    inc ours
+  if ours != CLIP_USES:
+    fail(&"D clipboard: {ours} uses of Electron's clipboard, expected {CLIP_USES}")
+  var used: HashSet[string]
+  for m in chunk.findAll(CLIP_CALL):
+    used.incl chunk[m.group(0)]
+  if used != CLIP_METHODS.toHashSet:
+    fail(
+      "D clipboard: upstream's calls changed: " & toSeq(used).sorted.join(", ") &
+        " (known: " & CLIP_METHODS.join(", ") & ")"
+    )
+  echo &"  [OK] D clipboard: {CLIP_USES} uses " &
+    (if fresh: "patched" else: "already patched")
 
 proc apply*(input: string): string =
   var patchesApplied = 0
@@ -225,19 +248,20 @@ proc apply*(input: string): string =
     GATE_OLD,
     GATE_NEW,
     proc(g: seq[string]): string =
-      same("A init gate (module)", g[0], g[2], g[6])
-      same("A init gate (native local)", g[5], g[9])
-      let wayland = g[0] & "." & g[1] & "()"
-      let native = g[0] & "." & g[7] & "()"
-      "let " & LOCAL & "=" & wayland & "?globalThis.__cdbQuickWrite.native(" & native &
-        "):null;if(" & wayland & "&&!" & LOCAL & "){" & g[0] & "." & g[3] & ".info(" &
-        g[4] & "[sableOtter] Wayland session; not starting" & g[4] & ");return}let " &
-        g[5] & "=" & LOCAL & "||" & native & "," & g[8] & "=" & g[9] &
-        "?.sableOtterPaste;",
+      same("A init gate (module)", g[1], g[5], g[8])
+      same("A init gate (Wayland test)", g[2], g[9])
+      if g[7].len > 2000 or "function " in g[7]:
+        fail("A init gate: the two halves are not in one function any more")
+      let wayland = g[1] & "." & g[2] & "()"
+      let native = g[5] & "." & g[6] & "()"
+      g[0] & "let " & LOCAL & "=" & wayland & "?globalThis.__cdbQuickWrite.native(" &
+        native & "):null;" & wayland & "&&!" & LOCAL & "&&" & g[3] & "let " & g[4] & "=" &
+        LOCAL & "||" & native & g[7] & "if(" & LOCAL & "||!" & wayland & ")" & g[10] &
+        g[11],
   )
   inc patchesApplied
 
-  clipboardCalls(chunk)
+  clipboardUses(chunk)
   inc patchesApplied
 
   chunk.rewriteOnce(
@@ -245,7 +269,7 @@ proc apply*(input: string): string =
     HUD_OLD,
     HUD_NEW,
     proc(g: seq[string]): string =
-      "globalThis.__cdbQuickWrite.hudWindow(" & g[0] & "," & g[1],
+      g[0] & "globalThis.__cdbQuickWrite.hudWindow(" & g[1] & "," & g[2] & ");",
   )
   inc patchesApplied
 
@@ -263,17 +287,37 @@ proc apply*(input: string): string =
   inc patchesApplied
 
   result = input[0 ..< a] & chunk & input[b .. ^1]
+  var wayland = ""
   result.rewriteOnce(
     "B Settings gate",
     SETTINGS_OLD,
     SETTINGS_NEW,
     proc(g: seq[string]): string =
-      same("B Settings gate (answer)", g[1], g[4], g[6], g[7])
-      "let " & g[1] & "=await " & g[2] & "(" & g[3] & ");return " & g[1] &
-        ".status===\"supported\"?await(" & g[0] &
-        "()?globalThis.__cdbQuickWrite.available():" & g[5] &
-        "()?.sableOtterAvailable?.())?" & g[1] & ":{status:\"unavailable\"}:" & g[1] &
-        "}",
+      same("B Settings gate (answer)", g[1], g[2], g[5], g[6])
+      wayland = g[4]
+      g[0] &
+        "(globalThis.__cdbQuickWrite.provides()?await globalThis.__cdbQuickWrite.available():" &
+        g[3] & ")?" & g[5] & ":{status:\"unavailable\"}:" & g[6] & "}",
+  )
+  inc patchesApplied
+
+  result.rewriteOnce(
+    "R rollout of upstream's Wayland route",
+    ROLLOUT_OLD,
+    ROLLOUT_NEW,
+    proc(g: seq[string]): string =
+      if wayland.len > 0:
+        same("R rollout (Wayland test)", wayland, g[1])
+      g[0] & "globalThis.__cdbQuickWrite.provides()||" & g[2],
+  )
+  inc patchesApplied
+
+  result.rewriteOnce(
+    "H double tap to keep dictating",
+    LATCH_OLD,
+    LATCH_NEW,
+    proc(g: seq[string]): string =
+      g[0] & "!globalThis.__cdbQuickWrite.provides()&&" & g[1],
   )
   inc patchesApplied
 

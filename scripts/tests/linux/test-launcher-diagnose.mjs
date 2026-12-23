@@ -1487,7 +1487,7 @@ safe("QW", () => {
   check("qw KDE 6.7: kwin bridge, available", /desktop = KDE Plasma 6\.7, served by kwin-portal-bridge[\s\S]*\navailable\n/.test(r.out), true);
   check("qw KDE: the key watcher is passed", readFileSync(argsFile, "utf8").includes("--x11-bridge "), true);
   r = run(kt, { ...KDE, KV: "6.5.0" });
-  check("qw KDE 6.5: needs 6.6", r.out.includes("not available on KDE Plasma 6.5: Quick write needs KDE Plasma 6.6 or newer."), true);
+  check("qw KDE 6.5: needs 6.6", /KDE Plasma 6\.5: this package's Quick write needs KDE Plasma 6\.6 or newer\. Anthropic's own version is used here when Anthropic has switched it on/.test(r.out), true);
   // The bundled KDE bridge is there and cannot load, or it is not there.
   const dead = tree({}); writeExe(join(dirname(dead), "resources", "kwin-portal-bridge"), "#!/nonexistent/ld-linux.so.2\n");
   for (const [label, el, want] of [
@@ -1498,7 +1498,9 @@ safe("QW", () => {
     check(`qw KDE, bridge ${label}: the cause and a Problems entry`, r.status === 0 && want.test(r.out), true);
   }
   r = run(tree({}), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "GNOME" });
-  check("qw GNOME", r.out.includes("not available on GNOME: there is no Quick write backend"), true);
+  check("qw GNOME: Anthropic's own version, not claimed as ours", /GNOME: this package adds nothing to Quick write here\. Anthropic's own version is used on GNOME 46 to 50/.test(r.out) && !/not available|served by/.test(r.out), true);
+  r = run(tree({}), { ...KDE, KV: "6.7.2", CDB_QUICK_WRITE_WAYLAND: "0" });
+  check("qw switched off: what is left is Anthropic's", /switched off by CDB_QUICK_WRITE_WAYLAND=0: this package adds no Quick write here/.test(r.out), true);
   r = run(tree({}), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "COSMIC" });
   check("qw COSMIC", r.out.includes("not available on COSMIC: this package has no Quick write backend"), true);
 });

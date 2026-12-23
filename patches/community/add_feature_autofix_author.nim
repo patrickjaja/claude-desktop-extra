@@ -38,9 +38,10 @@ let byNumRe =
   re2"""ownCreate:await this\.getGhLogin\(([\w$]+)\)\.then\(\(([\w$]+)=>([\w$]+)===null\?void 0:([\w$]+)\(([\w$]+),([\w$]+)\)\)\)"""
 # Sites 2+3, getPrStateForBranchUncached: the discovery filter (own, bound,
 # known App via fd(PR, slug.hostname), else push access) and the result's
-# ownCreate, bounded to the same method.
+# ownCreate, bounded to the same method. Since v19.56994.1 the result object is
+# followed by the PR's host (`withMergeQueueState({...},slug.hostname)`).
 let branchRe =
-  re2"""([\w$]+)\(([\w$]+),([\w$]+)\)(\|\|[\w$]+\.number!==void 0&&[\w$]+\.has\([\w$]+\.number\)\|\|[\w$]+\([\w$]+,([\w$]+)\.hostname\))(\?!0:await this\.authorMayPush\([\s\S]*?ownCreate:)([\w$]+)===null\?void 0:([\w$]+)\(([\w$]+),([\w$]+)\)((?:,[^}]*)?\}\))"""
+  re2"""([\w$]+)\(([\w$]+),([\w$]+)\)(\|\|[\w$]+\.number!==void 0&&[\w$]+\.has\([\w$]+\.number\)\|\|[\w$]+\([\w$]+,([\w$]+)\.hostname\))(\?!0:await this\.authorMayPush\([\s\S]*?ownCreate:)([\w$]+)===null\?void 0:([\w$]+)\(([\w$]+),([\w$]+)\)((?:,[^}]*)?\}(?:,[\w$]+\.hostname)?\))"""
 # Sites 4+5, discoverPrByHeadSha: the same-repo discovery branch (the fork
 # branch, which needs the user's own fork, stays upstream's) and ownCreate.
 let shaRe =
@@ -49,7 +50,7 @@ let shaRe =
 let preRes = [
   re2"""ownCreate:await this\.getGhLogin\([\w$]+\)\.then\(\([\w$]+=>[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\)\)""",
   re2"""\|\|[\w$]+\([\w$]+,[\w$]+\.hostname\)\?!0:await this\.authorMayPush\(""",
-  re2"""ownCreate:[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)(?:,[^}]*)?\}\)""",
+  re2"""ownCreate:[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)(?:,[^}]*)?\}(?:,[\w$]+\.hostname)?\)""",
   re2"""\|\|[\w$]+\([\w$]+,[\w$]+\.hostname\)\|\|await this\.authorMayPush\(""",
   re2"""ownCreate:[\w$]+!==null&&![\w$]+\([\w$]+,[\w$]+\)\?!1:void 0""",
 ]
@@ -57,7 +58,7 @@ let preRes = [
 let ownEndRes = [
   re2"""ownCreate:await this\.getGhLogin\([\w$]+\)\.then\(\([\w$]+=>[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\?\?["`]github\.com["`]\)===true\)\)""",
   re2"""\|\|[\w$]+\([\w$]+,[\w$]+\.hostname\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\.hostname\)===true\?!0:await this\.authorMayPush\(""",
-  re2"""ownCreate:[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\.hostname\)===true(?:,[^}]*)?\}\)""",
+  re2"""ownCreate:[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\.hostname\)===true(?:,[^}]*)?\}(?:,[\w$]+\.hostname)?\)""",
   re2"""\|\|[\w$]+\([\w$]+,[\w$]+\.hostname\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\.hostname\)===true\|\|await this\.authorMayPush\(""",
   re2"""ownCreate:[\w$]+!==null&&![\w$]+\([\w$]+,[\w$]+\)&&!\(globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\.hostname\)===true\)\?!1:void 0""",
 ]
