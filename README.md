@@ -10,7 +10,7 @@
 [![AppImage](https://img.shields.io/endpoint?url=https://patrickjaja.github.io/claude-desktop-extra/badges/appimage.json)](https://github.com/patrickjaja/claude-desktop-extra#appimage-any-distro)
 [![Nix flake](https://img.shields.io/endpoint?url=https://patrickjaja.github.io/claude-desktop-extra/badges/nix.json)](https://github.com/patrickjaja/claude-desktop-extra#nixos--nix)
 
-**Anthropic's official Claude Desktop Linux build, repackaged for Arch, Fedora/RHEL, NixOS and AppImage (plus our own `.deb`), with Linux-only extras on top:** [Computer Use](#computer-use), [Install as app](#install-as-app-artifacts), [custom themes](#custom-themes), [multiple profiles](#multiple-profiles), [Quick Entry](#quick-entry), and more under [Settings → Extra](#the-extra-settings).
+**Anthropic's official Claude Desktop Linux build, repackaged for Arch, Fedora/RHEL, NixOS and AppImage (plus our own `.deb`), with Linux-only extras on top:** [Computer Use](#computer-use), [Install as app](#install-as-app-artifacts), [custom themes](#custom-themes), [multiple profiles](#multiple-profiles), [Quick Entry](#quick-entry), [Quick write on Wayland](#quick-write), and more under [Settings → Extra](#the-extra-settings).
 
 Everything else - Chat, Cowork, Claude Code, Browser Tools, 3P inference - is Anthropic's own build. New upstream releases reach you automatically through your package manager. On Ubuntu 22.04+ / Debian 12+ you can also install [Anthropic's official `.deb`](https://code.claude.com/docs/en/desktop-linux) directly; this package is the same app with [Linux fixes](docs/patches.md#linux-compatibility) and the extras above.
 
@@ -274,7 +274,19 @@ Global hotkey popup (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>) on the mon
 
 ## Quick write
 
-Hold a key in any app, speak, and Claude types the text at your cursor. Anthropic's build offers it on X11 only; here all three modes (Dictate, Speak, Type) also work on Wayland with sway, Hyprland and KDE Plasma 6.6+. Turn it on in Settings → Desktop app → Quick write. Setup and limits: [docs/quick-write.md](docs/quick-write.md).
+Hold a key in any app, speak, and Claude types the text at your cursor. Anthropic's build offers it on X11 only; here all three modes (Dictate, Speak, Type) also work on Wayland:
+
+| Session | Quick write |
+|---------|-------------|
+| X11 | as Anthropic ships it |
+| Wayland: KDE Plasma 6.6+ | supported; Plasma asks once for keyboard control |
+| Wayland: sway, Hyprland | supported |
+| Wayland: GNOME | not yet |
+| Wayland: niri, COSMIC, others | not supported |
+
+Turn it on in Settings → Desktop app → Quick write. On Wayland a small rainbow **Extra** button beside that section opens a panel made for your desktop: what differs from X11 there, any key that could not be set, and the setup steps still open on this machine, each with the command to copy, a **Run** button where Claude can do the step for you, and **Check again**.
+
+When another app has taken Escape, give **Cancel Quick write** a key of your own under Settings → Extra → [Custom Shortcuts](docs/custom-shortcuts.md#cancel-quick-write). `claude-desktop --diagnose` has a Quick write section. Setup and limits: [docs/quick-write.md](docs/quick-write.md).
 
 ## Third-Party / Enterprise Inference
 
