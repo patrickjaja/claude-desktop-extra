@@ -475,6 +475,10 @@ proc endStateMarkers(): seq[EndStateMarker] =
       """let __cdbDenied=[\w$]+=>[^\n]{0,400}?;return process\.platform==="linux"\?__cdbId=>__cdbDenied\(__cdbId\)\|\|[\w$]+\.size>0&&\(globalThis\.__cdbCuExecIds\?\.\(__cdbId\)\|\|\[\]\)\.some\(__cdbDenied\):__cdbDenied\}""",
     ),
     rx(
+      "6f denied apps for our own grant check",
+      """;process\.platform==="linux"&&\(globalThis\.__cdbCuDeniedApps=\(\)=>\{let __cdbM=[\w$]+\([\w$]+\(\)\);return __cdbG=>[\w$]+\(__cdbG\.bundleId,[^\n]{0,200}?\}\);function [\w$]+\([\w$]+=\[\]\)\{let [\w$]+=[\w$]+\(["`]chicagoUserDeniedBundleIds["`]\)""",
+    ),
+    rx(
       "2 CU platform gate",
       "function [\\w$]+\\(\\)\\{if\\(process\\.platform===\"linux\"\\)return!0;" &
         CU_PLATFORM_FN_BODY,
@@ -772,7 +776,7 @@ proc apply*(input: string): string =
   let original = input
   var patchesApplied = 0
   var changes = 0
-  const EXPECTED_PATCHES = 61
+  const EXPECTED_PATCHES = 62
 
   let gateSet = cuPlatformSetName(content)
   if gateSet == "":
@@ -1788,6 +1792,50 @@ proc apply*(input: string): string =
         inc patchesApplied
       else:
         echo "  [FAIL] 6e denied-apps matcher: replacement did not apply"
+
+  # ── Patch 6f: the same two checks for our own grant check ──────────────
+  block:
+    # Upstream drops denied apps from a session's grants at every tool call
+    # (`ie(allowedApps, userDenied, ...)`) where it runs the session. Code sessions in
+    # regular mode are checked by js/cu_consent.js, which asks this: 6d's function, and
+    # 6e's over upstream's own list of the user's and the organization's denied apps
+    #   function tk(e=[]){let t=tp("chicagoUserDeniedBundleIds")??[],n=Jjr(e);...}
+    # (e: server entries lifted for a browser approved on upstream's full-access card,
+    # here that grant's own id). The organization's allow list is not asked.
+    let listPat =
+      re"""function ([\w$]+)\([\w$]+=\[\]\)\{let [\w$]+=[\w$]+\(["`]chicagoUserDeniedBundleIds["`]\)\?\?\[\],"""
+    let refusedPat =
+      re"""function ([\w$]+)\([\w$]+,[\w$]+\)\{if\(process\.platform==="linux"&&\(globalThis\.__cdbCuExecIds\?\."""
+    let deniedPat =
+      re"""function ([\w$]+)\([\w$]+\)\{let [\w$]+=new Set,[\w$]+=new Set;for\(let [\w$]+ of [\w$]+\)\{[^\n]{0,500}?\}let __cdbDenied="""
+    var lists, refusals, denials: seq[RegexMatch] = @[]
+    for m in content.findIter(listPat):
+      lists.add m
+    for m in content.findIter(refusedPat):
+      refusals.add m
+    for m in content.findIter(deniedPat):
+      denials.add m
+    if lists.len != 1 or refusals.len != 1 or denials.len != 1:
+      echo &"  [FAIL] 6f denied apps for our own grant check: list {lists.len}, 6d {refusals.len}, 6e {denials.len} matches, expected 1 each - re-audit"
+    else:
+      let at = lists[0].matchBounds.a
+      let span = partSpan(content, at)
+      if partSpan(content, refusals[0].matchBounds.a) != span or
+          partSpan(content, denials[0].matchBounds.a) != span:
+        echo "  [FAIL] 6f denied apps for our own grant check: the three functions are no longer in one chunk - re-audit"
+      else:
+        let (l, r, d) =
+          (lists[0].captures[0], refusals[0].captures[0], denials[0].captures[0])
+        content =
+          content[0 ..< at] &
+          ";process.platform===\"linux\"&&(globalThis.__cdbCuDeniedApps=()=>{let __cdbM=" &
+          d & "(" & l & "());return __cdbG=>" & r &
+          "(__cdbG.bundleId,String(__cdbG.displayName??__cdbG.bundleId))||(__cdbG.shownAtFull===!0?" &
+          d & "(" & l & "([__cdbG.bundleId])):__cdbM)(__cdbG.bundleId)});" &
+          content[at ..^ 1]
+        echo &"  [OK] 6f denied apps for our own grant check: {r}() and {d}({l}()) exposed as globalThis.__cdbCuDeniedApps on Linux (1 match)"
+        inc changes
+        inc patchesApplied
 
   # ── Patch 7c (kwin-wayland): side-panel bridge-backed init ─────────────
   block:

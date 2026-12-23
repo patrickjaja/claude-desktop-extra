@@ -101,7 +101,34 @@ function text(k){
   return"";
 }
 // The session's grants (the screen pseudo-app dropped) and grant flags.
-function grants(s){var g=[];try{g=s&&typeof s.getCuAllowedApps==="function"?s.getCuAllowedApps()||[]:[]}catch(e){g=[]}return(Array.isArray(g)?g:[]).filter(function(a){return a&&typeof a.bundleId==="string"&&a.bundleId!==SCREEN})}
+// Every read drops the apps upstream refuses now: Anthropic's denied apps and the
+// user's and the organization's (fix_computer_use_linux.nim 6f, upstream's own two
+// checks, so the program behind an id counts). As in upstream's own per-call filter,
+// this is the answer only: the stored grant stays, and an app that leaves the list
+// works again without a new approval. If the check itself fails, the grants stand.
+var _dropLogged="";
+function allowed(g){
+  var f=globalThis.__cdbCuDeniedApps;
+  if(!g.length||typeof f!=="function")return g;
+  try{
+    var denied=f(),out=g.filter(function(a){return!denied(a)});
+    var d=g.filter(function(a){return out.indexOf(a)<0}).map(function(a){return a.bundleId}).join(", ");
+    if(d&&d!==_dropLogged)diag("[claude-cu] approved, but on a list of denied apps, so refused: "+d);
+    _dropLogged=d;
+    return out;
+  }catch(e){diag("[claude-cu] denied-apps check failed: "+(e&&e.message||e));return g}
+}
+function grants(s){var g=[];try{g=s&&typeof s.getCuAllowedApps==="function"?s.getCuAllowedApps()||[]:[]}catch(e){g=[]}return allowed((Array.isArray(g)?g:[]).filter(function(a){return a&&typeof a.bundleId==="string"&&a.bundleId!==SCREEN}))}
+// request_access: the programs of the apps it names are looked up before the
+// card's own check asks for them.
+function requested(apps){
+  var x=globalThis.__cdbCuExecIds,e=ex();
+  if(!Array.isArray(apps)||!x||typeof x.first!=="function")return;
+  try{x.first(apps.slice(0,50).filter(function(a){return typeof a==="string"}).map(function(a){
+    var r=null;try{r=e&&typeof e.resolveApp==="function"?e.resolveApp(a):null}catch(er){}
+    return r&&r.bundleId||a;
+  }))}catch(er){}
+}
 function flags(s){var f=null;try{f=s&&typeof s.getCuGrantFlags==="function"?s.getCuGrantFlags():null}catch(e){f=null}return f&&typeof f==="object"?f:{}}
 function norm(x){return String(x==null?"":x).trim().toLowerCase().replace(/\.desktop$/,"")}
 function canon(x){try{var ids=globalThis.__cdbCuAppIds;var c=ids&&typeof ids.canon==="function"?ids.canon(x):null;return norm(c||x)}catch(e){return norm(x)}}
@@ -417,5 +444,5 @@ function capChanged(why){
   try{f()}catch(err){diag("[claude-cu] features re-signal failed: "+(err&&err.message||err));return!1}
   return!0;
 }
-globalThis.__cdbCuConsent={active:active,mode:mode,key:key,text:text,grants:grants,ids:ids,grantFor:grantFor,gate:gate,clipboard:clipboard,openApp:openApp,needsGrant:needsGrant,shotIds:shotIds,shotNote:shotNote,lockReleased:lockReleased,axOpts:axOpts,systemCombo:systemCombo,spSuffix:spSuffix,capChanged:capChanged,_notedSize:function(){return _noted.size}};
+globalThis.__cdbCuConsent={active:active,mode:mode,key:key,text:text,grants:grants,requested:requested,ids:ids,grantFor:grantFor,gate:gate,clipboard:clipboard,openApp:openApp,needsGrant:needsGrant,shotIds:shotIds,shotNote:shotNote,lockReleased:lockReleased,axOpts:axOpts,systemCombo:systemCombo,spSuffix:spSuffix,capChanged:capChanged,_notedSize:function(){return _noted.size}};
 })();

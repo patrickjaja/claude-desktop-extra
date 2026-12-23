@@ -207,6 +207,18 @@ const C = loadConsent();
   ok(wrong.length === 0, "R6: system combos in every spelling (" + SPELL.length + " cases)" + (wrong.length ? ": wrong " + wrong.join("; ") : ""));
   ok(C.needsGrant(session([]), "screenshot") && C.needsGrant(session([]), "request_access") === null && C.needsGrant(session([FF]), "screenshot") === null,
     "needsGrant: refused before a grant except upstream's exemptions");
+  // The denied-apps check (6f; upstream's real one runs in test-cu-app-ids.mjs [14]).
+  let asked = 0, bad = "org.gnome.gedit";
+  globalThis.__cdbCuDeniedApps = () => { asked++; return (g) => g.bundleId === bad; };
+  const both = Object.freeze([FF, GEDIT]);
+  ok(C.grants(session(both)).length === 1 && C.grants(session(both))[0] === FF && asked === 2, "a denied app's grant is left out, asked at every read");
+  ok(C.needsGrant(session([GEDIT]), "screenshot")?.isError === true && C.axOpts(session(both)).grantsNow().length === 1, "only a denied app granted: every tool refused; the accessibility tools see the same grants");
+  bad = "";
+  ok(C.grants(session(both)).length === 2, "off the list: back without a new approval");
+  globalThis.__cdbCuDeniedApps = () => { throw new Error("x"); };
+  ok(C.grants(session(both)).length === 2, "a failing check leaves the grants as they are");
+  delete globalThis.__cdbCuDeniedApps;
+  ok(C.grants(session(both)).length === 2, "no check exposed: the grants as they are");
   ok(JSON.stringify(C.ids(session([FF, { bundleId: "com.anthropic.cu.screen", displayName: "Entire screen" }]))) === '["org.mozilla.firefox"]',
     "the screen pseudo-app is never an id");
 }
@@ -247,6 +259,9 @@ const H = buildHandler();
   resetEx(); s = session([]);
   ok((await H("request_access", { apps: ["Firefox"] }, s)) === FELL, "on: request_access runs upstream's handleToolCall (falls through)");
   ok((await H("list_granted_applications", {}, s)) === FELL, "on: list_granted_applications falls through");
+  const first = []; globalThis.__cdbCuExecIds = Object.assign(() => [], { first: (l) => first.push(l) }); EX.resolveApp = (n) => (n === "Firefox" ? FF : null);
+  ok((await H("request_access", { apps: ["Firefox", "gedit", 7] }, s)) === FELL && (await H("request_access", {}, s)) === FELL && JSON.stringify(first) === '[["org.mozilla.firefox","gedit"]]', "on: the requested apps' programs are looked up first, by id: " + JSON.stringify(first));
+  delete globalThis.__cdbCuExecIds; delete EX.resolveApp;
   DISPATCHED.length = 0;
   r = await H("request_teach_access", { apps: ["Firefox"] }, s);
   ok(DISPATCHED[0] === "request_teach_access", "teach tools still go to upstream's dispatch");

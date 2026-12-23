@@ -22,7 +22,7 @@ if(__lxTeachTools.indexOf(__TOOL_NAME__)>=0){const __n=__MAKE_DISPATCH__;const{s
 // is as before for this Code-session path (upstream's own dispatch - teach,
 // cloud Cowork - passes its allowlist to the executor whatever the switch).
 var __cc=globalThis.__cdbCuConsent,__ask=!!(__cc&&typeof __cc.active==="function"&&__cc.active(__SESSION__));
-if(__ask&&(__TOOL_NAME__==="request_access"||__TOOL_NAME__==="list_granted_applications"))break __cdbLx;
+if(__ask&&(__TOOL_NAME__==="request_access"||__TOOL_NAME__==="list_granted_applications")){if(__TOOL_NAME__==="request_access"&&typeof __cc.requested==="function")__cc.requested(__INPUT__&&__INPUT__.apps);break __cdbLx}
 if(__ask){var __ng=__cc.needsGrant(__SESSION__,__TOOL_NAME__);if(__ng)return __ng}
 // Upstream refuses an ungranted clipboard or app before it looks at the lock;
 // so does this block (both checks are pure).

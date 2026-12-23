@@ -659,7 +659,17 @@ await (async () => {
     try { call(refused[4]); } catch {}
     vm.runInContext(refused[4] + "=()=>globalThis.__list", ctx);
     const set = (...l) => vm.runInContext("new Set(" + J(l) + ")", ctx), none = () => ({ bundleIds: set(), exeNames: set(), linuxNames: set(), nameSubstrings: vm.runInContext("[]", ctx) });
+    // 6f: the check for our own grant filter, with upstream's settings and server reads stubbed.
+    const deniedApps = () => {
+      const h = /globalThis\.__cdbCuDeniedApps=(\(\)=>\{[^\n]*?\})\);function [\w$]+\([\w$]+=\[\]\)\{let [\w$]+=([\w$]+)\("chicagoUserDeniedBundleIds"\)/.exec(src);
+      if (!h) return null;
+      const server = find(/function [\w$]+\(\)\{let [\w$]+=([\w$]+)\([\w$]+,void 0\),[\w$]+=Array\.isArray\(/, "server denied ids")[1];
+      ctx.__reads = []; ctx.__user = []; ctx.__server = undefined;
+      vm.runInContext(h[2] + "=k=>{__reads.push(k);return __user};" + server + "=k=>{__reads.push(k);return __server}", ctx);
+      return { set: (user, srv) => { ctx.__user = vm.runInContext(J(user), ctx); ctx.__server = srv && vm.runInContext(J(srv), ctx); }, reads: () => ctx.__reads, fn: () => { const d = () => vm.runInContext("(" + h[1] + ")()", ctx); return (g) => heal(() => d()(g)); } };
+    };
     return {
+      deniedApps,
       list: ({ refused: a = [], trading: b = [] } = {}) => { ctx.__list = { refused: { ...none(), linuxNames: set(...a) }, trading: { ...none(), linuxNames: set(...b) } }; },
       refused: (id, name = "Some App") => call(refused[1], id, name), kind: (id, name = "Some App") => call(kind, id, name, true),
       level: (id, name = "Some App", remote = false) => call(level, id, name, remote),
@@ -725,6 +735,35 @@ await (async () => {
   // Ids and grants: nothing is renamed.
   ok(rig.ids.canon("com.valvesoftware.Steam") === "com.valvesoftware.Steam" && (await rig.ex.listInstalledApps()).some((a) => a.bundleId === "org.gnome.Nautilus") && !(await rig.ex.listInstalledApps()).some((a) => a.bundleId.startsWith("/")), "the reported ids stay desktop ids, so stored grants keep matching");
   ok(J([FLATPAK, "", null, 7].map((x) => globalThis.__cdbCuExecIds(x))) === "[[],[],[],[]]", "a path, an empty or a non-string id: no extra names");
+  // Our own grant check (Code sessions on X11, wlroots, GNOME): js/cu_consent.js over
+  // upstream's real checks (6f). Frozen grants: the filter writes nothing.
+  const D = now.deniedApps();
+  ok(D !== null && old.deniedApps() === null, "6f exposes upstream's checks for our own grant check");
+  const deep = (l) => Object.freeze(l.map((g) => Object.freeze(g)));
+  const STEAM_G = { bundleId: "com.valvesoftware.Steam", displayName: "Some App", tier: "full" }, PAD = { bundleId: "org.xfce.mousepad", displayName: "Mousepad", tier: "full" }, KATE = { bundleId: "org.kde.kate", displayName: "Kate", tier: "full" };
+  const CHROME = { bundleId: "com.google.Chrome", displayName: "Google Chrome", tier: "full", shownAtFull: true };
+  const stored = deep([{ ...STEAM_G }, PAD, KATE, CHROME]), written = [];
+  const sess = { getCuAllowedApps: () => stored, onCuPermissionUpdated: (...a) => written.push(a), setCuAllowedApps: (...a) => written.push(a) };
+  for (const [mode, caps] of [["X11", { screenshotFiltering: "mask", hitTest: "native", frontmost: "native" }], ["wlroots", { screenshotFiltering: "mask", hitTest: "native", frontmost: "native", screenshotMaskGaps: ["popups"] }], ["GNOME", { screenshotFiltering: "none", hitTest: "none", frontmost: "none" }]]) {
+    const g = { __linuxExecutor: { capabilitiesNow: () => caps, capabilities: caps, getFrontmostApp: async () => STEAM_G }, __cdbCuAppIds: globalThis.__cdbCuAppIds, __cdbCuDeniedApps: D.fn };
+    new Function("globalThis", "process", read("cu_consent.js"))(g, { platform: "linux", env: {} });
+    const C = g.__cdbCuConsent, ids = () => C.grants(sess).map((a) => a.bundleId);
+    D.set([], undefined);
+    const got = C.grants(sess);
+    ok(J(ids()) === J(["org.xfce.mousepad", "org.kde.kate", "com.google.Chrome"]) && got[0] === PAD && got[1] === KATE, mode + ": a stored grant for an app on the built-in list (flatpak id) is not returned, the others are the stored ones unchanged", J(ids()));
+    ok(C.openApp(sess, "com.valvesoftware.Steam")?.isError === true && C.openApp(sess, "org.xfce.mousepad") === null && (await C.gate(sess, "keyboard", [], {}))?.isError === true && !C.shotIds(sess).includes("com.valvesoftware.Steam"), mode + ": opening it, typing into it and showing it in screenshots are refused");
+    D.set(["kate"], ["mousepad"]);
+    ok(J(ids()) === J(["com.google.Chrome"]), mode + ": denied by the user or the organization, by program name: refused at once", J(ids()));
+    D.set([], ["com.google.Chrome"]);
+    ok(ids().includes("com.google.Chrome"), mode + ": a browser approved on the full-access card keeps upstream's exception from the server's list");
+    D.set(["com.google.Chrome"], undefined);
+    ok(!ids().includes("com.google.Chrome"), mode + ": ... but not from the user's own list");
+    now.list({}); D.set([], undefined);
+    ok(ids().length === 4, mode + ": off the lists again: usable without a new approval");
+    now.list(LIST);
+  }
+  ok(written.length === 0 && stored.length === 4, "the filter writes nothing to the stored grants");
+  ok(new Set(D.reads()).size === 2, "only the two denied lists are read, not the organization's allow list", J([...new Set(D.reads())]));
   // KDE: the module without the regular executor's index, and that executor's own windows.
   delete globalThis.__cdbCuAppIds;
   ok(now.refused("com.valvesoftware.Steam") && now.refused("org.gnome.nautilus"), "KDE mode (no app index of the regular executor): denied apps refused");
@@ -817,6 +856,15 @@ await (async () => {
   // One app asked on its own costs a handful of file calls, whatever is installed.
   const o = load(MANY, 0.1); o.ids("app4999");
   ok(o.calls() < 40 && names(o.ids("app4999")) === "firefox", "one app asked on its own: only its entry is read", o.calls());
+  // An access request goes first, also when the second's budget is used up.
+  const u = load(MANY, 0.1); all.slice(0, 4000).forEach((id) => u.ids(id));
+  ok(u.ids("app4990").length === 0, "budget used up: an app asked now is not known yet");
+  let tu = u.time(); u.ids.first(["app4990", "app4991.desktop", "/usr/bin/x", null]); tu = u.time() - tu;
+  ok(tu < 12 && u.queue.length === 1 && names(u.ids("app4990")) === "firefox" && names(u.ids("app4991")) === "firefox", "a requested app is looked up at once, on its own small budget", tu);
+  u.ids.first(all.slice(4200, 4400));
+  const before = all.slice(4200, 4400).filter((id) => u.ids(id).length).length;
+  while (all.slice(4200, 4400).some((id) => !u.ids(id).length) && u.queue.length) u.queue.shift()();
+  ok(before > 0 && before < 200 && all.slice(300, 4000).filter((id) => u.ids(id).length).length < 300, "a request of 200 apps: the rest jumps the background queue, before the thousands that waited", J([before, all.slice(300, 4000).filter((id) => u.ids(id).length).length]));
   const real = load(MANY, 0), t0 = performance.now(); all.forEach((id) => real.ids(id));
   console.log("  (real clock, 5000 entries, cold: " + (performance.now() - t0).toFixed(1) + " ms)");
 })();

@@ -21,14 +21,16 @@
 // when a session lists them. So an id is looked up only when asked for, and all calls
 // together get BUDGET_MS per second. An id the budget does not cover is answered with
 // what is known and finished in the background, in short slices between other work, so
-// the next call has it (upstream checks an app again at every tool call).
+// the next call has it: approved apps are checked again at every tool call (by upstream
+// where it runs the session, else by js/cu_consent.js). The apps of an access request go
+// first: __cdbCuExecIds.first(ids) looks them up at once, on a small budget of their own.
 //
 // Only used to refuse, never to grant: when two entries claim a window's name, the
 // paths of both count.
 (function(){
   var _fs=require("fs"),_path=require("path"),_os=require("os");
   var TTL_MS=30000,MAX_IDS=500,MAX_PATHS=8,MAX_ANSWERS=20000;
-  var BUDGET_MS=25,WINDOW_MS=1000,SLICE_MS=5;
+  var BUDGET_MS=25,WINDOW_MS=1000,SLICE_MS=5,FIRST_MS=10;
   // The largest real .desktop files are around 35 KB; [Desktop Entry] comes first.
   var DESKTOP_BYTES=262144,SCRIPT_BYTES=65536;
   var seen=new Map();
@@ -223,16 +225,17 @@
   }
   function answer(k,paths){if(answers.size>=MAX_ANSWERS)answers.clear();answers.set(k,{paths:paths,at:now()})}
   // Background: ids the budget did not cover.
-  var want=new Set(),busy=false;
-  function later(k){want.add(k);if(!busy){busy=true;setImmediate(step)}}
+  // urgent: those of an access request, before all others.
+  var want=new Set(),urgent=new Set(),busy=false;
+  function later(k,q){(q||want).add(k);if(!busy){busy=true;setImmediate(step)}}
   function step(){
     var until=now()+SLICE_MS;
     do{
-      var k=want.values().next().value,out=[],done=true;
+      var q=urgent.size?urgent:want,k=q.values().next().value,out=[],done=true;
       try{if(now()-filesAt>=TTL_MS)list();done=resolve(k,until,out);if(done)answer(k,out)}catch(e){}
-      if(done)want.delete(k);
-    }while(want.size&&now()<until);
-    if(want.size)setImmediate(step);else busy=false;
+      if(done){want.delete(k);urgent.delete(k)}
+    }while(want.size+urgent.size&&now()<until);
+    if(want.size+urgent.size)setImmediate(step);else busy=false;
   }
   var windowAt=-Infinity,spent=0;
   function lookup(k){
@@ -249,14 +252,29 @@
     later(k);
     return a?a.paths.concat(out):out;
   }
+  function isId(id){return typeof id==="string"&&!!id.trim()&&!/[\\/]/.test(id)}
   function execIds(id){
-    if(typeof id!=="string"||!id.trim()||/[\\/]/.test(id))return[];
+    if(!isId(id))return[];
     var out=[],k=key(id);
     function add(p){if(typeof p==="string"&&p.charAt(0)==="/"&&out.indexOf(p)<0)out.push(p)}
     try{lookup(k).forEach(add)}catch(e){}
     (seen.get(k)||[]).forEach(add);
     return out;
   }
+  execIds.first=function(ids){
+    var until=now()+FIRST_MS;
+    ids.filter(isId).map(key).forEach(function(k){
+      var a=answers.get(k),out=[];
+      if(a&&now()-a.at<TTL_MS)return;
+      try{
+        if(now()<until){
+          if(!files||now()-filesAt>=TTL_MS)list();
+          if(resolve(k,until,out)){answer(k,out);return}
+        }
+      }catch(e){}
+      later(k,urgent);
+    });
+  };
   execIds.seen=function(id,pid){
     if(typeof pid!=="number"||!(pid>1)||pid===process.pid)return;
     var k=key(id);if(!k)return;
