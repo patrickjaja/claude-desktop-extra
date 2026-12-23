@@ -17,6 +17,18 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **GrowthBook catalog** in the `.jsonc` template: 1,761 flags (94 new, 116 gone).
 - **Not on Linux (compiled out upstream):** keeping the display awake and locking the screen while Claude works, and screen themes.
 
+### Quick write on GNOME: a switch for Anthropic's own version
+
+- **Settings -> Desktop app shows a Quick write heading with the rainbow Extra button on GNOME** (and on KDE Plasma below 6.6), also while Anthropic has not switched its Wayland Quick write on for your account. Its panel has a switch, off by default, that turns Anthropic's version on early ([details](docs/quick-write.md#switching-anthropics-version-on-early)). Your account still needs Quick write itself, and GNOME Shell 46 to 50.
+- **While Dictate anywhere is on, Claude installs Anthropic's GNOME Shell extension** and asks for one log out and in. If Dictate anywhere is already on in the profile, that happens as soon as the switch applies. Switching off does not remove the extension; the panel gives the command.
+- The switch is the same entry as flag `3834698282` under Settings -> Extra -> Anthropic. A value in `claude-desktop-extra.jsonc` locks it.
+- KDE Plasma 6.6+, sway and Hyprland keep this package's own version and do not show the switch.
+
+### Theme picker: Ctrl+Shift+T opens only the gallery
+
+- **While the Theme picker is switched on, Ctrl+Shift+T no longer also triggers Anthropic's new "Reopen Closed Session" or "Reopen Closed Window".** Both stay in the File menu. With the Theme picker off, the key is Anthropic's alone.
+- Inside the browser preview pane, Anthropic's "reopen closed tab" still runs together with the gallery.
+
 ### Custom Shortcuts on KDE Plasma
 
 - **Function keys and changed keys work.** On KDE Plasma (Wayland) only one function key worked per app, and a changed one stayed dead while the old key kept firing. Each action now has its own key, a new key replaces the old one at once, and Plasma no longer asks.
