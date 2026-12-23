@@ -4,6 +4,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-23
 
+### AUR PKGBUILD
+
+- **Source URLs are derived** from `pkgver` and a new `_upstreamrel` (the GitHub release number), so a version bump changes only those variables, `pkgrel` and the checksums.
+
 ### Upstream v19.56994.1
 
 - **Quick write on GNOME: Anthropic's own version.** Anthropic now has its own Quick write for Wayland, on GNOME 46 to 50 and KDE Plasma, and switches it on per account. On GNOME, and on KDE Plasma below 6.6, this package now leaves Quick write to it; the version for GNOME installs a GNOME Shell extension ([details](docs/quick-write.md#gnome)). KDE Plasma 6.6+, sway and Hyprland keep the version of this package, also when Anthropic's is switched on for you: only one of the two ever starts. `claude-desktop --diagnose` says which one serves your desktop.

@@ -201,8 +201,8 @@ cp "$PROJECT_DIR/packaging/arch/claude-desktop-extra.install" "$BUILD_DIR/claude
 # The claude-desktop tarball is a LOCAL build artifact we regenerate every run:
 # its bytes (and sha256) change each build, so any cached copy is stale and
 # makepkg would fail it against the freshly-generated sha256sum. makepkg keys the
-# cache entry on its download filename (claude-desktop-<pkgver>-<pkgrel>-linux.tar.gz,
-# which includes the pkgrel and need not match the artifact's real basename), so
+# cache entry on its download filename (claude-desktop-<pkgver>-<_upstreamrel>-linux.tar.gz,
+# which includes the release number and need not match the artifact's real basename), so
 # we purge every cached claude-desktop tarball before the build and let makepkg
 # re-copy the fresh one from the file:// source. There is no longer a separately
 # downloaded Electron zip to cache — Electron ships inside the tarball.

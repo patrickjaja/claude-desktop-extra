@@ -1906,23 +1906,22 @@ jobs:
 
       - name: Generate PKGBUILD
         env:
-          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
-          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
           VERSION: ${{ needs.check-version.outputs.version }}
-          TAG: ${{ needs.check-version.outputs.tag }}
           PKGREL: ${{ needs.check-version.outputs.pkgrel }}
           TARBALL_SHA256: ${{ needs.build-tarball.outputs.tarball_sha256 }}
           SHA256SUM_AARCH64: ${{ needs.build-aarch64-tarball.outputs.tarball_aarch64_sha256 }}
-          REPO: ${{ github.repository }}
         run: |
-          PREBUILT_URL="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-${PKGREL}-linux.tar.gz"
-          export DOWNLOAD_URL_AARCH64="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-${PKGREL}-linux-aarch64.tar.gz"
-          bash ./scripts/generate-pkgbuild.sh "${VERSION}" "${TARBALL_SHA256}" "$PREBUILT_URL" "${PKGREL}" > PKGBUILD
+          bash ./scripts/generate-pkgbuild.sh "${VERSION}" "${TARBALL_SHA256}" "" "${PKGREL}" > PKGBUILD
           # The artifact is flat (PKGBUILD next to its install= file).
           cp packaging/arch/claude-desktop-extra.install .
           cat PKGBUILD
 
       - name: Generate .SRCINFO
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+          PKGREL: ${{ needs.check-version.outputs.pkgrel }}
+          REPO: ${{ github.repository }}
         run: |
           # makepkg is the single source of truth for .SRCINFO: every PKGBUILD
           # field (install, optdepends_<arch>, provides, conflicts, replaces,
@@ -1942,6 +1941,13 @@ jobs:
             ' > .SRCINFO
           test -s .SRCINFO
           cat .SRCINFO
+          # The PKGBUILD derives its tag and URLs itself: they must name the
+          # assets of the release this run publishes.
+          BASE="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-${PKGREL}"
+          for line in "source_x86_64 = ${BASE}-linux.tar.gz" "source_aarch64 = ${BASE}-linux-aarch64.tar.gz"; do
+            grep -qxF $'\t'"$line" .SRCINFO \
+              || { echo "::error::.SRCINFO does not contain '$line' - the PKGBUILD points at another URL than the release asset"; exit 1; }
+          done
 
       - name: Upload PKGBUILD artifacts
         uses: actions/upload-artifact@v7
