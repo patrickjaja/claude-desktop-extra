@@ -29,6 +29,7 @@ import vm from "node:vm";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const PATCH_CS = join(ROOT, "patches", "community", "add_feature_custom_shortcuts");
 const PATCH_QE = join(ROOT, "patches", "core", "fix_quick_entry_cli_toggle");
+const KDE_DBUS_JS = join(ROOT, "js", "kde_global_shortcuts_rebind.js");
 const SENDER_GUARD_JS = join(ROOT, "js", "sender_guard.js");
 const PAGE_JS_PATH = join(ROOT, "js", "custom_shortcuts_page.js");
 const SKIP_EXIT = 3;
@@ -359,12 +360,14 @@ function loadMainHarness(opts = {}) {
   execFileSync(PATCH_CS, [bundlePath], { stdio: "ignore" });
 
   if (opts.seedJson) writeFileSync(join(userData, "claude-desktop-extra.json"), JSON.stringify(opts.seedJson, null, 2));
+  if (opts.upstreamJson) writeFileSync(join(userData, "claude_desktop_config.json"), JSON.stringify(opts.upstreamJson));
   if (opts.seedJsonc) writeFileSync(join(userData, "claude-desktop-extra.jsonc"), opts.seedJsonc);
 
   const ipcHandlers = {};
   const appListeners = {};
   const registeredGlobals = new Map();
   const unregisterLog = [];
+  const electronCalls = [];
   const execJsCalls = [];
   const navCalls = [];
   let winFocusCalls = 0;
@@ -404,7 +407,8 @@ function loadMainHarness(opts = {}) {
         if (!appListeners[ev]) appListeners[ev] = [];
         appListeners[ev].push(fn);
       },
-      whenReady: () => Promise.resolve()
+      whenReady: () => Promise.resolve(),
+      ...(opts.app || {})
     },
     ipcMain: {
       handle: (ch, fn) => { ipcHandlers[ch] = fn; },
@@ -419,6 +423,7 @@ function loadMainHarness(opts = {}) {
     globalShortcut: {
       isRegistered: (acc) => registeredGlobals.has(acc),
       register: (acc, cb) => {
+        electronCalls.push("register " + acc);
         if (opts.failGlobalRegister) return false;
         registeredGlobals.set(acc, cb);
         return true;
@@ -469,7 +474,8 @@ function loadMainHarness(opts = {}) {
 
   // Trigger web-contents-created + dom-ready and flush async whenReady/portal probe.
   for (const fn of appListeners["web-contents-created"] || []) fn({}, fakeWc);
-  for (const fn of wcHandlers["dom-ready"] || []) fn();
+  const openPage = () => { for (const fn of wcHandlers["dom-ready"] || []) fn(); };
+  if (!opts.noPage) openPage();
 
   async function flush() {
     // The portal probe runs a child process: wait for its answer, not for a fixed time.
@@ -519,6 +525,9 @@ function loadMainHarness(opts = {}) {
     ipcHandlers,
     registeredGlobals,
     unregisterLog,
+    electronCalls,
+    openPage,
+    emitApp: (ev) => (appListeners[ev] || []).forEach((fn) => fn()),
     execJsCalls,
     navCalls,
     winFocusCalls: () => winFocusCalls,
@@ -779,8 +788,8 @@ function loadMainHarness(opts = {}) {
   const prev = { APPIMAGE: process.env.APPIMAGE, CLAUDE_PROFILE: process.env.CLAUDE_PROFILE };
   const cli = "claude-desktop --trigger-shortcut cancel-quick-write";
   for (const [label, opts, provided, want, env = {}, upstream = false] of [
-    ["sway", { desktop: "sway" }, true, ["bindsym Ctrl+F9 exec " + cli]],
-    ["Hyprland", { desktop: "Hyprland", portalVersion: 1 }, true, ["bind = CTRL, F9, exec, " + cli, 'hl.bind("CTRL + F9", hl.dsp.exec_cmd("' + cli + '"))']],
+    ["sway", { desktop: "sway" }, true, ["bindsym Ctrl+Alt+Q exec " + cli]],
+    ["Hyprland", { desktop: "Hyprland", portalVersion: 1 }, true, ["bind = CTRL ALT, Q, exec, " + cli, 'hl.bind("CTRL + ALT + Q", hl.dsp.exec_cmd("' + cli + '"))']],
     ["KDE Plasma 6.6+", { desktop: "KDE", portalVersion: 1 }, true, null],
     ["KDE in XWayland mode", { desktop: "KDE", useXwayland: "1" }, true, ["XWayland mode", cli]],
     ["sway, a named profile", { desktop: "sway" }, true, ["exec claude-desktop --profile=work --trigger"], { CLAUDE_PROFILE: "work" }],
@@ -859,8 +868,8 @@ function loadMainHarness(opts = {}) {
   globalThis.__cdbQuickWrite = { isWayland: () => true, status: () => ({ wayland: true, provided: false }) };
   const cli = "claude-desktop --trigger-shortcut stop-computer-use";
   for (const [label, opts, want] of [
-    ["sway", { desktop: "sway" }, ["bindsym Ctrl+F10 exec " + cli]],
-    ["Hyprland", { desktop: "Hyprland", portalVersion: 1 }, ["bind = CTRL, F10, exec, " + cli, 'hl.bind("CTRL + F10", hl.dsp.exec_cmd("' + cli + '"))']],
+    ["sway", { desktop: "sway" }, ["bindsym Ctrl+Alt+J exec " + cli]],
+    ["Hyprland", { desktop: "Hyprland", portalVersion: 1 }, ["bind = CTRL ALT, J, exec, " + cli, 'hl.bind("CTRL + ALT + J", hl.dsp.exec_cmd("' + cli + '"))']],
     ["GNOME in XWayland mode", { desktop: "GNOME", useXwayland: "1" }, ["XWayland mode", cli]],
     ["GNOME", { desktop: "GNOME", portalVersion: 1 }, null],
     ["KDE", { desktop: "KDE", portalVersion: 1 }, null],
@@ -874,6 +883,406 @@ function loadMainHarness(opts = {}) {
   }
   for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   delete globalThis.__cdbQuickWrite;
+  delete globalThis.__cdbDiag;
+}
+
+// KDE Plasma on Wayland: keys come from kglobalaccel, spoken to with the app's own
+// D-Bus client. The peer here is a socket server with kglobalaccel's own rules: one
+// set of keys per action id, no conflict check when a key is set, the oldest owner of
+// a key wins.
+{
+  const dir = tempDir("cdb-cs-kga-");
+  const prev = { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS, CDB_KDE_GS_REBIND_NO_HOOK: process.env.CDB_KDE_GS_REBIND_NO_HOOK, CLAUDE_PROFILE: process.env.CLAUDE_PROFILE };
+  delete process.env.CLAUDE_PROFILE;
+  process.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=" + join(dir, "bus");
+  process.env.CDB_KDE_GS_REBIND_NO_HOOK = "1";
+  process.env.XDG_RUNTIME_DIR = dir;
+  const heldFile = join(dir, "claude-custom-shortcuts.held");
+  delete globalThis.__cdbKdeGsRebind;
+  vm.runInThisContext("(function(require){" + readFileSync(KDE_DBUS_JS, "utf8") + "\n})")(require2);
+  const { buildMessage, parseMessage } = globalThis.__cdbKdeGsRebind._wire;
+
+  const CTRL = 0x4000000, SHIFT = 0x2000000, ALT = 0x8000000, F = (n) => 0x1000030 + n - 1;
+  const OURS = "claude-custom-shortcuts", PORTAL = "com.anthropic.Claude";
+  const kga = { absent: false, twice: 0, actions: [], calls: [], conns: new Set(), name: ":1.9", hold: null };
+  const find = (c, a) => kga.actions.find((x) => x.comp === c && x.name === a);
+  const seed = (comp, compName, name, text, ...keys) => kga.actions.push({ comp, compName, name, text, keys, present: true });
+  const mine = () => Object.fromEntries(kga.actions.filter((x) => x.comp === OURS && x.present).map((x) => [x.name.replace("_k_session:claude-", ""), x.keys[0]]));
+  const answer = (m) => {
+    const b = m.body;
+    kga.calls.push(m.member);
+    switch (m.member) {
+      case "globalShortcutsByKey": return ["a(ssssssaiai)", [b[1][0] !== 0 ? [] : kga.actions.filter((x) => x.keys.includes(b[0][0][0]))
+        .map((x) => [x.name, x.text, x.comp, x.compName, "default", "Default Context", [x.keys[0], 0, 0, 0], [x.first ?? x.keys[0], 0, 0, 0]])]];
+      case "getComponent": return ["o", ["/component/" + b[0].replace(/\W/g, "_")]];
+      case "doRegister": if (!find(b[0][0], b[0][1])) { seed(b[0][0], b[0][2], b[0][1], b[0][3]); kga.actions.at(-1).present = false; } return ["", []];
+      case "setShortcutKeys": { const x = find(b[0][0], b[0][1]); x.keys = b[1].map((q) => q[0][0]); x.present = (b[2] & 2) !== 0; if (kga.actions.some((y) => y !== x && y.present && y.keys.includes(x.keys[0]))) kga.twice++; return ["a(ai)", [x.keys.map((k) => [[k, 0, 0, 0]])]]; }
+      case "setInactive": { const x = find(b[0][0], b[0][1]); if (x) x.present = false; return ["", []]; }
+      case "unregister": { const x = find(b[0], b[1]); if (x) kga.actions.splice(kga.actions.indexOf(x), 1); return ["b", [!!x]]; }
+      default: return null;
+    }
+  };
+  const server = net.createServer((sock) => {
+    let authed = false, text = "", rx = Buffer.alloc(0), serial = 1;
+    const send = (m) => sock.write(buildMessage({ serial: serial++, ...m }));
+    const conn = { send, rules: [] };
+    kga.conns.add(conn);
+    sock.on("error", () => {});
+    sock.on("close", () => kga.conns.delete(conn));
+    let turn = Promise.resolve();
+    sock.on("data", (chunk) => { turn = turn.then(() => onData(chunk)); });
+    const onData = async (chunk) => {
+      if (!authed) {
+        text += chunk.toString("latin1");
+        if (text.includes("AUTH") && text.endsWith("\r\n") && !text.includes("BEGIN")) { sock.write("OK 00\r\n"); return; }
+        const at = text.indexOf("BEGIN\r\n");
+        if (at < 0) return;
+        authed = true;
+        chunk = Buffer.from(text.slice(at + 7), "latin1");
+      }
+      rx = Buffer.concat([rx, chunk]);
+      while (rx.length >= 16) {
+        const head = (16 + rx.readUInt32LE(12) + 7) & ~7, all = head + rx.readUInt32LE(4);
+        if (rx.length < all) return;
+        const m = parseMessage(rx.subarray(0, all), head);
+        rx = rx.subarray(all);
+        const re = { dest: ":1.7", replySerial: m.serial };
+        if (m.member === "Hello") send({ type: 2, ...re, signature: "s", body: [":1.7"] });
+        else if (m.member === "AddMatch") { conn.rules.push(Object.fromEntries([...m.body[0].matchAll(/(\w+)='([^']*)'/g)].map((x) => [x[1], x[2]]))); send({ type: 2, ...re }); }
+        else if (m.member === "GetNameOwner") send({ type: 2, ...re, signature: "s", body: [kga.name] });
+        else {
+          if (kga.hold) await kga.hold;
+          const r = kga.absent ? null : answer(m);
+          if (r) send({ type: 2, ...re, signature: r[0], body: r[1] });
+          else send({ type: 3, ...re, errorName: "org.freedesktop.DBus.Error.ServiceUnknown", signature: "s", body: ["no such service"] });
+        }
+      }
+    };
+  });
+  await new Promise((r) => server.listen(join(dir, "bus"), r));
+  // A broadcast reaches a connection only through one of its match rules, as on a real
+  // bus. forged(): sent by another program to this very connection, past every rule.
+  const forged = (sender, path, iface, member, signature, body) => kga.conns.forEach((c) => c.send({ type: 4, sender, path, iface, member, signature, body }));
+  const signal = (sender, path, iface, member, signature, body) => kga.conns.forEach((c) => {
+    const names = { type: "signal", sender: sender === kga.name ? "org.kde.kglobalaccel" : sender, path, interface: iface, member, arg0: body[0] };
+    if (c.rules.some((q) => Object.keys(q).every((k) => q[k] === names[k]))) c.send({ type: 4, sender, path, iface, member, signature, body });
+  });
+  const ownerChanged = (from, to) => signal("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged", "sss", ["org.kde.kglobalaccel", from, to]);
+  const PRESS = ["/component/claude_custom_shortcuts", "org.kde.kglobalaccel.Component", "globalShortcutPressed", "ssx"];
+  // KWin's side of a key press.
+  const press = (code) => {
+    const x = kga.actions.find((a) => a.present && a.keys.includes(code));
+    if (x) signal(kga.name, "/component/" + x.comp.replace(/\W/g, "_"), ...PRESS.slice(1), [x.comp, x.name, 1]);
+    return x ? x.compName : "";
+  };
+  const until = async (f) => { for (let i = 0; i < 400 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); return !!f(); };
+
+  const lines = [], stops = [];
+  globalThis.__cdbDiag = (l) => lines.push(l);
+  globalThis.__cdbCuStopAll = (why) => { stops.push(why); return ["code-1"]; };
+  const KDE = { sessionType: "wayland", waylandDisplay: "wayland-0", desktop: "KDE", portalVersion: 2 };
+  const CANCEL = "cancelQuickWrite", STOP = "stopComputerUse";
+  const open = (opts = {}) => {
+    const h = loadMainHarness({ ...KDE, ...opts });
+    h.call = async (ch, ...a) => h.ipcHandlers["cdb-shortcuts:" + ch](h.trustedEv(), ...a);
+    h.status = (st, id) => st.actions.find((a) => a.id === id).globalStatus;
+    return h;
+  };
+  const stock = () => {
+    kga.actions = [];
+    seed("kwin", "KWin", "Expose", "Toggle Present Windows (Current desktop)", CTRL | F(9));
+    seed(PORTAL, "Claude", "A48BA73CC5018B39CBEDE0D6BACCB8A2-Ctrl+Alt+Space", "Claude shortcut: Ctrl+Alt+Space", CTRL | ALT | 0x20);
+  };
+
+  stock();
+  let h = open();
+  await h.flush();
+  ok(kga.calls.length === 0, "KDE, feature off: kglobalaccel is not asked for anything");
+  let st = await h.call("bind", STOP, "Ctrl+F9");
+  let gs = h.status(st, STOP);
+  ok(gs.registered === false && gs.reason === "owned" && gs.owner === "KWin: Toggle Present Windows (Current desktop)" &&
+     /Ctrl\+F9 is taken by KWin: Toggle Present Windows/.test(st.warning) && sameJson(mine(), {}),
+     "KDE: a key KWin owns is not registered, and the row names the owner", st.warning);
+  ok(lines.some((l) => /Ctrl\+F9 \(stopComputerUse\) not set: taken by KWin/.test(l)), "KDE: the owner is in the log");
+
+  st = await h.call("bind", STOP, "Ctrl+F11");
+  ok(h.status(st, STOP).registered && sameJson(mine(), { "stop-computer-use": CTRL | F(11) }) && !st.warning, "KDE: a free function key is registered under the action's own id");
+  press(CTRL | F(11));
+  ok(await until(() => stops.length === 1), "KDE: the key runs its action");
+  {
+    const arg = [OURS, "_k_session:claude-stop-computer-use", 1];
+    forged(":1.66", ...PRESS, arg);
+    forged(kga.name, "/evil", ...PRESS.slice(1), arg);
+    forged(kga.name, PRESS[0], "org.evil.X", ...PRESS.slice(2), arg);
+    forged(":1.66", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged", "sss", ["org.kde.kglobalaccel", ":1.9", ":1.66"]);
+    forged(":1.66", ...PRESS, arg);
+    press(CTRL | F(11)); // the real one after them: everything before it was read
+    ok(await until(() => stops.length > 1) && stops.length === 2, "KDE: signals another program sends to Claude (sender, path, interface, a false restart) run nothing");
+  }
+  await h.call("bind", STOP, "Ctrl+F8");
+  st = await h.call("bind", STOP, "Ctrl+Shift+F11");
+  ok(h.status(st, STOP).registered && sameJson(mine(), { "stop-computer-use": CTRL | SHIFT | F(11) }) && press(CTRL | F(11)) === "" && press(CTRL | F(8)) === "",
+     "KDE: a changed key replaces the old one; the old keys belong to nobody");
+  st = await h.call("bind", CANCEL, "Ctrl+F6");
+  ok(h.status(st, STOP).registered && h.status(st, CANCEL).registered && sameJson(mine(), { "stop-computer-use": CTRL | SHIFT | F(11), "cancel-quick-write": CTRL | F(6) }),
+     "KDE: two actions on two function keys, two ids");
+  // Swapped in the settings file: no key may have two actions at any moment.
+  {
+    const f = join(h.userData, "claude-desktop-extra.json"), j = JSON.parse(readFileSync(f, "utf8"));
+    j.customShortcuts.bindings[CANCEL].accelerator = "Ctrl+Shift+F11";
+    j.customShortcuts.bindings[STOP].accelerator = "Ctrl+F6";
+    writeFileSync(f, JSON.stringify(j));
+    kga.twice = 0;
+    st = await h.call("pref-read");
+    ok(sameJson(mine(), { "cancel-quick-write": CTRL | SHIFT | F(11), "stop-computer-use": CTRL | F(6) }) && kga.twice === 0, "KDE: two actions swap their keys");
+    await h.call("bind", CANCEL, "");
+    await h.call("bind", STOP, "Ctrl+Shift+F11");
+  }
+  st = await h.call("bind", CANCEL, "Ctrl+Alt+Shift+Q");
+  ok(h.status(st, CANCEL).registered && mine()["cancel-quick-write"] === (CTRL | ALT | SHIFT | 0x51), "KDE: a letter with three modifiers");
+  for (const [key, why] of [["Ctrl+Shift+1", /Shift with a digit/], ["Ctrl+Alt+F3", /text console/]]) {
+    st = await h.call("bind", CANCEL, key);
+    gs = h.status(st, CANCEL);
+    ok(gs.registered === false && gs.reason === "undeliverable" && why.test(st.warning) && !("cancel-quick-write" in mine()), "KDE: not called registered, KWin never matches it: " + key, st.warning);
+  }
+  ok(h.electronCalls.length === 0 && h.unregisterLog.length === 0 && find(PORTAL, "A48BA73CC5018B39CBEDE0D6BACCB8A2-Ctrl+Alt+Space")?.present,
+     "KDE: Electron's portal session, which carries Quick Entry's key, is never touched");
+  const sess = st.session;
+  ok(sess.globalSupported && /KDE Plasma/.test(sess.note) && !/prompts/.test(sess.note), "KDE: the session note", sess.note);
+
+  // Ownership that changes while Claude runs: asked again when the page is opened.
+  await h.call("bind", CANCEL, "Ctrl+F9");
+  find("kwin", "Expose").keys = [];
+  st = await h.call("pref-read");
+  ok(h.status(st, CANCEL).registered && mine()["cancel-quick-write"] === (CTRL | F(9)), "KDE: the key was freed in System Settings: registered when the page is opened");
+  kga.actions.unshift({ comp: "konsole", compName: "Konsole", name: "new", text: "New Window", keys: [CTRL | F(9)], present: true });
+  st = await h.call("pref-read");
+  ok(h.status(st, CANCEL).owner === "Konsole: New Window" && !("cancel-quick-write" in mine()), "KDE: another program took it since: said so, and given up");
+
+  await h.call("recording", true);
+  ok(await until(() => sameJson(mine(), {})), "KDE: no key is held while one is recorded");
+  st = await h.call("bind", CANCEL, "Ctrl+F6");
+  ok(h.status(st, CANCEL).registered && h.status(st, STOP).registered, "KDE: recorded: the answer already carries the new state");
+
+  // KWin restarted: everything of ours is forgotten there.
+  kga.actions = kga.actions.filter((x) => x.comp !== OURS);
+  ownerChanged(kga.name, "");
+  kga.name = ":1.20";
+  ownerChanged("", kga.name);
+  ok(await until(() => Object.keys(mine()).length === 2 && h.status(h.api._statePayload(), STOP)?.registered), "KDE: kglobalaccel starts again: the keys are taken again");
+  const before = stops.length;
+  press(CTRL | SHIFT | F(11));
+  ok(await until(() => stops.length === before + 1), "KDE: and work, from its new bus name");
+  ok(existsSync(heldFile), "KDE: a marker is there while keys are held");
+  h.emitApp("will-quit");
+  ok(await until(() => !kga.actions.some((x) => x.comp === OURS)) && !existsSync(heldFile), "KDE: quitting gives every key back, the marker goes");
+  h.restoreEnv();
+
+  // After a kill: our old key is still there, and so is one the portal stored for an earlier version.
+  stock();
+  seed(OURS, "Claude: Custom Shortcuts", "_k_session:claude-stop-computer-use", "Stop Computer Use", CTRL | F(6));
+  seed(PORTAL, "Claude", "8336BF0DA15C40EB93CB57BBC62D2272-", "Claude shortcut: ", CTRL | F(11));
+  const seeded = { customShortcuts: { enabled: true, bindings: { [CANCEL]: { accelerator: "Ctrl+F11", scope: "global" } } } };
+  h = open({ seedJson: seeded });
+  ok(await until(() => mine()["cancel-quick-write"] === (CTRL | F(11)) && h.status(h.api._statePayload(), CANCEL)?.registered) && Object.keys(mine()).length === 1 &&
+     !kga.actions.some((x) => /^8336/.test(x.name)) && kga.actions.some((x) => /^A48B/.test(x.name)),
+     "KDE, next start: leftovers of a killed run and of the portal are gone, Quick Entry's entry stays");
+  h.restoreEnv();
+
+  // Nothing may take a key again once they were given back for the quit.
+  stock();
+  h = open({ seedJson: seeded });
+  ok(await until(() => h.status(h.api._statePayload(), CANCEL)?.registered), "KDE: a key is held");
+  h.emitApp("will-quit");
+  globalThis.__cdbKdeGsRebind.state.onChange();
+  await h.call("pref-read");
+  ok(await until(() => Object.keys(mine()).length === 0) && !existsSync(heldFile), "KDE: a change of upstream's keys after will-quit takes nothing");
+  h.restoreEnv();
+  {
+    let go;
+    h = open();
+    await h.flush();
+    kga.hold = new Promise((r) => { go = r; });
+    const late = h.call("bind", CANCEL, "Ctrl+F11");
+    await until(() => kga.conns.size > 0);
+    h.emitApp("will-quit");
+    go();
+    kga.hold = null;
+    await late;
+    ok(sameJson(mine(), {}) && !existsSync(heldFile), "KDE: a key being set when the app quits is not taken either");
+    h.restoreEnv();
+  }
+
+  // The new key is refused: the killed run's old one must go all the same.
+  stock();
+  seed(OURS, "Claude: Custom Shortcuts", "_k_session:claude-cancel-quick-write", "Cancel Quick write", CTRL | F(8));
+  h = open({ seedJson: { customShortcuts: { enabled: true, bindings: { [CANCEL]: { accelerator: "Ctrl+F9", scope: "global" } } } } });
+  ok(await until(() => h.status(h.api._statePayload(), CANCEL)?.reason === "owned") && sameJson(mine(), {}), "KDE, next start, the new key is taken: the killed run's old key is given back");
+  h.restoreEnv();
+
+  // The killed run's key goes at the next start also when no key is wanted any more.
+  for (const [what, json] of [["the switch off", null], ["no Global key", { customShortcuts: { enabled: true, bindings: { [CANCEL]: { accelerator: "", scope: "global" } } } }]]) {
+    stock();
+    seed(OURS, "Claude: Custom Shortcuts", "_k_session:claude-stop-computer-use", "Stop Computer Use", CTRL | F(6));
+    writeFileSync(heldFile, "");
+    h = open(json ? { seedJson: json } : {});
+    ok(await until(() => Object.keys(mine()).length === 0 && !existsSync(heldFile)), "KDE, next start with " + what + ": a killed run's key is given back");
+    kga.calls.length = 0;
+    h.restoreEnv();
+    h = open(json ? { seedJson: json } : {});
+    await h.flush();
+    ok(kga.calls.length === 0, "KDE, the start after that: kglobalaccel is not asked for anything");
+    h.restoreEnv();
+  }
+
+  // Quick Entry on the key a custom action is set to as well. At the start nothing of
+  // upstream's is registered yet: its entry must survive that, and its key too.
+  const QE_K = "58B0DA136EB2D18BF43E4B840B70C859-Ctrl+Alt+K", K = CTRL | ALT | 0x4b;
+  const onK = { customShortcuts: { enabled: true, bindings: { [CANCEL]: { accelerator: "Ctrl+Alt+K", scope: "global" } } } };
+  const cancel = () => h.status(h.api._statePayload(), CANCEL);
+  const accelerators = globalThis.__cdbKdeGsRebind.state.accelerators;
+  const upstreamTakes = (a, on = true) => { if (on) accelerators[a] = true; else delete accelerators[a]; globalThis.__cdbKdeGsRebind.state.onChange?.(); };
+  stock();
+  seed(PORTAL, "Claude", QE_K, "Claude shortcut: Ctrl+Alt+K", K);
+  h = open({ seedJson: onK, noPage: true });
+  ok(await until(() => cancel()?.registered === false) && cancel().owner === "Claude: Claude shortcut: Ctrl+Alt+K" && find(PORTAL, QE_K)?.present,
+     "KDE, start: upstream has registered nothing yet: its entry stays, the row says taken");
+  upstreamTakes("CommandOrControl+Alt+K");
+  h.openPage();
+  st = await h.call("pref-read");
+  ok(h.status(st, CANCEL).self === true && h.status(st, CANCEL).registered === false && find(PORTAL, QE_K)?.present && sameJson(mine(), {}),
+     "KDE, upstream registers it afterwards: the same");
+  upstreamTakes("CommandOrControl+Alt+K", false);
+  await h.call("pref-read"); // let it finish before the next stock()
+  h.emitApp("will-quit");
+  h.restoreEnv();
+
+  await until(() => Object.keys(mine()).length === 0);
+  // Not registered at all (refused, or later in the run), only in upstream's settings.
+  for (const [what, cfg] of [
+    ["Quick Entry", { preferences: { quickEntryShortcut: { accelerator: "Alt+Ctrl+K" } } }],
+    ["the older Quick Entry setting", { globalShortcut: "Ctrl+Alt+K" }],
+    ["dictation", { preferences: { quickEntryDictationShortcut: { accelerator: "Control+Alt+K" } } }]
+  ]) {
+    stock();
+    seed(PORTAL, "Claude", QE_K, "Claude shortcut: Ctrl+Alt+K", K);
+    h = open({ seedJson: onK, upstreamJson: cfg });
+    ok(await until(() => cancel()?.self === true) && find(PORTAL, QE_K)?.present && sameJson(mine(), {}), "KDE: a key in upstream's settings is upstream's: " + what);
+    // As on a normal Wayland start: upstream registers it only once its window has the focus.
+    st = await h.call("pref-read");
+    const waited = h.status(st, CANCEL).self === true && find(PORTAL, QE_K)?.present;
+    upstreamTakes("Ctrl+Alt+K");
+    st = await h.call("pref-read");
+    ok(waited && h.status(st, CANCEL).self === true && find(PORTAL, QE_K)?.present, "KDE: page loaded, registered by upstream later: its entry was there all the time: " + what);
+    upstreamTakes("Ctrl+Alt+K", false);
+    await h.call("pref-read");
+    h.restoreEnv();
+  }
+
+  // Free when we took it, wanted by upstream later.
+  stock();
+  h = open({ seedJson: onK });
+  ok(await until(() => cancel()?.registered), "KDE: the key is free: registered");
+  upstreamTakes("Ctrl+Alt+K");
+  ok(await until(() => cancel()?.self === true && sameJson(mine(), {})), "KDE: upstream takes it later: given up at once");
+  upstreamTakes("Ctrl+Alt+K", false);
+  ok(await until(() => cancel()?.registered), "KDE: upstream gives it back: registered again");
+  h.emitApp("will-quit");
+  h.restoreEnv();
+
+  // Quick Entry's entry, moved to this key by the user in System Settings.
+  stock();
+  find(PORTAL, "A48BA73CC5018B39CBEDE0D6BACCB8A2-Ctrl+Alt+Space").keys = [K];
+  h = open({ seedJson: onK });
+  await h.flush();
+  st = await h.call("pref-read");
+  ok(h.status(st, CANCEL).reason === "owned" && kga.actions.some((x) => /^A48B/.test(x.name)), "KDE: Quick Entry's key was changed in System Settings to this one: its entry stays");
+  h.restoreEnv();
+
+  // All function keys share one portal entry: with Quick Entry on one of them it is not ours to remove.
+  stock();
+  seed(PORTAL, "Claude", "8336BF0DA15C40EB93CB57BBC62D2272-", "Claude shortcut: ", CTRL | F(11));
+  upstreamTakes("Ctrl+F5");
+  h = open({ seedJson: seeded });
+  await h.flush();
+  st = await h.call("pref-read");
+  ok(h.status(st, CANCEL).reason === "owned" && kga.actions.some((x) => /^8336/.test(x.name)), "KDE: Quick Entry on another function key: the shared entry stays, the row says taken");
+  upstreamTakes("Ctrl+F5", false);
+  await h.call("pref-read");
+  h.emitApp("will-quit");
+  h.restoreEnv();
+
+  await until(() => Object.keys(mine()).length === 0);
+  // AZERTY: the recorder gets the digit's key, KWin the character that is typed.
+  stock();
+  h = open();
+  await h.flush();
+  h.fireBeforeInput({ type: "keyDown", control: true, key: "&", code: "Digit1" });
+  st = await h.call("bind", CANCEL, "Ctrl+1");
+  ok(h.status(st, CANCEL).reason === "undeliverable" && /types this digit with Shift/.test(st.warning) && sameJson(mine(), {}), "KDE: a digit that needs Shift on this layout is refused", st.warning);
+  h.restoreEnv();
+  h = open({ seedJson: JSON.parse(readFileSync(join(h.userData, "claude-desktop-extra.json"), "utf8")) });
+  ok(await until(() => cancel()?.reason === "undeliverable"), "KDE: and still after a restart");
+  h.fireBeforeInput({ type: "keyDown", control: true, key: "1", code: "Digit1" });
+  st = await h.call("bind", CANCEL, "Ctrl+1");
+  ok(h.status(st, CANCEL).registered && mine()["cancel-quick-write"] === (CTRL | 0x31), "KDE: a digit typed without Shift is registered");
+  h.emitApp("will-quit");
+  h.restoreEnv();
+
+  await until(() => Object.keys(mine()).length === 0);
+  // A second start that hands over to the running app.
+  stock();
+  seed(OURS, "Claude: Custom Shortcuts", "_k_session:claude-cancel-quick-write", "Cancel Quick write", CTRL | F(11));
+  kga.calls.length = 0;
+  h = open({ seedJson: seeded, app: { hasSingleInstanceLock: () => false } });
+  await h.flush();
+  await h.api._syncGlobalShortcuts();
+  h.emitApp("will-quit");
+  ok(kga.calls.length === 0 && Object.keys(mine()).length === 1 && h.electronCalls.length === 0, "KDE: a second start leaves the running app's keys alone");
+  h.restoreEnv();
+
+  // No kglobalaccel: as before, through Electron.
+  stock();
+  kga.absent = true;
+  {
+    // Two at once: the first finds out, the second is queued already.
+    let go;
+    kga.hold = new Promise((r) => { go = r; });
+    h = open();
+    await h.flush();
+    const both = [h.call("bind", CANCEL, "Ctrl+F8"), h.call("bind", STOP, "Ctrl+F6")];
+    await Promise.resolve();
+    go();
+    kga.hold = null;
+    st = (await Promise.all(both))[1];
+    ok(h.status(st, CANCEL)?.registered && h.status(st, STOP)?.registered && sameJson([...h.registeredGlobals.keys()].sort(), ["Control+F6", "Control+F8"]), "KDE without kglobalaccel, two keys set at once: Electron has both, both rows say so");
+    kga.absent = false; // it answers after all
+    kga.calls.length = 0;
+    st = await h.call("bind", STOP, "Ctrl+F11");
+    ok(h.status(st, STOP).registered && h.registeredGlobals.has("Control+F11") && kga.calls.length === 0 && sameJson(mine(), {}), "KDE: decided for Electron, it stays with Electron for this run");
+    h.restoreEnv();
+    kga.absent = true;
+  }
+  h = open();
+  await h.flush();
+  st = await h.call("bind", CANCEL, "Ctrl+F9");
+  ok(h.status(st, CANCEL).registered && sameJson(h.electronCalls, ["register Control+F9"]) && lines.some((l) => /kglobalaccel does not answer/.test(l)),
+     "KDE without kglobalaccel: Electron registers the key, unchanged");
+  h.restoreEnv();
+  kga.absent = false;
+  kga.calls.length = 0;
+  h = open({ desktop: "GNOME" });
+  await h.flush();
+  st = await h.call("bind", CANCEL, "Ctrl+F9");
+  ok(h.status(st, CANCEL).registered && kga.calls.length === 0 && h.electronCalls.length === 1, "GNOME: kglobalaccel is not asked, Electron registers the key");
+  h.restoreEnv();
+
+  for (const c of kga.conns) kga.conns.delete(c);
+  server.close();
+  server.unref();
+  for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  delete globalThis.__cdbKdeGsRebind;
+  delete globalThis.__cdbCuStopAll;
   delete globalThis.__cdbDiag;
 }
 

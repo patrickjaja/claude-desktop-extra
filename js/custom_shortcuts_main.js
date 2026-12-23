@@ -8,7 +8,8 @@
  *   - Accelerator normalization, modifier + reserved-chord + duplicate checks.
  *   - Layout-aware in-app matching via webContents.on("before-input-event").
  *   - Optional Electron globalShortcut registration (on X11, XWayland, and
- *     Wayland sessions with org.freedesktop.portal.GlobalShortcuts).
+ *     Wayland sessions with org.freedesktop.portal.GlobalShortcuts); on KDE
+ *     Plasma Wayland the keys come straight from kglobalaccel instead.
  *   - Sender-guarded cdb-shortcuts:* IPCs for Settings -> Extra -> Custom
  *     Shortcuts and the Community Features switch.
  *   - globalThis.__cdbCustomShortcuts.trigger(actionId, source) for the CLI /
@@ -79,11 +80,10 @@
       title: "Cancel Quick write",
       description: "Cancel a running Quick write: nothing is typed. For when another app takes Escape. " +
         "Global only, and the key is held all the time, not only while you dictate. " +
-        "One key fits one hold key: Ctrl+F9 for Dictate, Ctrl+Shift+F9 for Speak, Alt+F9 for Type. " +
-        "After you let go, any of them works.",
+        "It works while you hold the Quick write key, after you let go, and with a card open.",
       focusWindow: false,
       globalOnly: true,
-      exampleKey: "F9"
+      exampleKey: "Q"
     },
     {
       // Runs in this process (stopComputerUse), never in the page. Claude works
@@ -96,7 +96,7 @@
         "Global only, and the key is held all the time, not only while Claude works.",
       focusWindow: false,
       globalOnly: true,
-      exampleKey: "F10"
+      exampleKey: "J"
     }
   ];
 
@@ -261,6 +261,7 @@
     delete: "Delete",
     del: "Delete",
     insert: "Insert",
+    ins: "Insert",
     enter: "Return",
     return: "Return",
     up: "Up",
@@ -327,7 +328,8 @@
     return str.split("+").map(function (p) { return p.trim(); }).filter(function (p) { return p.length > 0; });
   }
 
-  function parseAccelerator(raw) {
+  // anyKey: also read chords that a custom shortcut may not use.
+  function parseAccelerator(raw, anyKey) {
     var trimmed = String(raw || "").trim();
     if (!trimmed) return { ok: true, empty: true, canonical: "", electron: "" };
     if (trimmed.length > 80) return { ok: false, error: "Shortcut string is too long" };
@@ -400,7 +402,7 @@
     var canonical = modList.concat([key]).join("+");
     var electronAccel = electronModList.concat([key]).join("+");
 
-    if (RESERVED_CHORDS.has(canonical)) {
+    if (!anyKey && RESERVED_CHORDS.has(canonical)) {
       return {
         ok: false,
         error: "\"" + canonical + "\" is reserved for standard app or editing shortcuts"
@@ -435,6 +437,7 @@
       return {
         accelerator: parsedObj.ok && !parsedObj.empty ? parsedObj.canonical : "",
         scope: scope,
+        digitShifted: raw.digitShifted === true,
         invalidRaw: parsedObj.ok ? null : String(raw.accelerator || "")
       };
     }
@@ -503,6 +506,7 @@
       bindings[id] = {
         accelerator: chosen.accelerator,
         scope: chosen.scope,
+        digitShifted: chosen.digitShifted === true,
         locked: locked,
         parsed: (parsed.ok && !parsed.empty) ? parsed : null
       };
@@ -695,12 +699,14 @@
 
   function sessionSummary() {
     var s = detectSessionRaw();
-    var globalSupported = s.isWayland ? portalState.available === true : true;
+    var globalSupported = s.isWayland ? (kde.usable === true || portalState.available === true) : true;
     var note = "";
     if (!s.isWayland) {
       note = s.sessionType === "xwayland"
         ? "XWayland (" + s.desktop + ") - in-app shortcuts work, global shortcuts reach X11/XWayland windows; compositor binds work across native Wayland windows."
         : "X11 (" + s.desktop + ") - both in-app and global shortcuts work natively.";
+    } else if (kde.usable === true) {
+      note = "Wayland (KDE Plasma) - both in-app and global shortcuts work natively.";
     } else if (portalState.available === false) {
       note = "Wayland (" + s.desktop + ") - in-app shortcuts work; no GlobalShortcuts desktop portal here, so bind `claude-desktop --trigger-shortcut <action>` in your compositor for global hotkeys.";
     } else if (s.family === "hyprland") {
@@ -802,6 +808,10 @@
     if (Date.now() > recordingUntil) { recordingUntil = 0; return false; }
     return true;
   }
+  function endRecording() {
+    if (recordingTimer) { clearTimeout(recordingTimer); recordingTimer = null; }
+    recordingUntil = 0;
+  }
   function setRecording(active) {
     if (recordingTimer) { clearTimeout(recordingTimer); recordingTimer = null; }
     var was = isRecording();
@@ -835,9 +845,331 @@
     ownGlobalAccels = Object.create(null);
   }
 
+  // --- KDE Plasma on Wayland: keys straight from kglobalaccel ---------------
+  // Not through electron.globalShortcut. Its portal id for a key ends in
+  // extensions::Command::AcceleratorToString(), which is "" for every key outside
+  // a short list (Chromium ui/base/accelerators/command.cc; used by Electron's
+  // electron_api_global_shortcut.cc). So all function keys share one id: a second
+  // one is refused, and a changed one keeps the key KDE stored for that id. KDE
+  // also stores a key another program owns and calls it bound. Here each action
+  // has its own id, a new key replaces the old one, and the owner is asked first.
+  // The names start with "_k_session:", so kglobalaccel never writes the keys to
+  // its settings file; ours is the only place they are stored. The portal session
+  // that carries Quick Entry's key is not touched by any of this.
+  // D-Bus client: js/kde_global_shortcuts_rebind.js. Without it, or without
+  // kglobalaccel, everything goes through Electron as on other desktops.
+
+  var KGA = "org.kde.kglobalaccel";
+  var KGA_ACTION = "_k_session:claude-";
+  var KGA_TIMEOUT_MS = 3000;
+  var QT_NAMED = {
+    Space: 0x20, Plus: 0x2b, Tab: 0x1000001, Backspace: 0x1000003, Return: 0x1000004, Insert: 0x1000006,
+    Delete: 0x1000007, Home: 0x1000010, End: 0x1000011, Left: 0x1000012, Up: 0x1000013, Right: 0x1000014,
+    Down: 0x1000015, PageUp: 0x1000016, PageDown: 0x1000017
+  };
+  var QT_KEYPAD = { dec: 0x2e, add: 0x2b, sub: 0x2d, mult: 0x2a, div: 0x2f };
+
+  // Qt::Key | Qt::KeyboardModifiers.
+  function qtKeyCode(p) {
+    var k = p.key, code;
+    if (/^F\d+$/.test(k)) code = 0x1000030 + Number(k.slice(1)) - 1;
+    else if (/^num/.test(k)) code = 0x20000000 | (QT_KEYPAD[k.slice(3)] || k.charCodeAt(3));
+    else code = QT_NAMED[k] || k.charCodeAt(0);
+    return code | (p.shift ? 0x2000000 : 0) | (p.ctrl ? 0x4000000 : 0) | (p.alt ? 0x8000000 : 0) | (p.super ? 0x10000000 : 0);
+  }
+
+  // Keys KWin never matches as written: it drops Shift where Shift picks another
+  // character (Ctrl+Shift+1 arrives as Ctrl+!), and Ctrl+Alt+F1..F12 change the
+  // text console.
+  function kdeCannotDeliver(want) {
+    var p = want.parsed;
+    if (p.shift && (/^num/.test(p.key) || p.key === "Plus" || /^[^A-Z]$/.test(p.key))) {
+      return "KDE does not pass on Shift with a digit or sign. Use a letter or a function key.";
+    }
+    if (want.digitShifted) return "Your keyboard layout types this digit with Shift, and KDE does not pass that on. Use a letter or a function key.";
+    if (p.ctrl && p.alt && /^F([1-9]|1[0-2])$/.test(p.key)) return "Linux uses this key to switch to a text console.";
+    return "";
+  }
+
+  // digit -> true when the layout types it with Shift only (AZERTY). KWin goes by the
+  // character, the recorder by the key, and only a real key press shows both. Kept
+  // with the binding, because at the next start no key has been pressed yet.
+  var digitShifted = Object.create(null);
+  function noteDigit(input) {
+    if (!input || input.type !== "keyDown" || input.shift || input.key === "AltGraph" ||
+        (Array.isArray(input.modifiers) && input.modifiers.indexOf("altgr") >= 0)) return;
+    var m = /^Digit([0-9])$/.exec(input.code || "");
+    if (m && typeof input.key === "string" && input.key.length === 1) digitShifted[m[1]] = !/^[0-9]$/.test(input.key);
+  }
+
+  function profileSuffix() { return process.env.CLAUDE_PROFILE ? "-" + process.env.CLAUDE_PROFILE : ""; }
+
+  var kde = {
+    usable: null,        // null = not asked yet, false = use Electron
+    bus: null,
+    owner: "",           // unique bus name of kglobalaccel, the only sender listened to
+    path: "",            // D-Bus path of our component
+    held: Object.create(null),   // actionId -> Qt key code while kglobalaccel has it
+    quitting: false,     // the keys were given back for good
+    clean: false,        // leftovers of a killed run are gone
+    last: Object.create(null),   // actionId -> key of the last run, for the log
+    queue: Promise.resolve(),
+    component: "claude-custom-shortcuts" + profileSuffix()
+  };
+
+  // There while kglobalaccel has keys of ours, gone after a clean quit: a killed run
+  // left keys behind. The folder is emptied at logout, as kglobalaccel's list is.
+  var HELD_FILE = process.env.XDG_RUNTIME_DIR ? _path.join(process.env.XDG_RUNTIME_DIR, kde.component + ".held") : "";
+  function heldFile(on) {
+    if (!HELD_FILE) return;
+    try { if (on) _fs.writeFileSync(HELD_FILE, "", { mode: 384 }); else _fs.unlinkSync(HELD_FILE); } catch (e) {}
+  }
+  function heldBefore() {
+    try { return !!HELD_FILE && _fs.existsSync(HELD_FILE); } catch (e) { return false; }
+  }
+
+  // No old portal entry is removed before claude.ai is loaded. That alone does not mean
+  // upstream has registered its keys: on a normal Wayland start it registers Quick Entry
+  // only when the main window has the focus. The guard for a key it has not registered
+  // yet is its settings file, read in upstreamKeys().
+  var upstreamKnown = false;
+  function upstreamStarted() {
+    if (upstreamKnown) return;
+    upstreamKnown = true;
+    if (kde.usable === true) syncGlobalShortcuts();
+  }
+
+  // Every key upstream has registered or has in its settings (Quick Entry, dictation;
+  // not only the ones registered by now), as parsed accelerators or null. The settings
+  // names it relies on are listed in baseline/CUSTOM_SHORTCUTS_ANCHORS.md.
+  function upstreamKeys() {
+    var found = Object.keys(globalThis.__cdbKdeGsRebind.state.accelerators);
+    (function walk(v, name) {
+      if (typeof v === "string") {
+        if (name === "accelerator" || /shortcut/i.test(name)) {
+          var p = parseAccelerator(v, true);
+          if (p.ok && !p.empty) found.push(v);
+        }
+      } else if (v && typeof v === "object") Object.keys(v).forEach(function (k) { walk(v[k], k); });
+    })(readFileJson(pathFor("claude_desktop_config.json")), "");
+    return found.map(function (a) { var p = parseAccelerator(a, true); return p.ok && !p.empty ? p : null; });
+  }
+
+  function kdeCandidate() {
+    if (kde.usable === false) return false;
+    var s = detectSessionRaw();
+    return s.isWayland && s.family === "kde" && !!(globalThis.__cdbKdeGsRebind && globalThis.__cdbKdeGsRebind.DBus);
+  }
+
+  function kgaCall(member, signature, body) {
+    return kde.bus.call({
+      dest: KGA, path: "/kglobalaccel", iface: "org.kde.KGlobalAccel",
+      member: member, signature: signature, body: body, timeoutMs: KGA_TIMEOUT_MS
+    }).then(function (m) { return m.body[0]; });
+  }
+
+  function kdeActionId(act) {
+    return [kde.component, KGA_ACTION + act.slug,
+      "Claude: Custom Shortcuts" + (process.env.CLAUDE_PROFILE ? " (" + process.env.CLAUDE_PROFILE + ")" : ""), act.title];
+  }
+
+  function kdeUsersOf(code) {
+    var seq = [[code, 0, 0, 0]];
+    // MatchType Equal, then Shadows: a longer sequence that contains the key.
+    return Promise.all([0, 1].map(function (kind) { return kgaCall("globalShortcutsByKey", "(ai)(i)", [seq, [kind]]); }))
+      .then(function (r) {
+        return r[0].concat(r[1]).filter(function (i) { return i[2] !== kde.component; });
+      });
+  }
+
+  function kdeRelease(act) {
+    var id = kdeActionId(act);
+    return kgaCall("setInactive", "as", [id]).then(function () {
+      return kgaCall("unregister", "ss", [id[0], id[1]]);
+    }).then(function () { delete kde.held[act.id]; });
+  }
+
+  // Does the portal's id carry this key? Others all end in "-" (see above).
+  function hasPortalName(p) {
+    return !!p && /^([A-Z0-9,.]|Up|Down|Left|Right|Insert|Delete|Home|End|PageUp|PageDown|Space|Tab)$/.test(p.key);
+  }
+
+  // Earlier versions bound these actions through the portal, and what KDE stored then
+  // still holds the key. Such an entry looks exactly like one of upstream's. It is taken
+  // for ours only when it is for this very key, a custom shortcut is set to it, and
+  // upstream neither has nor wants it. `upstream` = upstreamKeys().
+  function isOldPortalEntry(info, want, upstream) {
+    if (!upstreamKnown || info[2] !== "com.anthropic.Claude" + profileSuffix()) return false;
+    var m = /^[0-9A-F]{32}-(.*)$/.exec(info[0]);
+    if (!m) return false;
+    // A name that is not this key: the user gave upstream's entry this key in System Settings.
+    if (m[1]) return parseAccelerator(m[1], true).canonical === want.label;
+    // Shared by all keys without a name: not while upstream has one of them.
+    return !hasPortalName(want.parsed) && info[7][0] === qtKeyCode(want.parsed) && upstream.every(hasPortalName);
+  }
+
+  function kdeTake(act, want) {
+    var code = qtKeyCode(want.parsed);
+    var why = kdeCannotDeliver(want);
+    var id = kdeActionId(act);
+    var drop = function (status) {
+      return Promise.resolve(kde.held[act.id] ? kdeRelease(act) : null).then(function () { return status; });
+    };
+    if (why) return drop({ registered: false, reason: "undeliverable", detail: why });
+    var upstream = upstreamKeys();
+    if (upstream.some(function (p) { return p && p.canonical === want.label; })) {
+      return drop({ registered: false, reason: "owned", owner: "Claude itself", self: true });
+    }
+    return kdeUsersOf(code).then(function (users) {
+      var old = users.filter(function (i) { return isOldPortalEntry(i, want, upstream); });
+      var others = users.filter(function (i) { return old.indexOf(i) < 0; });
+      if (others.length) {
+        var o = others[0];
+        return drop({ registered: false, reason: "owned", owner: (o[3] || o[2]) + ": " + (o[1] || o[0]) });
+      }
+      return old.reduce(function (p, i) {
+        return p.then(function () { return kgaCall("setInactive", "as", [[i[2], i[0], i[3], i[1]]]); })
+          .then(function () { return kgaCall("unregister", "ss", [i[2], i[0]]); });
+      }, Promise.resolve()).then(function () {
+        if (kde.quitting) throw new Error("quitting");
+        // Listed first: a call that fails half way may have registered it.
+        kde.held[act.id] = code;
+        heldFile(true);
+        return kgaCall("doRegister", "as", [id]);
+      }).then(function () {
+        return kde.path || kgaCall("getComponent", "s", [kde.component]).then(function (path) { kde.path = path; });
+      }).then(function () {
+        return kgaCall("setShortcutKeys", "asa(ai)u", [id, [[[code, 0, 0, 0]]], 6]); // SetPresent | NoAutoloading
+      }).then(function (active) {
+        if (active.some(function (s) { return s[0][0] === code; })) return { registered: true };
+        return drop({ registered: false, reason: "registration-failed" });
+      });
+    });
+  }
+
+  function kdeConnect() {
+    if (kde.bus && !kde.bus.closed) return Promise.resolve();
+    var bus = new globalThis.__cdbKdeGsRebind.DBus();
+    kde.bus = bus;
+    kde.held = Object.create(null);
+    kde.clean = false;
+    kde.owner = kde.path = "";
+    return bus.connect().then(function () {
+      bus.onSignal(function (m) {
+        // Any program can send a signal straight to this connection.
+        if (m.member === "globalShortcutPressed" && m.iface === "org.kde.kglobalaccel.Component" &&
+            kde.owner && m.sender === kde.owner && m.path === kde.path && m.body[0] === kde.component) {
+          var act = lookupActionAny(String(m.body[1]).slice(KGA_ACTION.length));
+          if (act && kde.held[act.id] && !isRecording()) triggerAction(act.id, "global", null);
+        } else if (m.member === "NameOwnerChanged" && m.iface === "org.freedesktop.DBus" &&
+            m.sender === "org.freedesktop.DBus" && m.body[0] === KGA) {
+          // KWin or kglobalaccel stopped, or started again and knows nothing of ours.
+          kde.owner = m.body[2];
+          kde.path = "";
+          kde.held = Object.create(null);
+          if (kde.owner && kde.usable === true) syncGlobalShortcuts();
+        }
+      });
+      return Promise.all([
+        bus.addMatch("type='signal',sender='" + KGA + "',interface='org.kde.kglobalaccel.Component',member='globalShortcutPressed',arg0='" + kde.component + "'"),
+        bus.addMatch("type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='" + KGA + "'")
+      ]);
+    });
+  }
+
+  // Runs one after the other; `desired` is what this run has to reach.
+  function kdeSync(desired) {
+    if (kde.quitting) return Promise.resolve();
+    var run = function () {
+      if (kde.quitting) return null;
+      // A second start of the app that is about to quit must leave the keys of
+      // the running one alone.
+      if (typeof _app.hasSingleInstanceLock === "function" && !_app.hasSingleInstanceLock()) return null;
+      // Decided for Electron by the run before this one.
+      if (kde.usable === false) return syncGlobalShortcuts();
+      if (kde.usable === null && !Object.keys(desired).length && !heldBefore()) return null;
+      var next = Object.create(null);
+      return kdeConnect().then(function () {
+        if (kde.usable !== null) return null;
+        return kdeUsersOf(qtKeyCode({ key: "F24" })).then(function () { kde.usable = true; });
+      }).then(function () {
+        return kde.owner || kde.bus.call({
+          dest: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", iface: "org.freedesktop.DBus",
+          member: "GetNameOwner", signature: "s", body: [KGA], timeoutMs: KGA_TIMEOUT_MS
+        }).then(function (m) { kde.owner = m.body[0]; });
+      }).then(function () {
+        // Everything that goes is gone before a new key is taken: two actions can swap keys.
+        // The first time that is everything: a killed run may have left any of them.
+        return ACTIONS.reduce(function (p, act) {
+          var want = desired[act.id], has = kde.held[act.id];
+          var stays = kde.clean && (!has || (want && has === qtKeyCode(want.parsed)));
+          return stays ? p : p.then(function () { return kdeRelease(act); });
+        }, Promise.resolve());
+      }).then(function () {
+        kde.clean = true;
+        return ACTIONS.reduce(function (p, act) {
+          var want = desired[act.id];
+          return !want ? p : p.then(function () { return kdeTake(act, want); }).then(function (st) {
+            var was = globalStatus[act.id];
+            next[act.id] = st;
+            if (JSON.stringify(was) === JSON.stringify(st) && want.label === kde.last[act.id]) return;
+            log(st.registered ? "registered global shortcut " + want.label + " -> " + act.id + " (kglobalaccel)"
+              : "global shortcut " + want.label + " (" + act.id + ") not set: " + (st.owner ? "taken by " + st.owner : st.detail || st.reason));
+          });
+        }, Promise.resolve());
+      }).then(function () {
+        kde.last = Object.create(null);
+        Object.keys(desired).forEach(function (id) { kde.last[id] = desired[id].label; });
+        globalStatus = next;
+        if (!Object.keys(kde.held).length) heldFile(false);
+      });
+    };
+    kde.queue = kde.queue.then(run).catch(function (e) {
+      var msg = (e && e.message) || String(e);
+      if (kde.quitting) return;
+      if (kde.usable === null) {
+        kde.usable = false;
+        log("kglobalaccel does not answer (" + msg + "), using the desktop portal");
+        try { kde.bus.close(); } catch (e2) {}
+        return syncGlobalShortcuts();
+      }
+      log("kglobalaccel: " + msg);
+      Object.keys(desired).forEach(function (id) { globalStatus[id] = { registered: false, reason: "error" }; });
+    });
+    return kde.queue;
+  }
+
+  // On quit nothing can be awaited; the messages are written at once.
+  function kdeQuit() {
+    kde.quitting = true;
+    if (!kde.bus || kde.bus.closed) return;
+    var ignore = function () {};
+    ACTIONS.forEach(function (act) {
+      if (!kde.held[act.id]) return;
+      var id = kdeActionId(act);
+      kgaCall("setInactive", "as", [id]).catch(ignore);
+      kgaCall("unregister", "ss", [id[0], id[1]]).catch(ignore);
+    });
+    kde.held = Object.create(null);
+    heldFile(false);
+  }
+
+  // Undefined when done at once, else a promise.
   function syncGlobalShortcuts() {
     cachedConfig = readMergedConfig();
     var rec = isRecording();
+    if (appReady && kdeCandidate()) {
+      var keys = Object.create(null);
+      if (cachedConfig.enabled && !rec) {
+        ACTIONS.forEach(function (act) {
+          var b = cachedConfig.bindings[act.id];
+          if (b && b.parsed && b.scope === "global") keys[act.id] = { parsed: b.parsed, label: b.accelerator, digitShifted: b.digitShifted };
+        });
+      }
+      // A key that upstream takes later, for example in its settings, is given up.
+      globalThis.__cdbKdeGsRebind.state.onChange = function () { if (kde.usable === true) syncGlobalShortcuts(); };
+      return kdeSync(keys);
+    }
     if (!appReady || !cachedConfig.enabled || rec) {
       unregisterOwnGlobals();
       globalStatus = Object.create(null);
@@ -846,8 +1178,7 @@
 
     var sess = detectSessionRaw();
     if (sess.isWayland && !portalState.probed) {
-      probePortalOnce().then(function () { syncGlobalShortcuts(); });
-      return;
+      return probePortalOnce().then(function () { return syncGlobalShortcuts(); });
     }
     var canPortal = !sess.isWayland || portalState.available === true;
 
@@ -1031,11 +1362,11 @@
     }
     var cmd = cliCommand() + " --trigger-shortcut " + act.slug;
     if (s.family === "sway") {
-      return "sway gives apps no Global keys. Add this to your sway configuration instead: bindsym Ctrl+" + act.exampleKey + " exec " + cmd;
+      return "sway gives apps no Global keys. Add this to your sway configuration instead: bindsym Ctrl+Alt+" + act.exampleKey + " exec " + cmd;
     }
     if (s.family === "hyprland") {
-      return "Hyprland fires no Global key without a bind of your own. In hyprland.conf: bind = CTRL, " + act.exampleKey + ", exec, " + cmd +
-        " - in a Lua configuration: hl.bind(\"CTRL + " + act.exampleKey + "\", hl.dsp.exec_cmd(" + JSON.stringify(cmd) + "))";
+      return "Hyprland fires no Global key without a bind of your own. In hyprland.conf: bind = CTRL ALT, " + act.exampleKey + ", exec, " + cmd +
+        " - in a Lua configuration: hl.bind(\"CTRL + ALT + " + act.exampleKey + "\", hl.dsp.exec_cmd(" + JSON.stringify(cmd) + "))";
     }
     if (s.sessionType === "xwayland") {
       return "In XWayland mode a Global key only fires while an X11 window has the focus. Bind this command in your desktop's keyboard settings instead: " + cmd;
@@ -1171,6 +1502,8 @@
   function globalConflictWarning(id, accel) {
     var gs = Object.prototype.hasOwnProperty.call(globalStatus, id) ? globalStatus[id] : null;
     if (!gs || gs.registered) return "";
+    if (gs.reason === "owned") return "Saved, but " + accel + " is taken by " + gs.owner + ".";
+    if (gs.reason === "undeliverable") return "Saved, but " + accel + " will not work. " + gs.detail;
     if (gs.reason === "in-use" || gs.reason === "registration-failed") {
       return "Saved, but desktop global shortcut registration was refused (another app may hold \"" +
         accel + "\")." + (ACTION_BY_ID[id].globalOnly ? "" : " In-app trigger still works.");
@@ -1178,11 +1511,18 @@
     return "";
   }
 
+  // Answer once the keys are settled: at once where Electron registers them.
+  function afterSync(answer) {
+    var p = syncGlobalShortcuts();
+    return p && typeof p.then === "function" ? p.then(answer) : answer();
+  }
+
   // --- IPC handlers --------------------------------------------------------
 
   var handlers = {
     "cdb-shortcuts:pref-read": function () {
-      return statePayload();
+      // On KDE ask again who owns the keys: that changes in System Settings.
+      return kde.usable === true ? afterSync(statePayload) : statePayload();
     },
     "cdb-shortcuts:pref-set": function (enabled) {
       var cfg = readMergedConfig();
@@ -1195,9 +1535,8 @@
         return null;
       });
       if (!res.ok) return res;
-      syncGlobalShortcuts();
       if (nextEnabled) injectIntoAllEligibleWebContents();
-      return statePayload();
+      return afterSync(statePayload);
     },
     "cdb-shortcuts:bind": function (actionId, rawAccel) {
       var id = String(actionId || "");
@@ -1233,6 +1572,7 @@
           else delete cur.bindings[id];
         } else {
           cur.bindings[id] = { accelerator: parsed.canonical, scope: act.globalOnly || prev.scope === "global" ? "global" : "app" };
+          if (digitShifted[parsed.key]) cur.bindings[id].digitShifted = true;
           if (cur.enabled === undefined && !cfg.enabledLocked) {
             cur.enabled = true;
           }
@@ -1241,14 +1581,17 @@
       });
       if (!res.ok) return res;
 
-      syncGlobalShortcuts();
-      var afterCfg = readMergedConfig();
-      if (!parsed.empty && afterCfg.enabled) injectIntoAllEligibleWebContents();
-      if (!parsed.empty && afterCfg.enabled && afterCfg.bindings[id] && afterCfg.bindings[id].scope === "global") {
-        var warn = globalConflictWarning(id, parsed.canonical);
-        if (warn) return Object.assign(statePayload(), { warning: warn });
-      }
-      return statePayload();
+      // The recorder is done: the answer has to say what became of the new key.
+      endRecording();
+      return afterSync(function () {
+        var afterCfg = readMergedConfig();
+        if (!parsed.empty && afterCfg.enabled) injectIntoAllEligibleWebContents();
+        if (!parsed.empty && afterCfg.enabled && afterCfg.bindings[id] && afterCfg.bindings[id].scope === "global") {
+          var warn = globalConflictWarning(id, parsed.canonical);
+          if (warn) return Object.assign(statePayload(), { warning: warn });
+        }
+        return statePayload();
+      });
     },
     "cdb-shortcuts:scope": function (actionId, rawScope) {
       var id = String(actionId || "");
@@ -1269,16 +1612,18 @@
           accelerator: typeof prev.accelerator === "string" ? prev.accelerator : "",
           scope: scope
         };
+        if (prev.digitShifted === true) cur.bindings[id].digitShifted = true;
         return null;
       });
       if (!res.ok) return res;
-      syncGlobalShortcuts();
-      var afterCfg = readMergedConfig();
-      if (scope === "global" && afterCfg.enabled && afterCfg.bindings[id] && afterCfg.bindings[id].accelerator) {
-        var warn = globalConflictWarning(id, afterCfg.bindings[id].accelerator);
-        if (warn) return Object.assign(statePayload(), { warning: warn });
-      }
-      return statePayload();
+      return afterSync(function () {
+        var afterCfg = readMergedConfig();
+        if (scope === "global" && afterCfg.enabled && afterCfg.bindings[id] && afterCfg.bindings[id].accelerator) {
+          var warn = globalConflictWarning(id, afterCfg.bindings[id].accelerator);
+          if (warn) return Object.assign(statePayload(), { warning: warn });
+        }
+        return statePayload();
+      });
     },
     "cdb-shortcuts:reset": function () {
       var res = mutateJsonConfig(function (cur) {
@@ -1288,8 +1633,7 @@
         return null;
       });
       if (!res.ok) return res;
-      syncGlobalShortcuts();
-      return statePayload();
+      return afterSync(statePayload);
     },
     "cdb-shortcuts:recording": function (active) {
       setRecording(active === true);
@@ -1324,12 +1668,14 @@
     if (_app && typeof _app.on === "function") {
       _app.on("web-contents-created", function (_ev, wc) {
         wc.on("dom-ready", function () {
+          try { if (isEligibleUrl(wc.getURL() || "")) upstreamStarted(); } catch (e) {}
           var cfg = cachedConfig;
           if (!cfg || !cfg.enabled) return;
           injectIntoWebContents(wc);
         });
         wc.on("before-input-event", function (ev, input) {
           try {
+            noteDigit(input);
             var cfg = cachedConfig;
             if (!cfg || !cfg.enabled || isRecording()) return;
             if (!wc || wc.isDestroyed() || !isEligibleUrl(wc.getURL() || "")) return;
@@ -1350,7 +1696,9 @@
       _app.on("will-quit", function () {
         if (recordingTimer) { clearTimeout(recordingTimer); recordingTimer = null; }
         unregisterOwnGlobals();
+        kdeQuit();
       });
+      _app.on("quit", kdeQuit); // app.exit() skips will-quit
 
       if (typeof _app.whenReady === "function") {
         _app.whenReady().then(function () {

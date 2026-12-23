@@ -197,6 +197,11 @@ try {
   check("hook installs", api.hook(), true);
   check("register passes through", fakeGlobalShortcut.register("Ctrl+Alt+Space", () => {}), true);
   check("register reached upstream", gsCalls.includes("register:Ctrl+Alt+Space"), true);
+  let told = 0;
+  api.state.onChange = () => { told++; throw new Error("not upstream's problem"); };
+  check("a listener that throws does not disturb upstream's call", fakeGlobalShortcut.register("Ctrl+Alt+Space", () => {}), true);
+  check("the listener is told once per call", told, 1);
+  api.state.onChange = null;
   check("accelerator tracked", api.state.accelerators["Ctrl+Alt+Space"], true);
   // The gate probes kwin_wayland; replace it with a passing gate for the harness.
   api.state.gate = Promise.resolve(null);

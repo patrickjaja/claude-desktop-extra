@@ -194,6 +194,7 @@
     if (m.errorName) fields.push([4, ["s", m.errorName]]);
     if (m.replySerial !== undefined) fields.push([5, ["u", m.replySerial]]);
     if (m.dest) fields.push([6, ["s", m.dest]]);
+    if (m.sender) fields.push([7, ["s", m.sender]]);
     if (m.signature) fields.push([8, ["g", m.signature]]);
     var hw = new Writer();
     hw.u8(108); hw.u8(m.type); hw.u8(0); hw.u8(1); // 'l', type, flags, version
@@ -429,7 +430,8 @@
     boundIds: "",
     gate: null,          // null = not probed, Promise<string|null> (null = pass, string = why not)
     busy: false,
-    loggedGate: false
+    loggedGate: false,
+    onChange: null       // called after upstream took or gave back a shortcut (Custom Shortcuts)
   };
 
   function envGate() {
@@ -470,6 +472,7 @@
     return ctl.gate;
   }
 
+  function changed() { try { if (ctl.onChange) ctl.onChange(); } catch (e) { log("onChange error: " + (e && e.message)); } }
   function hasAccelerators() { return Object.keys(ctl.accelerators).length > 0; }
   function clearTimer() { if (ctl.timer) { clearTimeout(ctl.timer); ctl.timer = null; } }
   function schedule(ms, reason) {
@@ -566,16 +569,16 @@
     gs.register = function (accelerator, cb) {
       var ok = origRegister.apply(this, arguments);
       try {
-        if (ok) { ctl.accelerators[String(accelerator)] = true; ctl.attempt = 0; ctl.firstAttemptAt = 0; schedule(1000, "register " + accelerator); }
+        if (ok) { ctl.accelerators[String(accelerator)] = true; ctl.attempt = 0; ctl.firstAttemptAt = 0; schedule(1000, "register " + accelerator); changed(); }
       } catch (e) { log("register hook error: " + (e && e.message)); }
       return ok;
     };
     gs.unregister = function (accelerator) {
-      try { delete ctl.accelerators[String(accelerator)]; if (!hasAccelerators()) schedule(500, "unregister"); } catch (e) {}
+      try { delete ctl.accelerators[String(accelerator)]; if (!hasAccelerators()) schedule(500, "unregister"); changed(); } catch (e) {}
       return origUnregister.apply(this, arguments);
     };
     gs.unregisterAll = function () {
-      try { ctl.accelerators = {}; schedule(500, "unregisterAll"); } catch (e) {}
+      try { ctl.accelerators = {}; schedule(500, "unregisterAll"); changed(); } catch (e) {}
       return origUnregisterAll.apply(this, arguments);
     };
     return true;

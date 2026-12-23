@@ -100,3 +100,15 @@ window.__cdbCustomShortcuts.state()
 await window.__cdbCustomShortcuts.trigger("readAloud")
 await window.__cdbCustomShortcuts.trigger("sendNow")
 ```
+
+## Global keys on KDE Plasma Wayland
+
+Why they do not go through `electron.globalShortcut` (checked on Electron 45.8.2, Chromium 156.0.8078.159 as in v19.56994.1; the three source files are the same as in 45.7.0):
+
+- Electron builds the portal id from `extensions::Command::AcceleratorToString(accelerator)` (`shell/browser/api/electron_api_global_shortcut.cc`, `GlobalShortcut::Register`). `ui/base/accelerators/command.cc` returns `""` for every key it does not list: function keys, numpad, `Return`, `Backspace`, `Plus` and most signs. All of them share one id.
+- `global_accelerator_listener_linux.cc` (`OnListShortcuts`) skips `BindShortcuts` when that id is listed, so KDE keeps the first key. `isRegistered()` answers for the shared id too.
+- Quick Entry and Dictation use the same path: a change from one function key to another has the same defect there. Not patched.
+
+Our path: component `claude-custom-shortcuts[-<profile>]`, one action `_k_session:claude-<slug>` per action (never written to `kglobalshortcutsrc`), D-Bus client from `js/kde_global_shortcuts_rebind.js`. On a new Electron, look at both files above again; when the id carries every key, only the owner check still needs this path.
+
+**Load-bearing settings names (v19.56994.1), check on every new version:** `globalShortcut` (top level, a string; used while native Quick Entry is not available, as on Linux) and `preferences.quickEntryShortcut` (`{accelerator}`) in `claude_desktop_config.json`; also `preferences.quickEntryDictationShortcut`. An old portal entry is removed only for the exact key of a custom Global action, after claude.ai is loaded, and when upstream neither has registered nor has set that key. These names are the real guard: on a normal Wayland start upstream registers Quick Entry only after the main page has loaded and the window has the focus, later than our cleanup can run (`("ready_shortcuts_registered")` is a timing mark, not a guarantee). If upstream renames them to something without "shortcut" or `accelerator`, Quick Entry's stored entry can be removed again. Check: `grep -aoh 'globalShortcut:D()[^,}]*\|quickEntryShortcut:[A-Za-z_$]*(\[[^]]*' tmp/app.asar.contents/.vite/build/index*.js | sort -u` must still show both; the default key `Ctrl+Alt+Space` is reserved in `js/custom_shortcuts_main.js`. Upstream's callers of `globalShortcut.register` (two sites: Escape for Computer Use, and one wrapper for Quick Entry, dictation and artifact apps) are unchanged since v19.39161.7; a new caller needs its settings name here. "Reopen Closed Window" (Ctrl+Shift+T) is a menu key, not a global one, and is reserved too.

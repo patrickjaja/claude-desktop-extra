@@ -4101,12 +4101,16 @@ async function shortcutsPanel(featuresItem, shortcutsItem) {
 
   const scopeSel = voiceRowAfter && voiceRowAfter.querySelector(".cdbx-sc-scope");
   if (scopeSel) {
+    window.__scState.actions[0].globalStatus = { registered: false, reason: "owned", owner: "KWin: Expose <b>" };
     scopeSel.value = "global";
     scopeSel.dispatchEvent(new Event("change", { bubbles: true }));
     await sleep(80);
     const voiceRowScope = panel.querySelector('[data-sc-action="voiceMode"]');
     ok(voiceRowScope && voiceRowScope.querySelector(".cdbx-sc-scope").value === "global",
        "scope selector persists global mode");
+    ok(voiceRowScope && /Ctrl\+Shift\+V is taken by KWin: Expose <b>\. Pick another key, or free it in System Settings > Shortcuts; in-app trigger still works\./.test(voiceRowScope.textContent) &&
+       !/registered with the desktop/.test(voiceRowScope.textContent),
+       "a key the desktop owns: the row names the owner and does not say registered");
   }
 
   const clearBtn = panel.querySelector('[data-sc-action="voiceMode"] .cdbx-sc-clear');

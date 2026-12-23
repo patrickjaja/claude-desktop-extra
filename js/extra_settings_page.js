@@ -7206,6 +7206,11 @@
       if (act.globalOnly) return "This desktop has no Global keys for apps; bind the command below in your compositor.";
       return "Global registration unavailable in this Wayland compositor; works in-app or via the compositor command below.";
     }
+    if (gs.reason === "owned") {
+      return act.accelerator + " is taken by " + gs.owner + ". Pick another key" +
+        (gs.self ? "" : ", or free it in System Settings > Shortcuts") + inApp;
+    }
+    if (gs.reason === "undeliverable") return "Not set as a Global key. " + String(gs.detail || "");
     if (gs.reason === "in-use" || gs.reason === "registration-failed") {
       return "Global registration was refused (shortcut may already be held by another app)" + inApp;
     }

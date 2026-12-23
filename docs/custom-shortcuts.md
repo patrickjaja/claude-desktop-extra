@@ -33,35 +33,37 @@ Quick write is cancelled with `Escape`. When another app has taken `Escape` as i
 It cancels at every stage: while you speak, while Claude cleans up or writes, and with a card open. Nothing is typed, your clipboard is not touched and no answer is stored. That is more than `Escape` does: during the clean-up of a dictation `Escape` types your words as they are, and on the card that asks to read a window it means "never". Text that is already being pasted cannot be stopped.
 
 - **Global only.** You press the key while another app has the focus, so an in-app shortcut would never fire.
-- **The key is held all the time**, not only while you dictate: no other app gets it while Claude runs. Pick one you do not need elsewhere.
-- **One key fits one hold key**, because the key you hold counts as a modifier. With the default keys: `Ctrl+F9` while you hold Dictate (Right Ctrl), `Ctrl+Shift+F9` for Speak (Right Ctrl + Right Shift), `Alt+F9` for Type (Right Alt, unless it is AltGr on your layout). After you let go, any of them works. The binds below match modifiers the same way: add one line per hold key. On X11, sway and Hyprland any other key you press during a hold cancels it anyway.
+- **The key is held all the time**, not only while you dictate: no other app gets it while Claude runs (for X11 see the next point). Pick one you do not need elsewhere.
+- **While you hold the Quick write key, any other key cancels**, by Anthropic's own rule: on X11, sway and Hyprland every key, on KDE Plasma the `Ctrl` or `Alt` you add. So your key cancels in each hold, but on X11 the app you are in receives the key press. What this key is for is the time after you let go: the clean-up, the writing and an open card, and a dictation you keep on with a double tap. This point is about the versions for X11, sway, Hyprland and KDE Plasma 6.6+; Anthropic's own Wayland version was not tested here.
+- **The hold key counts as a modifier.** `Ctrl+Alt+Q` matches while you hold Dictate (Right Ctrl) or Type (Right Alt, unless it is AltGr on your layout). For Speak (Right Ctrl + Right Shift) the match is `Ctrl+Alt+Shift+Q`. After you let go, press the key as you set it.
+- **KDE Plasma:** when another program owns `Escape`, `Escape` still cancels while you hold Right Ctrl or Right Ctrl + Right Shift, unless that program owns the combination as well. After you let go it does not; use this key then.
 
 | Session | What to do |
 |---------|------------|
 | X11 | Record a key in the settings row |
-| KDE Plasma 6.6 or newer | Record a key in the settings row; Plasma may ask once |
+| KDE Plasma | Record a key in the settings row. Below 6.6 it cancels [Anthropic's own Quick write](quick-write.md#where-it-works), where that is offered to you |
 | sway | Add the bind below: sway gives apps no Global keys |
 | Hyprland | Add the bind below: a Global key fires there only through a bind of your own |
 | Any of these Wayland desktops with `CLAUDE_USE_XWAYLAND=1` | Bind the command in the desktop: a Global key fires only while an X11 window has the focus |
-| GNOME Wayland and KDE Plasma below 6.6, where [Anthropic's own Quick write](quick-write.md#gnome) runs | Record a key in the settings row; the desktop may ask once |
+| GNOME Wayland, where [Anthropic's own Quick write](quick-write.md#gnome) runs | Best: [bind the command in GNOME](#global-keys-on-gnome-wayland). GNOME 48 or newer can also take a key from the settings row |
 | niri, Umbriel, COSMIC, others | Nothing: [Quick write is not available there](quick-write.md#where-it-works), and the action does nothing |
 
 **sway** (`~/.config/sway/config`):
 
 ```text
-bindsym Ctrl+F9 exec claude-desktop --trigger-shortcut cancel-quick-write
+bindsym Ctrl+Alt+Q exec claude-desktop --trigger-shortcut cancel-quick-write
 ```
 
 **Hyprland** (`~/.config/hypr/hyprland.conf`):
 
 ```text
-bind = CTRL, F9, exec, claude-desktop --trigger-shortcut cancel-quick-write
+bind = CTRL ALT, Q, exec, claude-desktop --trigger-shortcut cancel-quick-write
 ```
 
 **Hyprland with a Lua configuration**:
 
 ```lua
-hl.bind("CTRL + F9", hl.dsp.exec_cmd("claude-desktop --trigger-shortcut cancel-quick-write"))
+hl.bind("CTRL + ALT + Q", hl.dsp.exec_cmd("claude-desktop --trigger-shortcut cancel-quick-write"))
 ```
 
 The command needs **Enable custom shortcuts** to be on, but no key in the settings row. For a named profile use `claude-desktop --profile=NAME --trigger-shortcut cancel-quick-write`, for an AppImage its path in place of `claude-desktop`. The settings page shows the command for the profile and package you run.
@@ -77,7 +79,8 @@ A key of your own that stops Computer Use while Claude is working, in Code sessi
 | Session | What to do |
 |---------|------------|
 | X11 | Record a key in the settings row |
-| KDE Plasma, GNOME 48 or newer (Wayland) | Record a key in the settings row; the desktop may ask once |
+| KDE Plasma (Wayland) | Record a key in the settings row |
+| GNOME (Wayland) | Best: [bind the command in GNOME](#global-keys-on-gnome-wayland). GNOME 48 or newer can also take a key from the settings row |
 | sway | Add the bind below: sway gives apps no Global keys |
 | Hyprland | Add the bind below: a Global key fires there only through a bind of your own |
 | niri and other desktops without Global keys for apps | Bind `claude-desktop --trigger-shortcut stop-computer-use` in the desktop |
@@ -86,19 +89,19 @@ A key of your own that stops Computer Use while Claude is working, in Code sessi
 **sway** (`~/.config/sway/config`):
 
 ```text
-bindsym Ctrl+F10 exec claude-desktop --trigger-shortcut stop-computer-use
+bindsym Ctrl+Alt+J exec claude-desktop --trigger-shortcut stop-computer-use
 ```
 
 **Hyprland** (`~/.config/hypr/hyprland.conf`):
 
 ```text
-bind = CTRL, F10, exec, claude-desktop --trigger-shortcut stop-computer-use
+bind = CTRL ALT, J, exec, claude-desktop --trigger-shortcut stop-computer-use
 ```
 
 **Hyprland with a Lua configuration**:
 
 ```lua
-hl.bind("CTRL + F10", hl.dsp.exec_cmd("claude-desktop --trigger-shortcut stop-computer-use"))
+hl.bind("CTRL + ALT + J", hl.dsp.exec_cmd("claude-desktop --trigger-shortcut stop-computer-use"))
 ```
 
 The command needs **Enable custom shortcuts** to be on, but no key in the settings row. For a named profile and for an AppImage, the settings page shows the command to use.
@@ -111,12 +114,37 @@ Each action can be set to **In-app** or **Global** (**Cancel Quick write** and *
 |-------------------|----------------|------------------------------------------|-----------------------------|
 | **X11** (XFCE, i3, Cinnamon, MATE, GNOME Xorg, Plasma X11) | Works natively via `before-input-event` | Works natively (`electron.globalShortcut`) unless held by another app | Optional: bind `claude-desktop --trigger-shortcut <slug>` in your WM/DE |
 | **XWayland** (`CLAUDE_USE_XWAYLAND=1`) | Works natively inside Claude | Reaches X11/XWayland-focused windows | Compositor keybind calling `claude-desktop --trigger-shortcut <slug>` for Wayland-native focus |
-| **KDE Plasma Wayland** | Works natively inside Claude | Works via `org.freedesktop.portal.GlobalShortcuts` (`js/kde_global_shortcuts_rebind.js` re-arms registered bindings across restarts) | Same portal or KWin custom shortcut running `claude-desktop --trigger-shortcut <slug>` |
-| **GNOME Wayland (48+)** | Works natively inside Claude | Portal available (`org.freedesktop.portal.GlobalShortcuts`); requires approving the desktop portal prompt once | GNOME Settings → Keyboard → Custom Shortcuts → `claude-desktop --trigger-shortcut <slug>` |
+| **KDE Plasma Wayland** | Works natively inside Claude | Works, taken straight from KDE (`kglobalaccel`), without a dialog. See [Global keys on KDE Plasma](#global-keys-on-kde-plasma) | KWin custom shortcut running `claude-desktop --trigger-shortcut <slug>` |
+| **GNOME Wayland (48+)** | Works natively inside Claude | Through the desktop's portal (`org.freedesktop.portal.GlobalShortcuts`), after you confirm GNOME's prompt once. See [Global keys on GNOME Wayland](#global-keys-on-gnome-wayland) | GNOME Settings → Keyboard → Custom Shortcuts → `claude-desktop --trigger-shortcut <slug>` |
 | **wlroots / Sway / Niri / River / older GNOME (<48)** | Works natively inside Claude | `xdg-desktop-portal-wlr` exposes no `GlobalShortcuts` portal; Claude detects this dynamically and reports **In-app** + CLI guidance | Bind `claude-desktop --trigger-shortcut <slug>` in `~/.config/sway/config`, `niri`, etc. (~5–25 ms socket roundtrip) |
 | **Hyprland** | Works natively inside Claude | Portal behavior varies by `xdg-desktop-portal-hyprland` build | Add `bind = SUPER SHIFT, V, exec, claude-desktop --trigger-shortcut voice-mode` in `hyprland.conf` |
 
 For named profiles (`--profile=NAME`), `--trigger-shortcut` connects to the active profile's socket automatically when `--profile=NAME` or `claude-desktop-NAME` is used.
+
+### Global keys on KDE Plasma
+
+- A key that already belongs to something is not taken. The row says who has it, for example "Ctrl+F9 is taken by KWin: Toggle Present Windows (Current desktop)". Pick another key, or free it in System Settings > Shortcuts and open the page again.
+- On a stock Plasma `Ctrl+F1` to `Ctrl+F4`, `Ctrl+F7`, `Ctrl+F9`, `Ctrl+F10` and `Ctrl+F12` are taken. `Ctrl+F5`, `Ctrl+F6`, `Ctrl+F8`, `Ctrl+F11`, `Ctrl+Alt+Q` and `Ctrl+Alt+J` are free.
+- `Shift` with a digit or a sign (`Ctrl+Shift+1`) and `Ctrl+Alt+F1` to `F12` cannot be Global keys on KDE; the row says so. The same goes for a digit that your layout types with `Shift` (AZERTY), when you record it in the row. A digit typed into the settings file or saved by an older version is not checked and shows as registered; record the key again to fix that.
+- Changing a key frees the old one at once. If Claude is killed, KDE keeps the key until Claude starts again or you log out.
+- **A key of Claude's own** (Quick Entry, dictation) always stays with Claude: the row says "taken by Claude itself".
+- **After an update from v19.39161.7-5 or older**, a key you had already changed or cleared can stay blocked for other apps, and an old function key can even open Quick Entry when Quick Entry is on a function key too. Claude cannot tell such an entry from one of Quick Entry's, so it does not remove it. Do it once: System Settings > Keyboard > Shortcuts > Claude, clear the keys you do not use, then Apply. Keep Quick Entry's (`Ctrl+Alt+Space` by default). The key you use now is taken over without this.
+
+On X11 a key that another program holds is refused too, but X11 does not say by whom. GNOME, sway and Hyprland do not report it either.
+
+### Global keys on GNOME Wayland
+
+**Bind the command in GNOME.** It needs no portal, so it is also the way on GNOME 47 and older: Settings > Keyboard > View and Customize Shortcuts > Custom Shortcuts, add one with the key of your choice (for example `Ctrl+Alt+Q`) and this command:
+
+```text
+claude-desktop --trigger-shortcut cancel-quick-write
+```
+
+For another action use its slug from the table above, such as `stop-computer-use`. **Enable custom shortcuts** has to be on; the settings row needs no key.
+
+**A key in the settings row** goes through GNOME's portal, on GNOME 48 or newer only. GNOME asks once, and the key counts only after you confirm it there. Claude does not learn what you answered, so the row says "registered" either way. Do not use function keys this way: only one of them can work.
+
+Cancel Quick write calls the same code in Anthropic's version as in ours, but it was not tried on GNOME yet.
 
 ## Configuration schema (`claude-desktop-extra.json` / `.jsonc`)
 
@@ -133,8 +161,8 @@ Settings are saved per profile under `customShortcuts` in `~/.config/Claude/clau
       "readAloud": "Ctrl+Alt+R",
       "sendNow": "Alt+Return",
       // Always global
-      "cancelQuickWrite": "Ctrl+F9",
-      "stopComputerUse": "Ctrl+F10"
+      "cancelQuickWrite": "Ctrl+Alt+Q",
+      "stopComputerUse": "Ctrl+Alt+J"
     }
   }
 }
