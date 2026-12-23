@@ -34,7 +34,7 @@ Only one version runs at a time: where this package serves the desktop, Anthropi
 
 GNOME is served by Anthropic's own Quick write; this package only adds the switch below. Since 19.56994.1 Anthropic has a version of its own for GNOME Shell 46 to 50. Anthropic switches it on per account; until then its section is missing in the settings. You can [switch it on early](#switching-anthropics-version-on-early).
 
-When you turn on **Dictate anywhere**, Claude installs and enables a GNOME Shell extension, **Claude Dictation** (`dictation+local@claude.com`, in `~/.local/share/gnome-shell/extensions/`). GNOME reads a new extension only at login, so the settings can ask you to log out and in once. The extension listens for the hold keys (right Ctrl, right Shift, right Alt), presses the paste keys and reads the clipboard for Claude.
+While **Dictate anywhere** is on, Claude installs and enables a GNOME Shell extension, **Claude Dictation** (`dictation+local@claude.com`, in `~/.local/share/gnome-shell/extensions/`). GNOME reads a new extension only at login, so the settings can ask you to log out and in once. The extension listens for the hold keys (right Ctrl, right Shift, right Alt), presses the paste keys and reads the clipboard for Claude.
 
 In a test on GNOME 48 it needed one new login after the first start and then worked without any dialog: dictation into GTK apps, the cards with Enter, Tab and Escape, and Escape to cancel. Other GNOME versions are not tested by this package. Problems with it on GNOME are Anthropic's to fix.
 
@@ -49,12 +49,12 @@ On GNOME, and on KDE Plasma where this package does not serve Quick write, you c
 What to know before:
 
 - It is Anthropic's code, and Anthropic has not released it for everybody yet.
-- On GNOME it needs GNOME Shell 46 to 50. It installs the extension described above. Turning the switch off stops Quick write but leaves the extension installed: `gnome-extensions uninstall dictation+local@claude.com` removes it.
+- On GNOME it needs GNOME Shell 46 to 50. While **Dictate anywhere** is on, Claude installs the extension described above. If it is already on in this profile, for example from an X11, sway or KDE session, that happens as soon as the switch applies, without a further step. Turning the switch off stops Quick write but leaves the extension installed: `gnome-extensions uninstall dictation+local@claude.com` removes it.
 - Your account must have Quick write itself. The switch does not change that, nor a setting of your organization.
 
-Off means that Anthropic decides, as without the switch. Once Anthropic has it on for your account, the switch is gone.
+Off means that Anthropic decides, as without the switch. Once Anthropic has it on for your account, the switch is gone, unless you have switched it on or off here. If you had switched it on, turning it off then only removes the switch: Quick write stays on.
 
-The switch is saved per profile, in `claude-desktop-extra.json` in the profile directory (`~/.config/Claude`, or `~/.config/Claude-<name>` for a [profile](profiles.md)), as `"3834698282": true` under `growthbookOverrides`. That is the same entry as this flag under **Settings -> Extra -> Anthropic**, so both places always show the same. A value in `claude-desktop-extra.jsonc` wins over it: the switch is then locked, and that file is never changed. If you had forced the flag off under **Anthropic**, the panel says so, and turning the switch on replaces that.
+The switch is saved per profile, for every desktop you use that profile on: switched on under GNOME, it also counts in a KDE Plasma session that this package does not serve. It is stored in `claude-desktop-extra.json` in the profile directory (`~/.config/Claude`, or `~/.config/Claude-<name>` for a [profile](profiles.md)), as `"3834698282": true` under `growthbookOverrides`. That is the same entry as this flag under **Settings -> Extra -> Anthropic**, so both places always show the same. A value in `claude-desktop-extra.jsonc` wins over it: the switch is then locked, and that file is never changed. If you had forced the flag off under **Anthropic**, the panel says so, and turning the switch on replaces that.
 
 ## How it works per desktop
 

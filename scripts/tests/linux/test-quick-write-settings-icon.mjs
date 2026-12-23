@@ -65,7 +65,7 @@ function rig({ qw, platform = "linux", url = "https://claude.ai/settings/desktop
   const ctx = vm.createContext(sb);
   // skip(ms) moves the module's clock: the rest between two runs of a step.
   const skip = vm.runInContext("(function () { var now = Date.now, off = 0; Date.now = function () { return now() + off; }; return function (ms) { off += ms; }; })()", ctx);
-  for (const [name, text] of Object.entries(files || {})) writeFileSync(join(dir, "claude-desktop-extra." + name), text);
+  for (const [name, text] of Object.entries(files || {})) writeFileSync(join(dir, name === "config" ? "claude_desktop_config.json" : "claude-desktop-extra." + name), text);
   if (gb) vm.runInContext(src("growthbook_overrides.js"), ctx);
   vm.runInContext(src("sender_guard.js"), ctx);
   vm.runInContext(src("extra_settings_main.js"), ctx);
@@ -391,11 +391,24 @@ await runSuite(async () => {
       g = app({ files: { jsonc: text, json: JSON.stringify({ growthbookOverrides: { [FLAG]: !val } }) } });
       a = await look(g);
       const set = plain(await g.api.quickWriteSetUpstream(!val)), direct = plain(await g.direct("cdb-quick-write:set-upstream", !val));
-      same([brief(a), g.flags[FLAG].on, set.ok, direct.ok, readFileSync(join(g.dir, "claude-desktop-extra.jsonc"), "utf8") === text, json(g).growthbookOverrides[FLAG]], [[want, true, want, false], want, false, false, true, !val],
+      same([brief(a), g.flags[FLAG].on, set.ok, direct.ok, readFileSync(join(g.dir, "claude-desktop-extra.jsonc"), "utf8") === text, json(g)?.growthbookOverrides?.[FLAG]], [[want, true, want, false], want, false, false, true, !val],
         "claude-desktop-extra.jsonc says " + val + ": it wins, the switch is locked and neither file is written");
       if (!val) views.rolloutLocked = a;
     }
 
+    // Upstream listens, and installs, once the flag AND "Dictate anywhere" are on.
+    const pref = (v) => ({ config: JSON.stringify({ preferences: { sableOtterEnabled: v } }) });
+    const NOW = /already on in this profile, so Claude installs .* as soon as this switch applies\./, EITHER = /While Dictate anywhere is on, Claude installs .* If it is already on, that happens as soon as this switch applies\./;
+    for (const [label, files, want] of [["on", pref(true), NOW], ["off", pref(false), EITHER], ["not saved", null, EITHER], ["unreadable", { config: "{" }, EITHER], ["not a boolean", pref("yes"), EITHER]]) {
+      const text = (await look(app({ files }))).lines[1];
+      r.ok(want.test(text) && !(want === NOW ? EITHER : NOW).test(text) && /Log out and in once/.test(text), "Dictate anywhere " + label + " in this profile: when the extension is installed", text);
+    }
+    r.ok(/so KDE asks for permission as soon as this switch applies/.test((await look(app({ desktop: "KDE", files: pref(true) }))).lines[1]), "... and KDE's question");
+    g = app({ files: { json: JSON.stringify({ growthbookOverrides: { [FLAG]: true } }) } }, served(true)); a = await look(g);
+    r.ok(JSON.stringify(brief(a)) === "[true,false,true,false]" && /too: switching it off here changes nothing and only removes this switch\.$/.test(a.rollout.line), "on here and at Anthropic: the switch says what Off does", a.rollout && a.rollout.line);
+    views.rolloutBoth = a;
+    a = plain(await g.api.quickWriteSetUpstream(false));
+    same([a.icon, brief(a), json(g), g.load(served(true))[FLAG].on], [false, null, {}, true], "... Off removes the entry and the switch, the flag stays on");
     g = app({}, served(true)); a = await look(g);
     same([a.state, a.icon, brief(a), g.flags[FLAG].on], ["upstream", false, null, true], "Anthropic has it on for the account: no mark, no switch, as before");
     r.ok((await g.api.quickWriteSetUpstream(true)).ok === false && json(g) === null, "and nothing can be set");
@@ -606,6 +619,23 @@ function pageMain() {
     ok(t.marks() === "head" && !t.q(".cdb-qw-own").length, "with upstream's section: the mark sits there");
     t = await scene(V.rolloutLocked, { absent: true }); t.head().click(); sw().click(); await sleep(10);
     ok(!t.set.length && sw().getAttribute("aria-disabled") === "true" && /edit that file/.test(t.panel().textContent), "set in the .jsonc: the switch is locked and says why");
+    t = await scene(V.rolloutBoth); t.head().click(); sw().click(); await sleep(10); t.finish(V.upstream); await sleep(20);
+    ok(!t.q(".cdb-qw-mark,.cdb-qw-panel").length && t.q(".up").length > 0, "off where Anthropic has it on too: the mark and the panel go, upstream's section stays");
+    // The first section lost its id: said once, and only on that page.
+    async function noFirst(v, path) {
+      var s = await scene(v, { closed: true });
+      s.d.documentElement.setAttribute("data-cdb-test-path", path);
+      await s.open({ absent: true }); s.d.getElementById("general-desktop").id = "x";
+      s.d.getElementById("pane").appendChild(s.d.createElement("i")); await sleep(4600);
+      s.d.getElementById("pane").appendChild(s.d.createElement("i")); await sleep(4600);
+      return s;
+    }
+    t = await noFirst(V.rolloutOff, "/settings/desktop");
+    ok(!t.q(".cdb-qw-own").length && t.warns.join() === "[cdb-quick-write-ui] anchor: general-desktop", "no place for our heading: nothing drawn, one warning", t.warns.join());
+    t = await noFirst(V.rolloutOff, "/settings/profile");
+    ok(!t.warns.length, "another settings page: no warning", t.warns.join());
+    t = await noFirst(V.upstream, "/settings/desktop");
+    ok(!t.warns.length, "no switch offered: no warning", t.warns.join());
     t = await scene(V.upstream, { absent: true });
     ok(!t.q(".cdb-qw-own,.cdb-qw-mark").length && !t.w.__cdbQuickWriteUi.state().watching, "nothing to switch: nothing drawn, no observer");
     // --- never open without a click, dot in exactly three kinds of state

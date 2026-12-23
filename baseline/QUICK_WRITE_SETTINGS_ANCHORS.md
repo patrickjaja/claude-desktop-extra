@@ -68,7 +68,7 @@ section#<a>[data-settings-section-titled]
 | Row id `...-sableOtterDictateHold` / `-sableOtterTalkHold` / `-sableOtterCardHold` | page `findRows` | the three key rows | Falls back to the fiber prop `prefKey` (3 hops up), then to the row's position in its group: `row-id` |
 | `[data-settings-control]` in the row | page `CONTROL` | flex box around the dropdown | `control-<role>`; no mark on that row |
 | Group `[aria-labelledby$="-dictate"]` / `[aria-labelledby$="-write"]` | page `groupOf` | see above | Only the `row-*` warnings and the last fallbacks depend on it |
-| `#general-desktop` | page `apply`, `ownBlock` | first section of Settings > Desktop app | The `section` warning is never logged. Our own heading with the switch for Anthropic's Wayland version is not drawn while upstream's section is absent (GNOME before the rollout): silent, the flag can still be set under Settings > Extra > Anthropic |
+| `#general-desktop` | page `apply`, `ownBlock` | first section of Settings > Desktop app | The `section` warning is never logged. Our own heading with the switch for Anthropic's Wayland version is not drawn while upstream's section is absent (GNOME before the rollout): `general-desktop`. The flag can still be set under Settings > Extra > Anthropic |
 
 None of the anchors is interface text, except the last-resort title. In another language a page that lost all the
 others shows no mark.
@@ -81,6 +81,7 @@ others shows no mark.
 |---|---|
 | `section-props` | the section was found, but not by its component's props |
 | `section` | Quick write runs, Settings > Desktop app is open, and the section was not found for 4 s |
+| `general-desktop` | the switch for Anthropic's Wayland version is offered, the path is `/settings/desktop`, and neither upstream's section nor `#general-desktop` was there for 4 s. Not logged when the path or `[data-settings-group-title]` moved as well |
 | `header` | the section has no `[data-settings-group-header]` around its title |
 | `row-id` | the key groups are there, but no row id ends in a preference name |
 | `row-dictate`, `row-talk`, `row-card` | a mark is wanted on that key and its row was not found |
@@ -128,12 +129,16 @@ in the running app, upstream's section gets 4 s to appear first.
 
 - On writes `growthbookOverrides["3834698282"] = true` to `claude-desktop-extra.json`, off removes it: the same entry
   and writer as Settings > Extra > Anthropic (`cdb-flags:set` / `:unset`). No gate is rewritten. `.jsonc` wins and locks.
-- Offered unless Anthropic has the flag on for the account and nothing local overrides it.
+- Offered unless Anthropic has the flag on for the account and nothing local overrides it. With both on, Off removes
+  the local entry: the mark and the panel go, Quick write stays.
 - When it applies (v19.56994.1, from the bundle): the override is merged at every flag load, which is app start, each
   hour (`36e5`) and an account change. The controller waits for the flag (`at()`), and its re-evaluation also listens
   to it, so either direction works without a restart at the next load; a restart applies it at once.
-- The extension is written when the controller starts listening (`sableOtterStart` -> `setUp()`), so only with
-  "Dictate anywhere" on. Nothing in the bundle removes it.
+- The extension is written when the controller starts listening (`setConfig` -> `sableOtterStart` -> `setUp()`): the
+  flag, "Dictate anywhere" (`sableOtterEnabled`, stored per profile, not per session type) and one hold key that is not
+  "off". Where that preference is on already, from X11 for example, it happens as soon as the flag is read, without a
+  further step. The panel says so when `preferences.sableOtterEnabled` in `claude_desktop_config.json` is `true`, and
+  words both cases otherwise. Nothing in the bundle removes the extension.
 - The flag alone is not enough: the account gate also asks the value flag `982984741` and the managed setting
   `quickWriteEnabled`.
 

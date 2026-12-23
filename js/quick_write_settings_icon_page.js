@@ -57,6 +57,7 @@
   var CONTROL = "[data-settings-control]";
   var OURS = ".cdb-qw-mark,.cdb-qw-panel,.cdb-qw-tip,.cdb-qw-own";
   var FIRST = "general-desktop"; // the first section of Settings > Desktop app
+  var PAGE = /^\/settings\/desktop\/?$/;
   var PREF = { sableOtterDictateHold: "dictate", sableOtterTalkHold: "talk", sableOtterCardHold: "card" };
   var ROLES = ["dictate", "talk", "card"];
   var ROLE_NAMES = { dictate: "Dictate", talk: "Speak", card: "Type" };
@@ -481,6 +482,14 @@
     return own;
   }
 
+  // What should be on this page and is not (upstream's section is known to be
+  // absent): the section while Quick write runs, or the place for our heading.
+  function lost() {
+    if (document.getElementById(FIRST)) return view && view.running ? "section" : "";
+    var path = document.documentElement.getAttribute("data-cdb-test-path") || String(location.pathname || "");
+    return active() && view.rollout && PAGE.test(path) ? FIRST : "";
+  }
+
   function apply() {
     var title = document.querySelector(TITLE) ? findTitle() : null;
     var sec = title && title.closest("section");
@@ -493,13 +502,11 @@
         return;
       }
       reset();
-      // Quick write runs, so upstream shows its section on this page.
-      if (view && view.running && document.getElementById("general-desktop")) {
-        if (!missing) missing = setTimeout(function () {
-          missing = null;
-          if (document.getElementById("general-desktop") && !findTitle()) warn("section");
-        }, MISSING_MS);
-      }
+      if (!missing && lost()) missing = setTimeout(function () {
+        missing = null;
+        var key = findTitle() ? "" : lost();
+        if (key) warn(key);
+      }, MISSING_MS);
       return;
     }
     if (!poll) { poll = setInterval(read, POLL_MS); read(); }

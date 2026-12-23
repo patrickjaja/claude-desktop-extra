@@ -635,6 +635,13 @@
     if (typeof jsonc === "boolean") return { value: jsonc, locked: true };
     return { value: __cdbEx_readFileKey(p.json, __cdbEx_CUGLOW_KEY) !== false, locked: false };
   }
+
+  // "Dictate anywhere" as upstream saved it for this profile, whatever session it
+  // was turned on in (for the Quick write panel, __cdbEx_qwUpstreamView); false when off, unset or unreadable.
+  function __cdbEx_qwDictating() {
+    var prefs = __cdbEx_readFileKey(_path.join(__cdbEx_paths().userData, "claude_desktop_config.json"), "preferences");
+    return !!prefs && prefs.sableOtterEnabled === true;
+  }
   if (process.platform === "linux") {
     globalThis.__cdbCuGlowEnabled = function () {
       try {
@@ -2912,7 +2919,8 @@
   // switch replaces it.
   //
   // null where the switch could do nothing: another desktop, or Anthropic has
-  // the flag on for the account and nothing here overrides it.
+  // the flag on for the account and nothing here overrides it. With an `on` of
+  // ours as well, Off only removes that entry and with it this switch.
   var __cdbEx_QW_FLAG = "3834698282";
   function __cdbEx_qwRollout(st) {
     var gb = __cdbEx_gb();
@@ -2935,6 +2943,7 @@
     var line = on ? "On." : follow ? (server ? "Off. Anthropic has not switched it on for your account." : "Off. Anthropic decides.") : "Off, forced off by your own override.";
     if (locked) line = (on ? "On" : "Off") + ". Set in claude-desktop-extra.jsonc, edit that file to change it.";
     else if (mine === false) line += " Switching it on replaces that override.";
+    else if (!follow && flagOn(server)) line = "On. Anthropic has it on for your account too: switching it off here changes nothing and only removes this switch.";
     return { on: on, locked: locked, running: running, pending: running !== null && running !== on, line: line };
   }
   function __cdbEx_qwSetUpstream(on) {
@@ -2949,17 +2958,21 @@
     }
     return __cdbEx_qwStatus();
   }
-  // KDE is asked for first, as upstream does.
+  // KDE is asked for first, as upstream does. Upstream starts listening, and with
+  // it writes the GNOME extension or asks KDE, as soon as flag and "Dictate
+  // anywhere" are both on: no further step where the latter is on already.
   function __cdbEx_qwUpstreamView(v, rollout) {
     var kde = /(^|:)kde(:|$)/i.test(process.env.XDG_CURRENT_DESKTOP || "");
     v.desktop = __cdbEx_QW_DESKTOPS[kde ? "kde" : "gnome"];
+    var already = rollout.running !== true && __cdbEx_qwDictating();
     v.icon = true;
     v.rollout = rollout;
     v.intro = "Quick write on this desktop is Anthropic's own. Anthropic has not released it for everybody yet and switches it on per account. This switch turns it on for you before that.";
     v.lines = [
       "It is Anthropic's code. Claude Desktop Extra adds nothing to it, and Quick write itself must be available for your account.",
-      kde ? "It uses the desktop's portals, and KDE asks for permission. In a test on Plasma 6.7 it often copied the text instead of typing it."
-        : "It needs GNOME Shell 46 to 50. Once you turn on Dictate anywhere, Claude installs Anthropic's GNOME Shell extension, Claude Dictation. Log out and in once after that.",
+      kde ? "It uses the desktop's portals. " + (already ? "Dictate anywhere is already on in this profile, so KDE asks for permission as soon as this switch applies." : "While Dictate anywhere is on, KDE asks for permission.") + " In a test on Plasma 6.7 it often copied the text instead of typing it."
+        : "It needs GNOME Shell 46 to 50. " + (already ? "Dictate anywhere is already on in this profile, so Claude installs Anthropic's GNOME Shell extension, Claude Dictation, as soon as this switch applies."
+          : "While Dictate anywhere is on, Claude installs Anthropic's GNOME Shell extension, Claude Dictation. If it is already on, that happens as soon as this switch applies.") + " Log out and in once after that.",
       "Claude reads this switch when it starts and about once an hour. Restart Claude to apply it now.",
       "Off leaves the decision to Anthropic. Saved for this profile in claude-desktop-extra.json, as flag " + __cdbEx_QW_FLAG + ", the same entry as in Settings > Extra > Anthropic."
     ];
