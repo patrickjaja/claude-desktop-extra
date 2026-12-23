@@ -24,6 +24,13 @@
 # from the picker's own window are ignored -- the page handles the shortcut
 # itself so the same keystroke closes it.
 #
+# The picker wins the chord: opening it calls preventDefault() on the event, so
+# the key reaches neither the page's keydown handlers nor the menu accelerators.
+# That covers upstream's "Reopen Closed Session" (a claude.ai page shortcut; its
+# menu item is registerAccelerator:false) and "Reopen Closed Window" (a menu
+# accelerator). Other before-input-event listeners still run. With the switch
+# off the event is left untouched.
+#
 # The shortcut can be switched off with `"themePicker": false` in
 # claude-desktop-extra.jsonc/.json (Settings -> Extra -> Community Features
 # writes it). The key is read from the config file on every press, so the switch
@@ -171,7 +178,7 @@ if(!input||input.type!=="keyDown")return;
 if(!input.control||!input.shift||input.alt||input.meta)return;
 if(!input.key||input.key.toLowerCase()!=="t")return;
 if(__cdbPk_isPicker(wc))return;
-if(!__cdbPk_enabled())return;
+if(!__cdbPk_enabled())return;_e.preventDefault();
 __cdbPk_open();
 }catch(e){}
 });
@@ -189,11 +196,12 @@ const EXPECTED_PATCHES = 1
 
 # Positive end-state markers (Rule 6): the build tag, the exported opener, the
 # apply, set-overlay and set-backdrop channels the page calls, and the opt-out
-# gate on the hotkey. An "already applied" run must find all six.
+# gate on the hotkey followed by the preventDefault that keeps the chord from
+# upstream. An "already applied" run must find all six.
 const MARKERS = [
   "__cdb_theme_picker", "globalThis.__cdbOpenThemePicker=", "\"cdb-themes:apply\"",
   "\"cdb-themes:set-overlay\"", "\"cdb-themes:set-backdrop\"",
-  "if(!__cdbPk_enabled())return;",
+  "if(!__cdbPk_enabled())return;_e.preventDefault();",
 ]
 
 proc markersPresent(s: string): int =

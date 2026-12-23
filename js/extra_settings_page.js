@@ -3907,7 +3907,7 @@
   function renderThemePickerRow(panel) {
     return renderToggleRow(panel, {
       title: "Theme picker",
-      note: "Press Ctrl+Shift+T to open a searchable gallery of themes and apply one with a click. Applies live.",
+      note: "Press Ctrl+Shift+T to open a searchable gallery of themes and apply one with a click. While this is on, the shortcut opens the gallery instead of Anthropic's \"Reopen Closed Session\", which stays in the File menu on the Code tab. Applies live.",
       keywords: "shortcut hotkey gallery card palette",
       ariaLabel: "open the theme gallery with Ctrl+Shift+T",
       read: "pickerRead",
@@ -3915,13 +3915,13 @@
       lockFile: "claude-desktop-extra.jsonc",
       isOn: function (res) { return res.enabled !== false; },
       describe: function (on) {
-        return on ? "on - Ctrl+Shift+T opens the gallery" : "off - the shortcut does nothing";
+        return on ? "on - Ctrl+Shift+T opens the gallery" : "off - Ctrl+Shift+T is left to Claude";
       },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
           ? "Theme picker on - Ctrl+Shift+T opens the gallery"
-          : "Theme picker off - Ctrl+Shift+T does nothing";
+          : "Theme picker off - Ctrl+Shift+T is left to Claude";
       },
       errorPrefix: "Could not change the theme picker: "
     });

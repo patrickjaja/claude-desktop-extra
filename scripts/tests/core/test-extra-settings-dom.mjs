@@ -1081,7 +1081,7 @@ async function featuresPanel(featuresItem) {
     await sleep(60);
     ok(window.__pickerCalls.length === 1 && window.__pickerCalls[0] === false,
        "clicking it calls pickerSet(false) exactly once: " + JSON.stringify(window.__pickerCalls));
-    ok(pickRow.querySelector(".cdbx-state").textContent.indexOf("the shortcut does nothing") >= 0,
+    ok(pickRow.querySelector(".cdbx-state").textContent.indexOf("Ctrl+Shift+T is left to Claude") >= 0,
        "and the state line follows the write");
     pick.click();
     await sleep(60);

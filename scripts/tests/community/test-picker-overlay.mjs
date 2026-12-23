@@ -17,6 +17,11 @@
  * plus two source assertions: the preload exposes the three calls and the patch
  * registers the three channels they invoke.
  *
+ * Ahead of those, and without a browser: the injected Ctrl+Shift+T handler runs
+ * against a stub Electron. Switch on -> the picker opens and the event is
+ * default-prevented (upstream's reopen shortcut never sees the key); switch off
+ * -> untouched; the picker's own window -> untouched.
+ *
  * The page is used verbatim; only the bridge is a stub with mutable state.
  *
  * Usage: node scripts/tests/community/test-picker-overlay.mjs [--keep]
@@ -25,6 +30,8 @@
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
+import vm from "node:vm";
 import { ROOT, Skip, findChromium, dumpDom, readProbe, reporter, runSuite } from "../lib/theme-engine-harness.mjs";
 
 const argv = process.argv.slice(2);
@@ -170,10 +177,92 @@ window.addEventListener("load", function () {
 });
 </script>`;
 
+// The injected main-process module, assembled from the patch source the way the
+// patch does it, run against a stub Electron with a throwaway userData.
+// Returns the number of failed checks, so a missing browser cannot turn a failure
+// here into a SKIP.
+function hotkeyChecks(report) {
+  let fails = 0;
+  const r = { ok: (cond, label) => { if (!cond) fails++; report.ok(cond, label); } };
+  report.section("Ctrl+Shift+T handler");
+  const patch = readFileSync(join(ROOT, "patches/community/add_feature_theme_picker.nim"), "utf8");
+  const part = (name) => patch.match(new RegExp("const " + name + ' =\\s*"""([\\s\\S]*?)"""'))[1];
+  const literal = (file) => JSON.stringify(readFileSync(join(ROOT, "js", file), "utf8"));
+  const source = part("PICKER_JS_HEAD") + literal("theme_picker_page.html") + part("PICKER_JS_MID") +
+    literal("theme_picker_preload.js") + part("PICKER_JS_TAIL");
+
+  const userData = mkdtempSync(join(tmpdir(), "cdb-picker-key-"));
+  const windows = [];
+  let created;
+  class BrowserWindow {
+    constructor() {
+      this.webContents = { id: 100 + windows.length, on() {} };
+      this.focused = 0;
+      windows.push(this);
+    }
+    setMenuBarVisibility() {}
+    on() {}
+    loadFile() { return Promise.resolve(); }
+    isDestroyed() { return false; }
+    isMinimized() { return false; }
+    show() {}
+    focus() { this.focused++; }
+  }
+  const electron = {
+    app: { on: (name, fn) => { if (name === "web-contents-created") created = fn; }, getPath: () => userData },
+    BrowserWindow,
+    ipcMain: { removeHandler() {}, handle() {} },
+    session: { fromPartition: () => ({ setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {} }) },
+  };
+  const realRequire = createRequire(import.meta.url);
+  vm.runInNewContext(source, {
+    require: (m) => (m === "electron" ? electron : realRequire(m)),
+    process: { platform: "linux" },
+    console: { log() {} },
+  });
+
+  // One webContents as the app sees it; returns whether the key was taken.
+  const attach = (id) => {
+    let handler;
+    created({}, { id, on: (name, fn) => { if (name === "before-input-event") handler = fn; } });
+    return (over) => {
+      let prevented = false;
+      handler({ preventDefault: () => { prevented = true; } },
+        { type: "keyDown", control: true, shift: true, alt: false, meta: false, key: "T", ...over });
+      return prevented;
+    };
+  };
+  const app = attach(1);
+  const cfg = join(userData, "claude-desktop-extra.jsonc");
+
+  writeFileSync(cfg, '{ "themePicker": false }');
+  r.ok(app() === false, "switch off: the event is left to upstream");
+  r.ok(windows.length === 0, "switch off: no picker opens");
+
+  writeFileSync(cfg, '{ "themePicker": true }');
+  r.ok(app({ shift: false }) === false && app({ key: "r" }) === false && app({ type: "keyUp" }) === false,
+    "switch on: other chords and keyUp are left alone");
+  r.ok(app() === true, "switch on: the event is default-prevented");
+  r.ok(windows.length === 1, "switch on: the picker opens");
+  r.ok(app() === true && windows.length === 1 && windows[0].focused === 1,
+    "pressed again in the app: focuses the open picker, still prevented");
+
+  const own = attach(windows[0].webContents.id);
+  r.ok(own() === false, "the picker's own window: the event reaches its page, which closes on it");
+  r.ok(windows.length === 1 && windows[0].focused === 1, "the picker's own window: nothing is opened or focused");
+
+  rmSync(userData, { recursive: true, force: true });
+  return fails;
+}
+
 await runSuite(async () => {
   const r = reporter("Theme picker: overlay bar (headless Chromium)");
+  const hotkeyFails = hotkeyChecks(r);
   const chromium = findChromium();
-  if (!chromium) throw new Skip("no chromium/chrome on this machine");
+  if (!chromium) {
+    if (hotkeyFails) r.done();
+    throw new Skip("no chromium/chrome on this machine");
+  }
 
   const html = readFileSync(join(ROOT, "js/theme_picker_page.html"), "utf8");
   const out = mkdtempSync(join(tmpdir(), "cdb-picker-ov-"));
