@@ -20,7 +20,7 @@ The switch applies live, from the next Computer Use task. Each desktop uses the 
 
 The watcher runs only while Claude works. Code sessions and local Cowork take the Computer Use lock at the first Computer Use action of a turn and release it when the turn ends (also on Stop and errors), so the watcher runs from that action to the turn end; in cloud Cowork and Dispatch it runs per turn. Escape is never taken while Claude is idle.
 
-The KDE stop key needs a runnable `kwin-portal-bridge` (glibc 2.39 or newer), so it is not available on Debian 12, Ubuntu 22.04, RHEL 9 and NixOS, where the bundled dynamic bridge does not run. On a Hyprland Lua config the bind is set through Hyprland's `eval`, which clears the config-error list Hyprland displays until the next config reload.
+The KDE stop key needs a runnable `kwin-portal-bridge` (glibc 2.39 or newer), so it is not available on Debian 12, Ubuntu 22.04 and RHEL 9, where the bundled dynamic bridge does not run. On a Hyprland Lua config the bind is set through Hyprland's `eval`, which clears the config-error list Hyprland displays until the next config reload.
 
 ## Cleanup and failures
 

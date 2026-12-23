@@ -19,7 +19,7 @@ The keys are chosen in the same settings section, as on X11.
 | X11 | Anthropic's own Quick write. This package adds nothing |
 | Wayland: sway | supported |
 | Wayland: Hyprland | supported: 0.56.2 or newer 0.56 (`hyprland.conf` or Lua), 0.57.2 or newer 0.57 (Lua) |
-| Wayland: KDE Plasma | supported from Plasma 6.6. Not on NixOS: the KDE helper cannot run there (sway and Hyprland work on NixOS) |
+| Wayland: KDE Plasma | supported from Plasma 6.6 |
 | Wayland: GNOME | not yet |
 | Wayland: niri, COSMIC, others | not supported |
 

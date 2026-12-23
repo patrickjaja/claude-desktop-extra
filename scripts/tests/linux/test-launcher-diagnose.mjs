@@ -1442,8 +1442,8 @@ safe("QW", () => {
   const caps = (extra = {}) => JSON.stringify({ ev: "ready", proto: 1, desktop: "sway", caps: {
     clipboard: true, hud: "managed", keys: "modifier", window: true, notes: [], setup: [], ...extra } });
   const say = (line) => `printf '%s\\n' '${line}'\nexec cat >/dev/null`;
-  const run = (electron, env, nixos = join(root, "no-NIXOS"), sway = launcherSrc.match(/^_diag_qw_sway=.*$/m)[0]) => {
-    const prelude = ["set -euo pipefail", sway, ...FNS.map(fn), hello].join("\n").replaceAll("/etc/NIXOS", nixos);
+  const run = (electron, env, sway = launcherSrc.match(/^_diag_qw_sway=.*$/m)[0]) => {
+    const prelude = ["set -euo pipefail", sway, ...FNS.map(fn), hello].join("\n");
     const r = spawnSync(BASH, ["-c", `${prelude}\nELECTRON_BIN='${electron}'; DESKTOP_ID=com.anthropic.Claude; _diag_problems=()\n_diag_quick_write; printf 'P=%s\\n' "\${_diag_problems[@]:-}"`],
       { env: { PATH: `${coreBin}:/usr/bin:/bin`, HOME: home, ...env }, encoding: "utf8", timeout: 30000 });
     if (process.env.QW_SHOW) console.log((r.stdout || "") + (r.stderr || ""));
@@ -1459,10 +1459,10 @@ safe("QW", () => {
   check("qw ready: the command is not printed", r.out.includes("swaymsg x"), false);
   const sig = { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "Hyprland", HYPRLAND_INSTANCE_SIGNATURE: "x" };
   check("qw sway switch: sway is served by default", launcherSrc.match(/^_diag_qw_sway=.*$/gm).join(), "_diag_qw_sway=1");
-  r = run(wl(`echo started >'${join(root, "started")}'\n${say(caps())}`), SWAY, undefined, "_diag_qw_sway=");
+  r = run(wl(`echo started >'${join(root, "started")}'\n${say(caps())}`), SWAY, "_diag_qw_sway=");
   const js = readFileSync(join(repo, "js", "quick_write_wayland.js"), "utf8").match(/why: "(Quick write is not available on sway yet[^"]*)"/)[1];
   check("qw sway switched off: refused with the app's reason, no bridge started", [r.out.includes(`not available: ${js}\nP=\n`), existsSync(join(root, "started"))].join(), "true,false");
-  r = run(wl(say(caps())), sig, undefined, "_diag_qw_sway=");
+  r = run(wl(say(caps())), sig, "_diag_qw_sway=");
   check("qw sway switched off: Hyprland is served", /served by wlroots-bridge[\s\S]*\navailable\n/.test(r.out), true);
   r = run(wl(say(caps({ keys: "none" }))), SWAY);
   check("qw ready without hold keys: not available", /not available: this desktop cannot report a held key\n/.test(r.out), true);
@@ -1488,15 +1488,15 @@ safe("QW", () => {
   check("qw KDE: the key watcher is passed", readFileSync(argsFile, "utf8").includes("--x11-bridge "), true);
   r = run(kt, { ...KDE, KV: "6.5.0" });
   check("qw KDE 6.5: needs 6.6", r.out.includes("not available on KDE Plasma 6.5: Quick write needs KDE Plasma 6.6 or newer."), true);
-  // NixOS: the bundled KDE bridge is there and cannot load, or it is not there.
-  const nix = join(root, "NIXOS"); writeFileSync(nix, "");
+  // The bundled KDE bridge is there and cannot load, or it is not there.
   const dead = tree({}); writeExe(join(dirname(dead), "resources", "kwin-portal-bridge"), "#!/nonexistent/ld-linux.so.2\n");
-  for (const [label, el] of [["cannot load", dead], ["missing", tree({})]]) {
-    r = run(el, { ...KDE, KV: "6.7.2" }, nix);
-    check(`qw KDE on NixOS, bridge ${label}: one plain sentence, no Problems entry`, r.status === 0 && /\nnot available: Quick write on KDE Plasma does not work on NixOS: the helper it needs, kwin-portal-bridge, cannot run there\nP=\n$/.test(r.out), true);
+  for (const [label, el, want] of [
+    ["cannot load", dead, /\nnot available: kwin-portal-bridge cannot run \(exec failed with ENOENT[^\n]*\nP=Quick write: kwin-portal-bridge cannot run\n$/],
+    ["missing", tree({}), /\nnot available: kwin-portal-bridge not found\nP=Quick write: kwin-portal-bridge not found - reinstall the package\n$/],
+  ]) {
+    r = run(el, { ...KDE, KV: "6.7.2" });
+    check(`qw KDE, bridge ${label}: the cause and a Problems entry`, r.status === 0 && want.test(r.out), true);
   }
-  r = run(kt, { ...KDE, KV: "6.7.2" }, nix);
-  check("qw KDE on NixOS with a bridge that runs: available", /\navailable\n/.test(r.out), true);
   r = run(tree({}), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "GNOME" });
   check("qw GNOME", r.out.includes("not available on GNOME: there is no Quick write backend"), true);
   r = run(tree({}), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "COSMIC" });

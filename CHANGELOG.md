@@ -2,6 +2,13 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-23
+
+### NixOS: the KDE and GNOME bridges run
+
+- **Computer Use and Quick write on NixOS with KDE Plasma 6.6+, and Computer Use on NixOS with GNOME Wayland, use the bundled bridges.** `kwin-portal-bridge` and `gnome-portal-bridge` asked for a system loader NixOS does not have, so KDE fell back to `spectacle` screenshots, Quick write on KDE was refused and GNOME needed a bridge of your own. The Nix package now gives both the store's loader and libraries, including the ones `kwin-portal-bridge` only opens when a subcommand needs them. `.override { gnome-portal-bridge = ...; }` stays as an option for your own build.
+- The Nix check in CI starts all four bridges and resolves every library the dynamic ones name, and `claude-desktop --diagnose` reports a bridge that cannot run with its real cause on NixOS too.
+
 ## 2026-12-22
 
 ### Settings -> Extra: Computer Use has its own page

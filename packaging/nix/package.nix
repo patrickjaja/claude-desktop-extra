@@ -9,20 +9,22 @@
 , makeWrapper
 , makeDesktopItem
 , copyDesktopItems
-, imagemagick ? null    # Computer Use screenshot crop via convert - residual KDE-without-kwin-bridge spectacle tier only
-# Computer Use is first-party now: the bundled STATIC bridges (x11-bridge for
-# X11/XWayland, wlroots-bridge for Sway/Hyprland/Niri/Umbriel) run on NixOS as-is.
-# The two glibc-DYNAMIC bridges (kwin-portal-bridge for KDE 6.6+,
-# gnome-portal-bridge for GNOME Wayland) have a glibc mismatch on NixOS; pass a
-# natively built gnome-portal-bridge below to enable GNOME Wayland CU.
+, imagemagick ? null    # Computer Use screenshot crop via convert - spectacle tier only (KDE Plasma before 6.6)
+# Computer Use and Quick write are first-party: the bundled STATIC bridges
+# (x11-bridge for X11/XWayland, wlroots-bridge for Sway/Hyprland/Niri/Umbriel)
+# run as-is; the two glibc-DYNAMIC ones (kwin-portal-bridge for KDE 6.6+,
+# gnome-portal-bridge for GNOME Wayland) get the store's loader and an RPATH in
+# postFixup. The next five are libraries kwin-portal-bridge only dlopens.
+, wayland            # libwayland-client, libwayland-egl
+, libxkbcommon
+, libGL              # libEGL (libglvnd; the driver comes from /run/opengl-driver)
+, vulkan-loader      # libvulkan (same)
+, libx11             # wgpu's EGL fallback without a Wayland display
 , ydotool ? null        # input on exotic Wayland compositors ONLY (non-wlroots/GNOME/KDE; requires ydotoold daemon)
-# Computer Use - KDE Plasma Wayland: the bundled kwin-portal-bridge cannot load on
-# NixOS (foreign glibc loader); the app's bridge run check notices and falls back
-# to the spectacle tier.
-, spectacle ? null      # screenshot fallback (KDE Plasma on NixOS)
-# Computer Use — GNOME Wayland: natively built gnome-portal-bridge
-# (github.com/patrickjaja/gnome-bridge); sets GNOME_PORTAL_BRIDGE_BIN so the
-# executor uses it instead of the bundled (glibc-mismatched) binary.
+, spectacle ? null      # screenshot fallback (KDE Plasma before 6.6)
+# Optional: your own build of gnome-portal-bridge
+# (github.com/patrickjaja/gnome-bridge); sets GNOME_PORTAL_BRIDGE_BIN so the app
+# uses it instead of the bundled one.
 , gnome-portal-bridge ? null
 , glib ? null              # gsettings (flat mouse acceleration)
 # Host tools the app and launcher exec by name. Suffixed onto PATH, so a
@@ -33,7 +35,7 @@
 # GNOME Shell search provider: its D-Bus service runs searchProvider.js under
 # gjs. Set to null to skip installing the provider.
 , gjs ? null
-# Claude Code CLI — required for Cowork, Dispatch, and Code integration
+# Claude Code CLI - required for Cowork, Dispatch, and Code integration
 , claude-code ? null    # auto-resolved by callPackage if in nixpkgs
 # Cowork agent workspace VM (also requires /dev/kvm + kvm group membership).
 # The app's capability probe needs THREE tools (issue #177):
@@ -159,8 +161,8 @@ stdenvNoCC.mkDerivation {
   # keeps them via the retained ${electron}/libexec/electron entry, but the
   # RUNPATH is just as gone. Either way safeStorage.isEncryptionAvailable() was
   # false forever and sign-in never persisted across restarts (issue #206).
-  # Nothing else in this output needs shrinking - the CU bridges are static musl
-  # (no .dynamic at all) or foreign glibc binaries carrying no store RPATH.
+  # The same shrink would break kwin-portal-bridge: most of the RPATH postFixup
+  # gives it is for dlopen-only libraries. Nothing else here needs shrinking.
   dontPatchELF = true;
 
   # Tripwire. dontPatchELF only helps while nixpkgs' electron actually ships the
@@ -240,6 +242,34 @@ stdenvNoCC.mkDerivation {
       patchelf --set-interpreter ${stdenv.cc.bintools.dynamicLinker} \
         --set-rpath ${lib.makeLibraryPath [ stdenv.cc.libc (lib.getLib stdenv.cc.cc) ]} "$bin"
       echo "$name interpreter: OK"
+    done
+
+    # The two dynamic Computer Use / Quick write bridges ask for the FHS loader
+    # too. Both link libpipewire, libgcc_s and glibc. kwin-portal-bridge also
+    # dlopens, when a subcommand needs them, and so without a trace in DT_NEEDED:
+    #   - libwayland-client: every Wayland connection it makes (clipboard, overlay)
+    #   - libxkbcommon, libwayland-egl, libEGL, libvulkan, libX11: its iced/wgpu
+    #     windows
+    # gnome-portal-bridge dlopens nothing (its Wayland and X11 clients are pure
+    # Rust). `--version` is the app's own check before it selects a bridge;
+    # scripts/ci-nix-launch-smoke.sh also resolves the dlopened names.
+    for name in kwin-portal-bridge gnome-portal-bridge; do
+      bin=$out/lib/claude-desktop/resources/$name
+      if [ ! -f "$bin" ]; then
+        echo "ERROR: resources/$name is missing from the release tarball." >&2
+        exit 1
+      fi
+      rpath=${lib.makeLibraryPath [ pipewire stdenv.cc.libc (lib.getLib stdenv.cc.cc) ]}
+      if [ "$name" = kwin-portal-bridge ]; then
+        rpath=$rpath:${lib.makeLibraryPath [ wayland libxkbcommon libGL vulkan-loader libx11 ]}
+      fi
+      chmod u+w "$bin"
+      patchelf --set-interpreter ${stdenv.cc.bintools.dynamicLinker} --set-rpath "$rpath" "$bin"
+      if ! "$bin" --version; then
+        echo "ERROR: $name does not start with the store's loader and libraries." >&2
+        exit 1
+      fi
+      echo "$name interpreter + RPATH: OK"
     done
 
     if ! patchelf --print-rpath $out/lib/claude-desktop/claude | grep -q libsecret; then

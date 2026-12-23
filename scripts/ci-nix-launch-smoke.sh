@@ -18,6 +18,13 @@
 #       too late for the verdict timer, which runs from main-process start)
 # Anything else (early exit, no line in time) is a failure: unknown never passes.
 #
+# Before the launch it checks the four Computer Use / Quick write bridges in
+# resources/: each must answer --version (the app's own check before it selects
+# one; without it KDE and GNOME silently lose their
+# Computer Use bridge and Quick write), and every library name a dynamic bridge carries must exist in its
+# RPATH. The second part covers libraries it only dlopens, which --version and
+# ldd do not see.
+#
 # Usage: scripts/ci-nix-launch-smoke.sh <nix out path>
 #   needs xvfb-run and setsid on PATH (CI takes xvfb-run from the flake's
 #   locked nixpkgs). NIX_SMOKE_TIMEOUT_SECONDS overrides the 150 s limit.
@@ -49,6 +56,45 @@ done
 case "$TIMEOUT_SECONDS" in
     ''|*[!0-9]*) echo "::error::ci-nix-launch-smoke: NIX_SMOKE_TIMEOUT_SECONDS='$TIMEOUT_SECONDS' is not a number"; exit 2 ;;
 esac
+
+check_bridge() {
+    local bin="$OUT/lib/claude-desktop/resources/$1" out rpath lib dir found
+    if ! out="$("$bin" --version 2>&1)"; then
+        echo "::error::Nix output: $1 does not start: $out"
+        return 1
+    fi
+    echo "  $out"
+    # No interpreter = static (x11-bridge, wlroots-bridge): nothing to resolve.
+    # The kernel would refuse a non-ELF file above, so the name search is enough.
+    grep -aqF 'ld-linux' "$bin" || return 0
+    # The RPATH is one NUL-terminated string of store lib dirs in the file.
+    rpath="$(grep -aoE '/nix/store/[^[:space:][:cntrl:]]+/lib(:/nix/store/[^[:space:][:cntrl:]]+/lib)+' "$bin" | head -n 1)" || true
+    if [ -z "$rpath" ]; then
+        echo "::error::Nix output: $1 has no store RPATH"
+        return 1
+    fi
+    # Non-greedy: the names sit back to back in the file without a separator.
+    for lib in $(LC_ALL=C grep -aoP 'lib[A-Za-z0-9_+.-]+?\.so' "$bin" | sort -u); do
+        found=""
+        while IFS= read -r dir; do
+            for f in "$dir/$lib" "$dir/$lib".*; do
+                if [ -e "$f" ]; then found="$f"; break 2; fi
+            done
+        done < <(printf '%s\n' "$rpath" | tr ':' '\n')
+        if [ -z "$found" ]; then
+            echo "::error::Nix output: $1 names $lib, which is not in its RPATH (packaging/nix/package.nix, postFixup)"
+            return 1
+        fi
+        echo "    $lib -> $found"
+    done
+}
+echo "Nix bridges: $OUT"
+bridges_ok=1
+for bridge in x11-bridge wlroots-bridge kwin-portal-bridge gnome-portal-bridge; do
+    check_bridge "$bridge" || bridges_ok=0
+done
+[ "$bridges_ok" = 1 ] || exit 1
+echo "[PASS] Nix bridges: all four start, every library they name is in the RPATH"
 
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cdb-nix-smoke.XXXXXX")"
 APP_PID=""

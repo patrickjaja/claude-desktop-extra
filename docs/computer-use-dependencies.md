@@ -1,6 +1,6 @@
 # Computer Use dependencies
 
-[Computer Use](../README.md#computer-use) auto-detects your session at runtime and routes to a **bundled first-party bridge**. Before it selects a bridge, the app runs it once (`--version`, 3 s timeout) and only uses it if it answers; a bridge that is present but cannot run on this system falls through to the next tier, and `claude-patches.log` names the cause (PipeWire or glibc too old, a foreign ELF loader on NixOS, wrong CPU architecture).
+[Computer Use](../README.md#computer-use) auto-detects your session at runtime and routes to a **bundled first-party bridge**. Before it selects a bridge, the app runs it once (`--version`, 3 s timeout) and only uses it if it answers; a bridge that is present but cannot run on this system falls through to the next tier, and `claude-patches.log` names the cause (PipeWire or glibc too old, a missing ELF loader, wrong CPU architecture).
 
 | Session (`echo $XDG_SESSION_TYPE` / `$XDG_CURRENT_DESKTOP`) | Bundled backend | Packages to install |
 |--------------------------------------------------------------|-----------------|---------------------|
@@ -73,7 +73,7 @@ Cloud Cowork and Dispatch offer this computer's Computer Use only when the deskt
 <a id="nixos"></a>
 ## NixOS
 
-The bundled static bridges (`x11-bridge`, `wlroots-bridge`) run on NixOS as-is - X11, XWayland, and Sway/Hyprland/Niri/Umbriel Computer Use work with no extra packages. The glibc-dynamic bridges do not run on NixOS; the app's run check notices and moves on: KDE Wayland falls back to `spectacle` (baked into the flake's closure), and GNOME Wayland needs a natively built [`gnome-portal-bridge`](https://github.com/patrickjaja/gnome-bridge) passed via `claude-desktop.override { gnome-portal-bridge = …; }` (sets `GNOME_PORTAL_BRIDGE_BIN`).
+The flake's package runs all four bundled bridges, so the table above applies to NixOS too, with no extra packages and no override: `kwin-portal-bridge` on KDE Plasma 6.6+ and `gnome-portal-bridge` on GNOME Wayland get the Nix store's loader and libraries at build time, `x11-bridge` and `wlroots-bridge` are static. KDE Plasma before 6.6 falls back to `spectacle`, which is in the flake's closure. To use your own build of the GNOME bridge, pass `claude-desktop.override { gnome-portal-bridge = …; }` (sets `GNOME_PORTAL_BRIDGE_BIN`).
 
 For exotic Wayland compositors, the flake already bakes `ydotool` into the closure; enable the daemon with:
 

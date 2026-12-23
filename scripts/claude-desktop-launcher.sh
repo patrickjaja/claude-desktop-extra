@@ -2813,10 +2813,6 @@ _diag_quick_write() {
     bin="$(_cu_bridge_path "$name" "$env_var")"
     run=''
     [[ -n "$bin" && -x "$bin" ]] && run="$(_diag_bridge_runs "$bin" "$env_var")"
-    if [[ "$name" == kwin-portal-bridge && "$run" != ok* && -e /etc/NIXOS ]]; then
-        echo "not available: Quick write on KDE Plasma does not work on NixOS: the helper it needs, $name, cannot run there"
-        return 0
-    fi
     if [[ -z "$run" ]]; then
         echo "not available: $name not found"
         _diag_problems+=("Quick write: $name not found - reinstall the package")
