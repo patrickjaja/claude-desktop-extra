@@ -21,7 +21,7 @@ The keys are chosen in the same settings section, as on X11.
 | Wayland: Hyprland | supported: 0.56.2 or newer 0.56 (`hyprland.conf` or Lua), 0.57.2 or newer 0.57 (Lua) |
 | Wayland: KDE Plasma | supported from Plasma 6.6 |
 | Wayland: GNOME 46 to 50 | Anthropic's own version, when Anthropic has switched it on for your account or you [switch it on early](#switching-anthropics-version-on-early). See [GNOME](#gnome) |
-| Wayland: KDE Plasma below 6.6 | the same, through the desktop's portals. In a test of that version on Plasma 6.7 it often copied the text instead of typing it |
+| Wayland: KDE Plasma below 6.6 | the same, through the desktop's portals. In a test of that version on Plasma 6.7 it typed into GTK apps and only copied the text in a KDE app (KWrite): Plasma's accessibility support is off by default, and Anthropic's version does not switch it on |
 | Wayland: niri, COSMIC, others | not supported, by Anthropic either |
 
 An XWayland window inside a Wayland session does not change this: the session counts as Wayland.
@@ -169,6 +169,8 @@ Limits:
 ## Turning the Wayland support off
 
 Start Claude with `CDB_QUICK_WRITE_WAYLAND=0`. Then only Anthropic's own version is left, as in the official build: on GNOME and KDE Plasma when Anthropic has switched it on for your account or you [switched it on early](#switching-anthropics-version-on-early), and none on sway and Hyprland. See [Environment variables](environment-variables.md).
+
+On KDE Plasma, log out and in once after setting it. This package's version switches Plasma's accessibility support on, and KDE's on-screen keyboard (`plasma-keyboard`, the default on Fedora) then stays registered there until you log out. In a test on Plasma 6.7, Anthropic's version cancelled most dictations in that state and typed all of them after a new login.
 
 ## Troubleshooting
 

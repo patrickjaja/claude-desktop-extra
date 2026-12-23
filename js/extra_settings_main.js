@@ -2970,7 +2970,7 @@
     v.intro = "Quick write on this desktop is Anthropic's own. Anthropic has not released it for everybody yet and switches it on per account. This switch turns it on for you before that.";
     v.lines = [
       "It is Anthropic's code. Claude Desktop Extra adds nothing to it, and Quick write itself must be available for your account.",
-      kde ? "It uses the desktop's portals. " + (already ? "Dictate anywhere is already on in this profile, so KDE asks for permission as soon as this switch applies." : "While Dictate anywhere is on, KDE asks for permission.") + " In a test on Plasma 6.7 it often copied the text instead of typing it."
+      kde ? "It uses the desktop's portals. " + (already ? "Dictate anywhere is already on in this profile, so KDE asks for permission as soon as this switch applies." : "While Dictate anywhere is on, KDE asks for permission.") + " In a test on Plasma 6.7 it typed into GTK apps and only copied the text in a KDE app (KWrite)."
         : "It needs GNOME Shell 46 to 50. " + (already ? "Dictate anywhere is already on in this profile, so Claude installs Anthropic's GNOME Shell extension, Claude Dictation, as soon as this switch applies."
           : "While Dictate anywhere is on, Claude installs Anthropic's GNOME Shell extension, Claude Dictation. If it is already on, that happens as soon as this switch applies.") + " Log out and in once after that.",
       "Claude reads this switch when it starts and about once an hour. Restart Claude to apply it now.",
