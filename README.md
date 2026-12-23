@@ -281,7 +281,7 @@ Hold a key in any app, speak, and Claude types the text at your cursor. Anthropi
 | X11 | as Anthropic ships it |
 | Wayland: KDE Plasma 6.6+ | supported; Plasma asks once for keyboard control |
 | Wayland: sway, Hyprland | supported |
-| Wayland: GNOME 46 to 50 | Anthropic's own version, when Anthropic has switched it on for your account; it installs a GNOME Shell extension |
+| Wayland: GNOME 46 to 50 | Anthropic's own version, when Anthropic has switched it on for your account or you [switch it on early](docs/quick-write.md#switching-anthropics-version-on-early); it installs a GNOME Shell extension |
 | Wayland: niri, COSMIC, others | not supported |
 
 Turn it on in Settings → Desktop app → Quick write. On KDE Plasma, sway and Hyprland a small rainbow **Extra** button beside that section opens a panel made for your desktop: what differs from X11 there, any key that could not be set, and the setup steps still open on this machine, each with the command to copy, a **Run** button where Claude can do the step for you, and **Check again**.

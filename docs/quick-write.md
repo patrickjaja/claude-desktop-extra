@@ -20,7 +20,7 @@ The keys are chosen in the same settings section, as on X11.
 | Wayland: sway | supported |
 | Wayland: Hyprland | supported: 0.56.2 or newer 0.56 (`hyprland.conf` or Lua), 0.57.2 or newer 0.57 (Lua) |
 | Wayland: KDE Plasma | supported from Plasma 6.6 |
-| Wayland: GNOME 46 to 50 | Anthropic's own version, when Anthropic has switched it on for your account. See [GNOME](#gnome) |
+| Wayland: GNOME 46 to 50 | Anthropic's own version, when Anthropic has switched it on for your account or you [switch it on early](#switching-anthropics-version-on-early). See [GNOME](#gnome) |
 | Wayland: KDE Plasma below 6.6 | the same, through the desktop's portals. In a test of that version on Plasma 6.7 it often copied the text instead of typing it |
 | Wayland: niri, COSMIC, others | not supported, by Anthropic either |
 
@@ -32,11 +32,29 @@ Only one version runs at a time: where this package serves the desktop, Anthropi
 
 ## GNOME
 
-This package adds nothing to Quick write on GNOME. Since 19.56994.1 Anthropic has a version of its own for GNOME Shell 46 to 50. Anthropic switches it on per account; until then the section is missing in the settings.
+This package adds nothing to Quick write on GNOME. Since 19.56994.1 Anthropic has a version of its own for GNOME Shell 46 to 50. Anthropic switches it on per account; until then its section is missing in the settings. You can [switch it on early](#switching-anthropics-version-on-early).
 
-When you turn it on, Claude installs and enables a GNOME Shell extension, **Claude Dictation** (`dictation+local@claude.com`, in `~/.local/share/gnome-shell/extensions/`). GNOME reads a new extension only at login, so the settings can ask you to log out and in once. The extension listens for the hold keys (right Ctrl, right Shift, right Alt), presses the paste keys and reads the clipboard for Claude.
+When you turn on **Dictate anywhere**, Claude installs and enables a GNOME Shell extension, **Claude Dictation** (`dictation+local@claude.com`, in `~/.local/share/gnome-shell/extensions/`). GNOME reads a new extension only at login, so the settings can ask you to log out and in once. The extension listens for the hold keys (right Ctrl, right Shift, right Alt), presses the paste keys and reads the clipboard for Claude.
 
 In a test on GNOME 48 it needed one new login after the first start and then worked without any dialog: dictation into GTK apps, the cards with Enter, Tab and Escape, and Escape to cancel. Other GNOME versions are not tested by this package. Problems with it on GNOME are Anthropic's to fix.
+
+## Switching Anthropic's version on early
+
+On GNOME, and on KDE Plasma where this package does not serve Quick write, you can use Anthropic's own version before Anthropic has switched it on for your account. This is off by default.
+
+1. Open **Settings -> Desktop app**. Below the first section there is a **Quick write** heading with the rainbow **Extra** button. Click it.
+2. Turn on **Use Anthropic's Quick write on Wayland now** and click **Restart Claude**. Without a restart Claude picks it up by itself, about once an hour.
+3. Anthropic's Quick write section is there now. Turn on **Dictate anywhere**. On GNOME, log out and in once.
+
+What to know before:
+
+- It is Anthropic's code, and Anthropic has not released it for everybody yet.
+- On GNOME it needs GNOME Shell 46 to 50. It installs the extension described above. Turning the switch off stops Quick write but leaves the extension installed: `gnome-extensions uninstall dictation+local@claude.com` removes it.
+- Your account must have Quick write itself. The switch does not change that, nor a setting of your organization.
+
+Off means that Anthropic decides, as without the switch. Once Anthropic has it on for your account, the switch is gone.
+
+The switch is saved per profile, in `claude-desktop-extra.json` in the profile directory (`~/.config/Claude`, or `~/.config/Claude-<name>` for a [profile](profiles.md)), as `"3834698282": true` under `growthbookOverrides`. That is the same entry as this flag under **Settings -> Extra -> Anthropic**, so both places always show the same. A value in `claude-desktop-extra.jsonc` wins over it: the switch is then locked, and that file is never changed. If you had forced the flag off under **Anthropic**, the panel says so, and turning the switch on replaces that.
 
 ## How it works per desktop
 
@@ -76,7 +94,7 @@ This lets Claude type into Qt apps, Firefox and VS Code, where the official X11 
 
 ## The "Extra" mark
 
-On KDE Plasma, sway and Hyprland, a small rainbow **Extra** button sits beside the heading of the Quick write settings. It is not there on X11 and GNOME, where Anthropic's own version runs. Click it to open a panel with:
+On KDE Plasma, sway and Hyprland, a small rainbow **Extra** button sits beside the heading of the Quick write settings. It is not there on X11. Where Anthropic's own version waits for its release, on GNOME for example, it holds only the [switch for that](#switching-anthropics-version-on-early). Click it to open a panel with:
 
 - what differs on your desktop,
 - problems, such as a key that could not be set,
@@ -150,7 +168,7 @@ Limits:
 
 ## Turning the Wayland support off
 
-Start Claude with `CDB_QUICK_WRITE_WAYLAND=0`. Then only Anthropic's own version is left, as in the official build: on GNOME and KDE Plasma when Anthropic has switched it on for your account, and none on sway and Hyprland. See [Environment variables](environment-variables.md).
+Start Claude with `CDB_QUICK_WRITE_WAYLAND=0`. Then only Anthropic's own version is left, as in the official build: on GNOME and KDE Plasma when Anthropic has switched it on for your account or you [switched it on early](#switching-anthropics-version-on-early), and none on sway and Hyprland. See [Environment variables](environment-variables.md).
 
 ## Troubleshooting
 

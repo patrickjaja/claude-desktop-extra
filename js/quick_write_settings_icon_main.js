@@ -11,8 +11,8 @@
  * app://localhost (3P) is skipped: Quick write is not offered there. An X11
  * session gets nothing at all: no stylesheet, no page script, no status call.
  *
- * The page talks to main only through cdb-quick-write:status and
- * cdb-quick-write:recheck (js/extra_settings_main.js, origin-checked).
+ * The page talks to main only through the cdb-quick-write:* channels and
+ * cdb-app:relaunch (js/extra_settings_main.js, origin-checked).
  */
 ;/*__CDB_QUICK_WRITE_ICON__*/(function () {
   "use strict";
@@ -37,7 +37,7 @@
     ".cdb-qw-mark{display:inline-flex;align-items:center;gap:.25rem;flex:none;box-sizing:border-box;margin:0;border:0;background:transparent;",
     "font:inherit;line-height:1;cursor:pointer;border-radius:var(--cds-radius--sm,.375rem)}",
     ".cdb-qw-mark:hover{background:var(--cds-fill-ghost-hover,rgba(127,127,127,.14))}",
-    ".cdb-qw-mark:focus-visible,.cdb-qw-btn:focus-visible{" + FOCUS + "}",
+    ".cdb-qw-mark:focus-visible,.cdb-qw-btn:focus-visible,.cdb-qw-switch:focus-visible{" + FOCUS + "}",
     ".cdb-qw-head{position:relative;height:1.25rem;padding:0 .375rem;font-size:.75rem}",
     ".cdb-qw-dot{display:none;position:absolute;top:0;inset-inline-end:0;width:.375rem;height:.375rem;border-radius:999px;background:var(--cds-fill-warning,#c98a14)}",
     ".cdb-qw-attn .cdb-qw-dot{display:block}",
@@ -64,6 +64,17 @@
     ".cdb-qw-bar{display:flex;align-items:center;gap:.5rem;margin-top:.5rem}",
     ".cdb-qw-list{margin:.5rem 0 0;padding-inline-start:1.125rem;list-style:disc;color:var(--cds-text-secondary,inherit)}",
     ".cdb-qw-more{margin-top:.375rem}",
+    ".cdb-qw-own{margin:1.5rem 0;color:" + INK + "}",
+    ".cdb-qw-own-h{display:flex;align-items:center;gap:.375rem;font-size:var(--cds-font-size-body,.875rem);font-weight:600}",
+    ".cdb-qw-own-t{margin-top:.25rem;font-size:var(--cds-font-size-footnote,.8125rem);color:var(--cds-text-secondary,inherit)}",
+    ".cdb-qw-opt{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-top:.5rem;font-weight:600}",
+    ".cdb-qw-switch{position:relative;flex:none;box-sizing:border-box;width:2.25rem;height:1.25rem;padding:0;border:" + EDGE + ";border-radius:999px;",
+    "background:color-mix(in srgb," + INK + " 18%,transparent);cursor:pointer}",
+    ".cdb-qw-switch::after{content:\"\";position:absolute;top:50%;inset-inline-start:.125rem;width:.875rem;height:.875rem;border-radius:999px;",
+    "background:" + INK + ";transform:translateY(-50%)}",
+    ".cdb-qw-switch[aria-checked=\"true\"]{background:var(--cds-fill-accent,#2c84db)}",
+    ".cdb-qw-switch[aria-checked=\"true\"]::after{inset-inline-start:auto;inset-inline-end:.125rem;background:#fff}",
+    ".cdb-qw-switch[aria-disabled=\"true\"]{opacity:.55;cursor:default}",
     ".cdb-qw-list>li{margin-top:.125rem}",
     ".cdb-qw-tip{position:fixed;z-index:2147483000;box-sizing:border-box;width:max-content;max-width:min(20rem,calc(100vw - 16px));padding:.375rem .625rem;",
     "pointer-events:none;border:" + EDGE + ";border-radius:var(--cds-radius--sm,.375rem);",

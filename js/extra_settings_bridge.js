@@ -585,6 +585,11 @@
       }
       return ipcRenderer.invoke("cdb-quick-write:run-setup", id);
     },
+    // Anthropic's own Wayland Quick write before its rollout: on or off.
+    quickWriteSetUpstream: function (on) {
+      if (typeof on !== "boolean") return Promise.resolve({ ok: false, error: "on must be a boolean" });
+      return ipcRenderer.invoke("cdb-quick-write:set-upstream", on);
+    },
     // Navigate this view to upstream's settings; the page then opens the
     // Extra panel it was asked for. The route is fixed on the main side.
     extraOpenSettings: function () {

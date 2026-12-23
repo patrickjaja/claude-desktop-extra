@@ -2897,8 +2897,81 @@
   function __cdbEx_qwDot(t) { return /[.!?]$/.test(t) ? t : t + "."; }
   function __cdbEx_qwHas(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
+  // --- Anthropic's own Wayland route, switched on early -----------------------
+  // Where that route is the only candidate (status().upstream: GNOME, and KDE
+  // where the adapter does not serve) upstream waits for its rollout flag. The
+  // panel offers one opt-in switch for it, off by default. It is NOT a setting of
+  // its own: on is the entry Settings > Extra > Anthropic writes for that flag
+  // (growthbookOverrides in claude-desktop-extra.json, applied by
+  // js/growthbook_overrides.js), off removes that entry. No gate is rewritten,
+  // and without the entry the flag is whatever Anthropic serves.
+  //
+  // Precedence, as for every flag: claude-desktop-extra.jsonc, then the .json,
+  // then the account's rollout. A value in the .jsonc locks the switch and is
+  // never written; a `false` made on the Anthropic page is named before the
+  // switch replaces it.
+  //
+  // null where the switch could do nothing: another desktop, or Anthropic has
+  // the flag on for the account and nothing here overrides it.
+  var __cdbEx_QW_FLAG = "3834698282";
+  function __cdbEx_qwRollout(st) {
+    var gb = __cdbEx_gb();
+    if (st.wayland !== true || st.provided === true || st.upstream !== true || !gb || !__cdbEx_knownId(__cdbEx_QW_FLAG)) return null;
+    var p = __cdbEx_paths(), server = null, effective = null;
+    try { server = gb.server(); effective = gb.effective(); } catch (e) {}
+    function flagOn(map) { var e = map && map[__cdbEx_QW_FLAG]; return !!e && e.on === true; }
+    // Read like the override hook does: null is no override, any other value
+    // that is not a boolean counts as on.
+    function own(file) {
+      var o = __cdbEx_readFileOverrides(file);
+      return __cdbEx_qwHas(o, __cdbEx_QW_FLAG) ? o[__cdbEx_QW_FLAG] : undefined;
+    }
+    var jsonc = own(p.jsonc), json = own(p.json);
+    var locked = jsonc !== undefined, mine = locked ? jsonc : json;
+    if (mine === undefined && flagOn(server)) return null;
+    var follow = mine === undefined || mine === null;
+    var on = follow ? flagOn(server) : mine !== false;
+    var running = effective ? flagOn(effective) : null; // null: no flags loaded yet
+    var line = on ? "On." : follow ? (server ? "Off. Anthropic has not switched it on for your account." : "Off. Anthropic decides.") : "Off, forced off by your own override.";
+    if (locked) line = (on ? "On" : "Off") + ". Set in claude-desktop-extra.jsonc, edit that file to change it.";
+    else if (mine === false) line += " Switching it on replaces that override.";
+    return { on: on, locked: locked, running: running, pending: running !== null && running !== on, line: line };
+  }
+  function __cdbEx_qwSetUpstream(on) {
+    if (typeof on !== "boolean") return { ok: false, error: "on must be a boolean" };
+    var now = __cdbEx_qwStatus().rollout;
+    if (!now) return { ok: false, error: "this switch is not offered on this desktop" };
+    if (now.locked) return { ok: false, error: "set in claude-desktop-extra.jsonc" };
+    if (now.on !== on) {
+      var res = on ? __cdbEx_handlers["cdb-flags:set"](__cdbEx_QW_FLAG, true) : __cdbEx_handlers["cdb-flags:unset"](__cdbEx_QW_FLAG);
+      if (!res.ok) return { ok: false, error: __cdbEx_qwText(res.error) };
+      __cdbEx_qwLog("Anthropic's own Wayland version switched " + (on ? "on" : "off, back to Anthropic's rollout"));
+    }
+    return __cdbEx_qwStatus();
+  }
+  // KDE is asked for first, as upstream does.
+  function __cdbEx_qwUpstreamView(v, rollout) {
+    var kde = /(^|:)kde(:|$)/i.test(process.env.XDG_CURRENT_DESKTOP || "");
+    v.desktop = __cdbEx_QW_DESKTOPS[kde ? "kde" : "gnome"];
+    v.icon = true;
+    v.rollout = rollout;
+    v.intro = "Quick write on this desktop is Anthropic's own. Anthropic has not released it for everybody yet and switches it on per account. This switch turns it on for you before that.";
+    v.lines = [
+      "It is Anthropic's code. Claude Desktop Extra adds nothing to it, and Quick write itself must be available for your account.",
+      kde ? "It uses the desktop's portals, and KDE asks for permission. In a test on Plasma 6.7 it often copied the text instead of typing it."
+        : "It needs GNOME Shell 46 to 50. Once you turn on Dictate anywhere, Claude installs Anthropic's GNOME Shell extension, Claude Dictation. Log out and in once after that.",
+      "Claude reads this switch when it starts and about once an hour. Restart Claude to apply it now.",
+      "Off leaves the decision to Anthropic. Saved for this profile in claude-desktop-extra.json, as flag " + __cdbEx_QW_FLAG + ", the same entry as in Settings > Extra > Anthropic."
+    ];
+    // For the place where upstream's section is missing although the flag is on.
+    v.missing = kde ? "Anthropic's Quick write is switched on, but Claude does not offer it here."
+      : "Anthropic's Quick write is switched on, but Claude does not offer it here. It needs GNOME Shell 46 to 50 and an account with Quick write.";
+    return v;
+  }
+
   // `icon`: the adapter serves this session (status().provided), so Quick write
-  // here is ours and is marked as such, also with nothing else to say.
+  // here is ours and is marked as such, also with nothing else to say; or
+  // Anthropic's own route waits for its rollout and the switch is offered.
   // `attention` is the reason for the dot on the mark ("" = no dot).
   function __cdbEx_qwView(st) {
     var q = globalThis.__cdbQuickWrite;
@@ -2920,8 +2993,12 @@
     v.running = st.running === true;
     v.icon = st.provided === true;
     // Anthropic's own Wayland version is the one that can run here (GNOME, KDE
-    // Plasma below 6.6): nothing of ours, so nothing to mark or to explain.
-    if (!v.icon && st.upstream === true) { v.state = "upstream"; v.running = false; return v; }
+    // Plasma below 6.6): nothing of ours but the switch for its rollout.
+    if (!v.icon && st.upstream === true) {
+      v.state = "upstream"; v.running = false;
+      var rollout = __cdbEx_qwRollout(st);
+      return rollout ? __cdbEx_qwUpstreamView(v, rollout) : v;
+    }
     if (v.icon) v.intro = "Quick write on this desktop is provided by Claude Desktop Extra, not by Anthropic.";
 
     // The reason of an earlier try means nothing once a helper runs.
@@ -5324,6 +5401,7 @@
     // Quick write on Wayland: shown inside upstream's own settings section.
     "cdb-quick-write:status": function () { return __cdbEx_qwStatus(); },
     "cdb-quick-write:recheck": function () { return __cdbEx_qwRecheck(); },
+    "cdb-quick-write:set-upstream": function (on) { return __cdbEx_qwSetUpstream(on); },
     "cdb-quick-write:run-setup": __cdbEx_withSender(function (ev, id) { return __cdbEx_qwRunSetup(ev && ev.sender, id); }),
     "cdb-cu-status:reset-screen-sharing": function () {
       return __cdbEx_cusReset().then(null, function (e) { return { ok: false, error: (e && e.message) || String(e) }; });

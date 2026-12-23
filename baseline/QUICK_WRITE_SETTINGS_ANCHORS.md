@@ -13,8 +13,8 @@ observes the page only on a Wayland session with the Quick write adapter present
 **None of these anchors ship in the desktop `app.asar`.** They are remote claude.ai code, so a green build says
 nothing about them. A missing one logs one line per page load in `claude.ai-web.log` and that part is not drawn.
 
-Desktop side: `cdb-quick-write:status` / `:recheck` / `:run-setup` in `js/extra_settings_main.js` (`__cdbEx_qwView`),
-`quickWriteStatus` / `quickWriteRecheck` / `quickWriteRunSetup` in `js/extra_settings_bridge.js`, and the adapter's
+Desktop side: `cdb-quick-write:status` / `:recheck` / `:run-setup` / `:set-upstream` in `js/extra_settings_main.js` (`__cdbEx_qwView`),
+`quickWriteStatus` / `quickWriteRecheck` / `quickWriteRunSetup` / `quickWriteSetUpstream` in `js/extra_settings_bridge.js`, and the adapter's
 `globalThis.__cdbQuickWrite.status()` / `.recheck()` / `.runSetup(id)`.
 
 What the panel says about a desktop's limits comes only from the helper that runs there (`caps.notes`, `caps.setup`),
@@ -22,7 +22,7 @@ verbatim. Main adds why Quick write is off, refused keys, the last error, and tw
 `"chord"`, `caps.hud` `"host"`). "Run" sends a step id and never a command.
 
 The panel opens only on a click on one of our marks. A dot on the heading mark means: a step is open, a key was
-refused, or Quick write is off. The mark is there whenever `status().provided` is true, also with nothing else to say.
+refused, or Quick write is off. The mark is there whenever `status().provided` is true, also with nothing else to say, and where the switch below is offered.
 Every "Run" goes through main's own native question (`__cdbEx_confirm`), and a step then rests for 5 s. Texts reach the
 page with the home directory as `~` and other absolute paths as their file name.
 
@@ -68,7 +68,7 @@ section#<a>[data-settings-section-titled]
 | Row id `...-sableOtterDictateHold` / `-sableOtterTalkHold` / `-sableOtterCardHold` | page `findRows` | the three key rows | Falls back to the fiber prop `prefKey` (3 hops up), then to the row's position in its group: `row-id` |
 | `[data-settings-control]` in the row | page `CONTROL` | flex box around the dropdown | `control-<role>`; no mark on that row |
 | Group `[aria-labelledby$="-dictate"]` / `[aria-labelledby$="-write"]` | page `groupOf` | see above | Only the `row-*` warnings and the last fallbacks depend on it |
-| `#general-desktop` | page `apply` | first section of Settings > Desktop app | The `section` warning is never logged |
+| `#general-desktop` | page `apply`, `ownBlock` | first section of Settings > Desktop app | The `section` warning is never logged. Our own heading with the switch for Anthropic's Wayland version is not drawn while upstream's section is absent (GNOME before the rollout): silent, the flag can still be set under Settings > Extra > Anthropic |
 
 None of the anchors is interface text, except the last-resort title. In another language a page that lost all the
 others shows no mark.
@@ -114,9 +114,30 @@ await window.cdbExtra.quickWriteStatus();
 
 Upstream draws it only while `getSupportedFeatures().sableOtter.status` is `"supported"`. The page reads that once per
 load and again after `supportedFeaturesChanged`. The adapter answers yes while open setup steps are the only obstacle,
-so a needed step can be seen. A desktop that cannot run Quick write at all shows no section, and nothing of ours; the
+so a needed step can be seen. A desktop that nobody serves shows no section, and nothing of ours; the
 reason is then only in `--diagnose` and the log. Our "off" state is seen when the helper stopped working after page
 load, until the next page load or feature refresh.
+
+## The switch for Anthropic's own Wayland version
+
+Where `status().upstream` is true (GNOME, and KDE without our adapter) upstream needs its rollout flag `3834698282`,
+and without it draws no Quick write section. There main adds `rollout` to the view and the panel shows one switch,
+off by default. The page puts a heading of its own (`.cdb-qw-own`) right after `#general-desktop`, with the same mark
+and panel; when upstream's section is there, the mark and the panel move into it and the heading goes. With the flag on
+in the running app, upstream's section gets 4 s to appear first.
+
+- On writes `growthbookOverrides["3834698282"] = true` to `claude-desktop-extra.json`, off removes it: the same entry
+  and writer as Settings > Extra > Anthropic (`cdb-flags:set` / `:unset`). No gate is rewritten. `.jsonc` wins and locks.
+- Offered unless Anthropic has the flag on for the account and nothing local overrides it.
+- When it applies (v19.56994.1, from the bundle): the override is merged at every flag load, which is app start, each
+  hour (`36e5`) and an account change. The controller waits for the flag (`at()`), and its re-evaluation also listens
+  to it, so either direction works without a restart at the next load; a restart applies it at once.
+- The extension is written when the controller starts listening (`sableOtterStart` -> `setUp()`), so only with
+  "Dictate anywhere" on. Nothing in the bundle removes it.
+- The flag alone is not enough: the account gate also asks the value flag `982984741` and the managed setting
+  `quickWriteEnabled`.
+
+Look at it on GNOME Wayland with `await window.cdbExtra.quickWriteStatus()`: `state: "upstream"` with `rollout`.
 
 On X11 `state()` says `watching: false` and nothing is drawn. The harness
 `scripts/tests/linux/test-quick-write-settings-icon.mjs` models the shape above.
