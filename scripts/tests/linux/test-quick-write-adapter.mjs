@@ -177,11 +177,11 @@ async function main() {
     ok(w.qw.isWayland() && Object.isFrozen(w.qw), "Wayland session, frozen interface");
     // This release: sway, Hyprland and KDE Plasma 6.6+. Everything else is refused
     // before any process starts, bridges installed or not, and says why unasked.
-    const all = { __cuWlrootsBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE }, not = (d) => new RegExp("^(Quick write does not support " + d + " yet|Claude Desktop Extra adds no Quick write helper on " + d + ")$"), old = /^Quick write needs KDE Plasma 6\.6 or newer$/, nix = /^Quick write on KDE Plasma does not work on NixOS: the helper it needs, kwin-portal-bridge, cannot run there$/;
+    const all = { __cuWlrootsBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE }, gnome = /^Quick write on GNOME is Anthropic's own version, Claude Desktop Extra adds nothing to it$/, old = /^Quick write needs KDE Plasma 6\.6 or newer$/, nix = /^Quick write on KDE Plasma does not work on NixOS: the helper it needs, kwin-portal-bridge, cannot run there$/;
     for (const [label, env, globals, why] of [
-      ["GNOME", { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, all, not("GNOME")],
-      ["GNOME, bridge cannot run", { XDG_CURRENT_DESKTOP: "GNOME" }, { __cuBridgeFail: { "gnome-portal-bridge": { cause: "GLIBC_2.39 not found" } } }, not("GNOME")],
-      ["niri", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, all, not("niri")],
+      ["GNOME", { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, all, gnome],
+      ["GNOME, bridge cannot run", { XDG_CURRENT_DESKTOP: "GNOME" }, { __cuBridgeFail: { "gnome-portal-bridge": { cause: "GLIBC_2.39 not found" } } }, gnome],
+      ["niri", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, all, /^Quick write does not support niri yet$/],
       ["COSMIC", { XDG_CURRENT_DESKTOP: "COSMIC" }, all, /^Quick write has no support for this Wayland desktop \(cosmic\)$/],
       ["river", { XDG_CURRENT_DESKTOP: "river" }, all, /no support for this Wayland desktop \(river\)$/],
       ["a desktop without a name", {}, all, /^Quick write has no support for this Wayland desktop$/],
@@ -782,7 +782,7 @@ async function main() {
     const hello = (caps) => ({ hello: { ev: "ready", proto: 1, desktop: "kde", caps } });
     const w = await world({ fake: { ...hello({ ...good, setup }), recheck: good } }), from = w.since();
     eq("steps in status() as they came", w.qw.status().caps.setup, setup);
-    eq("desktops this build serves: GNOME is not one yet", w.qw.status().supported, ["KDE Plasma", "sway", "Hyprland"]);
+    eq("desktops this build serves: GNOME is Anthropic's", w.qw.status().supported, ["KDE Plasma", "sway", "Hyprland"]);
     for (const bad of ["by-hand", "nope", setup[0].command, "Kwin-Keys", "-x", "", "kwin-keys\n", "a".repeat(65), null, 7, ["kwin-keys"], { id: "kwin-keys" }]) {
       const r = await w.qw.runSetup(bad);
       ok(r.done === false && !!r.message && r.status.running === true, "refused: " + JSON.stringify(bad).slice(0, 40), r);

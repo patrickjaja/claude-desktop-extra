@@ -52,14 +52,13 @@
   // can return, below 2^53.
   var HUD_HANDLE = 1099511627776;
   var BINS = {
-    "kwin-portal-bridge": ["KWIN_PORTAL_BRIDGE_BIN", "__cuKwinBridgeBin", "managed", ["KDE Plasma"]],
-    "wlroots-bridge": ["WLROOTS_BRIDGE_BIN", "__cuWlrootsBridgeBin", "managed", ["sway", "Hyprland"]],
-    "gnome-portal-bridge": ["GNOME_PORTAL_BRIDGE_BIN", "__cuGnomeBridgeBin", "host", ["GNOME"]],
+    "kwin-portal-bridge": ["KWIN_PORTAL_BRIDGE_BIN", "__cuKwinBridgeBin", ["KDE Plasma"]],
+    "wlroots-bridge": ["WLROOTS_BRIDGE_BIN", "__cuWlrootsBridgeBin", ["sway", "Hyprland"]],
   };
-  // The kinds of HUD (caps.hud) this build can show. "host", a window of the
-  // app's own for GNOME, is not built yet; adding it here makes GNOME available.
+  // The kinds of HUD (caps.hud) this build can show: Electron's window, placed by
+  // the helper. A helper that asks for anything else is refused.
   var HUDS = ["managed"];
-  // Is sway served in this release? false refuses it like GNOME, before any process
+  // Is sway served in this release? false refuses it, before any process
   // starts. scripts/claude-desktop-launcher.sh has the same switch
   // (_diag_qw_sway) for --diagnose.
   var SWAY = true;
@@ -158,10 +157,9 @@
     // Its released versions cannot tell anybody that a key is released.
     else if (env.NIRI_SOCKET) return { name: "", bin: "", why: "Quick write does not support niri yet" };
     else if (desk.indexOf("kde") >= 0) name = "kwin-portal-bridge";
-    else if (desk.indexOf("gnome") >= 0) name = "gnome-portal-bridge";
+    // Anthropic's for good: its own route, a GNOME Shell extension.
+    else if (desk.indexOf("gnome") >= 0) return { name: "", bin: "", why: "Quick write on GNOME is Anthropic's own version, Claude Desktop Extra adds nothing to it" };
     else return { name: "", bin: "", why: "Quick write has no support for this Wayland desktop" + (desk ? " (" + desk + ")" : "") };
-    // No helper is started for it: a step of the user's could not help either.
-    if (HUDS.indexOf(BINS[name][2]) < 0) return { name: name, bin: "", why: "Claude Desktop Extra adds no Quick write helper on " + BINS[name][3][0] };
     var bin = globalThis[BINS[name][1]];
     if (bin) return { name: name, bin: bin, why: "" };
     var fail = globalThis.__cuBridgeFail && globalThis.__cuBridgeFail[name];
@@ -1289,7 +1287,7 @@
   // For Settings -> Extra and diagnostics: what is known now, nothing started.
   function status() {
     var c = S.child, supported = [];
-    Object.keys(BINS).forEach(function (n) { if (HUDS.indexOf(BINS[n][2]) >= 0) supported = supported.concat(BINS[n][3]); });
+    Object.keys(BINS).forEach(function (n) { supported = supported.concat(BINS[n][2]); });
     if (!SWAY) supported = supported.filter(function (d) { return d !== "sway"; });
     // provided: this module, not upstream's native code, serves the session.
     // usable: null = no helper has looked yet.

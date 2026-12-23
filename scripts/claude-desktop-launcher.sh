@@ -2735,7 +2735,7 @@ _diag_device_key() {
 # bridge answers itself from a PASSIVE start (`quick-write`, never `activate`):
 # one JSON line, nothing on the desktop changes, and it ends when stdin closes.
 
-# Is sway served in this release? Empty refuses it like GNOME. The same switch as
+# Is sway served in this release? Empty refuses it. The same switch as
 # SWAY in js/quick_write_wayland.js.
 _diag_qw_sway=1
 

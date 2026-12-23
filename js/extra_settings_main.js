@@ -2850,7 +2850,7 @@
   // Every text for the page goes through __cdbEx_qwText: no control or bidi
   // characters, the home directory as "~", other absolute paths as their name.
   var __cdbEx_QW_DESKTOPS = { sway: "sway", hyprland: "Hyprland", niri: "niri", kde: "KDE Plasma", gnome: "GNOME" };
-  var __cdbEx_QW_BACKENDS = { "kwin-portal-bridge": "kde", "gnome-portal-bridge": "gnome" };
+  var __cdbEx_QW_BACKENDS = { "kwin-portal-bridge": "kde" };
   var __cdbEx_QW_ROLES = { dictate: "Dictate", talk: "Speak", card: "Type" };
   // Both longer than the adapter's own limits, so its answer arrives: it may
   // have to start and activate a helper first, and gives a step 120 s (the user

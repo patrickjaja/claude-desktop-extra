@@ -32,7 +32,7 @@ Only one version runs at a time: where this package serves the desktop, Anthropi
 
 ## GNOME
 
-This package adds nothing to Quick write on GNOME. Since 19.56994.1 Anthropic has a version of its own for GNOME Shell 46 to 50. Anthropic switches it on per account; until then its section is missing in the settings. You can [switch it on early](#switching-anthropics-version-on-early).
+GNOME is served by Anthropic's own Quick write; this package only adds the switch below. Since 19.56994.1 Anthropic has a version of its own for GNOME Shell 46 to 50. Anthropic switches it on per account; until then its section is missing in the settings. You can [switch it on early](#switching-anthropics-version-on-early).
 
 When you turn on **Dictate anywhere**, Claude installs and enables a GNOME Shell extension, **Claude Dictation** (`dictation+local@claude.com`, in `~/.local/share/gnome-shell/extensions/`). GNOME reads a new extension only at login, so the settings can ask you to log out and in once. The extension listens for the hold keys (right Ctrl, right Shift, right Alt), presses the paste keys and reads the clipboard for Claude.
 

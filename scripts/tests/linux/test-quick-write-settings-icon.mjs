@@ -89,7 +89,9 @@ const caps = (o) => Object.assign({ keys: "modifier", stray: true, swallow: true
 const st = (o) => Object.assign({ provided: true, usable: true, wayland: true, backend: "wlroots-bridge", desktop: "sway", started: true, running: true, failed: false, reason: "",
   refused: {}, error: "", axLease: true, locked: false, caps: caps() }, o);
 const KDE = { backend: "kwin-portal-bridge", desktop: "kde" };
-const GNOME = { backend: "gnome-portal-bridge", desktop: "gnome" };
+// No helper of ours serves GNOME (that is Anthropic's route). It only stands in
+// for "a desktop whose keys are set in its own dialog", which the panel can show.
+const GNOME = { backend: "a-helper", desktop: "gnome" };
 const CMD = "kwriteconfig6 --file kwinrc --group Xwayland --key XwaylandEavesdrops Modifiers && echo '<img src=x onerror=\"window.__xss=1\">'";
 const NOTES = ["The keys reach Claude through XWayland.", "Letters typed with Right Shift do not cancel a recording.", "Paste asks once.", "Accessibility is switched on.", "Note five.", "Note six.", "Note seven."];
 const STEPS = [{ id: "xwayland-keys", text: "Let Plasma pass modifier keys to X11 apps.", command: CMD, run: true },
@@ -110,8 +112,8 @@ const CASES = {
   refused: st({ ...KDE, refused: { card: "Right Alt is already used", bogus: "x" } }),
   error: st({ ...KDE, error: "the key watcher restarted" }),
   unavailable: st({ provided: false, usable: false, backend: "", desktop: "", running: false, reason: "Quick write has no support for this Wayland desktop (cosmic)", caps: null, supported: ["sway", "Hyprland", "KDE Plasma 6.6 or newer"] }),
-  // GNOME since v19.56994.1: Anthropic's own version, whatever this build has.
-  upstream: st({ provided: false, upstream: true, usable: false, backend: "gnome-portal-bridge", desktop: "", running: false, reason: "Claude Desktop Extra adds no Quick write helper on GNOME", caps: null, supported: ["sway"] }),
+  // GNOME since v19.56994.1: Anthropic's own version, always.
+  upstream: st({ provided: false, upstream: true, usable: false, backend: "", desktop: "", running: false, reason: "Quick write on GNOME is Anthropic's own version, Claude Desktop Extra adds nothing to it", caps: null, supported: ["sway"] }),
   unlisted: st({ provided: false, usable: false, backend: "", desktop: "", running: false, reason: "", caps: null }),
   dead: st({ running: false, failed: true, reason: "wlroots-bridge failed 3 times (exit 1)" }),
   notnow: st({ running: false, usable: false, temporary: true, reason: "the Quick write keys cannot be set right now", caps: { keys: "none" }, refused: { dictate: "The desktop did not take the key." } }),
