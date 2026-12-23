@@ -360,6 +360,9 @@ await runSuite(async () => {
     same([a.state, a.icon, a.desktop, a.attention, a.setup.length, a.recheck, brief(a)], ["upstream", true, "GNOME", "", 0, false, [false, false, false, false]], "GNOME, not rolled out: the mark and the switch, off, no dot");
     r.ok(/Anthropic's own/.test(a.intro) && /not released it for everybody/.test(a.intro) && /Shell 46 to 50/.test(a.lines.join()) && /Log out and in once/.test(a.lines.join()) && /Restart Claude/.test(a.lines.join()) && /claude-desktop-extra\.json,/.test(a.lines.join()),
       "it says whose code it is, that it is not released, the versions, the extension, the login, the restart and where it is saved");
+    const REMOVE = "gnome-extensions uninstall dictation+local@claude.com";
+    r.ok(a.lines.length === 4 && a.lines[3].includes("does not remove the GNOME Shell extension; this command does: " + REMOVE + ". ") && readFileSync(join(ROOT, "docs/quick-write.md"), "utf8").includes("`" + REMOVE + "`"),
+      "it says that off leaves the extension installed, with the command the docs give", a.lines[3]);
     views.rolloutOff = a;
     a = plain(await g.api.quickWriteSetUpstream(true));
     same([brief(a), json(g)], [[true, false, false, true], { growthbookOverrides: { [FLAG]: true } }], "on: saved as the flag's override, not applied yet in the running app");

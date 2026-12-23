@@ -2974,7 +2974,7 @@
         : "It needs GNOME Shell 46 to 50. " + (already ? "Dictate anywhere is already on in this profile, so Claude installs Anthropic's GNOME Shell extension, Claude Dictation, as soon as this switch applies."
           : "While Dictate anywhere is on, Claude installs Anthropic's GNOME Shell extension, Claude Dictation. If it is already on, that happens as soon as this switch applies.") + " Log out and in once after that.",
       "Claude reads this switch when it starts and about once an hour. Restart Claude to apply it now.",
-      "Off leaves the decision to Anthropic. Saved for this profile in claude-desktop-extra.json, as flag " + __cdbEx_QW_FLAG + ", the same entry as in Settings > Extra > Anthropic."
+      "Off leaves the decision to Anthropic. " + (kde ? "" : "It does not remove the GNOME Shell extension; this command does: gnome-extensions uninstall dictation+local@claude.com. ") + "Saved for this profile in claude-desktop-extra.json, as flag " + __cdbEx_QW_FLAG + ", the same entry as in Settings > Extra > Anthropic."
     ];
     // For the place where upstream's section is missing although the flag is on.
     v.missing = kde ? "Anthropic's Quick write is switched on, but Claude does not offer it here."
