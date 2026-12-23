@@ -7,6 +7,7 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 ### AUR PKGBUILD
 
 - **Source URLs are derived** from `pkgver` and a new `_upstreamrel` (the GitHub release number), so a version bump changes only those variables, `pkgrel` and the checksums.
+- **The PKGBUILD is about half as long.** The desktop entry ships in the release tarball, the layout checks run once when the tarball is built, and the comments are shorter; the installed package is the same.
 
 ### Upstream v19.56994.1
 

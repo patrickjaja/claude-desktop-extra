@@ -353,15 +353,12 @@ jobs:
           sudo apt-get install -y desktop-file-utils
           echo "=== Validating .desktop entries ==="
           FAILED=false
-          # Extract .desktop from packaging/arch/PKGBUILD.template
-          sed -n '/^\[Desktop Entry\]/,/^EOF$/p' packaging/arch/PKGBUILD.template | head -n -1 > /tmp/claude.desktop
-          if desktop-file-validate /tmp/claude.desktop 2>&1 | grep -q "warning:"; then
-            echo "::error::packaging/arch/PKGBUILD.template .desktop has warnings:"
-            desktop-file-validate /tmp/claude.desktop 2>&1 | grep "warning:"
+          # The loop skips a missing file silently, so require the Arch one.
+          if [ ! -f packaging/arch/com.anthropic.Claude.desktop ]; then
+            echo "::error::packaging/arch/com.anthropic.Claude.desktop is missing"
             FAILED=true
           fi
-          # Also validate standalone .desktop files
-          for f in packaging/debian/*.desktop; do
+          for f in packaging/arch/*.desktop packaging/debian/*.desktop; do
             [ -f "$f" ] || continue
             if desktop-file-validate "$f" 2>&1 | grep -q "warning:"; then
               echo "::error::$f has warnings:"

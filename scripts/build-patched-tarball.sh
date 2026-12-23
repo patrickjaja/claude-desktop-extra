@@ -710,7 +710,7 @@ if [ "$ION_FORMAT" = asar ]; then
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Step 4: Assemble the tarball (claude-desktop/ verbatim tree + icons/ + launcher/).
+# Step 4: Assemble the tarball (claude-desktop/ verbatim tree + icons/ + launcher/ + desktop entry).
 # ─────────────────────────────────────────────────────────────────────────────
 log_info "Creating tarball structure..."
 TARBALL_DIR="$WORK_DIR/tarball"
@@ -913,22 +913,42 @@ else
     log_warn "shellcheck not installed — skipping launcher validation"
 fi
 
-# Validate .desktop entry from packaging/arch/PKGBUILD.template (generated at install time, not shipped).
-if command -v desktop-file-validate &>/dev/null; then
-    DESKTOP_TMP="$WORK_DIR/claude-desktop.desktop"
-    sed -n '/^\[Desktop Entry\]/,/^EOF$/p' "$PROJECT_DIR/packaging/arch/PKGBUILD.template" | head -n -1 > "$DESKTOP_TMP"
-    DESKTOP_WARNINGS=$(desktop-file-validate "$DESKTOP_TMP" 2>&1 | grep -c "warning:" || true)
-    if [ "$DESKTOP_WARNINGS" -gt 0 ]; then
-        log_error ".desktop file has validation warnings:"
-        desktop-file-validate "$DESKTOP_TMP" 2>&1 | grep "warning:" >&2
-        rm -f "$DESKTOP_TMP"
+# Upstream files the packagers install out of resources/.
+for f in gnome-search-provider/com.anthropic.Claude.search-provider.ini \
+         gnome-search-provider/com.anthropic.Claude.SearchProvider.service \
+         gnome-search-provider/searchProvider.js \
+         linux-mime/com.anthropic.Claude.xml; do
+    if [ ! -f "$TREE_DIR/resources/$f" ]; then
+        log_error "resources/$f missing - upstream layout changed; re-audit"
         exit 1
     fi
-    rm -f "$DESKTOP_TMP"
+done
+if ! grep -qx 'Exec=/usr/bin/gjs -m /usr/lib/claude-desktop/resources/gnome-search-provider/searchProvider.js' \
+        "$TREE_DIR/resources/gnome-search-provider/com.anthropic.Claude.SearchProvider.service"; then
+    log_error "search provider .service Exec line changed upstream - re-audit"
+    exit 1
+fi
+log_info "Checked resources/: 3 GNOME search provider files, the MIME types XML and the search provider Exec line"
+
+# Validate the Arch package's .desktop entry (shipped at the tarball root).
+DESKTOP_SRC="$PROJECT_DIR/packaging/arch/com.anthropic.Claude.desktop"
+if [ ! -f "$DESKTOP_SRC" ]; then
+    log_error "$DESKTOP_SRC not found"
+    exit 1
+fi
+if command -v desktop-file-validate &>/dev/null; then
+    DESKTOP_WARNINGS=$(desktop-file-validate "$DESKTOP_SRC" 2>&1 | grep -c "warning:" || true)
+    if [ "$DESKTOP_WARNINGS" -gt 0 ]; then
+        log_error ".desktop file has validation warnings:"
+        desktop-file-validate "$DESKTOP_SRC" 2>&1 | grep "warning:" >&2
+        exit 1
+    fi
     log_info ".desktop file passed validation"
 else
-    log_warn "desktop-file-validate not installed — skipping .desktop validation"
+    log_warn "desktop-file-validate not installed - skipping .desktop validation"
 fi
+# The Arch package installs the desktop entry from the tarball root.
+install -m 0644 "$DESKTOP_SRC" "$TARBALL_DIR/com.anthropic.Claude.desktop"
 
 # Icons: the .deb ships pre-rendered PNGs at every size under
 # usr/share/icons/hicolor/. Mirror that tree into icons/hicolor/ so each
@@ -1041,7 +1061,7 @@ TAR_FILE="${TARBALL_FILE%.gz}"
     --format=gnu \
     --owner=0 --group=0 --numeric-owner \
     --mtime="@$SOURCE_DATE_EPOCH" \
-    -cf "$TAR_FILE" claude-desktop/ icons/ launcher/ copyright )
+    -cf "$TAR_FILE" claude-desktop/ icons/ launcher/ copyright com.anthropic.Claude.desktop )
 
 # Hash the uncompressed layer too: when this matches across two builds but the
 # .gz does not, the divergence is in the compressor rather than the tree.
