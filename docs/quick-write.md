@@ -21,7 +21,7 @@ The keys are chosen in the same settings section, as on X11.
 | Wayland: Hyprland | supported: 0.56.2 or newer 0.56 (`hyprland.conf` or Lua), 0.57.2 or newer 0.57 (Lua) |
 | Wayland: KDE Plasma | supported from Plasma 6.6 |
 | Wayland: GNOME 46 to 50 | Anthropic's own version, when Anthropic has switched it on for your account. See [GNOME](#gnome) |
-| Wayland: KDE Plasma below 6.6 | the same, through the desktop's portals |
+| Wayland: KDE Plasma below 6.6 | the same, through the desktop's portals. In a test of that version on Plasma 6.7 it often copied the text instead of typing it |
 | Wayland: niri, COSMIC, others | not supported, by Anthropic either |
 
 An XWayland window inside a Wayland session does not change this: the session counts as Wayland.
@@ -36,7 +36,7 @@ This package adds nothing to Quick write on GNOME. Since 19.56994.1 Anthropic ha
 
 When you turn it on, Claude installs and enables a GNOME Shell extension, **Claude Dictation** (`dictation+local@claude.com`, in `~/.local/share/gnome-shell/extensions/`). GNOME reads a new extension only at login, so the settings can ask you to log out and in once. The extension listens for the hold keys (right Ctrl, right Shift, right Alt), presses the paste keys and reads the clipboard for Claude.
 
-This package has not tested that version yet. Problems with it on GNOME are Anthropic's to fix.
+In a test on GNOME 48 it needed one new login after the first start and then worked without any dialog: dictation into GTK apps, the cards with Enter, Tab and Escape, and Escape to cancel. Other GNOME versions are not tested by this package. Problems with it on GNOME are Anthropic's to fix.
 
 ## How it works per desktop
 

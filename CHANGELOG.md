@@ -17,6 +17,13 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **GrowthBook catalog** in the `.jsonc` template: 1,761 flags (94 new, 116 gone).
 - **Not on Linux (compiled out upstream):** keeping the display awake and locking the screen while Claude works, and screen themes.
 
+### Custom Shortcuts on KDE Plasma
+
+- **Function keys and changed keys work.** On KDE Plasma (Wayland) only one function key worked per app, and a changed one stayed dead while the old key kept firing. Each action now has its own key, a new key replaces the old one at once, and Plasma no longer asks.
+- **A key that is taken says by whom**, for example "Ctrl+F9 is taken by KWin: Toggle Present Windows (Current desktop)", instead of being shown as registered. Keys of Claude's own, such as Quick Entry's, are never taken.
+- **New example keys:** `Ctrl+Alt+Q` for Cancel Quick write and `Ctrl+Alt+J` for Stop Computer Use. `Ctrl+F9` and `Ctrl+F10` belong to KWin on a stock Plasma.
+- **After the update,** a key you had changed or cleared earlier can stay blocked. Clear it once in System Settings > Keyboard > Shortcuts > Claude, and keep Quick Entry's ([details](docs/custom-shortcuts.md#global-keys-on-kde-plasma)).
+
 ### NixOS: the KDE and GNOME bridges run
 
 - **Computer Use and Quick write on NixOS with KDE Plasma 6.6+, and Computer Use on NixOS with GNOME Wayland, use the bundled bridges.** `kwin-portal-bridge` and `gnome-portal-bridge` asked for a system loader NixOS does not have, so KDE fell back to `spectacle` screenshots, Quick write on KDE was refused and GNOME needed a bridge of your own. The Nix package now gives both the store's loader and libraries, including the ones `kwin-portal-bridge` only opens when a subcommand needs them. `.override { gnome-portal-bridge = ...; }` stays as an option for your own build.
