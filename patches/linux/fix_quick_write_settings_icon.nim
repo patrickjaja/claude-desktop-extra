@@ -2,13 +2,14 @@
 # @patch-type: nim
 #
 # Rainbow "Extra" mark in upstream's Settings > Desktop app > Quick write
-# section (1P mode, Linux on Wayland, always on; issue #394). Upstream ships
-# Quick write for X11 only; where our Wayland route behaves differently, the mark
+# section (1P mode, Linux on Wayland, always on; issue #394). Where our Wayland
+# route behaves differently from upstream's X11 one, the mark
 # opens a small panel inside that section with the open setup steps and what
 # differs on this desktop, and a star sits beside a key dropdown that has no
 # effect here. Where Anthropic's own Wayland route waits for its rollout flag
 # (GNOME), the panel holds one opt-in switch, off by default, that writes the same
 # flag override as Settings > Extra > Anthropic; no gate is rewritten for it.
+# Where both versions can run (KDE, GNOME) the panel also asks which one should.
 # Nothing is drawn on X11 and no upstream control is changed.
 #
 # One sub-patch:

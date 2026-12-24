@@ -408,13 +408,15 @@ safe("F2", () => {
     const envText = existsSync(dump) ? readFileSync(dump, "utf8") : "";
     if (existsSync(dump)) rmSync(dump);
     const val = (envText.match(/^FONTCONFIG_FILE=(.*)$/m) || [])[1];
-    return { status: r.status, val, home, log: r.stderr || "" };
+    return { status: r.status, val, home, log: r.stderr || "", env: envText };
   };
   const d = launch({}, "default");
   check("default launch exits 0", d.status, 0);
   check("default launch points FONTCONFIG_FILE at the private config", d.val, join(d.home, ".cache", "claude-desktop", "fontconfig", "fonts.conf"));
   check("private config exists after the launch", d.val ? existsSync(d.val) : false, true);
   check("private config carries its cachedir", d.val && existsSync(d.val) ? readFileSync(d.val, "utf8").includes(`<cachedir>${join(d.home, ".cache", "claude-desktop", "fontconfig", "cache")}</cachedir>`) : false, true);
+  const bar = launch({ CDB_QW_HUD_HOST: "1" }, "bar");
+  check("a stray CDB_QW_HUD_HOST does not reach the app", [bar.status, /^HOME=/m.test(bar.env), bar.env.includes("CDB_QW_HUD_HOST")].join(), "0,true,false");
   const off = launch({ CLAUDE_PRIVATE_FONT_CACHE: "0" }, "off");
   check("opt-out leaves FONTCONFIG_FILE unset", off.val, undefined);
   const own = launch({ FONTCONFIG_FILE: "/etc/fonts/fonts.conf" }, "own");

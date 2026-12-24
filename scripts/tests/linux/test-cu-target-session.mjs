@@ -1328,21 +1328,23 @@ console.log("\n[final review LOW-3: an invalid target stays refused as invalid]"
 
 // ------------------------------------------------- 6. preamble: no kwin mode
 console.log("\n[preamble: a background display forces the regular executor]");
-for (const [label, files, wantKwin] of [["off", {}, true], ["on", { "claude-desktop-extra.json": cfg({ enabled: true, kind: "x11", display: ":99" }) }, false], ["on but invalid", { "claude-desktop-extra.json": cfg({ enabled: true, kind: "nope" }) }, false]]) {
+for (const [label, files, wantKwin, version = "6.6.0"] of [["off", {}, true], ["off, KWin 6.5", {}, false, "6.5.4"], ["on, KWin 6.5", { "claude-desktop-extra.json": cfg({ enabled: true, kind: "x11", display: ":99" }) }, false, "6.5.4"], ["on", { "claude-desktop-extra.json": cfg({ enabled: true, kind: "x11", display: ":99" }) }, false], ["on but invalid", { "claude-desktop-extra.json": cfg({ enabled: true, kind: "nope" }) }, false]]) {
   for (const k of Object.keys(process.env)) delete process.env[k];
   Object.assign(process.env, BASE_ENV, HOSTS.kde);
   process.resourcesPath = "/res";
   delete globalThis.__cuTargetRead; delete globalThis.__cuTargetIdentity; delete globalThis.__cuKwinBridgeBin; globalThis.__cuBridgeProbeCache = {}; globalThis.__cuBridgeFail = {};
   const spawned = [];
   const child = () => ({ stderr: { on() {} }, on(ev, cb) { if (ev === "close") setTimeout(() => cb(0, null), 0); }, kill() {} });
-  const cp = { spawn: (b, a) => { spawned.push(path.basename(b) + " " + a.join(" ")); return child(); }, execFile: (b, a, o, cb) => { spawned.push(b + " " + a.join(" ")); setTimeout(() => cb(null, "kwin 6.6.0\n"), 0); } };
+  const cp = { spawn: (b, a) => { spawned.push(path.basename(b) + " " + a.join(" ")); return child(); }, execFile: (b, a, o, cb) => { spawned.push(b + " " + a.join(" ")); setTimeout(() => cb(null, "kwin " + version + "\n"), 0); } };
   const fsP = { constants: { X_OK: 1 }, accessSync: () => {}, existsSync: (p) => path.basename(String(p)) in files, readFileSync: (p) => { const n = path.basename(String(p)); if (n in files) return files[n]; const e = new Error("ENOENT"); e.code = "ENOENT"; throw e; } };
   const reqP = (id) => ({ fs: fsP, path, child_process: cp, electron: { app: { getPath: () => "/ud" } } })[id];
   globalThis.__cdbDiag = () => {};
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   await new AsyncFunction("require", "process", PREAMBLE)(reqP, process);
-  check(globalThis.__cuKwinMode === wantKwin, `KDE 6.6 + kwin-portal-bridge, setting ${label}: kwin mode ${wantKwin}`, String(globalThis.__cuKwinMode));
-  if (!wantKwin) check(!spawned.some((s) => /kwin/.test(s)), "no kwin probe spawned", JSON.stringify(spawned));
+  check(globalThis.__cuKwinMode === wantKwin, `KDE + kwin-portal-bridge, setting ${label}: kwin mode ${wantKwin}`, String(globalThis.__cuKwinMode));
+  if (label.startsWith("on")) check(!spawned.some((s) => /kwin-portal-bridge/.test(s)), "no kwin-portal-bridge probe spawned", JSON.stringify(spawned));
+  // Quick write types on the user's own desktop: it needs KWin's version whatever Computer Use uses.
+  check(globalThis.__cdbKwin66 === (version === "6.6.0"), `KWin ${version} is known to Quick write`, String(globalThis.__cdbKwin66));
 }
 
 // ---------------- ydotoold started while the app runs (KDE Wayland, regular executor)

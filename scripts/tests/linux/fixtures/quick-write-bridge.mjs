@@ -29,6 +29,11 @@ const B = {
   ignoreQuit: false,
   ignoreTerm: false,
   quitMs: 0,     // time the clean shutdown takes
+  // GNOME's helper (gnome-portal-bridge, src/quick_write/portal.rs):
+  unknown: false, // it cannot say what is on the clipboard: every look fails, none says "empty"
+  defer: false,  // a restore (clip-write with `wait`, any clip-clear) is kept for later
+  hang: false,   // a restore with `wait` is kept and never answered
+  busy: 0,       // ms a restore with `wait` takes; what waits for other programs queues behind it
   recheck: null, // fresh caps for the recheck op; null = those of hello
   activated: null, // caps of the activate answer; null = those of hello
   capsFirst: null, // a caps event before any answer
@@ -39,9 +44,14 @@ const B = {
 };
 const EDITOR = 4194307, TERMINAL = 5242883, CLAUDE = 8388611, HUD = 9437187;
 // Passive until `activate`: these are refused before it (and reported as early).
-const ACTIVE_ONLY = /^(set-keys|swallow|swallow-off|paste|focus|clip-.*|hud|setup-run)$/;
+const ACTIVE_ONLY = /^(set-keys|pause-keys|swallow|swallow-off|paste|focus|clip-.*|hud|setup-run)$/;
 const D = { on: false, active: EDITOR, owner: 0, keys: { bound: [], refused: {} }, text: "", clip: B.clip, markers: [] };
 const gated = {}, seen = {};
+const UNKNOWN = "GNOME does not say what is on the clipboard", LOOK = /^clip-(read|read-text|has)$/;
+// One after the other, in the helper's worker; the rest is answered at once.
+const WORKER = /^(probe|paste|focus|clip-.*|read-window|trim-selection|last-result)$/;
+let worker = Promise.resolve();
+const open = new Set(); // clip-* requests without an answer: the app sends one at a time
 const noKeys = (caps) => (D.bad ? { ...caps, keys: "none" } : caps);
 const own = Number(process.argv[process.argv.indexOf("--own-pid") + 1]);
 
@@ -91,11 +101,11 @@ const ops = {
     if (!was) out({ ev: "caps", caps: noKeys(B.hello.caps) });
     return D.keys;
   },
-  swallow: () => ({}), "swallow-off": () => ({}), hud: (r) => { if (r.action === "show") D.owner = r.owner || 0; return {}; }, probe,
+  "pause-keys": () => ({}), swallow: () => ({}), "swallow-off": () => ({}), hud: (r) => { if (r.action === "show") D.owner = r.owner || 0; return {}; }, probe,
   paste: (r) => { if (r.hwnd !== D.active) return { pasted: false }; if (D.active === EDITOR) D.text += plain(); tell({ field: D.text }); return { pasted: true }; },
   focus: (r) => { activate(r.target === "hud" ? HUD : r.hwnd); return {}; },
   "clip-read": () => ({ items: D.clip }), "clip-read-text": () => ({ text: plain() }), "clip-has": (r) => ({ has: D.markers.includes(r.format) }),
-  "clip-write": (r) => { D.clip = r.items; D.markers = r.markers; tell({ clip: D.clip }); return {}; }, "clip-clear": () => { D.clip = []; D.markers = []; tell({ clip: [] }); return {}; },
+  "clip-write": (r) => { if (B.defer && r.wait) { D.kept = r.items; return { deferred: true }; } D.kept = null; D.clip = r.items; D.markers = r.markers; tell({ clip: D.clip }); return {}; }, "clip-clear": () => { if (B.defer) { D.kept = []; return { deferred: true }; } D.clip = []; D.markers = []; tell({ clip: [] }); return {}; },
   activate: () => { D.on = true; D.keys = { bound: [], refused: {} }; return { caps: B.activated || B.hello.caps, keys: D.keys }; },
   deactivate: () => { D.on = false; return {}; },
   recheck: () => ({ caps: noKeys(B.recheck || B.hello.caps), keys: B.keys || D.keys }),
@@ -111,8 +121,12 @@ lines(process.stdin, (r) => {
   if (B.at && r.op === B.at[0] && seen[r.op] === B.at[1]) { if (B.at[2] === "exit") process.exit(3); process.kill(process.pid, "SIGSTOP"); }
   if (B.silent.includes(r.op)) return;
   if (r.op === B.garbageOn) { process.stdout.write('{"id":' + r.id + ',"ok":true,"result":{"text":"SECRET\n'); return; }
-  const answer = () => out(B.error[r.op] ? { id: r.id, ok: false, error: B.error[r.op] } : { id: r.id, ok: true, result: B.result[r.op] !== undefined ? B.result[r.op] : ops[r.op](r) });
-  if (B.gate.includes(r.op)) (gated[r.op] ||= []).push(answer);
+  if (B.unknown && LOOK.test(r.op)) { out({ id: r.id, ok: false, error: UNKNOWN }); return; }
+  if (B.hang && r.wait) { D.kept = r.items || []; return; }
+  if (/^clip-/.test(r.op)) { if (open.size) tell({ overlap: r.op }); open.add(r.id); }
+  const answer = () => open.delete(r.id) | out(B.error[r.op] ? { id: r.id, ok: false, error: B.error[r.op] } : { id: r.id, ok: true, result: B.result[r.op] !== undefined ? B.result[r.op] : ops[r.op](r) });
+  if (B.busy && WORKER.test(r.op)) worker = worker.then(() => new Promise((go) => setTimeout(go, r.wait ? B.busy : 0))).then(answer);
+  else if (B.gate.includes(r.op)) (gated[r.op] ||= []).push(answer);
   else if (B.delay[r.op]) setTimeout(answer, B.delay[r.op]); else answer();
 });
 process.stdin.on("end", () => { tell({ eof: true }); bye(); });
@@ -120,6 +134,6 @@ let leaving = false;
 function bye() {
   if (leaving || B.ignoreQuit) return;
   leaving = true;
-  setTimeout(() => sock.write(JSON.stringify({ end: "clean" }) + "\n", () => process.exit(0)), B.quitMs);
+  setTimeout(() => { if (D.kept) tell({ clip: D.kept, late: true }); sock.write(JSON.stringify({ end: "clean" }) + "\n", () => process.exit(0)); }, B.quitMs);
 }
 process.on("SIGTERM", () => sock.write(JSON.stringify({ end: "SIGTERM" }) + "\n", () => { if (!B.ignoreTerm) process.exit(0); }));

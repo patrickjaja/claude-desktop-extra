@@ -62,6 +62,7 @@ community/add_feature_auto_archive_grace_web: \
 linux/fix_cowork_device_icon_web: \
   ../js/cowork_device_icon_web_main.js \
   ../js/cowork_device_icon_web_page.js
+linux/fix_quick_write_hud_host: ../js/quick_write_hud_host.js
 linux/fix_quick_write_settings_icon: \
   ../js/quick_write_settings_icon_main.js \
   ../js/quick_write_settings_icon_page.js

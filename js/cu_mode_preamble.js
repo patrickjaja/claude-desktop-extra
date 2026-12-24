@@ -138,7 +138,7 @@ try{
     if(r.timeout){cause="no answer to --version within "+PROBE_TIMEOUT_MS/1000+" s";hint="the bridge hangs at startup"}
     else if(r.err){
       var c=r.err.code;
-      if(c==="ENOENT"){cause="exec failed with ENOENT although the file exists";hint="its ELF interpreter (dynamic loader) is missing - a binary built for another distro. On NixOS set "+envVar+" to a Nix-built bridge, or enable programs.nix-ld"}
+      if(c==="ENOENT"){cause="exec failed with ENOENT although the file exists";hint="its ELF interpreter (dynamic loader) is missing - a binary built for another distro. On NixOS install this package from its own flake, where the bridge gets the store's loader, set "+envVar+" to a Nix-built bridge, or enable programs.nix-ld"}
       else if(c==="ENOEXEC"){cause="exec format error";hint="the binary was built for another CPU architecture than this "+process.arch+" system"}
       else if(c==="EACCES"){cause="permission denied";hint="the file system is mounted noexec, or the file is not executable"}
       else cause="spawn failed: "+(r.err.message||c);
@@ -289,12 +289,13 @@ try{
   var _isGnome=_wlSess&&_curDesk.indexOf("gnome")>=0;
   var _none=Promise.resolve("");
   var _kwinVerP=_none,_kwinP=_none;
-  if(_isKdeWayland){
+  // Asked with a background display too: Quick write types on the user's own desktop.
+  if(_curDesk.indexOf("kde")>=0&&_isWaylandSess){
     _kwinVerP=new Promise(function(resolve){
       try{_cp.execFile("kwin_wayland",["--version"],{encoding:"utf8",timeout:2000},function(e,out){resolve(e?"":String(out||""))})}catch(e){resolve("")}
     });
-    _kwinP=_runnable("kwin-portal-bridge","KWIN_PORTAL_BRIDGE_BIN","using the regular executor (spectacle tier) instead");
   }
+  if(_isKdeWayland)_kwinP=_runnable("kwin-portal-bridge","KWIN_PORTAL_BRIDGE_BIN","using the regular executor (spectacle tier) instead");
   // The regular-executor bridges are probed in parallel with the kwin checks;
   // their result is only used when kwin mode is not selected.
   // A valid background display's bridge is probed too (its own display, any
@@ -307,8 +308,9 @@ try{
   var _res=await Promise.all([_kwinVerP,_kwinP,_x11P,_wlrP,_gnP]);
   var _m=_res[0].match(/(\d+)\.(\d+)(?:\.(\d+))?/);
   if(_m){_kwinVer=_m[0];var _maj=parseInt(_m[1],10),_min=parseInt(_m[2],10);_kwinOk=_maj>6||(_maj===6&&_min>=6)}
+  globalThis.__cdbKwin66=_kwinOk; // for js/quick_write_wayland.js, whatever Computer Use uses
   var _kwinBroken=!1;
-  if(_kwinOk){
+  if(_kwinOk&&_isKdeWayland){
     _resolvedBin=_res[1];
     if(_resolvedBin){autoMode="kwin-wayland";globalThis.__cuKwinBridgeBin=_resolvedBin}
     else _kwinBroken=!!_bridgeFail["kwin-portal-bridge"];

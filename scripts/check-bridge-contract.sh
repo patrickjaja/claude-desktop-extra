@@ -34,12 +34,12 @@
 # build-patched-tarball.sh calls it on the bundled wlroots-bridge. A binary
 # that cannot run here is checked by the field names compiled into it.
 #
-# Quick write on Wayland (issue #394) needs `quick-write` in wlroots-bridge and
-# kwin-portal-bridge, and `hold-watch` in x11-bridge (the KDE key watcher).
+# Quick write on Wayland (issue #394) needs `quick-write` in wlroots-bridge,
+# kwin-portal-bridge and gnome-portal-bridge, and `hold-watch` in x11-bridge (the KDE key watcher).
 # With an older bridge Quick write would be missing on Wayland without a word.
 # Started without `activate` the helper only looks; without a desktop it prints
 # one JSON line, `ready` or `unavailable`, and exits 0 on the closed stdin.
-# `--quick-write <file>` runs only this check on one of the three (told by the
+# `--quick-write <file>` runs only this check on one of them (told by the
 # file name); build-patched-tarball.sh calls it on each bundled one. A binary
 # that cannot run on this host is checked by the compiled-in name instead.
 #
@@ -54,10 +54,10 @@ if (( $# == 2 )) && [[ "$1" == --x11-caps && -f "$2" ]]; then
     x11_caps_only="$2"
 elif (( $# == 2 )) && [[ "$1" == --wlroots-caps && -f "$2" ]]; then
     wl_caps_only="$2"
-elif (( $# == 2 )) && [[ "$1" == --quick-write && -f "$2" && "${2##*/}" =~ ^(wlroots|kwin-portal|x11)-bridge$ ]]; then
+elif (( $# == 2 )) && [[ "$1" == --quick-write && -f "$2" && "${2##*/}" =~ ^(wlroots|kwin-portal|gnome-portal|x11)-bridge$ ]]; then
     qw_only="$2"
 elif (( $# != 1 )) || [[ ! -d "$1" ]]; then
-    echo >&2 "usage: $0 <dir-with-bridges> | --x11-caps <x11-bridge> | --wlroots-caps <wlroots-bridge> | --quick-write <wlroots-bridge|kwin-portal-bridge|x11-bridge>"
+    echo >&2 "usage: $0 <dir-with-bridges> | --x11-caps <x11-bridge> | --wlroots-caps <wlroots-bridge> | --quick-write <wlroots-bridge|kwin-portal-bridge|gnome-portal-bridge|x11-bridge>"
     exit 2
 fi
 dir="${1}"
@@ -401,7 +401,7 @@ check_bridge() {
 
     [[ "$name" == x11-bridge ]] && check_x11_caps "$bin"
     [[ "$name" == wlroots-bridge ]] && check_wl_caps "$bin"
-    [[ "$name" == wlroots-bridge || "$name" == kwin-portal-bridge || "$name" == x11-bridge ]] && check_quick_write "$bin"
+    [[ "$name" == @(wlroots|kwin-portal|gnome-portal|x11)-bridge ]] && check_quick_write "$bin"
 
     sb="$(sandbox)"
     run_bridge "$sb" "$bin" session-end

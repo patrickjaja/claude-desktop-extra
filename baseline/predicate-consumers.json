@@ -657,7 +657,7 @@
     },
     {
       "predicate": "isWaylandSession",
-      "shape": "let cdbQwNative=@@\\(\\)\\?globalThis\\.__cdbQuickWrite\\.native\\([\\w$]+\\.[\\w$]+\\(\\)\\):null;",
+      "shape": "let cdbQwNative=@@\\(\\)\\?await globalThis\\.__cdbQuickWrite\\.native\\([\\w$]+\\.[\\w$]+\\(\\)\\):null;",
       "consumers": 1,
       "reason": "Issue #394 (fix_quick_write_wayland A): on Wayland Quick write starts on our native object (js/quick_write_wayland.js); this test picks it."
     },
@@ -665,7 +665,7 @@
       "predicate": "isWaylandSession",
       "shape": "\\):null;@@\\(\\)&&!cdbQwNative&&await [\\w$]+\\(\\);let ",
       "consumers": 1,
-      "reason": "Issue #394 (fix_quick_write_wayland A): upstream waits here for the rollout flag of its own Wayland Quick write (3834698282). With our native object (sway, Hyprland, KDE Plasma 6.6+) the wait does not apply; everywhere else it stays."
+      "reason": "Issue #394 (fix_quick_write_wayland A): upstream waits here for the rollout flag of its own Wayland Quick write (3834698282). With our native object (sway, Hyprland, Umbriel, Wayfire, KDE Plasma 6.6+, GNOME 48+, where the user's choice does not leave it to upstream) the wait does not apply; everywhere else it stays."
     },
     {
       "predicate": "isWaylandSession",

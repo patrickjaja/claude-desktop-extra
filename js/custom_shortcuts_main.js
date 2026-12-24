@@ -12,6 +12,10 @@
  *     Plasma Wayland the keys come straight from kglobalaccel instead.
  *   - Sender-guarded cdb-shortcuts:* IPCs for Settings -> Extra -> Custom
  *     Shortcuts and the Community Features switch.
+ *   - The Quick write hold keys of this package's version (customShortcuts.holdKeys):
+ *     stored, checked and shown here, taken by the helper of
+ *     js/quick_write_wayland.js. They are never registered as shortcuts, and the
+ *     "Enable custom shortcuts" switch does not concern them.
  *   - globalThis.__cdbCustomShortcuts.trigger(actionId, source) for the CLI /
  *     Unix socket trigger (--trigger-shortcut).
  *
@@ -422,6 +426,76 @@
     };
   }
 
+  // --- Quick write hold keys: names -----------------------------------------
+  // A key that is held is no accelerator: it can be a modifier alone, and left and
+  // right are two keys. Stored: RightCtrl, RightCtrl+RightShift, F8, ScrollLock; on a
+  // desktop that takes combinations also Ctrl+Alt+D. `name` is the same key in the
+  // helpers' requests, where upstream's names are the base (right-control). Both are read.
+
+  var HOLD_ROLES = [
+    { id: "dictate", title: "Dictate", description: "Hold this key and speak. Claude types what you say." },
+    { id: "talk", title: "Speak", description: "Hold this key and say what you want written or changed." },
+    { id: "card", title: "Type", description: "Hold this key for a small box where you type what you want." }
+  ];
+  var HOLD_MODS = {
+    rightctrl: ["RightCtrl", "right-control", "Right Ctrl", "Ctrl"],
+    rightshift: ["RightShift", "right-shift", "Right Shift", "Shift"],
+    rightalt: ["RightAlt", "right-option", "Right Alt", "Alt"],
+    leftctrl: ["LeftCtrl", "left-control", "Left Ctrl", "Ctrl"],
+    leftshift: ["LeftShift", "left-shift", "Left Shift", "Shift"],
+    leftalt: ["LeftAlt", "left-option", "Left Alt", "Alt"]
+  };
+  HOLD_MODS.rightcontrol = HOLD_MODS.rightctrl;
+  HOLD_MODS.rightoption = HOLD_MODS.rightalt;
+  HOLD_MODS.leftcontrol = HOLD_MODS.leftctrl;
+  HOLD_MODS.leftoption = HOLD_MODS.leftalt;
+  var HOLD_NAMED = {
+    pause: ["Pause", "pause", "Pause"],
+    scrolllock: ["ScrollLock", "scroll-lock", "Scroll Lock"],
+    insert: ["Insert", "insert", "Insert"],
+    menu: ["Menu", "menu", "Menu"]
+  };
+  var HOLD_ONE = "A hold key is one key, or two modifiers such as Right Ctrl and Right Shift.";
+
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+  // -> {ok, empty} | {ok, token, name, cls, label, accel} | {ok: false, error}.
+  // accel: the key as a shortcut, "" for modifiers, which no shortcut can be.
+  function parseHoldKey(raw) {
+    var text = String(raw || "").trim();
+    if (!text) return { ok: true, empty: true };
+    if (text.length > 80) return { ok: false, error: "Shortcut string is too long" };
+    var parts = splitShortcutTokens(text), mods = [], rest = [];
+    parts.forEach(function (tok) {
+      var low = tok.toLowerCase().replace(/(\w)[-_ ](?=\w)/g, "$1");
+      if (own(HOLD_MODS, low)) mods.push(HOLD_MODS[low]); else rest.push(own(HOLD_NAMED, low) ? HOLD_NAMED[low][0] : tok);
+    });
+    if (!rest.length) {
+      if (!mods.length || mods.length > 2) return { ok: false, error: HOLD_ONE };
+      if (mods.length === 2 && mods[0][3] === mods[1][3]) return { ok: false, error: "Use two different keys, for example Right Ctrl and Right Shift." };
+      var order = ["Ctrl", "Shift", "Alt"];
+      mods.sort(function (a, b) { return order.indexOf(a[3]) - order.indexOf(b[3]); });
+      var all = function (i, sep) { return mods.map(function (m) { return m[i]; }).join(sep); };
+      return { ok: true, token: all(0, "+"), name: all(1, "+"), label: all(2, " + "), accel: "",
+        cls: mods.length === 2 ? "modifier-pair" : /^Right/.test(mods[0][0]) ? "right-modifier" : "left-modifier", left: /Left/.test(all(0, "+")) };
+    }
+    var key = rest[rest.length - 1], fn = /^f([1-9]|1[0-9]|2[0-4])$/i.test(key), named = own(HOLD_NAMED, key.toLowerCase()) ? HOLD_NAMED[key.toLowerCase()] : null;
+    if (rest.some(function (t) { return /^(super|meta|command|cmd)$/i.test(t); }) && (rest.length === 1 || /^(super|meta|command|cmd)$/i.test(key))) {
+      return { ok: false, error: "Your desktop uses this key itself." };
+    }
+    if (parts.length === 1) {
+      if (fn) { key = key.toUpperCase(); return { ok: true, token: key, name: key.toLowerCase(), label: key, accel: key, cls: Number(key.slice(1)) > 12 ? "function-high" : "function" }; }
+      if (named) return { ok: true, token: named[0], name: named[1], label: named[2], accel: "", cls: "function" };
+      if (/^(caps|num)lock$/i.test(key)) return { ok: false, error: "This key switches something on and off, so it cannot be held." };
+      if (own(MOD_ALIASES, key.toLowerCase())) return { ok: false, error: "Say which one: left or right, for example RightCtrl." };
+      return { ok: false, error: "You need this key for typing. Use a function key or a modifier such as Right Ctrl." };
+    }
+    // Not what a modifier is held with, but a combination: left or right does not count.
+    var p = parseAccelerator(mods.map(function (m) { return m[3]; }).concat(rest).join("+"), true);
+    if (!p.ok) return p;
+    return { ok: true, token: p.canonical, name: p.canonical.toLowerCase(), label: p.canonical, accel: p.canonical, cls: "chord" };
+  }
+
   function normalizeBindingSpec(raw) {
     if (typeof raw === "string") {
       var parsedStr = parseAccelerator(raw);
@@ -513,6 +587,7 @@
     });
 
     return {
+      holdKeys: holdKeysFrom(jcRaw, jsRaw),
       enabled: enabled,
       enabledLocked: enabledLocked,
       enabledSource: enabledSource,
@@ -521,9 +596,25 @@
     };
   }
 
+  function plainObj(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : null; }
+
+  // role -> {locked, key: parseHoldKey() or null, bad: the text that is no key}.
+  // One value for all desktops; where it cannot be used the default counts.
+  function holdKeysFrom(jcRaw, jsRaw) {
+    var jc = plainObj(plainObj(jcRaw) && jcRaw.holdKeys), js = plainObj(plainObj(jsRaw) && jsRaw.holdKeys), out = Object.create(null);
+    HOLD_ROLES.forEach(function (role) {
+      var locked = jcRaw === false || !!(jc && own(jc, role.id));
+      var raw = jcRaw === false ? "" : locked ? jc[role.id] : js && own(js, role.id) ? js[role.id] : "";
+      var p = typeof raw === "string" ? parseHoldKey(raw) : { ok: false };
+      out[role.id] = { locked: locked, key: p.ok && !p.empty ? p : null, bad: p.ok ? "" : String(raw).slice(0, 80) };
+    });
+    return out;
+  }
+
   function isDefaultStoredObj(obj) {
     if (!obj || typeof obj !== "object") return true;
     if (obj.enabled === true) return false;
+    if (plainObj(obj.holdKeys) && Object.keys(obj.holdKeys).length) return false;
     var b = obj.bindings;
     if (!b || typeof b !== "object") return true;
     for (var i = 0; i < ACTIONS.length; i++) {
@@ -585,6 +676,8 @@
       }
     });
     if (!Object.keys(cur.bindings).length) delete cur.bindings;
+    HOLD_ROLES.forEach(function (role) { if (plainObj(cur.holdKeys) && !cur.holdKeys[role.id]) delete cur.holdKeys[role.id]; });
+    if (!plainObj(cur.holdKeys) || !Object.keys(cur.holdKeys).length) delete cur.holdKeys;
     if (isDefaultStoredObj(cur)) delete cfg[PREF_KEY];
     else cfg[PREF_KEY] = cur;
 
@@ -613,6 +706,9 @@
     if (!desktop) {
       if (env.HYPRLAND_INSTANCE_SIGNATURE) desktop = "Hyprland";
       else if (env.SWAYSOCK) desktop = "sway";
+      else if (env.UMBRIEL_SOCKET) desktop = "Umbriel";
+      else if (env.NIRI_SOCKET) desktop = "niri";
+      else if (env.WAYFIRE_SOCKET || env.WAYFIRE_CONFIG_FILE) desktop = "Wayfire";
       else if (env.KDE_FULL_SESSION) desktop = "KDE";
     }
     var upper = desktop.toUpperCase();
@@ -622,6 +718,8 @@
     else if (upper.indexOf("HYPRLAND") >= 0) family = "hyprland";
     else if (upper.indexOf("SWAY") >= 0) family = "sway";
     else if (upper.indexOf("NIRI") >= 0) family = "niri";
+    else if (upper.indexOf("UMBRIEL") >= 0) family = "umbriel";
+    else if (upper.indexOf("WAYFIRE") >= 0) family = "wayfire";
     else if (upper.indexOf("RIVER") >= 0) family = "river";
     else if (upper.indexOf("XFCE") >= 0) family = "xfce";
     else if (upper.indexOf("I3") >= 0) family = "i3";
@@ -812,6 +910,12 @@
     if (recordingTimer) { clearTimeout(recordingTimer); recordingTimer = null; }
     recordingUntil = 0;
   }
+  // The Quick write helper gives its keys back meanwhile, or they never reach the page.
+  // Resolves when it did. Undefined when there is nothing to wait for.
+  function pauseHoldKeys(yes) {
+    var q = globalThis.__cdbQuickWrite;
+    try { return q && typeof q.pauseKeys === "function" ? q.pauseKeys(yes) : undefined; } catch (e) { return undefined; }
+  }
   function setRecording(active) {
     if (recordingTimer) { clearTimeout(recordingTimer); recordingTimer = null; }
     var was = isRecording();
@@ -820,11 +924,29 @@
       recordingTimer = setTimeout(function () {
         recordingTimer = null;
         recordingUntil = 0;
+        pauseHoldKeys(false);
         syncGlobalShortcuts();
       }, RECORDING_TTL_MS + 50);
       if (recordingTimer && typeof recordingTimer.unref === "function") recordingTimer.unref();
     }
     if (isRecording() !== was) syncGlobalShortcuts();
+    return pauseHoldKeys(active);
+  }
+
+  // The page that records can go away without a word: closed, crashed or replaced by
+  // another one. And while no window of ours has the keyboard nothing is recorded.
+  var recorder = null, watchedPages = new WeakSet();
+  function watchRecorderPage(wc) {
+    recorder = wc || null;
+    if (!wc || typeof wc.on !== "function" || watchedPages.has(wc)) return;
+    watchedPages.add(wc);
+    ["destroyed", "render-process-gone", "did-navigate"].forEach(function (type) {
+      wc.on(type, function () { if (recorder === wc) recordingOver(); });
+    });
+  }
+  function recordingOver() {
+    recorder = null;
+    if (isRecording()) setRecording(false);
   }
 
   var cachedConfig = readMergedConfig();
@@ -943,7 +1065,8 @@
   // not only the ones registered by now), as parsed accelerators or null. The settings
   // names it relies on are listed in baseline/CUSTOM_SHORTCUTS_ANCHORS.md.
   function upstreamKeys() {
-    var found = Object.keys(globalThis.__cdbKdeGsRebind.state.accelerators);
+    var kdeState = globalThis.__cdbKdeGsRebind && globalThis.__cdbKdeGsRebind.state;
+    var found = Object.keys((kdeState && kdeState.accelerators) || {});
     (function walk(v, name) {
       if (typeof v === "string") {
         if (name === "accelerator" || /shortcut/i.test(name)) {
@@ -1157,6 +1280,7 @@
   // Undefined when done at once, else a promise.
   function syncGlobalShortcuts() {
     cachedConfig = readMergedConfig();
+    releaseHoldAccel();
     var rec = isRecording();
     if (appReady && kdeCandidate()) {
       var keys = Object.create(null);
@@ -1304,6 +1428,56 @@
     } catch (e) {}
   }
 
+  // --- Cancel Quick write: the key while the hold key is down ---------------
+  // X11 only. Upstream's hold keys are modifiers (Right Ctrl, Right Ctrl + Right
+  // Shift, Right Alt), and it lets go of them for the apps the moment a hold counts
+  // (about 0.4 s). From then on our key arrives without them, the X server does not
+  // find the registered one, and the app in front gets it: Ctrl+K pressed as K under
+  // Right Ctrl typed a "k". So for the length of the hold the key is taken without
+  // those modifiers too. Upstream sees the key press all the same and cancels.
+  // Wayland: the compositor's helper deals with the keys of a hold.
+  var holdAccel = "";
+
+  function releaseHoldAccel() {
+    if (!holdAccel) return;
+    try { _gs.unregister(holdAccel); } catch (e) {}
+    holdAccel = "";
+  }
+
+  function takeHoldAccel(c, hold) {
+    releaseHoldAccel();
+    var accel = ownGlobalAccels.cancelQuickWrite;
+    // A double tap: no key is down, ours arrives as it is set.
+    if (!accel || hold.down !== true || hold.latched || isRecording() || detectSessionRaw().sessionType !== "x11") return;
+    var held = String((c.config || {})[{ tell: "holdTalk", card: "holdCard", dictate: "holdDictate" }[hold.key]] || "");
+    var bare = accel.split("+").filter(function (part) {
+      return !(part === "Control" && /control/.test(held) || part === "Alt" && /option/.test(held) || part === "Shift" && /shift/.test(held));
+    }).join("+");
+    try {
+      if (bare === accel || _gs.isRegistered(bare)) return;
+      if (_gs.register(bare, function () { triggerAction("cancelQuickWrite", "global", null); })) holdAccel = bare;
+    } catch (e) {}
+  }
+
+  // Upstream sets its controller once, long after this module has loaded.
+  (function () {
+    var controller = globalThis.__cdbQuickWriteController;
+    Object.defineProperty(globalThis, "__cdbQuickWriteController", {
+      configurable: true,
+      enumerable: true,
+      get: function () { return controller; },
+      set: function (c) {
+        controller = c;
+        if (!c || typeof c.on !== "function") return;
+        c.on("hold", function (hold) { takeHoldAccel(c, hold); });
+        // A key without a modifier is given back as soon as nothing runs any more,
+        // so that a lost key release cannot keep a letter from the other apps. The
+        // outcome of the insert before can come in the middle of the next hold.
+        c.on("outcome", function () { if (holdAccel.indexOf("+") < 0 && !(c.state && c.state.kind !== "idle")) releaseHoldAccel(); });
+      }
+    });
+  })();
+
   // --- Cancel Quick write --------------------------------------------------
   // __cdbQuickWriteController is upstream's Quick write controller, kept there by
   // the patch (sub-patch B) on X11 and Wayland alike. Not an imitated Escape: that
@@ -1367,6 +1541,14 @@
     if (s.family === "hyprland") {
       return "Hyprland fires no Global key without a bind of your own. In hyprland.conf: bind = CTRL ALT, " + act.exampleKey + ", exec, " + cmd +
         " - in a Lua configuration: hl.bind(\"CTRL + ALT + " + act.exampleKey + "\", hl.dsp.exec_cmd(" + JSON.stringify(cmd) + "))";
+    }
+    if (s.family === "umbriel") {
+      return "If the Global key does nothing on Umbriel, add this to the [keybinds] section of your Umbriel configuration instead: \"Ctrl+Alt+" + act.exampleKey + "\" = " + JSON.stringify("spawn " + cmd);
+    }
+    if (s.family === "wayfire") {
+      var bind = act.slug.replace(/-/g, "_");
+      return "Wayfire gives apps no Global keys. Add these two lines to the [command] section of your Wayfire configuration instead, with \"command\" in the list of plugins: binding_" + bind +
+        " = <ctrl> <alt> KEY_" + act.exampleKey + " and command_" + bind + " = " + cmd;
     }
     if (s.sessionType === "xwayland") {
       return "In XWayland mode a Global key only fires while an X11 window has the focus. Bind this command in your desktop's keyboard settings instead: " + cmd;
@@ -1460,6 +1642,226 @@
     });
   }
 
+  // --- Quick write hold keys: the page's rows -------------------------------
+
+  var HOLD_DESKTOPS = { gnome: "GNOME", kde: "KDE Plasma", sway: "sway", hyprland: "Hyprland", umbriel: "Umbriel", wayfire: "Wayfire", niri: "niri" };
+  var HOLD_WHERE = "Settings > Desktop app > Quick write";
+  // GNOME: recorded, but GNOME was not asked yet. role -> parseHoldKey() (empty = the
+  // default). Not stored: an app start must not ask because of a change left behind.
+  var holdDraft = Object.create(null);
+  var holdApplying = false;
+  var holdMessage = null; // {text, bad}: how the last question ended
+
+  function quickWritePrefs() {
+    var cfg = readFileJson(pathFor("claude_desktop_config.json"));
+    return (cfg && plainObj(cfg.preferences)) || {};
+  }
+  // What upstream's three menus say, with upstream's defaults. The names are listed in
+  // baseline/CUSTOM_SHORTCUTS_ANCHORS.md.
+  function menuKeys() {
+    var p = quickWritePrefs();
+    function pick(v, def) { return typeof v === "string" && v ? v : def; }
+    return {
+      dictate: pick(p.sableOtterDictateHold, "right-control"),
+      talk: pick(p.sableOtterTalkHold, "right-control+right-shift"),
+      card: pick(p.sableOtterCardHold, "right-option")
+    };
+  }
+  // The user's keys, for the adapter: role -> {name, cls, label}.
+  function ownHoldKeys() {
+    var stored = readMergedConfig().holdKeys, out = {};
+    HOLD_ROLES.forEach(function (role) {
+      var k = stored[role.id].key;
+      if (k) out[role.id] = { name: k.name, cls: k.cls, label: k.label };
+    });
+    return out;
+  }
+  // The desktop's answer: {role: name}. A default needs no entry.
+  function storeChosenHoldKeys(take, defaults) {
+    var stored = readMergedConfig().holdKeys;
+    var res = mutateJsonConfig(function (cur) {
+      cur.holdKeys = plainObj(cur.holdKeys) || {};
+      HOLD_ROLES.forEach(function (role) {
+        if (!own(take, role.id) || stored[role.id].locked) return;
+        var p = parseHoldKey(take[role.id]);
+        if (!p.ok || p.empty) return;
+        if (p.name === defaults[role.id]) delete cur.holdKeys[role.id]; else cur.holdKeys[role.id] = p.token;
+      });
+      return null;
+    });
+    if (!res.ok) log("hold keys not stored: " + res.error);
+  }
+
+  function dot(t) { return !t || /[.!?]$/.test(t) ? t : t + "."; }
+  function holdLabel(name) {
+    var p = parseHoldKey(name);
+    return p.ok && !p.empty ? p.label : String(name || "");
+  }
+  // Why this desktop cannot have the key, "" when it can.
+  function holdClassError(p, hk, desktop) {
+    if (own(hk.classes, p.cls)) return "";
+    if (p.cls === "chord") return "A hold key is one key, or two modifiers. Release of a combination is not reported reliably.";
+    if (p.cls === "function-high") return desktop + " does not know this key by name. Use a key from F1 to F10.";
+    if (p.cls === "function") return desktop === "Wayfire" ? "Function keys need Wayfire 0.11 or newer. Use a modifier such as Right Ctrl." : desktop + " cannot use this key. Use a modifier such as Right Ctrl.";
+    return desktop + " does not report when this key is released. Use a function key.";
+  }
+
+  function canHold(hk, p) { return p.ok && !p.empty && own(hk.classes, p.cls); }
+  function stepForKeys(st) {
+    return !!st.caps && Array.isArray(st.caps.setup) && st.caps.setup.some(function (s) { return !!s && Array.isArray(s.for) && s.for.indexOf("keys") >= 0; });
+  }
+  // Is one of the user's keys in the file (not the .jsonc)? Also one that does not count
+  // here, or is no key at all.
+  function holdStored(mine) { return !mine.locked && !!(mine.key || mine.bad); }
+  // Take stored keys out of the file. -> mutateJsonConfig()'s answer.
+  function forgetHoldKeys(ids) {
+    return mutateJsonConfig(function (cur) {
+      ids.forEach(function (id) { if (plainObj(cur.holdKeys)) delete cur.holdKeys[id]; });
+      return null;
+    });
+  }
+
+  // The way to get a key back that apps do not see alone: every mode that uses it needs
+  // another one. By default Right Ctrl is the key for Dictate and half of that for Speak.
+  function aloneAdvice(role, p, hk) {
+    var parts = p.ok && !p.empty ? p.name.split("+") : [];
+    var others = HOLD_ROLES.filter(function (x) {
+      var o = parseHoldKey((hk.roles[x.id] || {}).key);
+      return x.id !== role.id && hk.roles[x.id].source !== "off" && o.ok && !o.empty && o.name.split("+").some(function (k) { return parts.indexOf(k) >= 0; });
+    }).map(function (x) { return x.title; });
+    if (!others.length) return " If you need it, set another key here.";
+    return " If you need " + (parts.length > 1 ? "one of them" : "it") + ", set another key here and for " + others.join(" and ") + ", which " + (others.length > 1 ? "use" : "uses") + " it too.";
+  }
+
+  // Everything the page draws in its section "Quick write keys"; null without the adapter.
+  function holdState() {
+    var q = globalThis.__cdbQuickWrite, st = null;
+    try { st = q.status(); } catch (e) {}
+    if (!st || !st.holdKeys) return null;
+    var hk = st.holdKeys, stored = readMergedConfig().holdKeys, enabled = st.started === true || quickWritePrefs().sableOtterEnabled === true;
+    var desktop = HOLD_DESKTOPS[st.desktop] || HOLD_DESKTOPS[st.desktopKey] || detectSessionRaw().desktop;
+    var ours = st.wayland === true && st.provided === true, theirs = !ours && (st.wayland !== true || st.upstream === true);
+    var out = {
+      provider: ours ? "extra" : theirs ? "anthropic" : "none", desktop: desktop, editable: ours && !!hk.classes, confirm: hk.confirm, line: "",
+      asking: holdApplying || (hk.confirm && hk.asking), dirty: false, message: holdMessage, looked: !!st.caps, rows: [],
+      // Something for "Reset all" in here, also where the rows are read only.
+      stored: HOLD_ROLES.some(function (role) { return holdStored(stored[role.id]); })
+    };
+    if (!ours && !theirs) { out.line = "Quick write is not available on this desktop." + (out.stored ? " Your own keys for other desktops are kept. Reset all shortcuts removes them." : ""); return out; }
+    if (theirs) {
+      out.line = "Anthropic's version runs here. Change its keys in " + HOLD_WHERE + "." +
+        (st.choice ? " To use your own keys, switch to Claude Desktop Extra's version there." : "");
+    } else if (!hk.classes) {
+      out.line = st.usable === false ? "Quick write does not work here yet, so its keys cannot be changed. " + HOLD_WHERE + " says what is missing."
+        : !st.caps ? "The keys can be changed once Claude has looked at what this desktop can do."
+          : "The helper for this desktop cannot use other keys. Change them in " + HOLD_WHERE + ".";
+    } else if (!enabled) out.line = "These keys count once Dictate anywhere is on in " + HOLD_WHERE + ".";
+    else if (hk.confirm) out.line = desktop + " asks once, in a window of its own, for each change you apply. If a key does nothing, another " + desktop + " shortcut has it.";
+
+    var live = 0, dead = 0;
+    out.rows = HOLD_ROLES.map(function (role) {
+      var r = hk.roles[role.id], mine = stored[role.id], draft = holdDraft[role.id], notes = [], error = "";
+      var p = parseHoldKey(r.key), label = r.label || holdLabel(r.key);
+      var cost = r.cost || (hk.classes && p.ok && !p.empty && hk.classes[p.cls]) || "";
+      var defName = hk.defaults && hk.defaults[role.id];
+      if (draft) label = draft.empty ? holdLabel(defName) : draft.label;
+      var isOwn = r.source === "own", off = r.source === "off";
+      // GNOME: no key at all is set for the mode, whatever the row names. Without a
+      // refusal (Quick write was turned off and on) the helper's caps tell it.
+      var unset = ours && hk.confirm && !off && !draft && !r.bound && r.code !== "pending" && !out.asking &&
+        (!!r.refused || (st.started === true && !!st.caps && st.caps.keys === "none"));
+      if (off) { label = "Off"; notes.push("Turned off in " + HOLD_WHERE + (mine.key && !theirs ? ". Your own key " + mine.key.label + " counts once it is on there." : ".")); }
+      else if (draft) notes.push("Not applied yet.");
+      // GNOME has another one: its window was cancelled, or another key was typed there.
+      else if (isOwn && hk.confirm && r.bound && mine.key && r.code !== "pending" && !(p.ok && p.name === mine.key.name)) {
+        notes.push("Your key " + mine.key.label + " is not set on " + desktop + ", so " + label + " counts here. To use it here too, record it again and click Apply.");
+      } else notes.push(isOwn ? "Your own key." : role.description);
+      // KDE that passes no keys on, for one: the menus' keys cannot be held at all.
+      var stuck = ours && !!hk.classes && !off && !draft && r.source === "dropdown" && p.ok && !p.empty && !canHold(hk, p);
+      if (!off && !draft) { if (stuck) dead++; else live++; }
+      if (ours && !hk.classes && holdStored(mine) && !off) notes.push("Your own key " + (mine.key ? mine.key.label : "\"" + mine.bad + "\"") + " is stored but does not count now.");
+      if (theirs && holdStored(mine)) notes.push("Your own key " + (mine.key ? mine.key.label : "\"" + mine.bad + "\"") + " is for Claude Desktop Extra's version and does not count here.");
+      if (stuck) {
+        if (mine.key) notes.push("Your key " + mine.key.label + " cannot be used here either.");
+        error = label + " cannot be held on this desktop the way it is set up." + (own(hk.classes, "function") ? " Record a function key such as F8 here, that works" + (stepForKeys(st) ? ", or do the step in " + HOLD_WHERE : "") + "." : stepForKeys(st) ? " Do the step in " + HOLD_WHERE + "." : "");
+      }
+      if (ours && hk.classes && !off && !draft) {
+        if (mine.bad) notes.push("\"" + mine.bad + "\" in the settings file is no key that can be held, so " + (r.key === defName || !hk.confirm ? "the default" : label) + " counts.");
+        else if (mine.key && !isOwn && !stuck) notes.push("Your key " + mine.key.label + " cannot be used on " + desktop + ", so " + (r.key === defName || !hk.confirm ? "the default " : "") + label + " counts here.");
+        if (unset) cost = "";
+        if (cost === "taken") notes.push("Apps do not get " + label + " while Quick write is on.");
+        if (cost === "alone-taken") notes.push("Apps do not see " + label.replace(" + ", " or ") + " pressed on its own while Quick write is on." + (isOwn ? "" : aloneAdvice(role, p, hk)));
+        if (cost === "toggle") notes.push("Press it to start, press it again to stop.");
+        if (isOwn && p.left) notes.push(HOLD_LEFT);
+        // What KDE's helper says about the hold of a function key: letters, and windows
+        // that take all keys.
+        if (cost === "taken" && st.desktopKey === "kde" && st.caps && Array.isArray(st.caps.notes)) {
+          st.caps.notes.forEach(function (t) { if (typeof t === "string" && /hold a function key|held function key/.test(t)) notes.push(dot(t)); });
+        }
+        // Neither free nor taken for certain.
+        if (r.bound && r.code === "unchecked") notes.push(dot(r.text || desktop + "'s own shortcuts could not be checked"));
+        if (r.also) notes.push(r.also + " has this key too: the one that starts first gets it.");
+        if (unset && (!r.refused || /not added/.test(r.refused))) {
+          error = label + " is not set: the keys were not added in " + desktop + "'s window. " + (stepForKeys(st) ? "To add them, open the Extra panel in " + HOLD_WHERE + " and click Run." : HOLD_WHERE + " says what is missing.");
+        } else if (r.refused && r.code !== "pending" && (!r.wish || unset) && !stuck) error = dot(r.refused.charAt(0).toUpperCase() + r.refused.slice(1)) + (!r.code ? " This can be temporary, so the key stays set." : /another key|use a/i.test(r.refused) ? "" : " Pick another key.");
+      }
+      // A wish that did not become the key.
+      if (ours && draft && r.wish && r.code && ["pending", "declined", "changed"].indexOf(r.code) < 0) error = dot(r.text || r.refused || (r.owner ? "It is taken by " + r.owner : ""));
+      if (draft) out.dirty = true;
+      return {
+        id: role.id, title: role.title, key: label || "Not set", isDefault: !off && !draft && !isOwn && (!r.label || r.key === defName), own: !!mine.key, draft: !!draft,
+        locked: mine.locked, editable: out.editable && !mine.locked && !out.asking,
+        // Something to go back from: an own key, also one that does not count here, or
+        // one picked in GNOME's window.
+        canReset: !mine.locked && !out.asking && (!!draft || holdStored(mine) || (out.editable && hk.confirm && !!r.label && r.key !== defName)), note: notes.join(" "), error: error
+      };
+    });
+    if (dead && !live && enabled) out.line = "Quick write is off until it has a key that can be held." + (own(hk.classes, "function") ? " A function key set here works at once." : "");
+    return out;
+  }
+  var HOLD_LEFT = "You also use this key for shortcuts. Holding it longer than a moment starts Quick write; pressing another key cancels it.";
+
+  // Which Quick write mode has this accelerator, "" for none.
+  function holdRoleWith(accel) {
+    var h = holdState(), found = "";
+    if (!h || h.provider !== "extra" || !accel) return "";
+    h.rows.forEach(function (row) { var p = parseHoldKey(row.key); if (!found && row.key !== "Off" && p.ok && p.accel === accel) found = row.title; });
+    return found;
+  }
+
+  function holdConflict(id, p, h, cfg) {
+    for (var i = 0; i < h.rows.length; i++) {
+      var row = h.rows[i];
+      if (row.id === id) continue;
+      if (row.key !== "Off") { if (parseHoldKey(row.key).name === p.name) return p.label + " is already the key for " + row.title + "."; continue; }
+      // Turned off, but its own key counts again once it is on.
+      var kept = cfg.holdKeys[row.id].key;
+      if (kept && kept.name === p.name) return p.label + " is your own key for " + row.title + ", which is turned off now. Remove it there first.";
+    }
+    if (!p.accel) return "";
+    for (var j = 0; j < ACTIONS.length; j++) {
+      if (cfg.bindings[ACTIONS[j].id].accelerator === p.accel) return p.label + " is already assigned to " + ACTIONS[j].title + ".";
+    }
+    if (upstreamKeys().some(function (k) { return k && k.canonical === p.accel; })) return p.label + " is already used by Claude itself (Quick Entry or dictation).";
+    return "";
+  }
+
+  function holdAsk(wish) {
+    holdApplying = true;
+    holdMessage = null;
+    globalThis.__cdbQuickWrite.applyHoldKeys(wish).then(function (how) {
+      holdApplying = false;
+      if (how === "applied" || how === "declined") holdDraft = Object.create(null);
+      var unread = false;
+      try { var now = globalThis.__cdbQuickWrite.status().holdKeys.roles; unread = HOLD_ROLES.some(function (role) { return now[role.id].code === "unchecked"; }); } catch (e) {}
+      holdMessage = how === "applied" ? { text: unread ? "Set, but it could not be checked whether another shortcut has a key. See the rows." : "Done.", bad: false }
+        : how === "declined" ? { text: "Nothing was changed.", bad: false }
+          : how === "refused" ? { text: "Nothing was changed: a key cannot be used.", bad: true }
+            : how === "later" ? { text: "Quick write is not running right now. Try again in a moment.", bad: true }
+              : { text: "This did not work. Try again.", bad: true };
+    }, function () { holdApplying = false; });
+  }
+
   // Build state payload handed to Settings -> Extra -> Custom Shortcuts.
   function statePayload() {
     var cfg = readMergedConfig();
@@ -1493,6 +1895,7 @@
       activeCount: activeCount,
       boundCount: boundCount,
       actions: items,
+      holdKeys: holdState(),
       session: sess,
       cliCommand: cliCommand(),
       cliFlag: "--trigger-shortcut"
@@ -1519,6 +1922,7 @@
 
   // --- IPC handlers --------------------------------------------------------
 
+  var caller = null; // who sent the request a handler is working on
   var handlers = {
     "cdb-shortcuts:pref-read": function () {
       // On KDE ask again who owns the keys: that changes in System Settings.
@@ -1552,6 +1956,8 @@
       if (!parsed.ok) return { ok: false, error: parsed.error };
 
       if (!parsed.empty) {
+        var held = holdRoleWith(parsed.canonical);
+        if (held) return { ok: false, error: "\"" + parsed.canonical + "\" is your Quick write key for " + held };
         for (var i = 0; i < ACTIONS.length; i++) {
           var other = ACTIONS[i];
           if (other.id === id) continue;
@@ -1583,6 +1989,7 @@
 
       // The recorder is done: the answer has to say what became of the new key.
       endRecording();
+      pauseHoldKeys(false);
       return afterSync(function () {
         var afterCfg = readMergedConfig();
         if (!parsed.empty && afterCfg.enabled) injectIntoAllEligibleWebContents();
@@ -1625,19 +2032,104 @@
         return statePayload();
       });
     },
-    "cdb-shortcuts:reset": function () {
+    "cdb-shortcuts:hold-read": function () {
+      var q = globalThis.__cdbQuickWrite;
+      return Promise.resolve(q && typeof q.lookHoldKeys === "function" ? q.lookHoldKeys() : null).then(function () { return { ok: true, holdKeys: holdState() }; });
+    },
+    // rawKey "" = back to the default.
+    "cdb-shortcuts:hold-bind": function (roleId, rawKey) {
+      var role = HOLD_ROLES.filter(function (x) { return x.id === roleId; })[0];
+      if (!role) return { ok: false, error: "Unknown Quick write key" };
+      var h = holdState(), cfg = readMergedConfig(), q = globalThis.__cdbQuickWrite;
+      // A stored key can be removed on every desktop, also where none can be set.
+      if (h && !h.editable && !h.asking && rawKey === "" && holdStored(cfg.holdKeys[role.id])) {
+        var gone = forgetHoldKeys([role.id]);
+        return gone.ok ? statePayload() : gone;
+      }
+      if (!h || h.provider !== "extra" || !h.editable) return { ok: false, error: (h && h.line) || "Quick write is not available on this desktop." };
+      if (cfg.holdKeys[role.id].locked) return { ok: false, error: "The key for " + role.title + " is set in claude-desktop-extra.jsonc" };
+      if (h.asking) return { ok: false, error: h.desktop + " is still asking about the last change." };
+      var st = q.status(), hk = st.holdKeys, p = parseHoldKey(rawKey), was = hk.roles[role.id];
+      if (!p.ok) return { ok: false, error: p.error };
+      if (!p.empty) {
+        if (p.accel && RESERVED_CHORDS.has(p.accel)) return { ok: false, error: "\"" + p.label + "\" is reserved for standard app or editing shortcuts" };
+        var why = holdClassError(p, hk, h.desktop) || holdConflict(role.id, p, h, cfg);
+        if (why) return { ok: false, error: why };
+        // Stored for another mode that has another key here (GNOME): both would be the
+        // same key on the next desktop. A waiting change of that mode replaces it.
+        var twin = HOLD_ROLES.filter(function (x) { var k = cfg.holdKeys[x.id].key; return x.id !== role.id && !holdDraft[x.id] && k && k.name === p.name; })[0];
+        if (twin) return { ok: false, error: p.label + " is your own key for " + twin.title + (cfg.holdKeys[twin.id].locked ? ", set in claude-desktop-extra.jsonc." : ", saved for your other desktops. Remove it there first.") };
+      } else if (hk.defaults && hk.defaults[role.id]) {
+        var clash = holdConflict(role.id, parseHoldKey(hk.defaults[role.id]), h, cfg);
+        if (clash) return { ok: false, error: "The default cannot be used now: " + clash };
+      }
+      holdMessage = null;
+      endRecording();
+      // GNOME has the keys and asks: the rows change first, one button asks for all.
+      if (hk.confirm && st.active && was.source !== "off") {
+        var name = p.empty ? hk.defaults && hk.defaults[role.id] : p.name;
+        // GNOME has the default already: nothing to ask. A waiting change is taken back
+        // first, then the stored key goes (one that GNOME cannot use).
+        if (p.empty && name === was.key && !holdDraft[role.id]) {
+          var cleared = forgetHoldKeys([role.id]);
+          if (!cleared.ok) { pauseHoldKeys(false); return Object.assign(cleared, { ended: true }); }
+        }
+        if (name === was.key) delete holdDraft[role.id]; else holdDraft[role.id] = p;
+        pauseHoldKeys(false);
+        syncGlobalShortcuts();
+        return statePayload();
+      }
       var res = mutateJsonConfig(function (cur) {
+        cur.holdKeys = plainObj(cur.holdKeys) || {};
+        if (p.empty) delete cur.holdKeys[role.id]; else cur.holdKeys[role.id] = p.token;
+        return null;
+      });
+      // `ended`: the keys are back, so the row must not go on recording.
+      if (!res.ok) { pauseHoldKeys(false); return Object.assign(res, { ended: true }); }
+      log("Quick write key for " + role.id + ": " + (p.empty ? "default" : p.label));
+      return q.applyHoldKeys().then(function () { return afterSync(statePayload); });
+    },
+    "cdb-shortcuts:hold-apply": function () {
+      var h = holdState();
+      if (!h || !h.editable || !h.confirm) return { ok: false, error: "There is nothing to apply on this desktop." };
+      if (h.asking) return { ok: false, error: h.desktop + " is still asking about the last change." };
+      var defaults = globalThis.__cdbQuickWrite.status().holdKeys.defaults || {}, wish = {};
+      Object.keys(holdDraft).forEach(function (id) { wish[id] = holdDraft[id].empty ? defaults[id] : holdDraft[id].name; });
+      if (!Object.keys(wish).length) return { ok: false, error: "Nothing was changed." };
+      holdAsk(wish);
+      return statePayload();
+    },
+    "cdb-shortcuts:reset": function () {
+      var h = holdState(), ask = null, open = !!h && h.asking, said = "Cleared editable custom shortcuts";
+      if (!open) { holdDraft = Object.create(null); holdMessage = null; }
+      if (h && h.confirm && h.editable && !open && globalThis.__cdbQuickWrite.status().active) {
+        // A key GNOME has: gone from the file when GNOME agreed. The others go at once.
+        var hk = globalThis.__cdbQuickWrite.status().holdKeys;
+        h.rows.forEach(function (row) {
+          var r = hk.roles[row.id], def = hk.defaults && hk.defaults[row.id];
+          if (!row.locked && r.source !== "off" && def && r.key !== def) (ask = ask || {})[row.id] = def;
+        });
+      }
+      if (ask) said = "Shortcuts cleared. " + h.desktop + " now asks about the Quick write keys.";
+      else if (open) said = "Shortcuts cleared, but not the Quick write keys: " + h.desktop + " is still asking about the last change.";
+      var res = mutateJsonConfig(function (cur) {
+        if (!open && plainObj(cur.holdKeys)) HOLD_ROLES.forEach(function (role) { if (!ask || !own(ask, role.id)) delete cur.holdKeys[role.id]; });
         ACTIONS.forEach(function (act) {
           delete cur.bindings[act.id];
         });
         return null;
       });
       if (!res.ok) return res;
-      return afterSync(statePayload);
+      function answer() { return Object.assign(statePayload(), { said: said }); }
+      if (ask) holdAsk(ask);
+      else if (!open && h && h.editable) return globalThis.__cdbQuickWrite.applyHoldKeys().then(function () { return afterSync(answer); });
+      return afterSync(answer);
     },
     "cdb-shortcuts:recording": function (active) {
-      setRecording(active === true);
-      return { ok: true, recording: isRecording() };
+      watchRecorderPage(active === true ? caller : null);
+      var p = setRecording(active === true);
+      function answer() { return { ok: true, recording: isRecording() }; }
+      return p && typeof p.then === "function" ? p.then(answer) : answer();
     }
   };
 
@@ -1650,6 +2142,7 @@
             return { ok: false, error: "Untrusted IPC sender" };
           }
           var args = Array.prototype.slice.call(arguments, 1);
+          caller = ev && ev.sender;
           try {
             return handlers[ch].apply(null, args);
           } catch (e) {
@@ -1693,6 +2186,7 @@
         });
       });
 
+      _app.on("browser-window-blur", recordingOver);
       _app.on("will-quit", function () {
         if (recordingTimer) { clearTimeout(recordingTimer); recordingTimer = null; }
         unregisterOwnGlobals();
@@ -1717,6 +2211,11 @@
     trigger: function (id, src) {
       return triggerAction(id, src || "cli", null);
     },
+    // For js/quick_write_wayland.js.
+    holdKeys: ownHoldKeys,
+    menuKeys: menuKeys,
+    holdKeysChosen: storeChosenHoldKeys,
+    _parseHoldKey: parseHoldKey,
     _parseAccelerator: parseAccelerator,
     _matchesInput: matchesInput,
     _syncGlobalShortcuts: syncGlobalShortcuts,

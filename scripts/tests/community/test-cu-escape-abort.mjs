@@ -367,7 +367,15 @@ if (process.argv[2] === "--version") {
   // Handlers before ANY stdout line: the harness signals as soon as it reads
   // "ready", and an unhandled SIGUSR1 only opens node's inspector (no abort).
   process.on("SIGUSR1", () => { log("abort-sent"); out({ event: "abort" }); });
+  // What the KDE watcher tells the user on stderr (abort_watch.rs).
+  const say = (s) => process.stderr.write("[kwin-portal-bridge] abort-watch: " + s + "\n");
+  if (m.startsWith("say")) say("Escape is also listed for Some App: Cancel, which does not use it now: taken");
+  process.on("SIGUSR2", () => {
+    if (m === "say") { process.stderr.write("[kwin-portal-bridge] abort-watch: Escape goes to another pro"); setTimeout(() => { process.stderr.write("gram for now: Some App: Cancel\n"); say("Escape stops Computer Use again"); }, 60); }
+    if (m === "say-spam") { for (let i = 0; i < 5000; i++) say("line " + i + " " + "x".repeat(900)); log("spammed"); }
+  });
   process.on("SIGTERM", () => { log("SIGTERM"); if (m !== "ignore") process.exit(0); });
+  if (m === "say-armfail") { say("Escape is already used"); out({ event: "error", message: "Escape is already used by Some App: Cancel" }); process.exit(2); }
   if (m === "armfail") { out({ event: "error", message: "Escape is already bound in sway's default mode (/home/u/.config/sway/config:12)" }); process.exit(2); }
   if (m === "armfail-silent") process.exit(2);
   const unsafe = m.startsWith("unsafe");
@@ -523,6 +531,31 @@ if (!escLoaded) {
     const lines = r.diag.filter((d) => d.includes("Escape is already bound in sway's default mode (/home/u/.config/sway/config:12)"));
     ok(lines.length === 1 && lines[0].includes("arming failed"), "one diag line carries the error message verbatim", lines.join(" || "));
     ok(r.starts().length === 1, "not re-spawned");
+  }
+
+  console.log("\n[c2b] what the watcher says on stderr is in the log as it comes, for every bridge");
+  for (const [bridge, env] of [["kwin-portal-bridge", { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "w", XDG_CURRENT_DESKTOP: "KDE" }], ["wlroots-bridge", { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "w", SWAYSOCK: "/x" }], ["x11-bridge", {}]]) {
+    const r = escRig("say", { env }), said = () => r.diag.filter((d) => d.includes("watcher says: ")).map((d) => d.replace("[claude-cu] esc-watch: watcher says: ", ""));
+    r.W.arm(() => {});
+    await until(() => said().length === 1);
+    ok(r.W.state().bridge === bridge && said()[0] === "Escape is also listed for Some App: Cancel, which does not use it now: taken" && r.diag.findIndex((d) => d.includes("ready (")) < r.diag.findIndex((d) => d.includes("watcher says")), bridge + ": a line from before `ready` comes after it", r.diag.join(" || "));
+    process.kill(r.W.state().pid, "SIGUSR2"); await until(() => said().length === 3);
+    ok(said().slice(1).join("|") === "Escape goes to another program for now: Some App: Cancel|Escape stops Computer Use again" && r.W.state().armed && r.W.state().running, bridge + ": both moments, whole lines, while it goes on watching", said().join(" || "));
+    r.W.disarm(); await until(() => !r.W.state().running); await sleep(50);
+    ok(said().length === 3 && r.W.state().failures === 0, bridge + ": not repeated at the end, no failure counted", said().join(" || "));
+  }
+  {
+    const r = escRig("say-spam"), said = () => r.diag.filter((d) => d.includes("watcher says: "));
+    r.W.arm(() => {}); await until(() => said().length === 1);
+    process.kill(r.W.state().pid, "SIGUSR2"); await until(() => r.log().includes("spammed")); await until(() => said().length >= 21); await sleep(150);
+    ok(said().length === 21 && /more lines from this watcher are not logged/.test(said()[20]) && said().every((d) => d.length < 360), "5000 lines: 20 are logged, cut, and one that says so", said().length);
+    ok(r.W.state().armed && r.W.state().running, "... and it goes on watching");
+    r.W.disarm(); await until(() => !r.W.state().running);
+    r.W.arm(() => {}); await until(() => said().length === 22); ok(said().length === 22, "the next watcher may speak again"); r.W.disarm(); await until(() => !r.W.state().running);
+  }
+  {
+    const r = escRig("say-armfail"); r.W.arm(() => {}); await until(() => r.diag.some((d) => d.includes("arming failed"))); await sleep(100);
+    ok(!r.diag.some((d) => d.includes("watcher says")), "never ready: the one line with the reason, as before", r.diag.join(" || "));
   }
 
   console.log("\n[c3] runtime failure (exit 1): one re-spawn per arm cycle; 3 failures end it for the app run");

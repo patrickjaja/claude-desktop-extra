@@ -2032,7 +2032,7 @@ _diag_bridge_runs() {
         cause="permission denied"; hint="the file system is mounted noexec, or the file is not executable"
     elif [[ "$rc" == 126 || "$rc" == 127 ]] && [[ "$out" == *'required file not found'* || "$out" == *'No such file or directory'* || "$out" == *'bad interpreter'* ]]; then
         cause="exec failed with ENOENT although the file exists"
-        hint="its ELF interpreter (dynamic loader) is missing - a binary built for another distro. On NixOS set $env_var to a Nix-built bridge, or enable programs.nix-ld"
+        hint="its ELF interpreter (dynamic loader) is missing - a binary built for another distro. On NixOS install this package from its own flake, where the bridge gets the store's loader, set $env_var to a Nix-built bridge, or enable programs.nix-ld"
     else
         cause="exit $rc${first:+: $first}"
         if [[ "$out" =~ pw_stream_get_nsec|libpipewire ]]; then
@@ -2257,23 +2257,32 @@ _diag_bridge_screens() {
     done
 }
 
-# --diagnose: the community switch "Escape stops Computer Use" for the
-# userData dir given as $1, read the way js/extra_settings_main.js reads it:
-# a boolean computerUseEscapeAbort in claude-desktop-extra.jsonc wins (and
-# locks the switch), else only a true in claude-desktop-extra.json is on. A
-# .jsonc that does not parse is skipped, as the app skips it. Prints "on ...",
-# "off ..." or "unknown (<why>)". Read-only.
-_diag_escape_switch() {
-    local ud="$1"
+# --diagnose: one setting for the userData dir given as $2, read the way
+# js/extra_settings_main.js reads it: a valid value in claude-desktop-extra.jsonc
+# wins (and locks the setting), else claude-desktop-extra.json counts. A .jsonc
+# that does not parse is skipped, as the app skips it. Read-only. $1:
+#   escape       the community switch "Escape stops Computer Use"
+#                (computerUseEscapeAbort). Prints "on ...", "off ..." or
+#                "unknown (<why>)".
+#   route KEY    who provides Quick write on the desktop KEY, kde or gnome
+#                (quickWriteRoute). Prints "extra" or "anthropic" and " locked"
+#                when the .jsonc says it, "" when nobody chose, or "unknown (<why>)".
+#   holdkeys     the user's own Quick write keys (customShortcuts.holdKeys). One line
+#                per key: "<mode>|<key>|<class>|<locked>|<off>", the class as in the
+#                helper's caps.holdKeys.classes ("" = no key the app knows); off = the
+#                mode is Off in Anthropic's menu (claude_desktop_config.json).
+_diag_setting() {
+    local ud="$2"
     if ! command -v python3 >/dev/null 2>&1; then
         echo 'unknown (python3 is needed to read claude-desktop-extra.json)'
         return 0
     fi
-    python3 - "$ud/claude-desktop-extra.jsonc" "$ud/claude-desktop-extra.json" 2>/dev/null <<'PY' \
+    python3 - "$ud/claude-desktop-extra.jsonc" "$ud/claude-desktop-extra.json" "$1" "${3:-}" 2>/dev/null <<'PY' \
         || echo 'unknown (the settings files could not be read)'
-import json, os, sys
+import json, os, re, sys
 
-KEY = "computerUseEscapeAbort"
+MODE, DESK = sys.argv[3], sys.argv[4]
+KEY = {"escape": "computerUseEscapeAbort", "route": "quickWriteRoute", "holdkeys": "customShortcuts"}[MODE]
 
 
 # js/extra_settings_main.js __cdbEx_strip: comments and trailing commas out,
@@ -2340,9 +2349,78 @@ def read(path):
     return "ok", (data.get(KEY) if isinstance(data, dict) else None)
 
 
+def route(st, val):
+    v = val.get(DESK) if st == "ok" and isinstance(val, dict) else None
+    return v if v in ("extra", "anthropic") else ""
+
+
+# js/custom_shortcuts_main.js parseHoldKey(), as far as the class goes ("" = refused).
+FN = r"f([1-9]|1[0-9]|2[0-4])"
+CTRL, ALT, SUPER = {"ctrl", "control", "commandorcontrol", "cmdorctrl"}, {"alt", "option"}, {"super", "meta", "command", "cmd"}
+NAMED = set("space tab backspace delete del insert ins enter return up arrowup down arrowdown left arrowleft right arrowright "
+            "home end pageup pagedown plus minus equal comma period slash backslash semicolon quote backquote bracketleft "
+            "bracketright numdec numadd numsub nummult numdiv".split())
+
+
+def key_class(text):
+    if len(text) > 80:
+        return ""
+    text = text[:-1] + "Plus" if text.endswith("++") else text
+    mods, rest = [], []
+    for tok in filter(None, (p.strip().lower() for p in text.split("+"))):
+        flat = re.sub(r"(\w)[-_ ](?=\w)", r"\1", tok, flags=re.A)
+        m = re.fullmatch(r"(left|right)(ctrl|control|shift|alt|option)", flat)
+        if m:
+            mods.append((m.group(1), {"control": "ctrl", "option": "alt"}.get(m.group(2), m.group(2))))
+        else:
+            rest.append(flat if flat in ("pause", "scrolllock", "insert", "menu") else tok)
+    if not rest:
+        if len(mods) == 1:
+            return mods[0][0] + "-modifier"
+        return "modifier-pair" if len(mods) == 2 and mods[0][1] != mods[1][1] else ""
+    if len(rest) == 1 and not mods:
+        m = re.fullmatch(FN, rest[0])
+        if m:
+            return "function-high" if int(m.group(1)) > 12 else "function"
+        return "function" if rest[0] in ("pause", "scrolllock", "insert", "menu") else ""
+    # A combination: one key, with Ctrl, Alt or Super unless it is a function key.
+    keys = [t for t in rest if t not in CTRL | ALT | SUPER | {"shift"}]
+    if len(keys) != 1 or rest[-1] in SUPER:
+        return ""
+    fn = bool(re.fullmatch(FN, keys[0]))
+    if not (fn or keys[0] in NAMED or re.fullmatch(r"[a-z0-9]|num[0-9]|[-=,./\\;'`\[\]]", keys[0])):
+        return ""
+    strong = any(k in ("ctrl", "alt") for _, k in mods) or any(t in CTRL | ALT | SUPER for t in rest)
+    return "chord" if fn or strong else ""
+
+
+def hold_keys(val):
+    keys = val.get("holdKeys") if isinstance(val, dict) else None
+    return keys if isinstance(keys, dict) else {}
+
+
 jsonc, js = sys.argv[1], sys.argv[2]
 st, val = read(jsonc)
-if st == "unreadable":
+if MODE == "holdkeys":
+    mine, saved = hold_keys(val), hold_keys(read(js)[1])
+    KEY = "preferences"
+    menus = read(os.path.join(os.path.dirname(js), "claude_desktop_config.json"))[1]
+    for role, name in (("dictate", "Dictate"), ("talk", "Speak"), ("card", "Type")):
+        off = isinstance(menus, dict) and menus.get("sableOtter%sHold" % role.capitalize()) == "off"
+        lock = val is False or role in mine
+        key = "" if val is False else mine[role] if role in mine else saved.get(role)
+        if isinstance(key, str) and key.strip():
+            shown = re.sub(r"[^\x20-\x7e]|\|", "?", key.strip())[:80]
+            print("|".join((name, shown, key_class(key.strip()), "locked" if lock else "", "off" if off else "")))
+elif MODE == "route":
+    st2, val2 = read(js)
+    if route(st, val):
+        print(route(st, val) + " locked")
+    elif "unreadable" in (st, st2):
+        print("unknown (the settings files cannot be read)")
+    else:
+        print(route(st2, val2))
+elif st == "unreadable":
     print("unknown (claude-desktop-extra.jsonc cannot be read: %s)" % val)
 elif st == "ok" and isinstance(val, bool):
     print(("on" if val else "off") + " (set in claude-desktop-extra.jsonc, the switch is locked)")
@@ -2433,7 +2511,7 @@ print("\t".join(["1", s(a.get("available")), s(a.get("mechanism")), s(a.get("rea
 # one `doctor` call, which never binds anything. $1 = the userData dir.
 _diag_escape() {
     local ud="$1" sw st desk wl='' name='' why bin env_var info has av mech reason cons stale skipped
-    sw="$(_diag_escape_switch "$ud")"
+    sw="$(_diag_setting escape "$ud")"
     echo "Escape stops Computer Use (community switch) = $sw  [$ud]"
     st="$(printf %s "${XDG_SESSION_TYPE:-}" | tr '[:upper:]' '[:lower:]')"
     desk="$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
@@ -2738,6 +2816,33 @@ _diag_device_key() {
 # Is sway served in this release? Empty refuses it. The same switch as
 # SWAY in js/quick_write_wayland.js.
 _diag_qw_sway=1
+# The same for niri, NIRI in js/quick_write_wayland.js: off.
+_diag_qw_niri=
+
+# Which compositor without a desktop of KDE's or GNOME's this session has, or nothing:
+# compositor() in js/quick_write_wayland.js, the same order. One whose socket belongs to
+# this very WAYLAND_DISPLAY comes first (a nested one inherits the other's variables).
+_diag_qw_compositor() {
+    local disp="${WAYLAND_DISPLAY:-}" f n
+    disp="${disp##*/}"
+    if [[ -n "$disp" ]]; then
+        f="${UMBRIEL_SOCKET:-}"
+        if [[ -n "$f" && "${f##*/}" == "umbriel-$disp.sock" && -e "$f" ]]; then echo Umbriel; return 0; fi
+        f="${NIRI_SOCKET:-}"; n="${f##*/}"
+        if [[ -n "$f" && "$n" == "niri.$disp."*.sock && -e "$f" ]]; then
+            n="${n#"niri.$disp."}"
+            if [[ "${n%.sock}" =~ ^[0-9]+$ ]]; then echo niri; return 0; fi
+        fi
+        f="${WAYFIRE_SOCKET:-}"
+        if [[ -n "$f" && "${f##*/}" == "wayfire-$disp-.socket" && -e "$f" ]]; then echo Wayfire; return 0; fi
+    fi
+    if [[ -n "${SWAYSOCK:-}" ]]; then echo sway
+    elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then echo Hyprland
+    elif [[ -n "${NIRI_SOCKET:-}" ]]; then echo niri
+    elif [[ -n "${WAYFIRE_SOCKET:-}${WAYFIRE_CONFIG_FILE:-}" ]] \
+        || [[ ":$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]'):" == *:wayfire:* ]]; then echo Wayfire
+    fi
+}
 
 # The strings of the JSON array "$2" (the first one) in "$1", one per line.
 _diag_qw_strings() {
@@ -2764,21 +2869,98 @@ _diag_qw_hello() (
     printf '%s\n' "$line"
 )
 
+# GNOME Shell's version as Anthropic's own code asks for it, else from the installed
+# program, else from our helper, as the app does. "none" when there is no answer, or nothing when no tool
+# here can ask.
+_diag_gnome_version() {
+    local out=''
+    if command -v gdbus >/dev/null 2>&1; then
+        out="$(timeout -k 1 2 gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+            --method org.freedesktop.DBus.Properties.Get org.gnome.Shell ShellVersion 2>/dev/null </dev/null || true)"
+    elif command -v busctl >/dev/null 2>&1; then
+        out="$(timeout -k 1 2 busctl --user get-property org.gnome.Shell /org/gnome/Shell org.gnome.Shell ShellVersion 2>/dev/null </dev/null || true)"
+    elif ! command -v gnome-shell >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ "$out" =~ [\'\"]([0-9][0-9A-Za-z.~-]*)[\'\"] ]]; then echo "${BASH_REMATCH[1]}"; return 0; fi
+    out="$(timeout -k 1 2 gnome-shell --version 2>/dev/null </dev/null || true)"
+    if [[ "$out" =~ GNOME\ Shell\ ([0-9][0-9A-Za-z.~-]*) ]]; then echo "${BASH_REMATCH[1]}"; return 0; fi
+    out="$(_cu_bridge_path gnome-portal-bridge GNOME_PORTAL_BRIDGE_BIN)"
+    [[ -n "$out" && -x "$out" ]] && out="$(timeout -k 1 2 "$out" doctor 2>/dev/null </dev/null || true)"
+    if [[ "$out" =~ \"gnome_shell_version\":[[:space:]]*\"([0-9][0-9A-Za-z.~-]*)\" ]]; then echo "${BASH_REMATCH[1]}"; else echo none; fi
+}
+
+# The user's own hold keys from the settings ($1 = the userData dir), next to what the
+# helper offers ("classes" in its first line, $2). Whether the desktop took them is
+# only known in the app: the last refusal is read from its log.
+_diag_qw_hold_keys() {
+    local role key cls lock off out='' got classes='' re='"classes":\{([^}]*)\}'
+    [[ "$2" =~ $re ]] && classes="${BASH_REMATCH[1]}"
+    [[ -n "$1" ]] || return 0
+    got="$(_diag_setting holdkeys "$1")"
+    if [[ "$got" == unknown* ]]; then echo "own hold keys = $got"; return 0; fi
+    while IFS='|' read -r role key cls lock off; do
+        [[ -n "$role" ]] || continue
+        out+="${out:+, }$role $key"
+        if [[ -z "$cls" ]]; then out+=' (not a key that can be held, the default counts)'
+        elif [[ "$classes" != *"\"$cls\":"* ]]; then out+=' (not possible here, the default counts)'; fi
+        if [[ -n "$lock" ]]; then out+=' (set in claude-desktop-extra.jsonc)'; fi
+        if [[ -n "$off" ]]; then out+=' (this mode is off in Settings -> Desktop app -> Quick write)'; fi
+    done <<<"$got"
+    # A helper of before cannot take any: nothing to say then.
+    [[ -n "$out$classes" ]] || return 0
+    echo "own hold keys (Settings -> Extra -> Custom Shortcuts) = ${out:-none}"
+    got="$(grep -a '\[quick-write\] keys talk=' "$1/logs/claude-patches.log" 2>/dev/null | tail -1 || true)"
+    [[ -n "${HOME:-}" && "$HOME" != / ]] && got="${got//"$HOME"/\~}"
+    got="${got//[[:cntrl:]]/ }"
+    if [[ "$got" == *', could not check '* ]]; then echo "the last time the app set the keys, the desktop's own shortcuts could not be checked: one of them may have a Quick write key"; fi
+    if [[ "$got" == *', refused '* ]]; then echo "refused the last time the app set the keys: ${got#*, refused }"; fi
+}
+
+# The own hold keys that count here: "Dictate F8, Type F9" or nothing. As plan() in the
+# adapter: a class the helper offers, for a mode that is not Off. Arguments as above.
+_diag_qw_own_keys() {
+    local role key cls lock off out='' classes='' re='"classes":\{([^}]*)\}'
+    [[ -n "$1" && "$2" =~ $re ]] || return 0
+    classes="${BASH_REMATCH[1]}"
+    while IFS='|' read -r role key cls lock off; do
+        if [[ -n "$cls" && -z "$off" && "$classes" == *"\"$cls\":"* ]]; then out+="${out:+, }$role $key"; fi
+    done <<<"$(_diag_setting holdkeys "$1")"
+    printf '%s\n' "$out"
+}
+
+# $1 = the userData dir, for the user's choice. Who provides Quick write is decided
+# as in the adapter: helper() (is there one of ours that runs), canAnthropic() and
+# route().
 _diag_quick_write() {
     echo '--- Quick write ---'
     if ! _diag_app_is_wayland; then
         echo "X11 session: upstream's own Quick write is used, this package adds nothing to it."
         return 0
     fi
-    local desk name='' label bin env_var run kv='' x11 line reason keys s nl
+    local ud="${1:-}" comp desk name='' label why='' bin env_var run kv='' x11 line reason keys own='' s nl
+    local key='' gv='' theirs='' ours='' def='' gone='' pref='' how='' now lock='' whose
     desk="$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
     label="${XDG_CURRENT_DESKTOP:-this Wayland desktop}"
-    if [[ "${CDB_QUICK_WRITE_WAYLAND:-}" == '0' ]]; then
-        echo "switched off by CDB_QUICK_WRITE_WAYLAND=0: this package adds no Quick write here. Anthropic's own version, for GNOME 46 to 50 and KDE Plasma, runs when Anthropic has switched it on for your account, or you did behind the Extra mark in Settings -> Desktop app."
-        return 0
-    fi
-    # Desktop choice, in the adapter's order: KWin 6.6+ with a runnable bridge,
-    # then the wlroots compositors by their sockets, then the desktop name.
+    comp="$(_diag_qw_compositor)"
+    whose="Anthropic's own version is used here when Anthropic has switched it on for your account, or you did behind the Extra mark in Settings -> Desktop app."
+    # The desktop as Anthropic's code names it, and whether its version runs there
+    # (on KDE the portals have the last word, when it starts).
+    if [[ ":$desk:" == *:kde:* ]]; then key=kde
+    elif [[ ":$desk:" == *:gnome:* ]]; then key=gnome
+    elif [[ -z "$desk" && -n "${KDE_FULL_SESSION:-}" ]]; then key=kde; fi
+    case "$key" in
+        kde) theirs=1; def=extra ;;
+        gnome)
+            def=anthropic
+            # Another compositor that calls itself GNOME has no GNOME Shell to ask.
+            [[ -n "$comp" ]] && gv=other || gv="$(_diag_gnome_version)"
+            [[ -z "$gv" || "${gv%%.*}" == @(none|46|47|48|49|50) ]] && theirs=1
+            # Never said: ours where it runs, as in the app (standard()).
+            [[ "$gv" == none ]] && def=extra ;;
+    esac
+    # Our helper, in the adapter's order: KWin 6.6+, then the compositors by their
+    # sockets, then the desktop name.
     if [[ "$desk" == *kde* ]]; then
         kv="$(timeout -k 1 2 kwin_wayland --version 2>/dev/null </dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1 || true)"
     fi
@@ -2786,43 +2968,91 @@ _diag_quick_write() {
     if [[ -n "$kv" ]] && (( ${kv%%.*} > 6 || (${kv%%.*} == 6 && ${kv#*.} >= 6) )); then kde_new=1; fi
     if [[ -n "$kde_new" ]]; then
         name=kwin-portal-bridge; label="KDE Plasma $kv"
-    elif [[ -n "${SWAYSOCK:-}${HYPRLAND_INSTANCE_SIGNATURE:-}${NIRI_SOCKET:-}" ]]; then
-        name=wlroots-bridge
-        if [[ -n "${SWAYSOCK:-}" && -z "$_diag_qw_sway" ]]; then
-            echo 'not available: Quick write is not available on sway yet: a fault in sway can end the session when its configuration is reloaded while a Quick write key is held'
-            return 0
-        elif [[ -n "${SWAYSOCK:-}" ]]; then label=sway
-        elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then label=Hyprland
-        else label=niri; fi
+    elif [[ "$comp" == sway ]]; then
+        label=sway
+        if [[ -n "$_diag_qw_sway" ]]; then name=wlroots-bridge
+        else why='Quick write is not available on sway yet: a fault in sway can end the session when its configuration is reloaded while a Quick write key is held'; fi
+    elif [[ "$comp" == niri && -z "$_diag_qw_niri" ]]; then
+        label=niri; why='Quick write on niri is not switched on in this build yet'
+    elif [[ -n "$comp" ]]; then
+        name=wlroots-bridge; label="$comp"
     elif [[ "$desk" == *kde* ]]; then
-        if [[ -z "${CLAUDE_CU_MODE:-}" ]]; then
-            echo "KDE Plasma ${kv:-(version unknown)}: this package's Quick write needs KDE Plasma 6.6 or newer. Anthropic's own version is used here when Anthropic has switched it on for your account, or you did behind the Extra mark in Settings -> Desktop app."
-            return 0
-        fi
-        name=kwin-portal-bridge; label="KDE Plasma ${kv:-(version unknown)}"
+        label="KDE Plasma ${kv:-(version unknown)}"
+        why='it needs KDE Plasma 6.6 or newer'
     elif [[ "$desk" == *gnome* ]]; then
-        echo "GNOME: this package adds nothing to Quick write here. Anthropic's own version is used on GNOME 46 to 50 when Anthropic has switched it on for your account, or you did behind the Extra mark in Settings -> Desktop app; it installs a GNOME Shell extension (dictation+local@claude.com)."
-        return 0
+        name=gnome-portal-bridge; label=GNOME
+        case "$gv" in none|'') ;; *)
+            label="GNOME $gv"
+            if (( 10#${gv%%[!0-9]*} < 48 )); then name=''; why='it needs GNOME 48 or newer'; fi ;;
+        esac
     else
-        echo "not available on $label: this package has no Quick write backend for this desktop."
-        return 0
+        why='this package has no Quick write backend for this desktop'
     fi
-    echo "desktop = $label, served by $name"
-    echo 'kill switch CDB_QUICK_WRITE_WAYLAND = not set to 0'
-    env_var="$(_cu_bridge_env "$name")"
-    bin="$(_cu_bridge_path "$name" "$env_var")"
-    run=''
-    [[ -n "$bin" && -x "$bin" ]] && run="$(_diag_bridge_runs "$bin" "$env_var")"
-    if [[ -z "$run" ]]; then
-        echo "not available: $name not found"
-        _diag_problems+=("Quick write: $name not found - reinstall the package")
-        return 0
+    if [[ -n "$name" ]]; then
+        env_var="$(_cu_bridge_env "$name")"
+        bin="$(_cu_bridge_path "$name" "$env_var")"
+        run=''
+        [[ -n "$bin" && -x "$bin" ]] && run="$(_diag_bridge_runs "$bin" "$env_var")"
+        if [[ -z "$run" ]]; then
+            why="$name not found"
+            [[ "${CDB_QUICK_WRITE_WAYLAND:-}" == '0' ]] || _diag_problems+=("Quick write: $name not found - reinstall the package")
+        elif [[ "$run" != ok* ]]; then
+            why="$name cannot run (${run#FAIL })"
+            [[ "${CDB_QUICK_WRITE_WAYLAND:-}" == '0' ]] || _diag_problems+=("Quick write: $name cannot run")
+        else
+            ours=1
+        fi
     fi
-    if [[ "$run" != ok* ]]; then
-        echo "not available: $name cannot run (${run#FAIL })"
-        _diag_problems+=("Quick write: $name cannot run")
-        return 0
+    # Who provides it. A stored choice counts only where both could.
+    if [[ -n "$ours" && -n "$theirs" ]]; then
+        [[ -n "$ud" ]] && pref="$(_diag_setting route "$ud" "$key")"
+        case "$pref" in
+            'extra locked'|'anthropic locked') lock='file'; how='set in claude-desktop-extra.jsonc, the choice is locked' ;;
+            extra|anthropic) how='chosen in Settings -> Desktop app -> Quick write' ;;
+            unknown*) how="the default, your own choice is $pref"; pref='' ;;
+            *) how='the default, nobody chose' ;;
+        esac
+        now="${pref%% *}"; now="${now:-$def}"
+    elif [[ -n "$ours" ]]; then now=extra
+    elif [[ -n "$theirs" ]]; then now=anthropic
+    else now=none; fi
+    # GNOME's version is not known: only a helper that can serve counts, as in the app
+    # (helperKnows()).
+    if [[ "$gv" == none && "$now" == extra && "${CDB_QUICK_WRITE_WAYLAND:-}" != '0' ]]; then
+        line="$(_diag_qw_hello "$bin" quick-write --own-pid "$$" --hud-title 'Claude Quick write' --app-id "$DESKTOP_ID" || true)"
+        if [[ "$(_bridge_json_field "$line" ev || true)" != ready ]]; then
+            ours=''; now=anthropic; lock=''
+            why="$(_bridge_json_field "$line" reason || true)"; why="${why:-$name did not answer}"
+        fi
     fi
+    if [[ "${CDB_QUICK_WRITE_WAYLAND:-}" == '0' ]]; then
+        lock='env'; how='set by CDB_QUICK_WRITE_WAYLAND=0, the choice is locked'
+        if [[ -n "$theirs" ]]; then now=anthropic; else now=none; fi
+    fi
+    if [[ "$now" == extra ]]; then echo "desktop = $label, served by $name"; else echo "desktop = $label"; fi
+    case "$now" in
+        extra) echo "provider = Claude Desktop Extra" ;;
+        anthropic) echo "provider = Anthropic" ;;
+        *) echo "provider = nobody" ;;
+    esac
+    if [[ -n "$ours" && -n "$theirs" ]]; then echo "choice = Claude Desktop Extra or Anthropic: $how"
+    else echo 'choice = none, at most one version runs here'; fi
+    if [[ "$lock" == env ]]; then
+        echo "switched off by CDB_QUICK_WRITE_WAYLAND=0: this package adds no Quick write here."
+    else
+        echo 'kill switch CDB_QUICK_WRITE_WAYLAND = not set to 0'
+        if [[ "$now" == none ]]; then echo "not available: $why"
+        elif [[ "$now" == anthropic && -n "$why" ]]; then echo "this package's version is not available: $why"; fi
+    fi
+    if [[ "$key" == gnome && -z "$theirs" && "$now" != extra ]]; then
+        echo "Anthropic's own version needs GNOME Shell 46 to 50."
+    fi
+    if [[ "$now" == anthropic ]]; then
+        echo "$whose"
+        [[ "$key" == gnome ]] && echo 'It installs a GNOME Shell extension (dictation+local@claude.com) and needs one new login.'
+        [[ "$key" == gnome && ( -z "$gv" || "$gv" == none ) ]] && echo 'GNOME Shell version unknown: it needs 46 to 50.'
+    fi
+    [[ "$now" == extra ]] || return 0
     local -a args=(quick-write --own-pid "$$" --hud-title 'Claude Quick write' --app-id "$DESKTOP_ID")
     if [[ "$name" == kwin-portal-bridge ]]; then
         x11="$(_cu_bridge_path x11-bridge X11_BRIDGE_BIN)"
@@ -2839,37 +3069,72 @@ _diag_quick_write() {
     case "$(_bridge_json_field "$line" ev || true)" in
         unavailable)
             reason="$(_bridge_json_field "$line" reason || true)"
+            # GNOME's helper runs once per app id: the open app has it already.
+            if [[ "$reason" == *'already runs in another Claude'* ]] \
+                && pgrep -u "$(id -u)" -f -- "$name quick-write .*--app-id $DESKTOP_ID( |\$)" >/dev/null 2>&1; then
+                echo 'available: running in the open Claude right now (close Claude for the details here)'
+                return 0
+            fi
+            gone=1
             echo "not available: ${reason:-(no reason given)}" ;;
         ready)
             keys="$(_bridge_json_field "$line" keys || echo '(missing)')"
             # What Quick write cannot start without (the adapter's NEEDS).
             reason=''
+            # KDE that passes no keys on: a function key of the user's own can be held, and
+            # the helper says so once the app has set it (tryOwn()).
+            [[ "$keys" == none && "$name" != gnome-portal-bridge ]] && own="$(_diag_qw_own_keys "$ud" "$line")"
             if [[ "$(_bridge_json_field "$line" proto || true)" != 1 ]]; then
                 reason="$name speaks another protocol version"
-            elif [[ "$keys" != modifier && "$keys" != chord ]]; then
+            elif [[ "$keys" == none && "$name" == gnome-portal-bridge && "$line" == *'"gnome-bind-keys"'* ]]; then
+                # notAdded() in the adapter.
+                if [[ "$line" == *'"Add the Quick write keys'* ]]; then reason="the keys were not added in GNOME's window"
+                else reason='GNOME gave Quick write no keys'; fi
+                reason+='. Run in the Extra panel of Settings -> Desktop app -> Quick write asks GNOME again'
+            elif [[ "$keys" != modifier && "$keys" != chord && -z "$own" ]]; then
                 reason='this desktop cannot report a held key'
+                [[ "$line" =~ \"classes\":\{[^}]*\"function\": ]] \
+                    && reason+=' the way it is set up. A function key set in Settings -> Extra -> Custom Shortcuts works'
+                command -v python3 >/dev/null 2>&1 || reason+=' (one may be set: python3 is needed to read it)'
             elif [[ "$(_bridge_json_field "$line" window || true)" != true ]]; then
                 reason='this desktop does not tell which window is active'
             elif [[ "$(_bridge_json_field "$line" clipboard || true)" != true ]]; then
                 reason='this desktop gives no clipboard access to a background program'
-            elif [[ "$(_bridge_json_field "$line" hud || true)" != managed ]]; then
+            elif [[ "$(_bridge_json_field "$line" hud || true)" != @(managed|host) ]]; then
                 reason='the Quick write window would take the keyboard away from the app you are typing in'
+            # The listening bar is an X11 window there.
+            elif [[ "$(_bridge_json_field "$line" hud || true)" == host && -z "${DISPLAY:-}" ]]; then
+                reason='Quick write on GNOME needs XWayland, which is not there'
+                _diag_problems+=('Quick write: XWayland is not there (DISPLAY is not set). Install XWayland (package xwayland, xorg-xwayland or xorg-x11-server-Xwayland) and log in again.')
             fi
-            if [[ -z "$reason" ]]; then echo 'available'; else echo "not available: $reason"; fi
-            echo "hold keys (caps.keys) = $keys" ;;
+            if [[ -n "$reason" ]]; then echo "not available: $reason"
+            elif [[ -n "$own" ]]; then echo "available with your own key: $own. The other keys cannot be held on this desktop the way it is set up"
+            else echo 'available'; fi
+            echo "hold keys (caps.keys) = $keys$([[ "$keys" == chord ]] && echo " (set in the desktop's own shortcut dialog, not in Claude's menus)")$([[ -n "$own" ]] && echo ' (until the app has set your own key)')"
+            if [[ "$(_bridge_json_field "$line" hud || true)" == host ]]; then
+                echo "listening bar (caps.hud) = host (an X11 window of its own process, DISPLAY = ${DISPLAY:-(unset)})"
+            fi ;;
         *)
             echo "not available: $name gave an unreadable answer: ${line:0:200}"
             _diag_problems+=("Quick write: $name gave an unreadable answer")
             return 0 ;;
     esac
     # Setup steps only the user can do, and limits, as the bridge words them.
-    nl="$(_diag_qw_strings "$line" notes)"
+    # GNOME's helper does not know that the app gives a card the keyboard (known()).
+    _diag_qw_hold_keys "$ud" "$line"
+    nl="$(_diag_qw_strings "$line" notes | grep -v '^Click the buttons on a card' || true)"
     s="$line"
-    local re='"text":"(([^"\\]|\\.)*)"(.*)' first=1 t
+    local re='"text":"(([^"\\]|\\.)*)"(.*)' cmd='"command":"(([^"\\]|\\.)*)"' first=1 t pre
     while [[ "$s" =~ $re ]]; do
+        # The command of this step stands before or after its text.
+        pre="${s%"${BASH_REMATCH[0]}"}"
         t="${BASH_REMATCH[1]}"; s="${BASH_REMATCH[3]}"
         [[ -n "$first" ]] && echo 'open setup steps (commands: Settings -> Desktop app -> Quick write, behind the "Extra" mark):'
         first=''; t="${t//\\\"/\"}"; echo "  - ${t//\\\\/\\}"
+        # Nothing runs before this one is done, so the command stands here as well.
+        if [[ -n "$gone" ]] && [[ "$pre" =~ ${cmd}[^{}]*$ || "$s" =~ ^,$cmd ]]; then
+            t="${BASH_REMATCH[1]//\\\"/\"}"; echo "    ${t//\\\\/\\}"
+        fi
     done
     if [[ -n "$nl" ]]; then
         echo 'limits on this desktop:'
@@ -3247,7 +3512,7 @@ _diagnose() {
     _diag_escape "$(dirname "$(dirname "$_cu_log")")"
     echo
     # Quick write (dictate anywhere): offered or not, and why. Passive.
-    _diag_quick_write
+    _diag_quick_write "$(dirname "$(dirname "$_cu_log")")"
     echo
     echo '--- Local Cowork VM (replicates the app probe) ---'
     # Mirrors the native Cowork backend's capability probe. If any of qemuPath /
@@ -4333,6 +4598,10 @@ fi
 # ---------------------------------------------------------------------------
 
 export ELECTRON_FORCE_IS_PACKAGED=true
+# Marks the app's own second process that shows the Quick write bar on GNOME. The app
+# starts that one itself, not through this script: here it can only be a stray, and
+# the app would then end at once without a window.
+unset CDB_QW_HUD_HOST
 
 # Fonts: a FONTCONFIG_FILE / FONTCONFIG_PATH / FONTCONFIG_SYSROOT that points
 # nowhere (a stale shell profile, a toolchain env) leaves Chromium's renderers

@@ -58,7 +58,8 @@
 //                                    while armed Escape only stops Computer
 //                                    Use - no Overview / menu / launcher
 //                                    close, no app; not enabled when another
-//                                    global shortcut already uses Escape)
+//                                    program's shortcut uses Escape; one that
+//                                    takes it later has it until it lets go)
 //   GNOME Wayland, niri, other       none: upstream's Escape in Claude's own
 //                                    windows, Stop sharing and Stop remain
 // The bridge is resolved like js/cu_mode_preamble.js does it (the *_BRIDGE_BIN
@@ -92,7 +93,7 @@ var _cp=require("child_process"),_fs=require("fs"),_path=require("path");
 // leaves Escape grabbed desktop-wide. stdin EOF first, SIGTERM after GRACE_MS,
 // SIGKILL only after KILL_MS more (never on app quit: the watcher also follows
 // CLAUDE_CU_PARENT_PID and cleans up once the app is gone).
-var GRACE_MS=5000,KILL_MS=30000,CLEANUP_WAIT_MS=15000,READY_MS=5000,PREV_WAIT_MS=4500,MAX_FAILURES=3,SUSPEND_ACK_MS=500,RESUME_ACK_MS=2000,RESPAWN_MS=1000,PROBE_MS=3000;
+var GRACE_MS=5000,KILL_MS=30000,CLEANUP_WAIT_MS=15000,READY_MS=5000,PREV_WAIT_MS=4500,MAX_FAILURES=3,SUSPEND_ACK_MS=500,RESUME_ACK_MS=2000,RESPAWN_MS=1000,PROBE_MS=3000,SAY_LINES=20,SAY_CHARS=300;
 function diag(s){try{(globalThis.__cdbDiag||function(){})("[claude-cu] esc-watch: "+s)}catch(e){}}
 function msgOf(e){return e&&e.message?e.message:String(e)}
 var VAR={"x11-bridge":"X11_BRIDGE_BIN","wlroots-bridge":"WLROOTS_BRIDGE_BIN","kwin-portal-bridge":"KWIN_PORTAL_BRIDGE_BIN"};
@@ -306,7 +307,7 @@ function spawn(g){
   try{c=_cp.spawn(S.bin,["abort-watch"],{stdio:["pipe","pipe","pipe"],env:env})}
   catch(e){S.armed=!1;failed();diag(S.bridge+" abort-watch could not start ("+msgOf(e)+"); Computer Use keeps working without it");fallback("the watcher could not start");return}
   S.spawns++;
-  c.__cdbGen=g;c.__cdbBridge=S.bridge;c.__cdbBin=S.bin;c.__cdbWaits={};c.__cdbErr="";c.__cdbStopping=!1;c.__cdbExited=!1;
+  c.__cdbGen=g;c.__cdbBridge=S.bridge;c.__cdbBin=S.bin;c.__cdbWaits={};c.__cdbErr="";c.__cdbStopping=!1;c.__cdbExited=!1;c.__cdbPart="";c.__cdbSay=[];c.__cdbSaid=0;
   // Another watcher of ours still running (stopping, past the bounded wait).
   c.__cdbOverlap=S.kids.some(function(k){return!k.__cdbExited});
   c.__cdbExitP=new Promise(function(r){c.__cdbExitR=r});
@@ -320,7 +321,7 @@ function spawn(g){
     while((i=buf.indexOf("\n"))>=0){var line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(line)onLine(c,line)}
     if(buf.length>65536){buf="";bad(c,"wrote an over-long line")}
   })}
-  if(c.stderr){c.stderr.setEncoding("utf8");c.stderr.on("data",function(d){c.__cdbErr=(c.__cdbErr+d).slice(-2048)})}
+  if(c.stderr){c.stderr.setEncoding("utf8");c.stderr.on("data",function(d){c.__cdbErr=(c.__cdbErr+d).slice(-2048);heard(c,d)})}
   c.on("error",function(e){if(!c.__cdbExited){c.__cdbErr=c.__cdbErr||msgOf(e);onExit(c,null,null,e)}});
   c.on("exit",function(code,sig){onExit(c,code,sig)});
   var rt=setTimeout(function(){if(!c.__cdbExited&&!c.__cdbReady&&!c.__cdbStopping)bad(c,"sent no ready line within "+READY_MS+" ms")},READY_MS);
@@ -338,6 +339,24 @@ function bad(c,why){
   stop(c,!1);
   fallback("the watcher misbehaved");
 }
+// What the watcher says to the user on stderr, a line at a time, as it comes: on
+// KDE that another program has Escape for a while. Before `ready` the lines wait:
+// a watcher that never gets there ends with one line that has the reason
+// (onExit). Bounded per watcher, so that one that spams cannot fill the log.
+function heard(c,d){
+  c.__cdbPart+=d;
+  var lines=c.__cdbPart.split("\n");
+  c.__cdbPart=lines.pop().slice(0,SAY_CHARS);
+  lines.forEach(function(l){
+    l=l.replace(/[\x00-\x1f\x7f]+/g," ").replace(/^\s*\[[\w-]+\]\s*(?:abort-watch:\s*)?/,"").trim().slice(0,SAY_CHARS);
+    if(!l)return;
+    c.__cdbSaid++;
+    if(c.__cdbSaid<=SAY_LINES)c.__cdbSay.push(l);
+    else if(c.__cdbSaid===SAY_LINES+1)c.__cdbSay.push("(more lines from this watcher are not logged)");
+  });
+  say(c);
+}
+function say(c){if(c.__cdbReady)c.__cdbSay.splice(0).forEach(function(l){diag("watcher says: "+l)})}
 function settle(c,cmd,how){var w=c.__cdbWaits[cmd];if(w){c.__cdbWaits[cmd]=null;w(how)}}
 function onLine(c,line){
   if(c.__cdbBad)return;
@@ -350,6 +369,7 @@ function onLine(c,line){
     S.ready={mechanism:o.mechanism,syntheticSafe:o.syntheticSafe};
     if(c.__cdbReadyR)c.__cdbReadyR("ready");
     diag("ready ("+S.bridge+", mechanism "+S.ready.mechanism+", syntheticSafe "+S.ready.syntheticSafe+")");
+    say(c);
   }else if(o.event==="abort"){
     if(c!==S.child||!S.armed){diag("abort after disarm ignored");return}
     // Only a long model Escape keeps a watcher we told to stop as the current

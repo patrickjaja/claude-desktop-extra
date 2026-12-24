@@ -7196,6 +7196,23 @@
     return { accelerator: mods.concat([tok]).join("+") };
   }
 
+  // A key that is held: also a modifier alone, and left and right are two keys. By
+  // ev.code; without one (an input method) by key and side. Names as parseHoldKey()
+  // in js/custom_shortcuts_main.js reads them, also those it refuses with a reason.
+  var SC_SIDED = { Control: "Ctrl", Shift: "Shift", Alt: "Alt" };
+  function holdTokenFromEvent(ev) {
+    var key = typeof ev.key === "string" ? ev.key : "", code = typeof ev.code === "string" ? ev.code : "";
+    var m = /^(Control|Shift|Alt)(Left|Right)$/.exec(code);
+    if (m) return m[2] + SC_SIDED[m[1]];
+    if (!code && key === "AltGraph") return "RightAlt";
+    if (!code && Object.prototype.hasOwnProperty.call(SC_SIDED, key)) return (ev.location === 2 ? "Right" : "Left") + SC_SIDED[key];
+    if (/^(Meta|OS)/.test(code) || key === "Meta" || key === "OS" || key === "Super") return "Super";
+    if (code === "ContextMenu" || key === "ContextMenu") return "Menu";
+    if (/^(CapsLock|NumLock|ScrollLock|Pause|Insert)$/.test(code || key)) return code || key;
+    return shortcutKeyTokenFromEvent(ev);
+  }
+  function isHoldModifier(tok) { return /^(Left|Right)(Ctrl|Shift|Alt)$/.test(tok); }
+
   function describeGlobalStatus(act) {
     if (!act || act.scope !== "global" || !act.accelerator) return "";
     var gs = act.globalStatus;
@@ -7217,11 +7234,206 @@
     return "Global registration inactive (" + String(gs.reason || "unavailable") + ")" + inApp;
   }
 
+  // The section "Quick write keys": three rows, whatever serves this desktop. All
+  // sentences are main's (holdState in js/custom_shortcuts_main.js).
+  function drawHoldKeys(box, hk, notifyRecording, redraw) {
+    clear(box);
+    if (!hk) return;
+    var head = el("div", "cdbx-sec-h");
+    head.appendChild(el("span", "cdbx-sec-t", "Quick write keys"));
+    box.appendChild(head);
+    if (hk.line) box.appendChild(el("div", "cdbx-note cdbx-sc-hold-line", hk.line));
+    var rows = Array.isArray(hk.rows) ? hk.rows : [];
+    if (!rows.length) return;
+
+    var list = el("div", "cdbx-list");
+    rows.forEach(function (item) { list.appendChild(holdRow(item, hk, notifyRecording, redraw)); });
+    box.appendChild(list);
+
+    if (hk.confirm && hk.editable && (hk.dirty || hk.asking || hk.message)) {
+      var bar = el("div", "cdbx-sc-foot cdbx-sc-hold-bar");
+      if (hk.dirty || hk.asking) {
+        var btn = el("button", "cdbx-btn cdbx-sc-hold-apply", hk.asking ? "Waiting for " + hk.desktop + "'s window..." : "Apply (" + hk.desktop + " asks once)");
+        btn.type = "button";
+        if (hk.asking) btn.setAttribute("aria-disabled", "true");
+        btn.addEventListener("click", function () {
+          if (btn.getAttribute("aria-disabled") === "true") return;
+          btn.setAttribute("aria-disabled", "true");
+          api.customShortcutsHoldApply().then(redraw, function (err) { redraw({ ok: false, error: (err && err.message) || String(err) }); });
+        });
+        bar.appendChild(btn);
+      }
+      var said = el("span", "cdbx-state", hk.message && !hk.asking ? hk.message.text : "");
+      said.setAttribute("role", "status");
+      bar.appendChild(said);
+      box.appendChild(bar);
+    }
+  }
+
+  // While a row records, main and the Quick write helper hold their own keys back. A row
+  // that is taken out of the page, or a page that goes away, gets no blur event: `end`
+  // is called then as well, and after 60 s, when main and the helper take their keys
+  // back. Returns what stops the watching.
+  function watchRecorder(pill, end) {
+    function look() { if (!pill.isConnected || document.hidden) end(); }
+    var timer = setInterval(look, 200), limit = setTimeout(end, 60000);
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("pagehide", end);
+    return function () {
+      clearInterval(timer);
+      clearTimeout(limit);
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("pagehide", end);
+    };
+  }
+
+  function holdRow(item, hk, notifyRecording, redraw) {
+    var row = el("div", "cdbx-row cdbx-sc-row cdbx-sc-hold");
+    row.setAttribute("data-sc-action", "hold-" + item.id);
+    var main = el("div", "cdbx-row-main");
+    main.appendChild(el("div", "cdbx-id", item.title + (item.locked ? " (locked in .jsonc)" : "")));
+    if (item.note) main.appendChild(el("div", "cdbx-note", item.note));
+    var feedback = el("div", "cdbx-sc-err", item.error || "");
+    feedback.id = "cdbx-sc-hold-err-" + item.id;
+    feedback.setAttribute("role", "status");
+    if (!item.error) feedback.style.display = "none";
+    main.appendChild(feedback);
+    row.appendChild(main);
+
+    var aside = el("div", "cdbx-row-aside cdbx-sc-controls");
+    var shown = item.key + (item.isDefault ? " (default)" : "");
+    var pill = el("div", "cdbx-sc-pill" + (item.error ? " cdbx-sc-bad" : "") + (item.editable ? "" : " cdbx-sc-locked"));
+    pill.setAttribute("role", "button");
+    pill.setAttribute("tabindex", item.editable ? "0" : "-1");
+    pill.setAttribute("data-keyboard-shortcut-input", "");
+    pill.setAttribute("aria-label", "Quick write key for " + item.title + ": " + shown);
+    pill.setAttribute("aria-describedby", feedback.id);
+    if (item.editable) pill.title = "Click, then press and let go of the key (Escape to cancel, Backspace for the default)";
+    else {
+      pill.setAttribute("aria-disabled", "true");
+      pill.title = item.locked ? "Edit claude-desktop-extra.jsonc to change this" : hk.asking ? "Answer the open window first" : "This key cannot be changed here";
+    }
+    var text = el("span", "cdbx-sc-pill-text", shown);
+    pill.appendChild(text);
+
+    var recording = false, busy = false, down = [], silent = null, unwatch = null;
+    function say(msg, warn) {
+      feedback.className = warn ? "cdbx-sc-warn" : "cdbx-sc-err";
+      feedback.textContent = msg;
+      feedback.style.display = msg ? "" : "none";
+      pill.classList.toggle("cdbx-sc-bad", !!msg && !warn);
+    }
+    function preview() {
+      text.textContent = down.length ? down.map(function (t) { return t.replace(/^(Left|Right)(?=[A-Z])/, "$1 "); }).join(" + ") : "Press and let go…";
+    }
+    function onKey(ev) {
+      if (!recording || !pill.isConnected) { stop(); return; }
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+      if (silent) { clearTimeout(silent); silent = null; say("", true); }
+      if (busy) return;
+      var tok = holdTokenFromEvent(ev);
+      if (ev.type === "keyup") {
+        // The first key that is let go ends it; one pressed before it began does not count.
+        if (down.indexOf(tok) < 0) return;
+        var all = down.filter(isHoldModifier).concat(down.filter(function (t) { return !isHoldModifier(t); }));
+        down = [];
+        submit(all.join("+"));
+        return;
+      }
+      if (ev.repeat) return;
+      if (!down.length && (ev.key === "Escape" || ev.code === "Escape")) { say("", true); stop(); return; }
+      if (!down.length && (ev.key === "Backspace" || ev.code === "Backspace")) { submit(""); return; }
+      if (down.indexOf(tok) < 0) down.push(tok);
+      preview();
+    }
+    function listen(on) {
+      var f = on ? "addEventListener" : "removeEventListener";
+      document[f]("keydown", onKey, true);
+      document[f]("keyup", onKey, true);
+    }
+    function stop() {
+      listen(false);
+      if (silent) { clearTimeout(silent); silent = null; }
+      if (unwatch) { unwatch(); unwatch = null; }
+      if (!recording) return;
+      recording = false;
+      down = [];
+      pill.classList.remove("cdbx-sc-recording");
+      text.textContent = shown;
+      notifyRecording(false);
+    }
+    function start() {
+      if (!item.editable || busy || recording) return;
+      recording = true;
+      down = [];
+      say("", true);
+      pill.classList.add("cdbx-sc-recording");
+      preview();
+      // Listens at once; keys of Quick write itself come as soon as its helper let go.
+      listen(true);
+      notifyRecording(true);
+      unwatch = watchRecorder(pill, stop);
+      try { pill.focus({ preventScroll: true }); } catch (e) {}
+      silent = setTimeout(function () {
+        silent = null;
+        if (recording) say("No key arrived. Your desktop may be using that key.", true);
+      }, 5000);
+    }
+    // The row may have lost the focus while main looked at the key: then nobody ends it.
+    function refused(msg) {
+      busy = false;
+      say(msg, false);
+      if (!recording) return;
+      if (pill.contains(document.activeElement)) preview(); else stop();
+    }
+    function submit(key) {
+      if (busy) return;
+      busy = true;
+      api.customShortcutsHoldBind(item.id, key).then(function (res) {
+        // The key was fine but could not be stored: main has ended the recording.
+        if (failed(res) && res && res.ended === true) stop();
+        if (failed(res)) { refused(reason(res)); return; }
+        busy = false;
+        stop();
+        redraw(res, item.id);
+      }, function (err) { refused((err && err.message) || String(err)); });
+    }
+    pill.addEventListener("click", start);
+    pill.addEventListener("blur", function () { if (!busy) stop(); });
+    pill.addEventListener("keydown", function (ev) {
+      if (recording || (ev.key !== "Enter" && ev.key !== " ") || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      start();
+    });
+    if (item.canReset) {
+      // Where the key cannot be changed, a stored one can still be removed.
+      var clr = el("button", "cdbx-sc-clear", "\u00d7");
+      clr.type = "button";
+      clr.setAttribute("aria-label", item.editable ? "Back to the default key for " + item.title : "Remove your own key for " + item.title);
+      clr.title = item.editable ? "Back to the default" : "Remove your own key";
+      clr.addEventListener("mousedown", function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+      clr.addEventListener("keydown", function (ev) { if (!recording) ev.stopPropagation(); });
+      clr.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        stop();
+        submit("");
+      });
+      pill.appendChild(clr);
+    }
+    aside.appendChild(pill);
+    row.appendChild(aside);
+    return row;
+  }
+
   function renderShortcuts(panel, target) {
     clear(panel);
     panel.appendChild(el("div", "cdbx-h1", "Custom Shortcuts"));
     panel.appendChild(el("div", "cdbx-sub",
-      "Assign custom keyboard shortcuts for Voice mode, Read Aloud, Send now on queued messages, cancelling Quick write, and stopping Computer Use. Separate from Claude Desktop's " +
+      "Assign custom keyboard shortcuts for Voice mode, Read Aloud, Send now on queued messages, cancelling Quick write, and stopping Computer Use, and choose the keys you hold for Quick write. Separate from Claude Desktop's " +
       "built-in Desktop app shortcuts so upstream defaults and custom Linux extras stay independent."));
 
     if (!api || typeof api.customShortcutsRead !== "function") {
@@ -7234,6 +7446,34 @@
     panel.appendChild(status);
     var host = el("div", "cdbx-shortcuts-host");
     panel.appendChild(host);
+
+    // Quick write's own rows: drawn from every answer, and again by themselves while
+    // the desktop asks the user about the keys.
+    var holdBox = el("div", "cdbx-sc-hold-host"), holdTimer = null;
+    function drawHold(hk, focusId) {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      var at = document.activeElement && holdBox.contains(document.activeElement) ? document.activeElement.closest("[data-sc-action]") : null;
+      var id = focusId ? "hold-" + focusId : at && at.getAttribute("data-sc-action");
+      drawHoldKeys(holdBox, hk, notifyRecording, function (res, rowId) {
+        if (failed(res)) { toast("Quick write keys: " + reason(res), true); readHold(); return; }
+        // Also Reset and the other actions depend on them.
+        draw(res);
+        var again = holdBox.querySelector('[data-sc-action="hold-' + rowId + '"] .cdbx-sc-pill[tabindex="0"]');
+        if (again) try { again.focus({ preventScroll: true }); } catch (e) {}
+      });
+      var back = id ? holdBox.querySelector('[data-sc-action="' + id + '"] .cdbx-sc-pill[tabindex="0"]') : null;
+      if (back) try { back.focus({ preventScroll: true }); } catch (e) {}
+      if (hk && hk.asking) holdTimer = setTimeout(readHold, 1000);
+    }
+    function readHold() {
+      holdTimer = null;
+      if (!holdBox.isConnected || typeof api.customShortcutsHoldRead !== "function") return;
+      // Not under the user's hands.
+      if (holdBox.querySelector(".cdbx-sc-recording")) return;
+      api.customShortcutsHoldRead().then(function (res) {
+        if (!failed(res) && holdBox.isConnected && !holdBox.querySelector(".cdbx-sc-recording")) drawHold(res.holdKeys);
+      }, function () {});
+    }
 
     function notifyRecording(active) {
       if (typeof api.customShortcutsRecording === "function") {
@@ -7381,6 +7621,7 @@
         var recording = false;
         var busy = false;
         var captureAttached = false;
+        var unwatch = null;
 
         function setPillError(msg, warnOnly) {
           pill.classList.toggle("cdbx-sc-bad", !warnOnly);
@@ -7427,12 +7668,14 @@
           if (captureAttached) return;
           captureAttached = true;
           document.addEventListener("keydown", handleCaptureKey, true);
+          unwatch = watchRecorder(pill, stopRecording);
         }
 
         function detachCapture() {
           if (!captureAttached) return;
           captureAttached = false;
           document.removeEventListener("keydown", handleCaptureKey, true);
+          if (unwatch) { unwatch(); unwatch = null; }
         }
 
         function stopRecording() {
@@ -7519,9 +7762,7 @@
             ev.preventDefault();
             ev.stopPropagation();
             if (busy) return;
-            recording = false;
-            detachCapture();
-            notifyRecording(false);
+            stopRecording();
             submitBind("");
           });
           pill.appendChild(clr);
@@ -7533,7 +7774,11 @@
       });
       host.appendChild(actList);
 
-      // 3. Linux session & compositor hotkeys
+      // 3. The keys of Quick write, on their own: the switch above is not for them
+      drawHold(state.holdKeys);
+      host.appendChild(holdBox);
+
+      // 4. Linux session & compositor hotkeys
       var sessHead = el("div", "cdbx-sec-h");
       sessHead.appendChild(el("span", "cdbx-sec-t", "Linux session & compositor hotkeys"));
       host.appendChild(sessHead);
@@ -7562,7 +7807,7 @@
       // Footer: two-click Reset all + jsoncFootnote
       var hasEditableBinding = actions.some(function (a) {
         return !a.locked && (!!a.accelerator || (a.scope === "global" && !a.globalOnly));
-      });
+      }) || (!!state.holdKeys && !state.holdKeys.asking && (state.holdKeys.stored === true || state.holdKeys.rows.some(function (r) { return r.canReset; })));
       var foot = el("div", "cdbx-sc-foot");
       var resetBtn = el("button", "cdbx-btn cdbx-sc-reset", "Reset all shortcuts");
       resetBtn.type = "button";
@@ -7589,7 +7834,7 @@
             toast("Could not reset shortcuts: " + reason(res), true);
             return;
           }
-          toast("Cleared editable custom shortcuts");
+          toast(typeof res.said === "string" ? res.said : "Cleared editable custom shortcuts");
           draw(res);
         }, function (err) {
           resetBtn.disabled = false;
@@ -7609,6 +7854,9 @@
       }
       status.remove();
       draw(res);
+      // What the desktop can do is not known yet: the helper has a look, without
+      // touching anything.
+      if (res.holdKeys && res.holdKeys.provider === "extra" && !res.holdKeys.looked) readHold();
       if (target) {
         var hitRow = target.actionId
           ? host.querySelector('[data-sc-action="' + target.actionId + '"]')
@@ -7812,7 +8060,7 @@
     },
     shortcuts: {
       title: "Custom Shortcuts",
-      keywords: "keyboard shortcuts hotkey keybind voice mode read aloud speech tts global compositor"
+      keywords: "keyboard shortcuts hotkey keybind voice mode read aloud speech tts global compositor quick write hold keys dictate"
     },
     flags: {
       title: "Anthropic Features",
@@ -7973,7 +8221,15 @@
             tier: 6,
             target: { actionId: a.id }
           };
-        }));
+        }).concat(((res.holdKeys && res.holdKeys.rows) || []).map(function (r) {
+          return {
+            kind: "shortcuts",
+            title: "Quick write key: " + r.title,
+            keywords: [r.note, r.key, "hold key dictate anywhere shortcut hotkey right ctrl f8"].filter(Boolean).join(" "),
+            tier: 6,
+            target: { actionId: "hold-" + r.id }
+          };
+        })));
       }, function () {});
     }
 

@@ -41,6 +41,7 @@ import { createRequire } from "node:module";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const PAGE_JS = readFileSync(join(ROOT, "js/extra_settings_page.js"), "utf8");
+const SC_PAGE_JS = readFileSync(join(ROOT, "js/custom_shortcuts_page.js"), "utf8");
 const PAGE_CSS = readFileSync(join(ROOT, "js/extra_settings_page.css"), "utf8");
 
 const argv = process.argv.slice(2);
@@ -4132,6 +4133,143 @@ async function shortcutsPanel(featuresItem, shortcutsItem) {
   }
 }
 
+// The section "Quick write keys" (issue #394). window.__hold is what main's holdState()
+// answers; its sentences are tested in test-custom-shortcuts.mjs.
+async function holdKeysSection(otherItem, shortcutsItem) {
+  const row = function (id, key, more) { return Object.assign({ id: id, title: { dictate: "Dictate", talk: "Speak", card: "Type" }[id], key: key, isDefault: true, own: false, draft: false, locked: false, editable: true, canReset: false, note: "Hold this key.", error: "" }, more); };
+  const base = function (more) { return Object.assign({ provider: "extra", desktop: "sway", editable: true, confirm: false, line: "", asking: false, dirty: false, message: null, looked: true, rows: [row("dictate", "Right Ctrl"), row("talk", "Right Ctrl + Right Shift"), row("card", "Right Alt")] }, more); };
+  const show = async function (hold) { window.__hold = hold; otherItem.click(); await sleep(60); shortcutsItem.click(); await sleep(100); return document.querySelector(".cdbx-panel"); };
+  const at = function (id) { return document.querySelector('[data-sc-action="hold-' + id + '"]'); };
+  const pill = function (id) { return at(id).querySelector(".cdbx-sc-pill"); };
+  const text = function (id) { return at(id).querySelector(".cdbx-sc-pill-text").textContent; };
+  const err = function (id) { const e = at(id).querySelector(".cdbx-sc-err, .cdbx-sc-warn"); return e.style.display === "none" ? "" : e.textContent; };
+  const key = function (type, k, code, more) { const ev = new KeyboardEvent(type, Object.assign({ key: k, code: code, bubbles: true, cancelable: true }, more)); (document.activeElement || document.body).dispatchEvent(ev); return ev; };
+  const tap = function (k, code) { key("keydown", k, code); key("keyup", k, code); };
+
+  let panel = await show(null);
+  ok(!!panel && !panel.querySelector(".cdbx-sc-hold"), "no adapter: no Quick write rows");
+  panel = await show(base());
+  ok(Array.from(panel.querySelectorAll(".cdbx-sec-t")).some(function (n) { return n.textContent === "Quick write keys"; }) && text("dictate") === "Right Ctrl (default)" && pill("card").getAttribute("aria-label") === "Quick write key for Type: Right Alt (default)",
+     "three rows with the key in use, the default marked, a name for screen readers");
+  ok(panel.querySelector(".cdbx-sc-status .cdbx-switch").getAttribute("aria-checked") === "false" && pill("dictate").getAttribute("tabindex") === "0", "they do not depend on the master switch");
+  // What a recording hands to main, key by key.
+  window.__scRecCalls = [];
+  const record = async function (id, fn) { window.__holdCalls = []; pill(id).focus(); pill(id).click(); await sleep(10); fn(); await sleep(60); return JSON.stringify(window.__holdCalls); };
+  ok(await record("dictate", function () { tap("Control", "ControlRight"); }) === '[["dictate","RightCtrl"]]', "a lone Right Ctrl is a key: " + JSON.stringify(window.__holdCalls));
+  ok(JSON.stringify(window.__scRecCalls) === "[true,false]", "recording is announced and ended: " + JSON.stringify(window.__scRecCalls));
+  ok(document.activeElement === pill("dictate"), "the focus stays on the row");
+  ok(await record("dictate", function () { tap("Control", "ControlLeft"); }) === '[["dictate","LeftCtrl"]]', "left and right are told apart");
+  ok(await record("talk", function () { key("keydown", "Shift", "ShiftRight"); key("keydown", "Control", "ControlRight"); key("keyup", "Shift", "ShiftRight"); key("keyup", "Control", "ControlRight"); }) === '[["talk","RightShift+RightCtrl"]]', "two modifiers, at the first release, once: " + JSON.stringify(window.__holdCalls));
+  ok(await record("card", function () { tap("AltGraph", "AltRight"); }) === '[["card","RightAlt"]]', "AltGr is Right Alt");
+  ok(await record("card", function () { tap("F8", "F8"); }) === '[["card","F8"]]', "a function key");
+  ok(await record("card", function () { tap("ContextMenu", "ContextMenu"); }) === '[["card","Menu"]]', "the Menu key");
+  ok(await record("card", function () { key("keydown", "Control", "ControlLeft"); key("keydown", "d", "KeyD", { ctrlKey: true }); key("keyup", "d", "KeyD"); }) === '[["card","LeftCtrl+D"]]', "a combination, for the desktops that take one");
+  ok(await record("card", function () { key("keyup", "Enter", "Enter"); tap("d", "KeyD"); }) === '[["card","D"]]' && /for typing/.test(err("card")) && pill("card").classList.contains("cdbx-sc-recording"), "a refused key: main's reason, and the recorder waits for another");
+  window.__holdCalls = [];
+  key("keydown", "Escape", "Escape"); await sleep(20);
+  ok(!pill("card").classList.contains("cdbx-sc-recording") && !window.__holdCalls.length && text("card") === "Right Alt (default)" && document.activeElement === pill("card"), "Escape cancels, the focus stays");
+  ok(await record("card", function () { key("keydown", "Backspace", "Backspace"); }) === '[["card",""]]', "Backspace: back to the default");
+  pill("card").focus(); key("keydown", "Enter", "Enter"); await sleep(10);
+  ok(pill("card").classList.contains("cdbx-sc-recording"), "Enter starts it from the keyboard");
+  await sleep(5200);
+  ok(/^No key arrived\. Your desktop may be using that key\.$/.test(err("card")), "nothing arrives for 5 s: it says so");
+  pill("card").blur(); await sleep(20);
+  ok(!pill("card").classList.contains("cdbx-sc-recording") && window.__scRecCalls[window.__scRecCalls.length - 1] === false, "leaving the row ends the recording");
+  // The focus went elsewhere while main looked at a key that it then refuses.
+  await show(base());
+  window.__holdCalls = []; pill("card").focus(); pill("card").click(); await sleep(10); tap("d", "KeyD"); pill("card").blur(); await sleep(60);
+  ok(JSON.stringify(window.__holdCalls) === '[["card","D"]]' && /for typing/.test(err("card")) && !pill("card").classList.contains("cdbx-sc-recording") && window.__scRecCalls[window.__scRecCalls.length - 1] === false && !key("keydown", "x", "KeyX").defaultPrevented, "a refused key after the focus left: the recorder ends and lets the page's keys go");
+  // Own, refused, locked.
+  panel = await show(base({ rows: [row("dictate", "F8", { isDefault: false, own: true, canReset: true, note: "Your own key." }), row("talk", "F9", { isDefault: false, error: 'F9 is already used by your Hyprland configuration ("users-sub <b>" in the submap "resize"). Pick another key.' }), row("card", "Right Alt", { locked: true, editable: false })] }));
+  window.__holdCalls = [];
+  ok(text("dictate") === "F8" && err("talk") === 'F9 is already used by your Hyprland configuration ("users-sub <b>" in the submap "resize"). Pick another key.' && pill("talk").classList.contains("cdbx-sc-bad") && at("dictate").querySelector(".cdbx-sc-clear") && !at("talk").querySelector(".cdbx-sc-clear"), "an own key can be taken back, a refused one says why, whole and as plain text");
+  pill("card").click(); await sleep(20);
+  ok(!pill("card").classList.contains("cdbx-sc-recording") && pill("card").getAttribute("aria-disabled") === "true" && /locked in \.jsonc/.test(at("card").textContent), "a locked row does not record");
+  ok(!panel.querySelector(".cdbx-sc-reset").disabled, "Reset all is there for the hold keys alone");
+  at("dictate").querySelector(".cdbx-sc-clear").click(); await sleep(60);
+  ok(JSON.stringify(window.__holdCalls) === '[["dictate",""]]', "x: back to the default");
+  // Read only and absent.
+  await show(base({ provider: "anthropic", editable: false, line: "Anthropic's version runs here.", rows: [row("dictate", "Right Ctrl", { editable: false }), row("talk", "Off", { isDefault: false, editable: false }), row("card", "Right Alt", { editable: false })] }));
+  ok(/Anthropic's version runs here/.test(document.querySelector(".cdbx-sc-hold-line").textContent) && document.querySelectorAll('.cdbx-sc-hold .cdbx-sc-pill[aria-disabled="true"]').length === 3, "Anthropic's version: the keys, read only, and where they are set");
+  panel = await show(base({ provider: "anthropic", editable: false, stored: true, line: "Anthropic's version runs here.", rows: [row("dictate", "Right Ctrl", { editable: false, own: true, canReset: true }), row("talk", "Off", { isDefault: false, editable: false }), row("card", "Right Alt", { editable: false })] }));
+  window.__holdCalls = [];
+  ok(!panel.querySelector(".cdbx-sc-reset").disabled && at("dictate").querySelector(".cdbx-sc-clear").getAttribute("aria-label") === "Remove your own key for Dictate" && !at("card").querySelector(".cdbx-sc-clear"), "a stored key of the user's own can be removed there");
+  at("dictate").querySelector(".cdbx-sc-clear").click(); await sleep(60);
+  ok(JSON.stringify(window.__holdCalls) === '[["dictate",""]]', "... with the x");
+  panel = await show(base({ provider: "none", editable: false, stored: true, line: "Quick write is not available on this desktop.", rows: [] }));
+  ok(!panel.querySelector(".cdbx-sc-reset").disabled, "... also by Reset all, where there are no rows");
+  await show(base({ provider: "none", editable: false, line: "Quick write is not available on this desktop.", rows: [] }));
+  ok(!document.querySelector(".cdbx-sc-hold") && /not available on this desktop/.test(document.querySelector(".cdbx-sc-hold-line").textContent), "nobody serves it: one line");
+  // GNOME: Apply, and the page follows until the window is answered.
+  window.__holdCalls = [];
+  panel = await show(base({ desktop: "GNOME", confirm: true, dirty: true, rows: [row("dictate", "F2", { isDefault: false, draft: true, note: "Not applied yet." }), row("talk", "F9"), row("card", "F7")] }));
+  const apply = panel.querySelector(".cdbx-sc-hold-apply");
+  ok(!!apply && apply.textContent === "Apply (GNOME asks once)", "GNOME: one button for all changes");
+  apply.click(); await sleep(60);
+  ok(JSON.stringify(window.__holdCalls) === '["apply"]' && /^Waiting for GNOME's window/.test(document.querySelector(".cdbx-sc-hold-apply").textContent) && document.querySelector(".cdbx-sc-hold-apply").getAttribute("aria-disabled") === "true", "... it waits for GNOME's window");
+  window.__hold = base({ desktop: "GNOME", confirm: true, message: { text: "Done.", bad: false }, rows: [row("dictate", "F3", { isDefault: false }), row("talk", "F9"), row("card", "F7")] });
+  await sleep(1300);
+  ok(text("dictate") === "F3" && !document.querySelector(".cdbx-sc-hold-apply") && document.querySelector('.cdbx-sc-hold-bar [role="status"]').textContent === "Done.", "... and shows what became of it by itself");
+  // Not looked at yet: a second, passive question.
+  window.__holdReads = 0;
+  await show(base({ looked: false, editable: false }));
+  ok(window.__holdReads === 1, "a desktop nobody looked at yet is looked at once: " + window.__holdReads);
+
+  // While a row records, main and the helper hold every Quick write key back. That has to
+  // end with the recording: alone, and with custom_shortcuts_page.js in the page, which
+  // is there when Custom Shortcuts is on and looks at the focus.
+  const calls = function () { return JSON.stringify(window.__scRecCalls); };
+  const over = function () { return window.__scRecCalls.length > 0 && window.__scRecCalls[window.__scRecCalls.length - 1] === false; };
+  const actionPill = function () { return document.querySelector('[data-sc-action="voiceMode"] .cdbx-sc-pill'); };
+  for (const both of [false, true]) {
+    const tag = both ? "Custom Shortcuts on: " : "Custom Shortcuts off: ";
+    if (both) ok(/installed/.test((0, eval)(window.__scPageJs)), "custom_shortcuts_page.js runs in this page");
+    await show(base()); window.__scRecCalls = [];
+    pill("dictate").focus(); await sleep(20);
+    ok(calls() === "[]", tag + "a row that only has the focus records nothing: " + calls());
+    await record("dictate", function () { tap("F8", "F8"); }); await sleep(300);
+    ok(over() && document.activeElement === pill("dictate"), tag + "a recorded key, the row is drawn again and has the focus: nothing is held back: " + calls());
+    pill("dictate").blur(); window.__scRecCalls = []; pill("dictate").focus(); await sleep(20);
+    ok(window.__scRecCalls.indexOf(true) < 0, tag + "coming back to that row holds nothing back: " + calls());
+    pill("dictate").click(); await sleep(10); key("keydown", "Escape", "Escape"); await sleep(300);
+    ok(over(), tag + "Escape, the focus stays: over: " + calls());
+    // The page is replaced or closed under a recording.
+    window.__scRecCalls = []; pill("card").click(); await sleep(20);
+    ok(window.__scRecCalls[window.__scRecCalls.length - 1] === true, tag + "a click records");
+    at("card").remove(); await sleep(350);
+    ok(over(), tag + "the row is taken out of the page while it records: over at once: " + calls());
+    await show(base()); window.__scRecCalls = []; pill("card").click(); await sleep(20); window.dispatchEvent(new Event("pagehide")); await sleep(20);
+    ok(over(), tag + "the page goes away while it records: over: " + calls());
+    // The rows of the other shortcuts, the same.
+    await show(base()); window.__scRecCalls = []; actionPill().focus(); await sleep(20);
+    ok(calls() === "[]", tag + "an action's row that only has the focus records nothing: " + calls());
+    actionPill().click(); await sleep(20); ok(window.__scRecCalls[window.__scRecCalls.length - 1] === true, tag + "... a click does");
+    actionPill().remove(); await sleep(350); ok(over(), tag + "... taken out of the page: over: " + calls());
+    await show(base()); window.__scRecCalls = []; actionPill().click(); await sleep(20); key("keydown", "Escape", "Escape"); await sleep(300);
+    ok(over(), tag + "... Escape: over: " + calls());
+  }
+  // The key is fine, the file cannot be written: main has given the keys back.
+  await show(base()); window.__holdStore = false; await record("card", function () { tap("F8", "F8"); }); window.__holdStore = true;
+  ok(over() && !pill("card").classList.contains("cdbx-sc-recording") && err("card") === "The settings file cannot be written.", "a key that cannot be stored ends the recording, with the reason: " + err("card"));
+  // A hidden page, with and without an event, and the limit of 60 s, for both kinds of rows.
+  const setT = window.setTimeout; let hidden = false;
+  Object.defineProperty(document, "hidden", { configurable: true, get: function () { return hidden; } });
+  for (const which of ["Quick write row", "action row"]) {
+    const start = async function () { await show(base()); window.__scRecCalls = []; const p = which === "action row" ? actionPill() : pill("card"); p.click(); await sleep(20); return p; };
+    let p = await start(); hidden = true; document.dispatchEvent(new Event("visibilitychange")); await sleep(20);
+    ok(over() && !p.classList.contains("cdbx-sc-recording"), which + ": the page is hidden: over: " + calls()); hidden = false;
+    p = await start(); hidden = true; await sleep(350); ok(over() && !p.classList.contains("cdbx-sc-recording"), which + ": hidden without an event: over: " + calls()); hidden = false;
+    window.setTimeout = function (f, ms) { return setT(f, ms === 60000 ? 60 : ms); }; p = await start(); await sleep(120); window.setTimeout = setT;
+    ok(over() && !p.classList.contains("cdbx-sc-recording") && !key("keydown", "x", "KeyX").defaultPrevented, which + ": after 60 s it is over: " + calls());
+  }
+  delete document.hidden;
+  // Upstream's own recorders record while they have the focus.
+  const theirs = document.body.appendChild(document.createElement("div")); theirs.tabIndex = 0; theirs.setAttribute("data-keyboard-shortcut-input", "");
+  window.__scRecCalls = []; theirs.focus(); await sleep(20); ok(calls() === "[true]", "an input of Anthropic's records while it has the focus: " + calls());
+  theirs.remove(); await sleep(350); ok(over(), "... until it is taken out of the page: " + calls());
+  window.__hold = null;
+}
+
 async function flagsPanel(flagsItem) {
   flagsItem.click();
   await sleep(140);
@@ -5040,6 +5178,7 @@ async function run() {
       await escTwoPages(items[1], items[3]);
       await modelsPanel(items[4]);
       await shortcutsPanel(items[1], items[5]);
+      await holdKeysSection(items[1], items[5]);
       await flagsPanel(items[6]);
       await drawnCursorRow(items[3], items[6]);
       await cuGlowRow(items[3]);
@@ -5250,6 +5389,7 @@ ${fixture}
 <pre id="cdb-results" hidden></pre>
 <script>
 window.__fixture = ${JSON.stringify(name)};
+window.__scPageJs = ${JSON.stringify(SC_PAGE_JS).replace(/</g, "\\u003c")};
 var results = [];
 var diags = [];
 function ok(cond, what) { results.push((cond ? "PASS " : "FAIL ") + what); }
@@ -5620,6 +5760,7 @@ window.cdbExtra = {
     var st = window.__scState;
     st.boundCount = st.actions.filter(function (a) { return !!a.accelerator; }).length;
     st.activeCount = st.enabled ? st.boundCount : 0;
+    st.holdKeys = window.__hold || null;
     return Promise.resolve(JSON.parse(JSON.stringify(st)));
   },
   customShortcutsSet: function (enabled) {
@@ -5647,6 +5788,21 @@ window.cdbExtra = {
   customShortcutsReset: function () {
     window.cdbExtra.customShortcutsRead();
     window.__scState.actions.forEach(function (a) { a.accelerator = ""; a.scope = a.globalOnly ? "global" : "app"; });
+    return window.cdbExtra.customShortcutsRead();
+  },
+  customShortcutsHoldRead: function () {
+    window.__holdReads = (window.__holdReads || 0) + 1;
+    return Promise.resolve({ ok: true, holdKeys: window.__hold });
+  },
+  customShortcutsHoldBind: function (role, key) {
+    window.__holdCalls.push([role, key]);
+    if (key === "D") return Promise.resolve({ ok: false, error: "You need this key for typing." });
+    if (window.__holdStore === false) return Promise.resolve({ ok: false, ended: true, error: "The settings file cannot be written." });
+    return window.cdbExtra.customShortcutsRead();
+  },
+  customShortcutsHoldApply: function () {
+    window.__holdCalls.push("apply");
+    window.__hold.asking = true;
     return window.cdbExtra.customShortcutsRead();
   },
   customShortcutsRecording: function (active) {

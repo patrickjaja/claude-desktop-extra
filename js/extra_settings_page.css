@@ -1185,6 +1185,15 @@
   background: color-mix(in srgb, var(--cdbx-ink, CanvasText) 8%, transparent);
   overflow-wrap: anywhere;
 }
+.cdbx-sc-hold-host {
+  margin-top: 17px;
+}
+.cdbx-sc-hold-host .cdbx-sec-h {
+  margin-top: 0;
+}
+.cdbx-sc-hold-bar {
+  justify-content: flex-start;
+}
 .cdbx-sc-foot {
   margin-top: 12px;
   display: flex;

@@ -185,6 +185,7 @@ api.customShortcutsRead(); api.customShortcutsSet("yes"); api.customShortcutsSet
 api.customShortcutsBind("voiceMode", "Ctrl+Shift+V"); api.customShortcutsBind(null, undefined);
 api.customShortcutsScope("voiceMode", "global"); api.customShortcutsReset();
 api.customShortcutsRecording("yes"); api.customShortcutsRecording(true);
+api.customShortcutsHoldRead("x"); api.customShortcutsHoldBind("talk", "F8"); api.customShortcutsHoldBind(null, undefined); api.customShortcutsHoldApply({});
 ok(JSON.stringify(calls) === JSON.stringify([
   ["cdb-shortcuts:pref-read"],
   ["cdb-shortcuts:pref-set", false],
@@ -194,7 +195,11 @@ ok(JSON.stringify(calls) === JSON.stringify([
   ["cdb-shortcuts:scope", "voiceMode", "global"],
   ["cdb-shortcuts:reset"],
   ["cdb-shortcuts:recording", false],
-  ["cdb-shortcuts:recording", true]
+  ["cdb-shortcuts:recording", true],
+  ["cdb-shortcuts:hold-read"],
+  ["cdb-shortcuts:hold-bind", "talk", "F8"],
+  ["cdb-shortcuts:hold-bind", "", ""],
+  ["cdb-shortcuts:hold-apply"]
 ]), "customShortcuts methods hit their fixed channels with sanitized boolean/string arguments: " + JSON.stringify(calls));
 calls.length = 0;
 api.jiraSidebarRead(); api.jiraSidebarSet("yes"); api.jiraSidebarSet(true);

@@ -13,16 +13,17 @@ observes the page only on a Wayland session with the Quick write adapter present
 **None of these anchors ship in the desktop `app.asar`.** They are remote claude.ai code, so a green build says
 nothing about them. A missing one logs one line per page load in `claude.ai-web.log` and that part is not drawn.
 
-Desktop side: `cdb-quick-write:status` / `:recheck` / `:run-setup` / `:set-upstream` in `js/extra_settings_main.js` (`__cdbEx_qwView`),
-`quickWriteStatus` / `quickWriteRecheck` / `quickWriteRunSetup` / `quickWriteSetUpstream` in `js/extra_settings_bridge.js`, and the adapter's
-`globalThis.__cdbQuickWrite.status()` / `.recheck()` / `.runSetup(id)`.
+Desktop side: `cdb-quick-write:status` / `:recheck` / `:run-setup` / `:set-upstream` / `:set-route` in `js/extra_settings_main.js` (`__cdbEx_qwView`),
+`quickWriteStatus` / `quickWriteRecheck` / `quickWriteRunSetup` / `quickWriteSetUpstream` / `quickWriteSetRoute` in `js/extra_settings_bridge.js`, and the adapter's
+`globalThis.__cdbQuickWrite.status()` / `.recheck()` / `.runSetup(id)`. The user's own hold keys: `view.keysPage` (the button that calls
+`window.__cdbExtraOpen("shortcuts")` of `js/extra_settings_page.js`) and `view.resets` (`cdb-shortcuts:hold-bind` with an empty key).
 
 What the panel says about a desktop's limits comes only from the helper that runs there (`caps.notes`, `caps.setup`),
 verbatim. Main adds why Quick write is off, refused keys, the last error, and two structural facts (`caps.keys`
 `"chord"`, `caps.hud` `"host"`). "Run" sends a step id and never a command.
 
 The panel opens only on a click on one of our marks. A dot on the heading mark means: a step is open, a key was
-refused, or Quick write is off. The mark is there whenever `status().provided` is true, also with nothing else to say, and where the switch below is offered.
+refused, or Quick write is off. The mark is there whenever `status().provided` is true, also with nothing else to say, and where the choice or the switch below is offered.
 Every "Run" goes through main's own native question (`__cdbEx_confirm`), and a step then rests for 5 s. Texts reach the
 page with the home directory as `~` and other absolute paths as their file name.
 
@@ -68,7 +69,7 @@ section#<a>[data-settings-section-titled]
 | Row id `...-sableOtterDictateHold` / `-sableOtterTalkHold` / `-sableOtterCardHold` | page `findRows` | the three key rows | Falls back to the fiber prop `prefKey` (3 hops up), then to the row's position in its group: `row-id` |
 | `[data-settings-control]` in the row | page `CONTROL` | flex box around the dropdown | `control-<role>`; no mark on that row |
 | Group `[aria-labelledby$="-dictate"]` / `[aria-labelledby$="-write"]` | page `groupOf` | see above | Only the `row-*` warnings and the last fallbacks depend on it |
-| `#general-desktop` | page `apply`, `ownBlock` | first section of Settings > Desktop app | The `section` warning is never logged. Our own heading with the switch for Anthropic's Wayland version is not drawn while upstream's section is absent (GNOME before the rollout): `general-desktop`. The flag can still be set under Settings > Extra > Anthropic |
+| `#general-desktop` | page `apply`, `ownBlock` | first section of Settings > Desktop app | The `section` warning is never logged. Our own heading with the choice and the switch for Anthropic's Wayland version is not drawn while upstream's section is absent (Anthropic's version in use before its rollout): `general-desktop`. The flag can still be set under Settings > Extra > Anthropic, the choice only by hand (`quickWriteRoute`) |
 
 None of the anchors is interface text, except the last-resort title. In another language a page that lost all the
 others shows no mark.
@@ -81,7 +82,7 @@ others shows no mark.
 |---|---|
 | `section-props` | the section was found, but not by its component's props |
 | `section` | Quick write runs, Settings > Desktop app is open, and the section was not found for 4 s |
-| `general-desktop` | the switch for Anthropic's Wayland version is offered, the path is `/settings/desktop`, and neither upstream's section nor `#general-desktop` was there for 4 s. Not logged when the path or `[data-settings-group-title]` moved as well |
+| `general-desktop` | a heading of ours is wanted (`view.own`), the path is `/settings/desktop`, and neither upstream's section nor `#general-desktop` was there for 4 s. Not logged when the path or `[data-settings-group-title]` moved as well |
 | `header` | the section has no `[data-settings-group-header]` around its title |
 | `row-id` | the key groups are there, but no row id ends in a preference name |
 | `row-dictate`, `row-talk`, `row-card` | a mark is wanted on that key and its row was not found |
@@ -119,13 +120,32 @@ so a needed step can be seen. A desktop that nobody serves shows no section, and
 reason is then only in `--diagnose` and the log. Our "off" state is seen when the helper stopped working after page
 load, until the next page load or feature refresh.
 
+## The choice between the two versions
+
+Where `status().choice` is true (our helper runs and Anthropic's version supports the desktop) main adds `route` to the
+view: two radio buttons, saved as `quickWriteRoute.<kde|gnome>`, applied at the next start. It is there whichever version
+runs and whatever the rollout flag says. The adapter decides like upstream does, so these three facts of the bundle must
+be compared on every update (v19.56994.1 names):
+
+| What | Upstream | Ours (`js/quick_write_wayland.js`) |
+|---|---|---|
+| Desktop | `Z_()`: `XDG_CURRENT_DESKTOP` upper-cased, split on `:`, `KDE` before `GNOME`; unset with `KDE_FULL_SESSION` = kde | `deskKey()` |
+| GNOME versions | `M0a=["46","47","48","49","50"]`, compared with the major of claude-native's `sableOtterGnomeVersion()` | `GNOME_THEIRS`, `canAnthropic()` |
+| KDE | `P0a()` asks the portals (RemoteDesktop 2 or newer, Clipboard) when it starts | counted as yes |
+
+Recipe: `grep -aohE '=\["46"[^]]*\]' tmp/app.asar.contents/.vite/build/index*.js` and
+`grep -aohP '.{20}sableOtterGnomeVersion.{200}' tmp/app.asar.contents/.vite/build/index*.js`.
+
 ## The switch for Anthropic's own Wayland version
 
-Where `status().upstream` is true (GNOME, and KDE without our adapter) upstream needs its rollout flag `3834698282`,
-and without it draws no Quick write section. There main adds `rollout` to the view and the panel shows one switch,
-off by default. The page puts a heading of its own (`.cdb-qw-own`) right after `#general-desktop`, with the same mark
-and panel; when upstream's section is there, the mark and the panel move into it and the heading goes. With the flag on
-in the running app, upstream's section gets 4 s to appear first.
+Where Anthropic's version is the only one (`status().upstream`: GNOME 46 to 50, and KDE without our adapter) or the one
+chosen, upstream needs its rollout flag `3834698282`, and without it draws no Quick write section. There main adds
+`rollout` to the view and the panel shows one switch, off by default.
+
+The page puts a heading of its own (`.cdb-qw-own`) with the text `view.own` right after `#general-desktop`, with the same
+mark and panel; when upstream's section is there, the mark and the panel move into it and the heading goes. Unless the
+flag is off in the running app, upstream's section gets 4 s to appear first. `view.own` is set where upstream may have no
+section: Anthropic's version in use, or ours chosen and not able to work.
 
 - On writes `growthbookOverrides["3834698282"] = true` to `claude-desktop-extra.json`, off removes it: the same entry
   and writer as Settings > Extra > Anthropic (`cdb-flags:set` / `:unset`). No gate is rewritten. `.jsonc` wins and locks.
@@ -142,7 +162,7 @@ in the running app, upstream's section gets 4 s to appear first.
 - The flag alone is not enough: the account gate also asks the value flag `982984741` and the managed setting
   `quickWriteEnabled`.
 
-Look at it on GNOME Wayland with `await window.cdbExtra.quickWriteStatus()`: `state: "upstream"` with `rollout`.
+Look at it on GNOME Wayland with `await window.cdbExtra.quickWriteStatus()`: `state: "upstream"` with `rollout`. On KDE Plasma 6.6+: `route`.
 
 On X11 `state()` says `watching: false` and nothing is drawn. The harness
 `scripts/tests/linux/test-quick-write-settings-icon.mjs` models the shape above.
@@ -160,8 +180,43 @@ shapes are in the patch header.
 | Rollout | none | `(!Wayland\|\|flag("3834698282"))` in the account gate that every Quick write consumer asks |
 | Clipboard | 12 direct Electron calls | the controller's own field (`this.clipboard=<platform>.clipboard??<electron>.clipboard`) plus 3 direct uses |
 | HUD window | `new BrowserWindow({...})` | `let n={...},a=this.platform.createWindow?.(n)??new BrowserWindow(n)`, same options |
-| Key hint | `[holdTalk,holdCard].find(...)` | unchanged |
+| Key hint | `[holdTalk,holdCard].find(...)` | unchanged. The patch makes it `.map(...).find(Boolean)`: the text comes from `keyHint()`. Upstream words its own names through a map (`Ge(e)=Me[e]??e`) and shows any other text as it is, one cap per `+`; an own key such as `F8` or `left Ctrl+right Shift` relies on that |
 | Native methods | 19 | 21: `sableOtterAvailable`, `sableOtterReportTaps` (double tap, flag `4059587315`) |
 
 Upstream's page shows the section with `sableOtter.needs` `"login"` or `"extension"` as a hint under "Dictate anywhere"
 (texts `needs_login`, `needs_extension`). Only upstream's own Wayland route sets it; ours never does.
+
+## The bar's own process (GNOME)
+
+**Read in Claude Desktop 19.56994.1** (`launcher.js`, controller chunk `index.chunk-mq0hmi35.js`; names change per release).
+
+[`fix_quick_write_hud_host.nim`](../patches/linux/fix_quick_write_hud_host.nim) puts
+[`quick_write_hud_host.js`](../js/quick_write_hud_host.js) behind `process.env.CDB_QW_HUD_HOST==="1"` at the head of
+`launcher.js`. `hostedWindow()` in [`quick_write_wayland.js`](../js/quick_write_wayland.js) is what upstream's HUD class
+gets for its window on GNOME.
+
+| Anchor | Used for | If it breaks |
+|---|---|---|
+| `launcher.js` starts with `"use strict";`, holds `require("./index.pre.js")` once and is package.json's `main` | build time: the insertion point ahead of userData, lock and crash reporter | The patch fails the build. Not checked by it: another `main` |
+| Window members of the HUD class: `isDestroyed isVisible isFocused show showInactive hide focus destroy setBounds setShape setIgnoreMouseEvents setAlwaysOnTop getNativeWindowHandle on` | `hostedWindow()` | A new one throws: "HUD window failed to open" in `main.log`, no bar |
+| `webContents` members: `on once send focus isDestroyed setBackgroundThrottling setWindowOpenHandler loadURL ipc.handle ipc.removeHandler ipc.on ipc.removeAllListeners session.protocol.isProtocolHandled session.protocol.handle` (class, page loader, page bridge) | the same | the same |
+| Page scheme `claude-ui-generated`, a self-contained page (`default-src 'none'`, font as `data:`) | registered in the bar's process, served from the app | The page does not load: `[quick-write]` load error, no bar |
+| The page bridge's sender check: `senderFrame.url` / `.parent` / `.top` / `.origin`, `processId`, `frameId` | rebuilt in `call()` | Buttons on a card do nothing; `did not pass origin validation` |
+| `render-process-gone` on the page: the card is cancelled and the window destroyed | how the bar reports that it died or got no keyboard | A card that stays "open" without a window |
+| Class names `.foot > .cap` and `.taps` on a card | the key names are hidden (`CSS`) while the card does not have the keyboard, because GNOME then sends those keys to the app | The names are always there |
+| The page's `render` message: an object with `buttons` (array), `keys` (array) and `bodyKind` (`"draft"`, `"kept"`) | `hostedWindow()` gives a card the keyboard when it has a button, is not `"kept"`, and the controller wants `return` taken (`sableOtterSwallow`) | The card takes clicks only, and Enter goes to the app and overwrites a selection |
+| The controller acts on the release of a taken key (`swallowed(vk, down)`), not sooner than 500 ms after the card came up | the host reports press and release | Enter on a card does nothing |
+
+Anthropic's GNOME Shell extension does nothing unless a program owns `com.anthropic.Claude.Dictation`. claude-native
+takes that name in `sableOtterGnomeStart`; the only caller is the chunk with `exports.onWayland`, which
+`initSableOtterLinux` loads only without our native object (checked by `[R]` in `test-quick-write-adapter.mjs`).
+
+```sh
+B=tmp/app.asar.contents; C=$(grep -al 'exports.initSableOtterLinux=' $B/.vite/build/index*.js)
+grep -o '"main": *"[^"]*"' $B/package.json                    # .vite/build/launcher.js
+grep -c 'require("./index.pre.js")' $B/.vite/build/launcher.js  # 1
+grep -aoE '(claude-ui-generated://page|el\("div","(foot|taps)"\)|el\("span","cap",text\))' $C | sort | uniq -c   # all four
+grep -aoE 'createWindow\?\.\([A-Za-z0-9_$]+\)\?\?new.{0,1600}' $C   # read the calls on the new window
+grep -aoE '(bodyKind:"(draft|kept)"|swallowed\([A-Za-z0-9_$]+,[A-Za-z0-9_$]+\)\{if)' $C | sort | uniq -c   # all three
+grep -l 'sableOtterGnomeStart' $B/.vite/build/*.js   # one chunk, the one with exports.onWayland
+```

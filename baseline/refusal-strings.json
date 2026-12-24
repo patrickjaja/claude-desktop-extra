@@ -194,7 +194,7 @@
       "text": "[sableOtter] unsupported Wayland desktop; not starting",
       "status": "neutralised",
       "sites": 1,
-      "reason": "Issue #394 (fix_quick_write_wayland A), replaces 6308bba60944: where our helper serves the session (sway, Hyprland, KDE Plasma 6.6+) the controller starts before this branch; the log is reached only on a Wayland desktop that neither we nor upstream serve.",
+      "reason": "Issue #394 (fix_quick_write_wayland A), replaces 6308bba60944: where our helper serves the session (sway, Hyprland, Umbriel, Wayfire, KDE Plasma 6.6+, GNOME 48+) the controller starts before this branch; the log is reached only on a Wayland desktop that neither we nor upstream serve.",
       "verify": {
         "regex": "if\\(cdbQwNative\\|\\|![\\w$]+\\.[\\w$]+\\(\\)\\)[\\w$]+\\.initSableOtter\\([^;{}]*,\\(async\\(\\)=>!0\\)\\);else if\\(",
         "count": 1

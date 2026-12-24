@@ -126,10 +126,13 @@
     } catch (e) {}
   }
 
+  // Upstream's recorders record while they have the focus. Ours (.cdbx-sc-pill) only
+  // after a click or Enter: they keep the focus afterwards, and a redraw gives it back.
   function isRecordingShortcut() {
     try {
       var ae = document.activeElement;
-      return !!(ae && typeof ae.closest === "function" && ae.closest(RECORDING_INPUT_SEL));
+      var input = ae && typeof ae.closest === "function" ? ae.closest(RECORDING_INPUT_SEL) : null;
+      return !!input && (!input.classList.contains("cdbx-sc-pill") || input.classList.contains("cdbx-sc-recording"));
     } catch (e) {
       return false;
     }
@@ -140,10 +143,14 @@
   // upstream's Desktop app ones) takes or drops focus. Always emit true on
   // focusin so redraws that detach the prior focused pill never leave main out
   // of sync.
-  var lastRecordingNotified = false;
+  // An input that is taken out of the page tells nobody, so it is looked after as long
+  // as main believes in a recording.
+  var lastRecordingNotified = false, recordingWatch = null;
   function notifyRecording(active) {
     var next = active === true;
     lastRecordingNotified = next;
+    if (recordingWatch) { clearInterval(recordingWatch); recordingWatch = null; }
+    if (next) recordingWatch = setInterval(function () { if (document.hidden || !isRecordingShortcut()) notifyRecording(false); }, 200);
     try {
       if (typeof api.customShortcutsRecording === "function") {
         api.customShortcutsRecording(next);
@@ -160,8 +167,10 @@
         if (!isRecordingShortcut() && lastRecordingNotified) notifyRecording(false);
       }, 0);
     }, true);
-    window.addEventListener("blur", function () {
-      if (lastRecordingNotified) notifyRecording(false);
+    ["blur", "pagehide"].forEach(function (type) {
+      window.addEventListener(type, function () {
+        if (lastRecordingNotified) notifyRecording(false);
+      });
     });
   } catch (e) {}
 

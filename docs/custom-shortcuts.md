@@ -4,7 +4,9 @@ Assign optional, user-configurable keyboard shortcuts for **Voice mode**, **New 
 
 To keep upstream and custom behavior cleanly separated, this feature adds its own **Custom Shortcuts** page in **Settings → Extra → Custom Shortcuts** (placed between **Models** and **Anthropic**) plus an opt-in **Custom shortcuts** master switch in **Settings → Extra → Community Features**. Upstream's own **Settings → Desktop app** shortcuts (**Quick Entry** and **Dictation**) are left untouched.
 
-Everything starts **off and unbound** by default. When disabled or unbound, upstream behavior is unchanged.
+The keys you hold for [Quick write](quick-write.md) are on this page too, in a [section of their own](#quick-write-keys) that does not depend on the master switch.
+
+Everything else starts **off and unbound** by default. When disabled or unbound, upstream behavior is unchanged.
 
 ## Actions
 
@@ -33,20 +35,24 @@ Quick write is cancelled with `Escape`. When another app has taken `Escape` as i
 It cancels at every stage: while you speak, while Claude cleans up or writes, and with a card open. Nothing is typed, your clipboard is not touched and no answer is stored. That is more than `Escape` does: during the clean-up of a dictation `Escape` types your words as they are, and on the card that asks to read a window it means "never". Text that is already being pasted cannot be stopped.
 
 - **Global only.** You press the key while another app has the focus, so an in-app shortcut would never fire.
-- **The key is held all the time**, not only while you dictate: no other app gets it while Claude runs (for X11 see the next point). Pick one you do not need elsewhere.
-- **While you hold the Quick write key, any other key cancels**, by Anthropic's own rule: on X11, sway and Hyprland every key, on KDE Plasma the `Ctrl` or `Alt` you add. So your key cancels in each hold, but on X11 the app you are in receives the key press. What this key is for is the time after you let go: the clean-up, the writing and an open card, and a dictation you keep on with a double tap. This point is about the versions for X11, sway, Hyprland and KDE Plasma 6.6+; Anthropic's own Wayland version was not tested here.
-- **The hold key counts as a modifier.** `Ctrl+Alt+Q` matches while you hold Dictate (Right Ctrl) or Type (Right Alt, unless it is AltGr on your layout). For Speak (Right Ctrl + Right Shift) the match is `Ctrl+Alt+Shift+Q`. After you let go, press the key as you set it.
+- **The key is held all the time**, not only while you dictate: no other app gets it while Claude runs. Pick one you do not need elsewhere.
+- **While you still hold the Quick write key,** other keys cancel too, by Anthropic's own rule: on X11, sway, Hyprland, Umbriel and Wayfire every key (on Wayfire not one pressed while the mouse moves), on KDE Plasma the `Ctrl` or `Alt` you add. So your key cancels in each hold, and the app you are in does not get it. Another key does reach the app on X11. This action is for the time after you let go: the clean-up, the writing, an open card, and a dictation you keep on with a double tap.
+- **GNOME, with this package's version:** no other key cancels a hold, `Escape` included. Your key is the only one that does, at every stage.
+- **Anthropic's own Wayland version:** what other keys do during a hold was not tested here.
+- **The hold key counts as a modifier** when it is `Ctrl`, `Shift` or `Alt`; function keys do not. With `Ctrl+Alt+Q` set, press `Alt+Q` while you hold Dictate (Right Ctrl), or `Ctrl+Q` while you hold Type (Right Alt, unless it is AltGr on your layout). While you hold Speak (Right Ctrl + Right Shift), `Alt+Q` works on X11; on Wayland the match there is `Ctrl+Alt+Shift+Q`, so any other press cancels too, but the app gets it. After you let go, press the key as you set it.
 - **KDE Plasma:** when another program owns `Escape`, `Escape` still cancels while you hold Right Ctrl or Right Ctrl + Right Shift, unless that program owns the combination as well. After you let go it does not; use this key then.
 
 | Session | What to do |
 |---------|------------|
 | X11 | Record a key in the settings row |
-| KDE Plasma | Record a key in the settings row. Below 6.6 it cancels [Anthropic's own Quick write](quick-write.md#where-it-works), where that is offered to you |
+| KDE Plasma, with this package's version or [Anthropic's](quick-write.md#where-it-works) | Record a key in the settings row |
 | sway | Add the bind below: sway gives apps no Global keys |
 | Hyprland | Add the bind below: a Global key fires there only through a bind of your own |
+| Umbriel | Add the bind below. Umbriel also has a portal for Global keys, which was not tried |
+| Wayfire | Add the two lines below: Wayfire gives apps no Global keys |
+| GNOME Wayland, with [this package's version](quick-write.md#quick-write-on-gnome) or [Anthropic's](quick-write.md#anthropics-version-on-gnome) | Best: [bind the command in GNOME](#global-keys-on-gnome-wayland). GNOME 48 or newer can also take a key from the settings row. Do not use a key that Quick write has already (F7, F8 and F9 unless you changed them): GNOME says nothing, and only one of the two works |
 | Any of these Wayland desktops with `CLAUDE_USE_XWAYLAND=1` | Bind the command in the desktop: a Global key fires only while an X11 window has the focus |
-| GNOME Wayland, where [Anthropic's own Quick write](quick-write.md#gnome) runs | Best: [bind the command in GNOME](#global-keys-on-gnome-wayland). GNOME 48 or newer can also take a key from the settings row |
-| niri, Umbriel, COSMIC, others | Nothing: [Quick write is not available there](quick-write.md#where-it-works), and the action does nothing |
+| niri, COSMIC, others | Nothing: [Quick write is not available there](quick-write.md#where-it-works), and the action does nothing |
 
 **sway** (`~/.config/sway/config`):
 
@@ -66,7 +72,34 @@ bind = CTRL ALT, Q, exec, claude-desktop --trigger-shortcut cancel-quick-write
 hl.bind("CTRL + ALT + Q", hl.dsp.exec_cmd("claude-desktop --trigger-shortcut cancel-quick-write"))
 ```
 
+**Umbriel** (`[keybinds]` in `~/.config/umbriel/config.toml`):
+
+```toml
+"Ctrl+Alt+Q" = "spawn claude-desktop --trigger-shortcut cancel-quick-write"
+```
+
+**Wayfire** (`[command]` in `~/.config/wayfire.ini`, with `command` in the list of `plugins`):
+
+```ini
+binding_cancel_quick_write = <ctrl> <alt> KEY_Q
+command_cancel_quick_write = claude-desktop --trigger-shortcut cancel-quick-write
+```
+
 The command needs **Enable custom shortcuts** to be on, but no key in the settings row. For a named profile use `claude-desktop --profile=NAME --trigger-shortcut cancel-quick-write`, for an AppImage its path in place of `claude-desktop`. The settings page shows the command for the profile and package you run.
+
+## Quick write keys
+
+Three rows, Dictate, Speak and Type, for the keys you hold in Claude Desktop Extra's version of Quick write. What each desktop can use, and the limits, are in [Your own keys](quick-write.md#your-own-keys).
+
+- **No switch.** Quick write always has a key and is turned on in its own settings, so **Enable custom shortcuts** has no effect here. If you set nothing, the keys chosen in Anthropic's menus count, or F8, F9 and F7 on GNOME.
+- **Recording:** click a row, press the key and let go. It takes one key, also `Ctrl`, `Shift` or `Alt` alone, or two of those, and tells left from right. GNOME takes function keys and combinations instead. `Escape` cancels, `Backspace` or the `×` goes back to the default. While you record, Quick write gives its keys back, so that you can also record the key in use.
+- **Read only** on X11 and where Anthropic's version runs: the rows show the keys of Anthropic's menus. A key of your own that is stored for another desktop can be removed there.
+- **Conflicts:** a key of another mode, of a custom shortcut, of Quick Entry or of Claude's dictation is refused, and a custom shortcut cannot take a Quick write key. A key that your desktop or another app has is reported in the row, where the desktop tells. On Hyprland with an `hyprland.conf` that includes a binding inside a submap, for example: F8 is already used by your Hyprland configuration ("x" in the submap "resize"). Pick another key.
+- **GNOME:** the rows change first; **Apply (GNOME asks once)** opens GNOME's window for all of them.
+- **Reset all shortcuts** resets these rows too, also keys stored for another desktop. GNOME asks once if it has to change a key.
+- A held key cannot be triggered with `--trigger-shortcut`.
+
+Stored as `holdKeys`, see [below](#configuration-schema-claude-desktop-extrajson--jsonc).
 
 ## Stop Computer Use
 
@@ -116,7 +149,7 @@ Each action can be set to **In-app** or **Global** (**Cancel Quick write** and *
 | **XWayland** (`CLAUDE_USE_XWAYLAND=1`) | Works natively inside Claude | Reaches X11/XWayland-focused windows | Compositor keybind calling `claude-desktop --trigger-shortcut <slug>` for Wayland-native focus |
 | **KDE Plasma Wayland** | Works natively inside Claude | Works, taken straight from KDE (`kglobalaccel`), without a dialog. See [Global keys on KDE Plasma](#global-keys-on-kde-plasma) | KWin custom shortcut running `claude-desktop --trigger-shortcut <slug>` |
 | **GNOME Wayland (48+)** | Works natively inside Claude | Through the desktop's portal (`org.freedesktop.portal.GlobalShortcuts`), after you confirm GNOME's prompt once. See [Global keys on GNOME Wayland](#global-keys-on-gnome-wayland) | GNOME Settings → Keyboard → Custom Shortcuts → `claude-desktop --trigger-shortcut <slug>` |
-| **wlroots / Sway / Niri / River / older GNOME (<48)** | Works natively inside Claude | `xdg-desktop-portal-wlr` exposes no `GlobalShortcuts` portal; Claude detects this dynamically and reports **In-app** + CLI guidance | Bind `claude-desktop --trigger-shortcut <slug>` in `~/.config/sway/config`, `niri`, etc. (~5–25 ms socket roundtrip) |
+| **wlroots / Sway / Wayfire / Niri / River / older GNOME (<48)** | Works natively inside Claude | `xdg-desktop-portal-wlr` exposes no `GlobalShortcuts` portal; Claude detects this dynamically and reports **In-app** + CLI guidance | Bind `claude-desktop --trigger-shortcut <slug>` in `~/.config/sway/config`, `niri`, etc. (~5–25 ms socket roundtrip) |
 | **Hyprland** | Works natively inside Claude | Portal behavior varies by `xdg-desktop-portal-hyprland` build | Add `bind = SUPER SHIFT, V, exec, claude-desktop --trigger-shortcut voice-mode` in `hyprland.conf` |
 
 For named profiles (`--profile=NAME`), `--trigger-shortcut` connects to the active profile's socket automatically when `--profile=NAME` or `claude-desktop-NAME` is used.
@@ -144,7 +177,7 @@ For another action use its slug from the table above, such as `stop-computer-use
 
 **A key in the settings row** goes through GNOME's portal, on GNOME 48 or newer only. GNOME asks once, and the key counts only after you confirm it there. Claude does not learn what you answered, so the row says "registered" either way. Do not use function keys this way: only one of them can work.
 
-Cancel Quick write calls the same code in Anthropic's version as in ours, but it was not tried on GNOME yet.
+Cancel Quick write works with both versions of Quick write; with Anthropic's it was not tried on GNOME yet.
 
 ## Configuration schema (`claude-desktop-extra.json` / `.jsonc`)
 
@@ -163,12 +196,15 @@ Settings are saved per profile under `customShortcuts` in `~/.config/Claude/clau
       // Always global
       "cancelQuickWrite": "Ctrl+Alt+Q",
       "stopComputerUse": "Ctrl+Alt+J"
-    }
+    },
+    // The keys you hold for Quick write: dictate, talk (Speak), card (Type)
+    "holdKeys": { "dictate": "F8", "talk": "RightCtrl+RightShift" }
   }
 }
 ```
 
 - Setting `"customShortcuts": false` in `.jsonc` disables and locks the entire feature and all bindings.
+- `holdKeys` values: `RightCtrl`, `RightShift`, `RightAlt`, `LeftCtrl`, `LeftShift`, `LeftAlt`, two of them with `+`, `F1` to `F24`, `Pause`, `ScrollLock`, `Insert`, `Menu`, and on GNOME also combinations such as `Ctrl+Alt+D`. A key a desktop cannot use counts as not set there. `"customShortcuts": false` means the default keys, locked. A key in the `.jsonc` locks its row only.
 - Setting only `"bindings"` in `.jsonc` locks only those specific action rows while leaving the master switch editable.
 
 ## Implementation files
@@ -176,5 +212,6 @@ Settings are saved per profile under `customShortcuts` in `~/.config/Claude/clau
 - [`patches/community/add_feature_custom_shortcuts.nim`](../patches/community/add_feature_custom_shortcuts.nim)
 - [`js/custom_shortcuts_main.js`](../js/custom_shortcuts_main.js)
 - [`js/custom_shortcuts_page.js`](../js/custom_shortcuts_page.js)
+- [`js/quick_write_wayland.js`](../js/quick_write_wayland.js) (hands the Quick write keys to the desktop's helper)
 - [`patches/core/fix_quick_entry_cli_toggle.nim`](../patches/core/fix_quick_entry_cli_toggle.nim) & [`scripts/claude-desktop-launcher.sh`](../scripts/claude-desktop-launcher.sh) (`shortcut:<slug>` socket & `--trigger-shortcut`)
 - [`js/extra_settings_bridge.js`](../js/extra_settings_bridge.js) & [`js/extra_settings_page.js`](../js/extra_settings_page.js) (**Settings → Extra → Custom Shortcuts**)

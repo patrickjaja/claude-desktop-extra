@@ -19,16 +19,20 @@
  *                 upstream's page stays as it is; Escape inside it or a second
  *                 click closes it, and closing Settings forgets it.
  *   key marks     a rainbow star left of a key dropdown that has no effect here
- *                 (keys set in the desktop's dialog) or whose key was refused;
+ *                 (keys set in the desktop's dialog), whose key was refused, or
+ *                 that an own key (Settings > Extra > Custom Shortcuts) replaces;
  *                 tooltip on hover and focus, a click opens the panel.
  *
- *   own block     where Anthropic's own Wayland version waits for its rollout
- *                 (view.rollout: GNOME, KDE where our adapter does not serve) the
- *                 panel holds one opt-in switch for it. Upstream draws no Quick
- *                 write section then, so a small heading of ours with the same mark
- *                 stands after the page's first section until upstream's is there.
+ *   choice        where two versions can run (view.route: KDE, GNOME) the panel
+ *                 starts with who provides Quick write, Claude Desktop Extra or
+ *                 Anthropic: two radio buttons, saved for the next start.
+ *   switch        where Anthropic's own Wayland version waits for its rollout
+ *                 (view.rollout) one opt-in switch for it.
+ *   own block     upstream may draw no Quick write section then, so a small
+ *                 heading of ours with the same mark and the text view.own stands
+ *                 after the page's first section until upstream's is there.
  *
- * On X11, where our adapter does not serve the session and no switch is offered,
+ * On X11, where our adapter does not serve the session and nothing is offered,
  * or (except for that block) where the section is absent: nothing.
  * No upstream node is changed, hidden or moved; ours are extra children.
  * All sentences come from main (__cdbEx_qwView in js/extra_settings_main.js)
@@ -163,9 +167,11 @@
   var own = null;        // our heading where upstream has no section
   var lateSince = 0;     // since when upstream's section is due and not there
   var switchError = "";
+  var routeError = "";
+  var keyError = "";
 
   // An outcome line is for the moment: reopening starts clean.
-  function close() { open = false; result = ""; failedStep = null; switchError = ""; }
+  function close() { open = false; result = ""; failedStep = null; switchError = routeError = keyError = ""; }
   function active() { return !!view && view.ok === true && view.icon === true; }
 
   // ---- tooltip ---------------------------------------------------------------
@@ -253,10 +259,10 @@
     try { navigator.clipboard.writeText(text).then(function () { done("Copied"); }, select); } catch (e) { select(); }
   }
   function drawPanel() {
-    var steps = arr(view.setup), problems = arr(view.problems), help = arr(view.help), lines = arr(view.lines);
+    var steps = arr(view.setup), actions = arr(view.actions), problems = arr(view.problems), help = arr(view.help), lines = arr(view.lines);
     // Everything but the steps counts towards the few lines shown at once.
     var room = Math.max(0, MAX_LINES - (view.intro ? 1 : 0) - problems.length - help.length);
-    var sig = JSON.stringify([view.desktop, view.intro, steps, problems, lines, help, view.recheck, busy, result, showAll, failedStep, view.rollout, switchError]);
+    var sig = JSON.stringify([view.desktop, view.intro, steps, actions, problems, lines, help, view.recheck, busy, result, showAll, failedStep, view.rollout, switchError, view.route, routeError, view.keysPage, view.resets, keyError]);
     if (!panel) {
       panel = el("div", "cdb-qw-panel");
       panel.id = "cdb-qw-panel";
@@ -287,30 +293,15 @@
     panel.appendChild(head);
     if (view.intro) panel.appendChild(el("div", "cdb-qw-line cdb-qw-intro", view.intro));
 
+    if (view.route) drawRoute(view.route);
     if (view.rollout) drawSwitch(view.rollout);
+    if ((view.route && view.route.pending === true) || (view.rollout && view.rollout.pending === true)) drawRestart();
     if (steps.length) panel.appendChild(el("div", "cdb-qw-step-h", steps.length === 1 ? "One step needed" : steps.length + " steps needed"));
     steps.forEach(function (s, i) {
       panel.appendChild(el("div", "cdb-qw-line cdb-qw-step", s.text));
       var row = el("div", "cdb-qw-cmd");
-      if (typeof s.command === "string") {
-        var code = el("code", "", s.command);
-        var btn = el("button", "cdb-qw-btn", "Copy");
-        btn.type = "button";
-        btn.setAttribute("data-k", "copy" + i);
-        btn.setAttribute("aria-label", "Copy the command");
-        btn.addEventListener("click", function () { copy(s.command, code, btn); });
-        row.appendChild(code);
-        row.appendChild(btn);
-      }
-      if (s.run === true && typeof api.quickWriteRunSetup === "function") {
-        var run = el("button", "cdb-qw-btn", busy === "run:" + s.id ? "Running..." : "Run");
-        run.type = "button";
-        run.setAttribute("data-k", "run" + s.id);
-        // aria-disabled, not disabled: the button keeps the focus.
-        if (busy) run.setAttribute("aria-disabled", "true");
-        run.addEventListener("click", function () { runStep(s.id); });
-        row.appendChild(run);
-      }
+      if (typeof s.command === "string") drawCommand(row, s.command, "copy" + i);
+      if (s.run === true) drawRun(row, s.id, "Run");
       if (row.firstChild) panel.appendChild(row);
       if (failedStep && failedStep.id === s.id) {
         var say = el("div", "cdb-qw-line cdb-qw-problem", failedStep.text);
@@ -320,7 +311,14 @@
     });
     problems.forEach(function (t) { panel.appendChild(el("div", "cdb-qw-line cdb-qw-problem", t)); });
     help.forEach(function (t) { panel.appendChild(el("div", "cdb-qw-line", t)); });
-    if (view.recheck === true || result || (busy && busy !== "switch")) {
+    // Possible, not needed: a plain button, no step.
+    actions.forEach(function (a) {
+      var row = el("div", "cdb-qw-cmd");
+      drawRun(row, a.id, a.text);
+      if (row.firstChild) panel.appendChild(row);
+    });
+    if (view.keysPage === true) drawKeys();
+    if (view.recheck === true || result || busy === "check" || busy.indexOf("run:") === 0) {
       var bar = el("div", "cdb-qw-bar");
       var again = el("button", "cdb-qw-btn", busy === "check" ? "Checking..." : "Check again");
       again.type = "button";
@@ -353,9 +351,102 @@
     }
   }
 
-  // Anthropic's own Wayland version: the switch, what it says now, and a restart
-  // while the running app does not have it yet.
+  // The button that has the helper do a step or an action, by its id.
+  function drawRun(row, id, label) {
+    if (typeof api.quickWriteRunSetup !== "function") return;
+    var run = el("button", "cdb-qw-btn", busy === "run:" + id ? "Running..." : label);
+    run.type = "button";
+    run.setAttribute("data-k", "run" + id);
+    // aria-disabled, not disabled: the button keeps the focus.
+    if (busy) run.setAttribute("aria-disabled", "true");
+    run.addEventListener("click", function () { runStep(id); });
+    row.appendChild(run);
+  }
+
+  // A command as text, with Copy.
+  function drawCommand(row, command, key) {
+    var code = el("code", "", command);
+    var btn = el("button", "cdb-qw-btn", "Copy");
+    btn.type = "button";
+    btn.setAttribute("data-k", key);
+    btn.setAttribute("aria-label", "Copy the command");
+    btn.addEventListener("click", function () { copy(command, code, btn); });
+    row.appendChild(code);
+    row.appendChild(btn);
+  }
+
+  // Who provides Quick write here: two radio buttons, what differs under each,
+  // and what a change still needs.
+  function drawRoute(rt) {
+    var locked = !!rt.lock;
+    var box = el("div", "cdb-qw-route");
+    box.setAttribute("role", "radiogroup");
+    var name = el("div", "cdb-qw-route-h", "Who provides Quick write on this desktop");
+    name.id = "cdb-qw-route-name";
+    box.setAttribute("aria-labelledby", name.id);
+    box.appendChild(name);
+    arr(rt.options).forEach(function (o) {
+      var row = el("label", "cdb-qw-choice");
+      var r = el("input");
+      r.type = "radio";
+      r.name = "cdb-qw-route";
+      r.value = String(o.id);
+      r.checked = o.id === rt.chosen;
+      r.disabled = locked;
+      r.setAttribute("data-k", "route-" + o.id);
+      var said = el("span", "cdb-qw-choice-t", o.text);
+      said.id = "cdb-qw-route-" + o.id;
+      r.setAttribute("aria-label", String(o.name));
+      r.setAttribute("aria-describedby", said.id);
+      if (busy) r.setAttribute("aria-disabled", "true");
+      // Drawn from main's answer only: a click that is not saved does not stay.
+      r.addEventListener("click", function (ev) { if (busy) ev.preventDefault(); });
+      r.addEventListener("change", function () { setRoute(o.id); });
+      row.appendChild(r);
+      var body = el("span", "cdb-qw-choice-b");
+      body.appendChild(el("span", "cdb-qw-choice-n", o.name + (o.standard === true ? " (default)" : "")));
+      body.appendChild(said);
+      row.appendChild(body);
+      box.appendChild(row);
+    });
+    panel.appendChild(box);
+    if (rt.line) panel.appendChild(el("div", "cdb-qw-line cdb-qw-route-state", rt.line)).setAttribute("role", "status");
+    if (routeError) panel.appendChild(el("div", "cdb-qw-line cdb-qw-problem", routeError)).setAttribute("role", "status");
+    arr(rt.after).forEach(function (a, i) {
+      panel.appendChild(el("div", "cdb-qw-line cdb-qw-after", a.text));
+      if (typeof a.command !== "string") return;
+      drawCommand(panel.appendChild(el("div", "cdb-qw-cmd")), a.command, "after" + i);
+    });
+  }
+  function setRoute(id) {
+    if (busy || typeof api.quickWriteSetRoute !== "function") return;
+    busy = "route";
+    routeError = "";
+    apply();
+    function end(r) {
+      busy = "";
+      if (r && r.ok === true) view = r;
+      else routeError = "This could not be saved" + (r && typeof r.error === "string" && r.error ? ": " + r.error : ".");
+      safeApply();
+    }
+    Promise.resolve().then(function () { return api.quickWriteSetRoute(id); }).then(end, function () { end(null); });
+  }
+  // The running app does not have a change yet.
+  function drawRestart() {
+    if (typeof api.appRelaunch !== "function") return;
+    var bar = el("div", "cdb-qw-bar");
+    var again = el("button", "cdb-qw-btn", "Restart Claude");
+    again.type = "button";
+    again.setAttribute("data-k", "restart");
+    again.addEventListener("click", function () { api.appRelaunch(); });
+    bar.appendChild(again);
+    panel.appendChild(bar);
+  }
+
+  // Anthropic's own Wayland version: why Quick write is off, the switch and what
+  // it says now.
   function drawSwitch(ro) {
+    if (ro.off) panel.appendChild(el("div", "cdb-qw-line cdb-qw-problem", ro.off));
     var row = el("div", "cdb-qw-opt");
     var name = el("span", "", "Use Anthropic's Quick write on Wayland now");
     name.id = "cdb-qw-switch-name";
@@ -374,15 +465,6 @@
     say.setAttribute("role", "status");
     panel.appendChild(say);
     if (switchError) panel.appendChild(el("div", "cdb-qw-line cdb-qw-problem", switchError));
-    if (ro.pending === true && typeof api.appRelaunch === "function") {
-      var bar = el("div", "cdb-qw-bar");
-      var again = el("button", "cdb-qw-btn", "Restart Claude");
-      again.type = "button";
-      again.setAttribute("data-k", "restart");
-      again.addEventListener("click", function () { api.appRelaunch(); });
-      bar.appendChild(again);
-      panel.appendChild(bar);
-    }
   }
   function setUpstream(on) {
     if (busy || typeof api.quickWriteSetUpstream !== "function") return;
@@ -396,6 +478,37 @@
       safeApply();
     }
     Promise.resolve().then(function () { return api.quickWriteSetUpstream(on); }).then(end, function () { end(null); });
+  }
+
+  // The keys of our version: the page where they are set, and back to the menu here.
+  function drawKeys() {
+    var row = el("div", "cdb-qw-cmd cdb-qw-keys");
+    function add(k, text, fn) {
+      var b = el("button", "cdb-qw-btn", text);
+      b.type = "button";
+      b.setAttribute("data-k", k);
+      if (busy) b.setAttribute("aria-disabled", "true");
+      b.addEventListener("click", function () { if (!busy) fn(); });
+      row.appendChild(b);
+    }
+    if (typeof window.__cdbExtraOpen === "function") add("keys", "Change the Quick write keys", function () { window.__cdbExtraOpen("shortcuts"); });
+    if (typeof api.customShortcutsHoldBind === "function") arr(view.resets).forEach(function (role) {
+      add("reset-" + role, ROLE_NAMES[role] + ": use the key chosen here", function () { resetKey(role); });
+    });
+    if (row.firstChild) panel.appendChild(row);
+    if (keyError) panel.appendChild(el("div", "cdb-qw-line cdb-qw-problem", keyError)).setAttribute("role", "status");
+  }
+  function resetKey(role) {
+    busy = "key";
+    keyError = "";
+    apply();
+    function end(r) {
+      busy = "";
+      if (!r || r.ok !== true) keyError = "This could not be changed" + (r && typeof r.error === "string" && r.error ? ": " + r.error : ".");
+      safeApply();
+      read();
+    }
+    Promise.resolve().then(function () { return api.customShortcutsHoldBind(role, ""); }).then(end, function () { end(null); });
   }
 
   function recheck() {
@@ -457,12 +570,13 @@
     lateSince = 0;
   }
 
-  // Our heading, in place, or null. With the flag already on in the running app
-  // upstream may only be late with its section: it gets MISSING_MS first.
+  // Our heading, in place, or null. Unless its flag is off in the running app
+  // upstream may only be late with its section: it gets MISSING_MS first. A
+  // heading that is there stays until upstream's comes.
   function ownBlock() {
     var first = document.getElementById(FIRST);
     if (!first || !first.parentNode) return null;
-    var due = view.rollout.running !== false;
+    var due = !own && !(view.rollout && view.rollout.running === false);
     if (!due) lateSince = 0;
     else {
       if (!lateSince) lateSince = Date.now();
@@ -476,7 +590,7 @@
       t.setAttribute("aria-level", "3");
       own.appendChild(el("div", "cdb-qw-own-t"));
     }
-    var text = String((view.rollout.running === true && view.rollout.on === true ? view.missing : view.rollout.line) || "") + (view.rollout.pending === true ? " Not applied yet." : "");
+    var text = String(view.own);
     if (own.children[1].textContent !== text) own.children[1].textContent = text;
     if (first.nextSibling !== own) first.parentNode.insertBefore(own, first.nextSibling);
     return own;
@@ -487,14 +601,14 @@
   function lost() {
     if (document.getElementById(FIRST)) return view && view.running ? "section" : "";
     var path = document.documentElement.getAttribute("data-cdb-test-path") || String(location.pathname || "");
-    return active() && view.rollout && PAGE.test(path) ? FIRST : "";
+    return active() && view.own && PAGE.test(path) ? FIRST : "";
   }
 
   function apply() {
     var title = document.querySelector(TITLE) ? findTitle() : null;
     var sec = title && title.closest("section");
     if (!sec) {
-      if (active() && view.rollout && document.getElementById(FIRST)) {
+      if (active() && view.own && document.getElementById(FIRST)) {
         if (!poll) { poll = setInterval(read, POLL_MS); read(); }
         if (!ownBlock()) { removeAll(); return; }
         ROLES.forEach(function (role) { setMark(role, null); });
@@ -539,9 +653,10 @@
   // The heading mark in `host`, and the open panel right after `header`.
   function drawHead(host, header) {
     var attention = typeof view.attention === "string" ? view.attention : "";
+    var what = view.route ? "Choose who provides Quick write on this desktop" : view.rollout ? "Switch on Quick write for this desktop" : "";
     var head = setMark("head", host, false,
-      open ? "" : attention || (view.rollout ? "Switch on Quick write for this desktop" : "What is different on this desktop"),
-      (attention ? attention + " " : "") + (view.rollout ? "Extra: switch on Quick write for this desktop" : "Extra: what is different for Quick write on this desktop"));
+      open ? "" : attention || what || "What is different on this desktop",
+      (attention ? attention + " " : "") + "Extra: " + (what ? what.charAt(0).toLowerCase() + what.slice(1) : "what is different for Quick write on this desktop"));
     if (head.classList.contains("cdb-qw-attn") !== !!attention) head.classList.toggle("cdb-qw-attn", !!attention);
     if (head.getAttribute("aria-expanded") !== String(open)) head.setAttribute("aria-expanded", String(open));
     if (open) {

@@ -286,7 +286,7 @@ function _targetEnv(r){
   for(k in process.env)e[k]=process.env[k];
   // The desktop compositor's IPC sockets too: a terminal on the target could
   // otherwise `swaymsg exec` / `hyprctl dispatch exec` onto the user's desktop.
-  ["GDK_BACKEND","QT_QPA_PLATFORM","SDL_VIDEODRIVER","ELECTRON_OZONE_PLATFORM_HINT","MOZ_ENABLE_WAYLAND","WAYLAND_SOCKET","SWAYSOCK","I3SOCK","HYPRLAND_INSTANCE_SIGNATURE","NIRI_SOCKET","UMBRIEL_SOCKET",other].forEach(function(v){delete e[v]});
+  ["GDK_BACKEND","QT_QPA_PLATFORM","SDL_VIDEODRIVER","ELECTRON_OZONE_PLATFORM_HINT","MOZ_ENABLE_WAYLAND","WAYLAND_SOCKET","SWAYSOCK","I3SOCK","HYPRLAND_INSTANCE_SIGNATURE","NIRI_SOCKET","UMBRIEL_SOCKET","WAYFIRE_SOCKET","WAYFIRE_CONFIG_FILE",other].forEach(function(v){delete e[v]});
   for(k in pin)e[k]=pin[k];
   if(X&&!_hasOwn.call(x,"WAYLAND_DISPLAY")&&!_hasOwn.call(x,"WAYLAND_SOCKET"))e.WAYLAND_SOCKET="";
   for(k in x)e[k]=x[k];

@@ -75,8 +75,8 @@ for (const bin of [PATCH_CS, PATCH_QE]) {
 // The parts of upstream's Quick write controller chunk (v19.56994.1) that
 // sub-patch B reads. Never called here.
 const CONTROLLER_CHUNK = `
-function __qwChunk(n,t,ze,exports){class C{constructor(){this.hold={key:"talk",from:0,until:null,strayed:!1}}
-nativeEvent(e){if(e.kind==="tap"||e.kind==="second-tap")this.tapped(e.kind==="second-tap");else if(e.kind==="hold"&&e.key==="talk"){if(e.down===!0){if(this.platform.keyMayBeInjected?.())return;this.hold={key:e.key,from:Date.now(),until:null,strayed:!1}}else this.hold.until=Date.now(),this.x()}else e.kind==="stray"?(this.hold.strayed=!0,this.y()):this.z()}
+function __qwChunk(n,t,ze,exports){class C{constructor(){this.config={enabled:!1,holdTalk:"off",holdCard:"off",holdDictate:"off"},this.hold={key:"talk",from:0,until:null,strayed:!1}}on(e,t){(this.listeners[e]??=[]).push(t)}
+nativeEvent(e){if(e.kind==="tap"||e.kind==="second-tap")this.tapped(e.kind==="second-tap");else if(e.kind==="hold"&&e.key==="talk"){if(e.down===!0){if(this.platform.keyMayBeInjected?.())return;this.hold={key:e.key,from:Date.now(),until:null,strayed:!1}}else this.hold.until=Date.now(),this.emit("hold",{key:e.key==="talk"?"tell":e.key,down:e.down===!0})}else e.kind==="stray"?(this.hold.strayed=!0,this.y()):this.z()}
 get isLatched(){return this.hold.latched===!0&&this.hold.until===null}tapped(e){this.hold={key:"dictate",from:Date.now(),until:null,strayed:!1,latched:!0},this.x()}unlatch(){this.isLatched&&(this.hold.until=Date.now(),this.emit("hold",{key:"dictate",down:!1}))}
 async start(e,t){let n=this.hold;if(n.strayed)return"busy"}
 toIdle(){this.state.kind==="requesting"&&clearTimeout(this.state.timeout),this.state={kind:"idle"},this.away=null,this.stopWatchingForeground(),this.disarm()}
@@ -152,6 +152,9 @@ const csModFile = join(csModDir, "bundle.cjs");
     ["a stray hold starts anyway", 'if(n.strayed)return"busy"', ""],
     ["a hold without a start time", "from:Date.now()", "at:Date.now()"],
     ["a renamed state", "this.away=null", "this.gone=null"],
+    ["another hold event", '?"tell":', '?"talk":'],
+    ["listeners kept elsewhere", "this.listeners[e]", "this.heard[e]"],
+    ["renamed hold keys", 'holdCard:"off"', 'holdType:"off"'],
     ["Computer Use: Escape falls through elsewhere", "yI--:nTi()}", "yI--:tTi()}"],
     ["Computer Use: the Escape stop moved", "[cu-esc] escape pressed", "[cu-esc] escape"],
     ["Computer Use: the stop checks another callback", "nTi(){Jwi&&", "nTi(){eS&&"],
@@ -773,10 +776,56 @@ function loadMainHarness(opts = {}) {
   c = globalThis.__cdbQuickWriteController = controller("idle");
   c.hold.from = 0;
   await h.api.trigger("cancel-quick-write", "socket");
-  delete globalThis.__cdbQuickWriteController;
+  globalThis.__cdbQuickWriteController = undefined;
   const none = await h.api.trigger("cancel-quick-write", "socket");
   ok(c.events.length === 0 && none.ok && !none.cancelled, "no key pressed yet, or no Quick write in this session: nothing");
   ok(h.execJsCalls.length === js && h.winFocusCalls() === focus, "the page is never asked and no window is focused");
+
+  // X11: upstream lets go of the held modifiers for the apps once a hold counts,
+  // so the key arrives without them. It is taken in that form while the hold lasts.
+  {
+    const heard = {}, emit = (ev, p) => heard[ev].forEach((f) => f(p));
+    const keys = () => [...h.registeredGlobals.keys()].sort();
+    const hold = (key, down = true, more = {}) => { emit("hold", { key, down, ...more }); return keys(); };
+    c = globalThis.__cdbQuickWriteController = Object.assign(controller("listening"), {
+      on(ev, f) { (heard[ev] ??= []).push(f); },
+      config: { holdTalk: "right-control+right-shift", holdCard: "right-option", holdDictate: "right-control" }
+    });
+    ok(globalThis.__cdbQuickWriteController === c && sameJson(keys(), ["Control+F9"]), "a controller is set: it is kept, no key more is taken");
+    const all = [];
+    for (const [accel, key] of [["Ctrl+K", "dictate"], ["Ctrl+Shift+K", "tell"], ["Ctrl+Shift+K", "dictate"], ["Alt+K", "card"], ["Ctrl+Alt+Q", "tell"], ["Alt+K", "dictate"]]) {
+      call("bind", ID, accel);
+      const own = keys();
+      all.push([hold(key).filter((k) => !own.includes(k)), sameJson(hold(key, false), own)]);
+    }
+    ok(sameJson(all, [[["K"], true], [["K"], true], [["Shift+K"], true], [["K"], true], [["Alt+Q"], true], [[], true]]),
+       "X11, a hold: the key is also taken without the held modifiers, and given back at its end", JSON.stringify(all));
+    call("bind", ID, "Ctrl+K");
+    ok(sameJson(hold("dictate", true, { latched: true }), ["Control+K"]), "kept on by a double tap: no key is down, nothing more is taken");
+    hold("dictate");
+    c.events.length = 0;
+    h.registeredGlobals.get("K")();
+    ok(sameJson(c.events, ["quiet:escape", "stray"]), "the key taken for the hold cancels too");
+    emit("outcome", { outcome: "cancelled" });
+    ok(sameJson(keys(), ["Control+K"]), "a key without a modifier is given back when nothing runs any more, before the hold ends");
+    hold("dictate"); c.state = { kind: "dictating" }; emit("outcome", { outcome: "inserted" });
+    ok(keys().includes("K"), "the outcome of the insert before, in the middle of the next hold: the key stays taken");
+    c.state = { kind: "idle" }; hold("dictate", false);
+    call("bind", ID, "Ctrl+Alt+Q");
+    hold("dictate"); emit("outcome", { outcome: "cancelled" });
+    ok(sameJson(keys(), ["Alt+Q", "Control+Alt+Q"]), "one with a modifier stays until the hold ends: its Alt alone has cancelled already");
+    call("bind", ID, "Ctrl+J");
+    ok(sameJson(keys(), ["Control+J"]), "another key set during a hold: the old one is given back");
+    h.registeredGlobals.set("J", "theirs");
+    hold("dictate"); hold("dictate", false);
+    ok(h.registeredGlobals.get("J") === "theirs", "a key the app itself holds is left alone");
+    h.registeredGlobals.delete("J");
+    hold("dictate");
+    call("pref-set", false);
+    ok(keys().length === 0 && hold("dictate").length === 0, "switched off during a hold: everything is given back, nothing taken after");
+    call("pref-set", true);
+    globalThis.__cdbQuickWriteController = undefined;
+  }
 
   ok(row(call("pref-read")).note === "", "X11: no extra note");
   call("bind", ID, "");
@@ -798,6 +847,8 @@ function loadMainHarness(opts = {}) {
     ["KDE below 6.6 (Anthropic's own route)", { desktop: "KDE", portalVersion: 1 }, false, null, {}, true],
     ["GNOME (Anthropic's own route)", { desktop: "GNOME", portalVersion: 1 }, false, null, {}, true],
     ["niri", { desktop: "niri" }, false, ["not available on this desktop"]],
+    ["Umbriel", { desktop: "umbriel" }, true, ["[keybinds]", '"Ctrl+Alt+Q" = "spawn claude-desktop --trigger-shortcut cancel-quick-write"']],
+    ["Wayfire", { desktop: "Wayfire:wlroots" }, true, ["[command]", "binding_cancel_quick_write = <ctrl> <alt> KEY_Q"]],
     ["COSMIC", { desktop: "COSMIC" }, false, ["not available on this desktop"]]
   ]) {
     delete process.env.APPIMAGE; delete process.env.CLAUDE_PROFILE;
@@ -1322,6 +1373,245 @@ function loadMainHarness(opts = {}) {
      "launcher: --trigger-shortcut reaches the profile's own socket (--profile and CLAUDE_PROFILE); an unknown action exits 2",
      [a, b, d].map((x) => x.ms + " ms").join(", ") + " " + JSON.stringify(got));
   for (const s of servers) await new Promise((r) => s.close(r));
+}
+
+// --- 3b. Quick write hold keys ----------------------------------------------
+section("3b. Quick write hold keys: names, storage, checks, the page's rows");
+{
+  const FULL = { "right-modifier": "shared", "left-modifier": "shared", "modifier-pair": "shared", function: "taken", "function-high": "taken" };
+  const GN = { function: "taken", chord: "toggle" }, GDEF = { dictate: "f8", talk: "f9", card: "f7" };
+  // The adapter as js/quick_write_wayland.js answers; what it plans is worked out the
+  // same way there and tested in test-quick-write-adapter.mjs.
+  function adapter(o = {}) {
+    const q = { calls: [], detail: {}, asking: false, usedNames: null, active: true, ...o };
+    const plan = () => {
+      const own = globalThis.__cdbCustomShortcuts.holdKeys(), menu = globalThis.__cdbCustomShortcuts.menuKeys(), roles = {};
+      for (const r of ["talk", "card", "dictate"]) {
+        const d = { bound: true, refused: "", code: "", owner: "", cost: "", text: "", wish: "", also: "", label: "", ...q.detail[r] };
+        if (menu[r] === "off") roles[r] = { ...d, source: "off", key: "off" };
+        else if (q.confirm) { const n = (q.usedNames || {})[r]; roles[r] = { ...d, source: own[r] && q.classes[own[r].cls] ? "own" : "desktop", key: n || GDEF[r], label: n ? n.toUpperCase() : "" }; }
+        else roles[r] = own[r] && q.classes && q.classes[own[r].cls] ? { ...d, source: "own", key: own[r].name } : { ...d, source: "dropdown", key: menu[r] };
+      }
+      return roles;
+    };
+    const st = () => ({ wayland: true, provided: true, upstream: false, choice: false, usable: true, active: q.active, desktop: "sway", desktopKey: "", caps: { notes: q.notes || [] }, ...q.st,
+      holdKeys: { classes: q.classes, confirm: !!q.confirm, defaults: q.confirm ? GDEF : null, asking: q.asking, paused: false, roles: plan() } });
+    globalThis.__cdbQuickWrite = {
+      status: st, lookHoldKeys: async () => { q.calls.push("look"); },
+      pauseKeys: (v) => { q.calls.push("pause " + (v === true)); return Promise.resolve(); },
+      applyHoldKeys: (w) => { q.calls.push(w ? "ask " + JSON.stringify(w) : "apply"); return w ? new Promise((r) => { q.answer = r; }) : Promise.resolve("applied"); }
+    };
+    return q;
+  }
+  const open = async (o, main = {}) => {
+    const q = adapter(o), h = loadMainHarness({ sessionType: "wayland", desktop: "sway", upstreamJson: { preferences: { sableOtterEnabled: true, ...main.prefs } }, ...main });
+    await h.flush();
+    const call = (ch, ...a) => h.ipcHandlers["cdb-shortcuts:" + ch](h.trustedEv(), ...a);
+    return { q, h, call, disk: () => (JSON.parse(existsSync(join(h.userData, "claude-desktop-extra.json")) ? readFileSync(join(h.userData, "claude-desktop-extra.json"), "utf8") : "{}")).customShortcuts,
+      rows: async () => Object.fromEntries((await call("hold-read")).holdKeys.rows.map((r) => [r.id, r])), close: () => { h.restoreEnv(); delete globalThis.__cdbQuickWrite; } };
+  };
+
+  const t = await open({ classes: FULL });
+  const P = t.h.api._parseHoldKey;
+  for (const [raw, token, name, label, cls] of [
+    ["RightCtrl", "RightCtrl", "right-control", "Right Ctrl", "right-modifier"], ["right-option", "RightAlt", "right-option", "Right Alt", "right-modifier"], ["Left Shift", "LeftShift", "left-shift", "Left Shift", "left-modifier"],
+    ["RightShift+RightCtrl", "RightCtrl+RightShift", "right-control+right-shift", "Right Ctrl + Right Shift", "modifier-pair"], ["leftalt+rightctrl", "RightCtrl+LeftAlt", "right-control+left-option", "Right Ctrl + Left Alt", "modifier-pair"],
+    ["f8", "F8", "f8", "F8", "function"], ["F13", "F13", "f13", "F13", "function-high"], ["scroll-lock", "ScrollLock", "scroll-lock", "Scroll Lock", "function"], ["Pause", "Pause", "pause", "Pause", "function"], ["Insert", "Insert", "insert", "Insert", "function"], ["Menu", "Menu", "menu", "Menu", "function"],
+    ["ctrl+alt+d", "Ctrl+Alt+D", "ctrl+alt+d", "Ctrl+Alt+D", "chord"], ["LeftCtrl+RightAlt+D", "Ctrl+Alt+D", "ctrl+alt+d", "Ctrl+Alt+D", "chord"], ["Super+W", "Super+W", "super+w", "Super+W", "chord"], ["RightShift+F9", "Shift+F9", "shift+f9", "Shift+F9", "chord"], ["ctrl+plus", "Ctrl+Plus", "ctrl+plus", "Ctrl+Plus", "chord"], ["ctrl+pageup", "Ctrl+PageUp", "ctrl+pageup", "Ctrl+PageUp", "chord"], ["ctrl+-", "Ctrl+-", "ctrl+-", "Ctrl+-", "chord"]
+  ]) {
+    const p = P(raw), again = P(p.token), wire = P(p.name);
+    ok(p.ok && sameJson([p.token, p.name, p.label, p.cls], [token, name, label, cls]) && again.name === name && wire.token === token, "hold key " + raw + ": " + cls + ", read back from file and request alike", JSON.stringify(p));
+  }
+  for (const [raw, why] of [["D", /need this key for typing/], ["Space", /for typing/], ["Tab", /for typing/], ["Return", /for typing/], ["Super", /desktop uses this key/], ["LeftCtrl+Super", /desktop uses this key/], ["CapsLock", /switches something on and off/], ["NumLock", /switches something/],
+    ["LeftCtrl+RightCtrl", /^Use two different keys/], ["RightCtrl+RightShift+RightAlt", /one key, or two modifiers/], ["Ctrl", /left or right/], ["RightShift+D", /Shift alone/], ["Ctrl+A+B", /Only one/], ["constructor", /for typing/], ["toString", /for typing/], ["x".repeat(90), /too long/]]) {
+    const p = P(raw);
+    ok(!p.ok && why.test(p.error), "hold key " + raw.slice(0, 40) + ": refused with a reason", p.error);
+  }
+  ok(P("").ok && P("").empty, "no text: the default");
+
+  // Storage, the adapter's view, and nothing in the shortcut machinery.
+  let r = await t.rows();
+  ok(r.dictate.key === "Right Ctrl" && r.talk.key === "Right Ctrl + Right Shift" && r.card.key === "Right Alt" && Object.values(r).every((x) => x.isDefault && x.editable && !x.canReset && !x.error), "nothing set: the menus' keys as defaults, all editable");
+  let a = await t.call("hold-bind", "dictate", "F8");
+  ok(a.ok && sameJson(t.disk(), { holdKeys: { dictate: "F8" } }) && t.q.calls.at(-1) === "apply" && a.enabled === false, "stored beside the bindings, applied at once; the master switch stays off", JSON.stringify(t.disk()));
+  ok(sameJson(t.h.api.holdKeys(), { dictate: { name: "f8", cls: "function", label: "F8" } }), "the adapter gets the request name, class and label");
+  r = await t.rows();
+  ok(r.dictate.key === "F8" && !r.dictate.isDefault && r.dictate.canReset && /^Your own key\. Apps do not get F8 while Quick write is on\.$/.test(r.dictate.note), "the row says it is the own key and what it costs", r.dictate.note);
+  a = await t.call("hold-bind", "card", "LeftAlt");
+  ok(a.ok && /also use this key for shortcuts/.test((await t.rows()).card.note), "a left modifier is taken, with the warning");
+  await t.call("pref-set", true); await t.call("bind", "readAloud", "Ctrl+Alt+R"); await t.call("scope", "readAloud", "global"); await t.h.flush();
+  ok(![...t.h.registeredGlobals.keys(), ...t.h.electronCalls].some((k) => /F8|Alt$/.test(k)), "no hold key is ever registered as a shortcut", JSON.stringify(t.h.electronCalls));
+  ok(!(await t.h.api.trigger("dictate", "cli")).ok && !(await t.h.api.trigger("hold-dictate", "cli")).ok, "--trigger-shortcut knows no hold key");
+  // Conflicts, both ways.
+  for (const [role, key, why] of [["talk", "F8", /^F8 is already the key for Dictate\.$/], ["talk", "LeftAlt", /already the key for Type/], ["dictate", "right-control+right-shift", /already the key for Speak/], ["talk", "F5", /reserved/], ["talk", "F12", /reserved/], ["talk", "Ctrl+Alt+D", /one key, or two modifiers/], ["talk", "D", /for typing/]]) {
+    const x = await t.call("hold-bind", role, key);
+    ok(!x.ok && why.test(x.error), "refused: " + role + " on " + key, x.error);
+  }
+  ok(!(await t.call("bind", "cancelQuickWrite", "F8")).ok && /Quick write key for Dictate/.test((await t.call("bind", "cancelQuickWrite", "F8")).error), "Cancel Quick write cannot have a hold key");
+  await t.call("bind", "cancelQuickWrite", "F6");
+  ok(/already assigned to Cancel Quick write/.test((await t.call("hold-bind", "talk", "F6")).error), "... nor a hold key the one of Cancel Quick write");
+  writeFileSync(join(t.h.userData, "claude_desktop_config.json"), JSON.stringify({ preferences: { sableOtterEnabled: true, quickEntryShortcut: { accelerator: "F7" }, sableOtterCardHold: "right-control" } }));
+  ok(/used by Claude itself/.test((await t.call("hold-bind", "talk", "F7")).error), "... nor the one of Quick Entry");
+  ok((await t.call("hold-bind", "dictate", "")).ok && sameJson(t.disk().holdKeys, { card: "LeftAlt" }), "back to the default removes the entry, the others stay");
+  ok((await t.call("hold-bind", "nobody", "F8")).ok === false && t.h.ipcHandlers["cdb-shortcuts:hold-bind"](t.h.untrustedEv(), "dictate", "F8").ok === false && t.h.ipcHandlers["cdb-shortcuts:hold-apply"](t.h.untrustedEv()).ok === false && t.h.ipcHandlers["cdb-shortcuts:hold-read"](t.h.untrustedEv()).ok === false, "an unknown role and a foreign sender are refused");
+  // Recording: the helper lets go, until the end or a new key.
+  t.q.calls.length = 0;
+  await t.call("recording", true); const failedBind = await t.call("hold-bind", "talk", "D"); const mid = t.q.calls.slice();
+  await t.call("recording", false); await t.call("recording", true); await t.call("hold-bind", "talk", "F9");
+  ok(sameJson([failedBind.ok, mid, t.q.calls.slice(1)], [false, ["pause true"], ["pause false", "pause true", "apply"]]), "recording pauses the helper's keys; a refused key keeps the pause, a taken one is applied, which ends it", JSON.stringify(t.q.calls));
+  await t.call("reset");
+  ok(t.disk() === undefined || (!t.disk().holdKeys && !t.disk().bindings), "Reset all clears the hold keys too", JSON.stringify(t.disk()));
+  t.close();
+
+  // Off in the menu, a refused key, a class this desktop lacks.
+  const u = await open({ classes: { "right-modifier": "alone-taken", "modifier-pair": "alone-taken" }, st: { desktop: "wayfire" }, detail: { card: { refused: "Right Alt is already used by your Wayfire configuration", code: "owned" } } },
+    { desktop: "Wayfire", seedJson: { customShortcuts: { holdKeys: { dictate: "F8", talk: "nonsense+" } } }, prefs: { sableOtterDictateHold: "right-control", sableOtterTalkHold: "off" } });
+  r = await u.rows();
+  ok(r.dictate.key === "Right Ctrl" && /Your key F8 cannot be used on Wayfire, so the default Right Ctrl counts here\./.test(r.dictate.note) && u.disk().holdKeys.dictate === "F8", "a stored key this desktop lacks: the default counts, the key stays stored", r.dictate.note);
+  ok(/Apps do not see Right Ctrl pressed on its own while Quick write is on\. If you need it, set another key here\./.test(r.dictate.note), "Umbriel and Wayfire: the limit and the way out", r.dictate.note);
+  ok(r.talk.key === "Off" && /Turned off in Settings > Desktop app > Quick write/.test(r.talk.note) && r.talk.editable, "Off in the menu: shown, and a key can still be recorded");
+  ok(r.card.error === "Right Alt is already used by your Wayfire configuration. Pick another key.", "a refused key: the helper's sentence", r.card.error);
+  ok(/need Wayfire 0\.11/.test((await u.call("hold-bind", "card", "F9")).error) && /does not know this key/.test((await u.call("hold-bind", "card", "F13")).error), "classes the helper does not offer are refused before anything is sent");
+  const wfNote = u.call("pref-read").actions.find((x) => x.id === "cancelQuickWrite").note;
+  ok(/binding_cancel_quick_write = <ctrl> <alt> KEY_Q and command_cancel_quick_write = claude-desktop --trigger-shortcut cancel-quick-write/.test(wfNote), "Wayfire: the lines for Cancel Quick write", wfNote);
+  u.close();
+  const um = await open({ classes: FULL, st: { desktop: "umbriel" } }, { desktop: "umbriel" });
+  const umNote = um.call("pref-read").actions.find((x) => x.id === "cancelQuickWrite").note;
+  ok(umNote.includes('"Ctrl+Alt+Q" = "spawn claude-desktop --trigger-shortcut cancel-quick-write"') && um.call("pref-read").session.family === "umbriel", "Umbriel: the line for Cancel Quick write", umNote);
+  um.close();
+
+  // A key that two modes use comes back only when both have another one.
+  {
+    const x = await open({ classes: { "right-modifier": "alone-taken", "modifier-pair": "alone-taken", function: "taken" }, st: { desktop: "umbriel" } }, { desktop: "umbriel" }), n = await x.rows();
+    ok(n.dictate.note.endsWith("Apps do not see Right Ctrl pressed on its own while Quick write is on. If you need it, set another key here and for Speak, which uses it too.") &&
+      n.talk.note.endsWith("Apps do not see Right Ctrl or Right Shift pressed on its own while Quick write is on. If you need one of them, set another key here and for Dictate, which uses it too.") &&
+      n.card.note.endsWith("Apps do not see Right Alt pressed on its own while Quick write is on. If you need it, set another key here."), "Umbriel, the defaults: to get Right Ctrl back both Dictate and Speak need another key", JSON.stringify([n.dictate.note, n.talk.note, n.card.note]));
+    await x.call("hold-bind", "dictate", "F8"); const m = await x.rows();
+    ok(m.talk.note.endsWith("If you need it, set another key here."), "... Dictate moved: only Speak is left", m.talk.note);
+    x.close();
+  }
+
+  // The recording ends with the page that records, and with the focus of the app.
+  {
+    const x = await open({ classes: FULL }), page = () => { const on = {}, ev = x.h.trustedEv(); ev.sender.on = (t, f) => { on[t] = f; }; return { on, ev }; };
+    const rec = (p, v) => x.h.ipcHandlers["cdb-shortcuts:recording"](p.ev, v);
+    for (const type of ["destroyed", "render-process-gone", "did-navigate"]) {
+      const p = page(); x.q.calls.length = 0; await rec(p, true); p.on[type]();
+      ok(sameJson(x.q.calls, ["pause true", "pause false"]), "the page is gone (" + type + ") while a key is recorded: the helper takes its keys at once", JSON.stringify(x.q.calls));
+      p.on[type](); ok(x.q.calls.length === 2, "... once");
+    }
+    const a = page(), b = page(); x.q.calls.length = 0; await rec(a, true); await rec(b, true); a.on.destroyed();
+    ok(!x.q.calls.includes("pause false"), "another page than the one that records: nothing");
+    x.h.emitApp("browser-window-blur");
+    ok(x.q.calls.at(-1) === "pause false", "the app loses the focus: over");
+    const n = x.q.calls.length; x.h.emitApp("browser-window-blur"); ok(x.q.calls.length === n, "... and without a recording nothing is sent");
+    x.close();
+  }
+
+  // The .jsonc: wins, locks, and `false` means defaults.
+  const j = await open({ classes: FULL }, { seedJsonc: '{ "customShortcuts": { "holdKeys": { "dictate": "F9", } } }', seedJson: { customShortcuts: { holdKeys: { dictate: "F8", card: "F10" } } } });
+  r = await j.rows();
+  ok(r.dictate.key === "F9" && r.dictate.locked && !r.dictate.editable && r.card.key === "F10" && !r.card.locked, "a key in the .jsonc wins and is locked, the others are not");
+  ok(/set in claude-desktop-extra\.jsonc/.test((await j.call("hold-bind", "dictate", "F8")).error), "... and is not written");
+  j.close();
+  const jf = await open({ classes: FULL }, { seedJsonc: '{ "customShortcuts": false }', seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } });
+  r = await jf.rows();
+  ok(sameJson(jf.h.api.holdKeys(), {}) && r.dictate.locked && r.dictate.key === "Right Ctrl", "customShortcuts: false: the defaults, locked");
+  jf.close();
+
+  // KDE: what a letter does to a function key, in the helper's words.
+  const KN = "Typing a letter while you hold a function key ends Quick write there instead of cancelling it.";
+  const KW = "While a virtual machine or remote desktop window has the keyboard, a held function key may count as released.";
+  const k = await open({ classes: FULL, notes: [KN, KW, "Other."], st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland", seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } });
+  r = await k.rows();
+  ok(r.dictate.note.includes(KN) && r.dictate.note.includes(KW) && !r.dictate.note.includes("Other.") && !r.card.note.includes(KN) && !r.card.note.includes(KW), "KDE: the row of a function key carries the helper's notes on letters and on windows that take all keys, the others do not");
+  k.close();
+
+  // Where the keys are not ours to change.
+  for (const [label, o, main, want] of [
+    ["X11", { classes: null, st: { wayland: false, provided: false } }, { sessionType: "x11", desktop: "XFCE", prefs: { sableOtterDictateHold: "right-shift" } }, ["anthropic", /^Anthropic's version runs here\. Change its keys in Settings > Desktop app > Quick write\.$/, "Right Shift"]],
+    ["KDE, Anthropic's chosen", { classes: null, st: { provided: false, upstream: true, choice: true } }, { desktop: "KDE" }, ["anthropic", /switch to Claude Desktop Extra's version there\.$/, "Right Ctrl"]],
+    ["an older helper", { classes: null }, {}, ["extra", /cannot use other keys/, "Right Ctrl"]],
+    ["a step to do first", { classes: null, st: { usable: false } }, {}, ["extra", /does not work here yet/, "Right Ctrl"]]
+  ]) {
+    const x = await open(o, main), s = (await x.call("hold-read")).holdKeys;
+    ok(s.provider === want[0] && want[1].test(s.line) && s.rows.length === 3 && s.rows[0].key === want[2] && s.rows.every((y) => !y.editable), "read only, " + label, s.line);
+    const b = await x.call("hold-bind", "dictate", "F8");
+    ok(!b.ok && !x.disk() && !x.q.calls.includes("apply"), "... and main refuses a change", b.error);
+    x.close();
+  }
+  {
+    const x = await open({ classes: null, st: { wayland: false, provided: false } }, { sessionType: "x11", desktop: "XFCE", seedJson: { customShortcuts: { holdKeys: { dictate: "F8" }, bindings: { readAloud: { accelerator: "Ctrl+Alt+R", scope: "app" } } } } });
+    const row = (await x.rows()).dictate, sent = () => x.q.calls.filter((c) => /^(ask|apply)/.test(c)).length;
+    ok(row.key === "Right Ctrl" && !row.editable && row.canReset && /Your own key F8 is for Claude Desktop Extra's version and does not count here\.$/.test(row.note), "a key stored for other desktops is shown on X11", row.note);
+    ok((await x.call("hold-bind", "dictate", "")).ok && !x.disk().holdKeys && x.disk().bindings.readAloud && !(await x.rows()).dictate.canReset && !sent(), "... and can be removed there, without a helper", JSON.stringify(x.disk()));
+    writeFileSync(join(x.h.userData, "claude-desktop-extra.json"), JSON.stringify({ customShortcuts: { holdKeys: { dictate: "F8" }, bindings: { readAloud: { accelerator: "Ctrl+Alt+R", scope: "app" } } } }));
+    const res = await x.call("reset");
+    ok(res.ok && !x.disk() && res.said === "Cleared editable custom shortcuts" && !res.holdKeys.stored && !sent(), "Reset all on X11 clears it too", JSON.stringify(x.disk()));
+    x.close();
+    // Nobody serves the desktop: no rows, but Reset all is there and says what it does.
+    const y = await open({ classes: null, st: { provided: false } }, { seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } }), s = (await y.call("hold-read")).holdKeys;
+    ok(!s.rows.length && s.stored && /Your own keys for other desktops are kept\. Reset all shortcuts removes them\.$/.test(s.line) && (await y.call("reset")).ok && !y.disk(), "nobody serves the desktop: the stored keys are named and can be removed", s.line);
+    y.close();
+    // What is no key at all can be removed as well; what the .jsonc sets cannot.
+    const z = await open({ classes: FULL }, { seedJsonc: '{ "customShortcuts": { "holdKeys": { "card": "F9" } } }', seedJson: { customShortcuts: { holdKeys: { dictate: "constructor", card: "F10" } } } });
+    const bad = (await z.rows()).dictate;
+    ok(bad.canReset && /"constructor" in the settings file is no key that can be held, so the default counts\./.test(bad.note) && (await z.call("hold-bind", "dictate", "")).ok && sameJson(z.disk(), { holdKeys: { card: "F10" } }) && !(await z.rows()).card.canReset, "a text that is no key is shown and can be removed; a locked row cannot", JSON.stringify([bad, z.disk()]));
+    z.close();
+  }
+  {
+    // The key of a mode that is Off counts again once it is on.
+    const x = await open({ classes: FULL }, { prefs: { sableOtterDictateHold: "off" }, seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } }), b = await x.call("hold-bind", "talk", "F8");
+    ok(!b.ok && b.error === "F8 is your own key for Dictate, which is turned off now. Remove it there first.", "the own key of a mode that is Off is not given to another one", b.error);
+    ok((await x.call("hold-bind", "dictate", "")).ok && (await x.call("hold-bind", "talk", "F8")).ok && sameJson(x.disk().holdKeys, { talk: "F8" }), "... until it is removed there");
+    x.close();
+  }
+  {
+    // The menus' keys cannot be held at all, and there is no step for it.
+    const x = await open({ classes: { function: "taken" }, st: { desktop: "kde", desktopKey: "kde", usable: false }, detail: { card: { bound: false, refused: "KDE does not pass this key on" } } }, { desktop: "KDE", prefs: { sableOtterTalkHold: "off" }, seedJson: { customShortcuts: { holdKeys: { dictate: "LeftAlt" } } } }), s = (await x.call("hold-read")).holdKeys;
+    ok(s.editable && /^Quick write is off until it has a key/.test(s.line) && s.rows[0].error === "Right Ctrl cannot be held on this desktop the way it is set up. Record a function key such as F8 here, that works." && /Your key Left Alt cannot be used here either\.$/.test(s.rows[0].note) && !s.rows[1].error && /^Right Alt cannot be held/.test(s.rows[2].error), "no modifier can be held: each row says so instead of showing a working default", JSON.stringify(s));
+    x.close();
+  }
+  const none = await open({ classes: null, st: { provided: false } });
+  const ns = (await none.call("hold-read")).holdKeys;
+  ok(ns.provider === "none" && !ns.rows.length && ns.line === "Quick write is not available on this desktop.", "nobody serves it: one line, no rows");
+  none.close();
+  const off = await open({ classes: FULL, active: false }, { prefs: { sableOtterEnabled: false } });
+  ok(/count once Dictate anywhere is on/.test((await off.call("hold-read")).holdKeys.line) && (await off.call("hold-bind", "dictate", "F8")).ok && off.disk().holdKeys.dictate === "F8", "Quick write off: editable, and it says when the keys count");
+  off.close();
+  {
+    const h = loadMainHarness({ sessionType: "x11" }); await h.flush();
+    const s = h.ipcHandlers["cdb-shortcuts:pref-read"](h.trustedEv());
+    ok(s.ok && s.holdKeys === null && !(await h.ipcHandlers["cdb-shortcuts:hold-bind"](h.trustedEv(), "dictate", "F8")).ok, "without the adapter: no section, no change");
+    h.restoreEnv();
+  }
+
+  // GNOME: the rows change first, Apply asks once for all.
+  const g = await open({ classes: GN, confirm: true, usedNames: { ...GDEF }, st: { desktop: "gnome", desktopKey: "gnome" } }, { desktop: "GNOME", portalVersion: 1 });
+  a = await g.call("hold-bind", "dictate", "F2"); await g.call("hold-bind", "talk", "Ctrl+Alt+D");
+  let gs = (await g.call("hold-read")).holdKeys; r = Object.fromEntries(gs.rows.map((x) => [x.id, x]));
+  ok(a.ok && gs.dirty && r.dictate.key === "F2" && r.dictate.draft && r.dictate.note === "Not applied yet." && r.talk.key === "Ctrl+Alt+D" && !r.card.draft && !g.disk() && !g.q.calls.some((c) => /^(ask|apply)/.test(c)), "GNOME: recorded keys wait, nothing is stored or asked");
+  ok(/does not report when this key is released/.test((await g.call("hold-bind", "card", "RightCtrl")).error) && /already the key for Dictate/.test((await g.call("hold-bind", "card", "F2")).error), "... a lone modifier is refused, a waiting key counts as taken");
+  ok((await g.call("hold-bind", "card", "F8")).ok && (await g.call("hold-bind", "card", "")).ok && !(await g.rows()).card.draft, "... the key a waiting change frees can be used; back to the default takes it back");
+  g.q.calls.length = 0;
+  a = g.call("hold-apply");
+  ok(a.ok && a.holdKeys.asking && a.holdKeys.rows.every((x) => !x.editable) && sameJson(g.q.calls, ['ask {"dictate":"f2","talk":"ctrl+alt+d"}']) && !(await g.call("hold-apply")).ok && !(await g.call("hold-bind", "card", "F3")).ok, "Apply asks once for all changes; meanwhile nothing can be changed", JSON.stringify(g.q.calls));
+  g.h.api.holdKeysChosen({ dictate: "f3", talk: "ctrl+alt+d", card: "f7" }, GDEF); g.q.usedNames = { dictate: "f3", talk: "ctrl+alt+d", card: "f7" }; g.q.answer("applied"); await new Promise((x) => setTimeout(x, 5));
+  gs = (await g.call("hold-read")).holdKeys;
+  ok(sameJson(g.disk(), { holdKeys: { dictate: "F3", talk: "Ctrl+Alt+D" } }) && !gs.dirty && !gs.asking && gs.message.text === "Done." && gs.rows[0].key === "F3", "confirmed: what GNOME has is stored, a default is no entry", JSON.stringify(g.disk()));
+  ok(/press it again to stop/.test(gs.rows[1].note), "... a combination says how it works", gs.rows[1].note);
+  await g.call("hold-bind", "dictate", "F2"); g.call("hold-apply"); g.q.answer("declined"); await new Promise((x) => setTimeout(x, 5));
+  gs = (await g.call("hold-read")).holdKeys;
+  ok(gs.message.text === "Nothing was changed." && gs.rows[0].key === "F3" && !gs.dirty && g.disk().holdKeys.dictate === "F3", "cancelled: back to the old keys");
+  await g.call("hold-bind", "dictate", "F1"); g.call("hold-apply"); g.q.detail = { dictate: { code: "owned", wish: "f1", owner: "GNOME: Help", text: "F1 is taken by GNOME: Help" } }; g.q.answer("refused"); await new Promise((x) => setTimeout(x, 5));
+  gs = (await g.call("hold-read")).holdKeys;
+  ok(gs.rows[0].draft && gs.rows[0].error === "F1 is taken by GNOME: Help." && gs.dirty && gs.message.bad, "a key GNOME has: the row says so and can be changed", gs.rows[0].error);
+  g.q.detail = {}; g.q.calls.length = 0; await g.call("reset");
+  ok(sameJson(g.q.calls, ['ask {"dictate":"f8","talk":"f9"}']) && g.disk().holdKeys.dictate === "F3", "Reset all asks GNOME for the defaults; the file changes when it agreed", JSON.stringify([g.q.calls, g.disk()]));
+  g.close();
+  const go = await open({ classes: GN, confirm: true, active: false, st: { desktop: "gnome", desktopKey: "gnome" } }, { desktop: "GNOME", portalVersion: 1, prefs: { sableOtterEnabled: false } });
+  ok((await go.call("hold-bind", "dictate", "F2")).ok && go.disk().holdKeys.dictate === "F2" && !(await go.rows()).dictate.draft, "GNOME with Quick write off: stored, GNOME asks when it is turned on");
+  go.close();
 }
 
 // --- 4. Headless Chromium DOM harness for js/custom_shortcuts_page.js -------

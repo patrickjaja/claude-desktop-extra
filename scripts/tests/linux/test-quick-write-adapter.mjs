@@ -3,6 +3,9 @@
 // upstream's controller gets instead of claude-native's X11 half.
 //
 //   [1] session and backend selection; X11 leaves everything to upstream
+//  [1b] who provides it, Anthropic or this module: the decision table, the user's
+//       choice, its lock, the kill switch, read once and latched
+//  [1a] Umbriel, Wayfire, niri: which compositor this is
 //   [2] child start: passive until activate, HUD rules before hold keys, replay
 //   [3] the dictation call order measured on X11 (timeline A), call by call
 //   [4] other targets: terminal, Claude's own window, unreadable
@@ -13,8 +16,14 @@
 //  [7b] setup steps for the user, recheck
 //  [7c] running a setup step by its id
 //  [7d] caps events: paste permission, a key watcher that dies and returns
+//   [H] hold keys of the user's own
 //   [8] clipboard shapes
 //   [9] HUD window
+//  [9b] GNOME: the bar's own process, both halves over the real socket
+//   [V] GNOME: findings of a review, each failed before its fix
+//   [G] own hold keys on GNOME: one question, what GNOME has is stored
+//   [C] GNOME: putting the user's clipboard back, with the helper's own contract
+//   [K] this module and the real key storage (js/custom_shortcuts_main.js) together
 //   [R] the compiled patch on the extract (tmp/app.asar.contents or
 //       CDB_BUNDLE_DIR; skipped without one): applies, idempotent, fails loud;
 //       then upstream's REAL patched Settings function and controller, driven
@@ -23,11 +32,12 @@
 //
 // The child is a real process (fixtures/quick-write-bridge.mjs) speaking the
 // protocol over real pipes. CDB_QW_JS runs another copy of the module (mutation
-// checks). Exit codes: 0 = PASS, other = FAIL.
+// checks); CDB_QW_ONLY=H runs one part. Exit codes: 0 = PASS, other = FAIL.
 
-import { readFileSync, readdirSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { readFileSync, readdirSync, readlinkSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import * as cp from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -43,9 +53,14 @@ const MODULE = process.env.CDB_QW_JS || MODULE_FILE;
 const PATCH_BIN = process.env.CDB_QW_PATCH_BIN || join(ROOT, "patches", "linux", "fix_quick_write_wayland");
 // Generous where a test expects an answer (CI runs many harnesses at once); a
 // test about a time limit shortens that one (world({ times })).
-const TIMES = "var T = {READY: 20000, ANSWER: 20000, REQUEST: 15000, PROBE: 15000, PASTE: 15000, SETUP: 15000, ACTIVATE: 15000, RESTORE: 6000, CLIPWAIT: 20000, BEAT: 15000, IDLE: 60000, SLOW: 20000, KEEP: 60000, LINGER: 250, YES_TTL: 300000, NO_TTL: 400, BACKOFF: 5, STABLE: 60000, GRACE: 15000, KILL: 15000, MAX_FAILS: 4, MAX_TIMEOUTS: 3};";
+const TIMES = "var T = {READY: 20000, ANSWER: 20000, REQUEST: 15000, PROBE: 15000, PASTE: 15000, SETUP: 15000, SHELL: 20000, SHELLASK: 15000, ACTIVATE: 15000, RESTORE: 6000, SETTLED: 10000, AGAIN: 300, CLIPWAIT: 20000, BEAT: 15000, IDLE: 60000, SLOW: 20000, KEEP: 60000, LINGER: 250, YES_TTL: 300000, NO_TTL: 400, BACKOFF: 5, STABLE: 60000, HOST: 20000, FOCUS: 15000, GRACE: 15000, KILL: 15000, MAX_FAILS: 4, MAX_TIMEOUTS: 3};";
 const source = readFileSync(MODULE, "utf8").replace(/^ {2}var T = \{.*\};$/m, "  " + TIMES);
 if (!source.includes(TIMES)) throw new Error("the module's time table moved");
+// A name that is missing above would be an undefined time limit in every test.
+{
+  const names = (t) => t.match(/[A-Z_]+(?=: \d)/g).sort().join(), theirs = /^ {2}var T = \{.*\};$/m.exec(readFileSync(MODULE, "utf8"));
+  if (!process.env.CDB_QW_JS && names(theirs[0]) !== names(TIMES)) throw new Error("the module's time table has other names: " + names(theirs[0]));
+}
 
 let pass = 0;
 const failures = [];
@@ -55,6 +70,7 @@ function ok(cond, label, extra) {
 }
 const eq = (label, a, b) => ok(util.isDeepStrictEqual(a, b), label, a);
 async function part(title, fn) {
+  if (process.env.CDB_QW_ONLY && !title.startsWith("[" + process.env.CDB_QW_ONLY + "]")) return; // one part, for work on it
   console.log("\n" + title);
   try { await fn(); } catch (e) { ok(false, title + ": ran to its end", e); }
 }
@@ -62,8 +78,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 25000) { for (const end = Date.now() + ms; Date.now() < end; await sleep(4)) if (await fn()) return true; return false; }
 
 const scratch = mkdtempSync(join(tmpdir(), "qw-adapter-"));
+// Nothing this run starts may outlive it, however it ends. A helper goes when its
+// harness does (its socket closes), except a frozen one, and the adapter's own clean-up
+// needs this process alive or a regular end. So a shell of its own waits for the end of
+// a pipe that only this process holds, and kills what is left. Only ours: by the pid
+// every helper is given, and by the scratch directory of the bar's processes.
+{
+  const sh = spawn("/bin/sh", ["-c", 'while read -r x; do :; done; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; c=$(tr "\\0" " " <"$d/cmdline") 2>/dev/null || continue; case "$c" in *"quick-write-bridge.mjs quick-write --own-pid $1 "*|*"quick-write-hud-host.cjs "*"$2/"*) kill -9 "$p";; esac; done 2>/dev/null', "qw-adapter-end", String(process.pid), scratch], { stdio: ["pipe", "ignore", "ignore"], detached: true });
+  sh.on("error", () => {}); sh.unref(); sh.stdin.on("error", () => {}); sh.stdin.unref?.();
+}
 const BRIDGE = join(scratch, "wlroots-bridge");
 writeFileSync(BRIDGE, `#!/bin/sh\nexec '${process.execPath}' '${join(here, "fixtures", "quick-write-bridge.mjs")}' "$@"\n`, { mode: 0o755 });
+// The app's own binary, as the adapter starts it for the bar on GNOME.
+const HOST_JS = process.env.CDB_QW_HOST_JS || join(ROOT, "js", "quick_write_hud_host.js");
+const APP = join(scratch, "claude");
+writeFileSync(APP, `#!/bin/sh\nexec '${process.execPath}' '${join(here, "fixtures", "quick-write-hud-host.cjs")}' "$@"\n`, { mode: 0o755 });
+const GNOME = { keys: "chord", stray: false, swallow: false, clipboard: true, hud: "host", hudOverFullscreen: true, window: true, field: true, paste: "ready", setup: [], notes: ["Hold F8 to dictate."] };
 const EDITOR = 4194307, TERMINAL = 5242883, CLAUDE = 8388611, HUD = 9437187;
 const LONG = "Hyprland 0.41 with this configuration (~/.config/hypr/hyprland.conf) was not measured. ".repeat(6);
 const SAVED = "application/x-cdb-quick-write-saved";
@@ -74,8 +104,18 @@ const plainItem = (text) => ({ types: ["text/plain"], getType: async () => new B
 const worlds = [], early = [];
 let sockets = 0;
 // One app process: the module in its own global, its own fake desktop.
-async function world({ env = {}, fake = {}, globals = {}, start = true, platform = "linux", times = {}, nixos = false, sway = true } = {}) {
-  const w = { log: [], reqs: [], kids: [], field: "", events: [], real: [], app: {}, eof: 0 };
+async function world({ env = {}, fake = {}, globals = {}, start = true, platform = "linux", times = {}, nixos = false, sway = true, niri = false, resources = join(scratch, "none"), doctor = "{}", own, menus, shortcuts, gnome = "48.4", program = null, bar = null, route } = {}) {
+  // gnome: what claude-native says GNOME Shell's version is (or a function).
+  // program: what the installed gnome-shell says.
+  // route: the user's stored choice as js/extra_settings_main.js reads it.
+  // shortcuts: the real js/custom_shortcuts_main.js on a userData dir with these files.
+  if (bar) {
+    route ??= "extra";
+    fake = { hello: { ev: "ready", proto: 1, desktop: "gnome", caps: { ...GNOME, ...bar.caps } }, error: { focus: "GNOME lets no program give the keyboard to another app" }, ...fake };
+    env = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "ubuntu:GNOME", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":9", XDG_RUNTIME_DIR: scratch, QW_HOST_SOCK: join(scratch, "h" + ++sockets), QW_HOST_JS: bar.js || HOST_JS, QW_HOST: JSON.stringify(bar.host || {}), ...env };
+    globals = { __cuWlrootsBridgeBin: undefined, __cuGnomeBridgeBin: BRIDGE, ...globals };
+  }
+  const w = { prefs: [], shell: 0, log: [], reqs: [], kids: [], field: "", events: [], real: [], app: {}, eof: 0 };
   const path = join(scratch, "s" + ++sockets);
   w.server = net.createServer((s) => {
     // send() resolves once the helper did it, so all it reported before is in.
@@ -94,6 +134,8 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
         if (o.req) { w.reqs.push(o.req); kid.reqs.push(o.req); if (o.req.op === "focus" && w.win) w.win.focused = o.req.target === "hud"; }
         if (o.field !== undefined) w.field = o.field;
         if (o.clip) w.clip = o.clip;
+        if (o.late) w.late = o.clip;
+        if (o.overlap) (w.overlaps ||= []).push(o.overlap);
         if (o.early) early.push(o.early);
         if (o.eof) w.eof++;
         if (o.end) kid.ends.push(o.end);
@@ -102,6 +144,18 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
     });
   });
   await new Promise((r) => w.server.listen(path, r));
+  if (bar) {
+    // w.hosts: every bar process, with what it did (acts) and a way to script it (js).
+    w.hosts = [];
+    w.hostServer = net.createServer((s) => {
+      const h = { acts: [], closed: false, js: (t) => s.write(t + "\n"), did: (...a) => h.acts.some((x) => a.every((v, i) => util.isDeepStrictEqual(x[i], v))), when: (...a) => until(() => h.did(...a)), s };
+      w.hosts.push(h); w.host = h;
+      let buf = "";
+      s.setEncoding("utf8"); s.on("error", () => {}); s.on("close", () => { h.closed = true; });
+      s.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) { const a = JSON.parse(buf.slice(0, i)); if (a[0] === "start") h.info = a[1]; h.acts.push(a); } });
+    });
+    await new Promise((r) => w.hostServer.listen(env.QW_HOST_SOCK, r));
+  }
   w.env = { PATH: process.env.PATH, XDG_SESSION_TYPE: "wayland", SWAYSOCK: "/x", QW_FAKE_SOCK: path, QW_FAKE: JSON.stringify(fake), ...env };
   class BrowserWindow {
     static getFocusedWindow() { return w.front || null; }
@@ -131,14 +185,20 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
   w.electron = {
     clipboard: eclip, BrowserWindow,
     ClipboardItem: class { constructor(m) { this.m = m; this.types = Object.keys(m); } async getType(t) { return typeof this.m[t] === "string" ? new Blob([this.m[t]], { type: t }) : this.m[t]; } },
-    app: { whenReady: () => Promise.resolve(), on: (e, f) => { w.app[e] = f; }, getAppPath: () => "/app", getAccessibilitySupportFeatures: () => [] },
-    screen: { getPrimaryDisplay: () => ({ scaleFactor: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 1000 } }), getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
-    nativeImage: {},
+    app: { whenReady: () => Promise.resolve(), on: (e, f) => { w.app[e] = f; }, getAppPath: () => "/app", getAccessibilitySupportFeatures: () => [],
+      commandLine: { hasSwitch: (k) => k in (bar?.switches || {}), getSwitchValue: (k) => bar.switches[k] } },
+    screen: { on: (e, f) => { w.screen = f; }, getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1600, height: 1000 } }], getPrimaryDisplay: () => ({ scaleFactor: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 1000 } }), getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
+    nativeImage: {}, nativeTheme: { shouldUseDarkColors: true, on: (e, f) => { w.themed = f; } },
   };
-  w.global = { __cdbDiag: (s) => { w.log.push(String(s)); if (process.env.CDB_QW_TRACE) console.log("    " + (Date.now() % 1e6) + " " + s); }, __cuWlrootsBridgeBin: BRIDGE, __cdbCuDecision: { backend: "wlroots-bridge" }, ...globals };
-  const proc = { platform, env: w.env, pid: process.pid, resourcesPath: join(scratch, "none"), once: (e, f) => { w["process." + e] = f; } };
-  new Function("require", "process", "globalThis", Object.entries(times).reduce((t, [k, v]) => t.replace(new RegExp("\\b" + k + ": \\d+"), k + ": " + v), sway ? source : source.replace("var SWAY = true;", "var SWAY = false;")))((n) => (n === "electron" ? w.electron : n === "fs" && nixos ? { ...require("fs"), existsSync: (f) => f === "/etc/NIXOS" || existsSync(f) } : require(n)), proc, w.global);
+  w.global = { __cdbDiag: (s) => { w.log.push(String(s)); if (process.env.CDB_QW_TRACE) console.log("    " + (Date.now() % 1e6) + " " + s); }, __cuWlrootsBridgeBin: BRIDGE, __cdbCuDecision: { backend: "wlroots-bridge" }, ...(route !== undefined && { __cdbQuickWriteRoutePref: (key) => { w.prefs.push(key); return typeof route === "function" ? route(key) : typeof route === "string" ? { route, locked: false } : route; } }), ...globals };
+  const proc = { platform, env: w.env, pid: process.pid, getuid: () => process.getuid(), resourcesPath: resources, execPath: bar?.exec || APP, once: (e, f) => { w["process." + e] = f; } };
+  const req = (n) => (n === "electron" ? w.electron : n === "@ant/claude-native" ? { sableOtterGnomeVersion: async () => { w.shell++; return typeof gnome === "function" ? gnome() : gnome; } } : n === "child_process" ? { ...cp, execFile: (f, a, o, cb) => { if (a[0] === "doctor") { w.doctor = [f, a]; setTimeout(cb, 1, null, doctor); return; } w.program = (w.program || 0) + 1; setTimeout(cb, 1, program ? null : new Error("ENOENT"), program ? "GNOME Shell " + program + "\n" : ""); } } : n === "fs" && nixos ? { ...require("fs"), existsSync: (f) => f === "/etc/NIXOS" || existsSync(f) } : require(n));
+  if (shortcuts) realShortcuts(w, shortcuts, req, proc);
+  new Function("require", "process", "globalThis", Object.entries(times).reduce((t, [k, v]) => t.replace(new RegExp("\\b" + k + ": \\d+"), k + ": " + v), (sway ? source : source.replace("var SWAY = true;", "var SWAY = false;")).replace("var NIRI = false;", "var NIRI = " + niri + ";")))(req, proc, w.global);
   w.qw = w.global.__cdbQuickWrite;
+  // The user's own hold keys, as js/custom_shortcuts_main.js has them.
+  w.own = own; w.stored = [];
+  if (own || menus) w.global.__cdbCustomShortcuts = { holdKeys: () => w.own || {}, menuKeys: () => menus || {}, holdKeysChosen: (t, d) => w.stored.push([t, d]) };
   const note = (name, r) => function (...a) { w.real.push([name, ...a.filter((x) => typeof x !== "function")]); if (name === "watchVoiceoverSubscribePcm") w.pcm = a[0]; return r; };
   w.native = {
     watchVoiceoverStart: note("watchVoiceoverStart", Promise.resolve(true)), watchVoiceoverStop: note("watchVoiceoverStop"), watchVoiceoverSubscribePcm: note("watchVoiceoverSubscribePcm"),
@@ -153,8 +213,30 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
   w.ready = () => until(() => w.reqs.some((r) => r.op === "set-keys"));
   w.begin = (n) => { w.a = n; n.sableOtterStart((e) => w.events.push(e)); n.sableOtterSetKeys("right-control+right-shift", "right-option", "right-control"); };
   worlds.push(w);
-  if (start) { w.begin(w.qw.native(w.native)); if (!(await w.ready())) console.log("  (helper never got set-keys)", w.log); await until(() => w.a.getActiveWindowHandle() !== 0, 300); }
+  await sleep(5); // app.whenReady(), and the answer about GNOME's version
+  if (start) { w.begin(await w.qw.native(w.native)); if (!(await w.ready())) console.log("  (helper never got set-keys)", w.log); await until(() => w.a.getActiveWindowHandle() !== 0, 300); }
   return w;
+}
+// js/custom_shortcuts_main.js in the same app: w.file() is what it stored, w.call() one
+// of its page's requests, w.rows() what the page draws.
+const SHORTCUTS = readFileSync(process.env.CDB_QW_KEYS_JS || join(ROOT, "js", "custom_shortcuts_main.js"), "utf8");
+function realShortcuts(w, { json, jsonc, prefs }, req, proc) {
+  const dir = join(scratch, "ud" + ++sockets), handlers = {}, put = (f, t) => writeFileSync(join(dir, f), typeof t === "string" ? t : JSON.stringify(t));
+  mkdirSync(dir);
+  if (json) put("claude-desktop-extra.json", json);
+  if (jsonc) put("claude-desktop-extra.jsonc", jsonc);
+  put("claude_desktop_config.json", { preferences: { sableOtterEnabled: true, ...prefs } });
+  w.userData = dir;
+  w.electron.app.getPath = () => dir;
+  w.electron.ipcMain = { handle: (ch, f) => { handlers[ch] = f; }, removeHandler() {} };
+  w.electron.webContents = { getAllWebContents: () => [] };
+  w.electron.globalShortcut = { isRegistered: () => false, register: () => true, unregister() {} };
+  w.global.__cdbSenderGuard = { okSender: () => true };
+  new Function("require", "process", "globalThis", SHORTCUTS)(req, proc, w.global);
+  w.call = async (ch, ...a) => handlers["cdb-shortcuts:" + ch]({}, ...a);
+  w.file = () => { try { return (JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customShortcuts || {}).holdKeys || {}; } catch (e) { return {}; } };
+  w.hold = async () => (await w.call("hold-read")).holdKeys;
+  w.rows = async () => Object.fromEntries((await w.hold()).rows.map((r) => [r.id, r]));
 }
 const threw = async (f) => { try { await f(); return null; } catch (e) { return e; } };
 
@@ -175,23 +257,26 @@ async function main() {
     }
     const w = await world({ start: false });
     ok(w.qw.isWayland() && Object.isFrozen(w.qw), "Wayland session, frozen interface");
-    // This release: sway, Hyprland and KDE Plasma 6.6+. Everything else is refused
+    // Served: sway, Hyprland, KDE Plasma 6.6+ and GNOME 48+. Everything else is refused
     // before any process starts, bridges installed or not, and says why unasked.
-    const all = { __cuWlrootsBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE }, gnome = /^Quick write on GNOME is Anthropic's own version, Claude Desktop Extra adds nothing to it$/, old = /^Quick write needs KDE Plasma 6\.6 or newer$/, nix = /^Quick write on KDE Plasma does not work on NixOS: the helper it needs, kwin-portal-bridge, cannot run there$/;
-    for (const [label, env, globals, why] of [
-      ["GNOME", { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, all, gnome],
-      ["GNOME, bridge cannot run", { XDG_CURRENT_DESKTOP: "GNOME" }, { __cuBridgeFail: { "gnome-portal-bridge": { cause: "GLIBC_2.39 not found" } } }, gnome],
-      ["niri", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, all, /^Quick write does not support niri yet$/],
+    const all = { __cuWlrootsBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE }, old = /^Quick write needs KDE Plasma 6\.6 or newer$/, nix = /^gnome-portal-bridge cannot run \(exec failed\)\. On NixOS, install Claude Desktop Extra from its own flake: that package makes the helper run there$/;
+    for (const [label, env, globals, why, more] of [
+      ["GNOME 47", { XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, all, /^Claude Desktop Extra's Quick write needs GNOME 48 or newer, this is 47\.2$/, { gnome: "47.2" }],
+      ["GNOME without the bridge file", { XDG_CURRENT_DESKTOP: "GNOME" }, {}, /^gnome-portal-bridge not found$/],
+      ["GNOME, bridge cannot run", { XDG_CURRENT_DESKTOP: "GNOME", GNOME_PORTAL_BRIDGE_BIN: BRIDGE }, { __cuBridgeFail: { "gnome-portal-bridge": { cause: "GLIBC_2.39 not found" } } }, /^gnome-portal-bridge cannot run \(GLIBC_2\.39 not found\)$/],
+      ["GNOME on NixOS, a build that is not from the flake", { XDG_CURRENT_DESKTOP: "GNOME", GNOME_PORTAL_BRIDGE_BIN: BRIDGE }, { __cuBridgeFail: { "gnome-portal-bridge": { cause: "exec failed" } } }, nix, { nixos: true }],
+      ["GNOME on NixOS without the bridge file", { XDG_CURRENT_DESKTOP: "GNOME" }, {}, /^gnome-portal-bridge not found$/, { nixos: true }],
+      ["niri", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, all, /^Quick write on niri is not switched on in this build yet$/],
       ["COSMIC", { XDG_CURRENT_DESKTOP: "COSMIC" }, all, /^Quick write has no support for this Wayland desktop \(cosmic\)$/],
       ["river", { XDG_CURRENT_DESKTOP: "river" }, all, /no support for this Wayland desktop \(river\)$/],
       ["a desktop without a name", {}, all, /^Quick write has no support for this Wayland desktop$/],
       ["KDE older than 6.6", { XDG_CURRENT_DESKTOP: "KDE", KWIN_PORTAL_BRIDGE_BIN: BRIDGE }, all, old],
+      ["KDE older than 6.6 with a Computer Use background display", { XDG_CURRENT_DESKTOP: "KDE", KWIN_PORTAL_BRIDGE_BIN: BRIDGE }, { ...all, __cdbKwin66: false, __cdbCuDecision: { target: { kind: "x11" } } }, old],
+      ["KDE older than 6.6 with CLAUDE_CU_MODE", { XDG_CURRENT_DESKTOP: "KDE", KWIN_PORTAL_BRIDGE_BIN: BRIDGE, CLAUDE_CU_MODE: "regular" }, { ...all, __cdbKwin66: false }, old],
       ["KDE without the bridge file", { XDG_CURRENT_DESKTOP: "KDE" }, all, /^kwin-portal-bridge not found$/],
       ["KDE, bridge cannot run", { XDG_CURRENT_DESKTOP: "KDE", KWIN_PORTAL_BRIDGE_BIN: BRIDGE }, { __cuBridgeFail: { "kwin-portal-bridge": { cause: "GLIBC_2.39 not found" } } }, /^kwin-portal-bridge cannot run \(GLIBC_2\.39 not found\)$/],
-      ["KDE on NixOS, bridge cannot run", { XDG_CURRENT_DESKTOP: "KDE", KWIN_PORTAL_BRIDGE_BIN: BRIDGE }, { __cuBridgeFail: { "kwin-portal-bridge": { cause: "exec failed with ENOENT although the file exists" } } }, nix],
-      ["KDE on NixOS, no bridge file", { XDG_CURRENT_DESKTOP: "KDE" }, all, nix],
     ]) {
-      const x = await world({ start: false, env: { SWAYSOCK: "", ...env }, globals, nixos: /NixOS/.test(label) });
+      const x = await world({ start: false, env: { SWAYSOCK: "", ...env }, globals, ...more });
       const said = x.qw.status();
       eq(label + ": refused", [x.qw.native(x.native), await x.qw.available(), (await x.qw.recheck()).usable, said.provided, x.kids.length], [null, false, false, false, 0]);
       ok(why.test(said.reason), "... and says why", said.reason);
@@ -199,7 +284,7 @@ async function main() {
     }
     // The release switch for sway, both ways (the default serves it: everything below).
     const off = await world({ start: false, sway: false });
-    eq("SWAY = false: refused before any process, not in the list", [off.qw.native(off.native), await off.qw.available(), off.kids.length, off.qw.status().provided, off.qw.status().supported], [null, false, 0, false, ["KDE Plasma", "Hyprland"]]);
+    eq("SWAY = false: refused before any process, not in the list", [off.qw.native(off.native), await off.qw.available(), off.kids.length, off.qw.status().provided, off.qw.status().supported], [null, false, 0, false, ["KDE Plasma", "Hyprland", "Umbriel", "Wayfire", "GNOME"]]);
     eq("... with its reason", off.qw.status().reason, "Quick write is not available on sway yet: a fault in sway can end the session when its configuration is reloaded while a Quick write key is held");
     const hy = await world({ start: false, sway: false, env: { SWAYSOCK: "", HYPRLAND_INSTANCE_SIGNATURE: "x" } });
     ok(hy.qw.native(hy.native) !== null && (await hy.qw.available()) === true, "... Hyprland stays served");
@@ -214,11 +299,156 @@ async function main() {
     }
     const zx = await world({ start: false, env: { XDG_SESSION_TYPE: "x11", CDB_QUICK_WRITE_WAYLAND: "0" } });
     ok(zx.qw.native(zx.native) === zx.native, "... and X11 does not care");
-    const d = await world({ start: false, env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "KDE", KWIN_PORTAL_BRIDGE_BIN: BRIDGE }, globals: { __cdbCuDecision: { target: { kind: "x11" } } } });
+    const d = await world({ start: false, env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "KDE", KWIN_PORTAL_BRIDGE_BIN: BRIDGE }, globals: { __cdbKwin66: true, __cdbCuDecision: { target: { kind: "x11" } } } });
     ok(d.qw.native(d.native) !== null, "KDE with a Computer Use background display still finds its own bridge");
+    const nx = await world({ start: false, nixos: true, env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "GNOME" }, gnome: "51.0", globals: { __cuWlrootsBridgeBin: "", __cuGnomeBridgeBin: BRIDGE } });
+    ok((await nx.qw.native(nx.native)) !== null && nx.qw.status().backend === "gnome-portal-bridge", "GNOME on NixOS with a helper that runs: served");
     const q = await world({ start: false, globals: { __cdbDiag: undefined } });
     q.qw.native(q.native); q.global.__cdbDiag = (s) => q.log.push(s); await sleep(20); q.qw.native(q.native);
     ok(q.logged(/init: Wayland, wlroots-bridge/) >= 1, "log lines go to __cdbDiag");
+  });
+
+  await part("[1a] Umbriel, Wayfire, niri: which compositor this is", async () => {
+    const run = join(scratch, "run"); mkdirSync(run);
+    const sock = (n) => { const p = join(run, n); writeFileSync(p, ""); return p; };
+    const umbriel = sock("umbriel-wayland-1.sock"), wayfire = sock("wayfire-wayland-1-.socket"), niri = sock("niri.wayland-1.4711.sock");
+    const none = { SWAYSOCK: "", WAYLAND_DISPLAY: "wayland-1" }, all = { __cuWlrootsBridgeBin: undefined };
+    const at = (env, more = {}) => world({ start: false, env: { ...none, WLROOTS_BRIDGE_BIN: BRIDGE, ...env }, globals: all, ...more });
+    const served = async (w) => [w.qw.status().backend, w.qw.status().desktop, w.qw.native(w.native) !== null, w.qw.status().route, w.qw.status().choice, await w.qw.available()];
+    for (const [label, env, desktop] of [
+      ["Umbriel by its socket", { UMBRIEL_SOCKET: umbriel, XDG_CURRENT_DESKTOP: "umbriel" }, "umbriel"],
+      ["... started from a sway terminal", { UMBRIEL_SOCKET: umbriel, SWAYSOCK: "/x" }, "umbriel"],
+      ["... WAYLAND_DISPLAY as a path", { UMBRIEL_SOCKET: umbriel, WAYLAND_DISPLAY: "/run/user/1/wayland-1" }, "umbriel"],
+      ["sway started from an Umbriel terminal", { UMBRIEL_SOCKET: umbriel, WAYLAND_DISPLAY: "wayland-2", SWAYSOCK: "/x" }, "sway"],
+      ["an Umbriel socket that is gone, on sway", { UMBRIEL_SOCKET: join(run, "umbriel-wayland-3.sock"), WAYLAND_DISPLAY: "wayland-3", SWAYSOCK: "/x" }, "sway"],
+      ["Wayfire by its socket", { WAYFIRE_SOCKET: wayfire }, "wayfire"],
+      ["... started from Hyprland", { WAYFIRE_SOCKET: wayfire, HYPRLAND_INSTANCE_SIGNATURE: "x" }, "wayfire"],
+      ["Wayfire without its plugins: no socket, only the configuration file", { WAYFIRE_CONFIG_FILE: "/home/x/.config/wayfire.ini" }, "wayfire"],
+      ["... only the desktop name", { XDG_CURRENT_DESKTOP: "Wayfire:wlroots" }, "wayfire"],
+      ["Hyprland from a Wayfire terminal", { WAYFIRE_CONFIG_FILE: "/x", HYPRLAND_INSTANCE_SIGNATURE: "x" }, "hyprland"],
+    ]) eq(label, await served(await at(env, { fake: { hello: { ev: "ready", proto: 1, desktop, caps: { keys: "modifier", stray: true, swallow: true, clipboard: true, hud: "managed", window: true, field: true, setup: [], notes: [] } } } })), ["wlroots-bridge", desktop, true, "extra", false, true]);
+    const off = /^Quick write on niri is not switched on in this build yet$/;
+    for (const [label, env] of [["niri", { NIRI_SOCKET: niri, XDG_CURRENT_DESKTOP: "niri" }], ["niri from a sway terminal", { NIRI_SOCKET: niri, SWAYSOCK: "/x" }]]) {
+      const w = await at(env);
+      eq(label + ", the switch off: refused, nothing started", [w.qw.native(w.native), await w.qw.available(), w.kids.length, off.test(w.qw.status().reason), w.qw.status().supported.includes("niri")], [null, false, 0, true, false]);
+      const o = await at(env, { niri: true });
+      eq("... the switch on: served", [o.qw.native(o.native) !== null, o.qw.status().backend, o.qw.status().supported.includes("niri"), await o.qw.available()], [true, "wlroots-bridge", true, true]);
+    }
+    ok(source.split("var NIRI = false;").length === 2 && !/env\.\w*NIRI(?!_SOCKET)/.test(source), "niri is off by one constant, not reachable from the environment");
+    const net2 = await at({ SWAYSOCK: "/x" }, { fake: { hello: { ev: "ready", proto: 1, desktop: "niri", caps: { keys: "modifier" } } } });
+    net2.begin(net2.qw.native(net2.native));
+    ok(await until(() => off.test(net2.qw.status().reason)) && !net2.ops().includes("activate"), "a helper that finds niri itself is ended before activate, same reason", net2.ops());
+    // Wayfire's plugins: the helper is gone, its step stays; Check again starts a new one.
+    const step = { id: "wayfire-plugins", text: "Turn on the Wayfire plugins.", command: "sed -i x ~/.config/wayfire.ini", run: false, for: ["keys", "window", "hud"] };
+    const w = await at({ XDG_CURRENT_DESKTOP: "Wayfire" }, { fake: { hello: { ev: "unavailable", reason: "Wayfire's plugins for other programs are not turned on (ipc)", setup: [step] } } });
+    w.begin(w.qw.native(w.native));
+    ok(await until(() => w.qw.status().usable === false), "Wayfire without its plugins: unavailable");
+    eq("... offered for the step, with the desktop's name", [await w.qw.available(), w.qw.status().caps.setup, w.qw.status().desktop, w.qw.status().holdKeys.classes], [true, [step], "wayfire", null]);
+    const n = w.kids.length;
+    w.env.QW_FAKE = "{}"; await w.qw.recheck();
+    ok(w.kids.length === n + 1 && await until(() => w.qw.status().running), "... Check again starts a new helper, which works now");
+  });
+
+  await part("[1b] who provides it", async () => {
+    const KDE = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "KDE" }, GN = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, OFF = { CDB_QUICK_WRITE_WAYLAND: "0" };
+    const plasma = { env: KDE, globals: { __cuWlrootsBridgeBin: "", __cuKwinBridgeBin: BRIDGE } }, plasma5 = { env: { ...KDE, KWIN_PORTAL_BRIDGE_BIN: BRIDGE }, globals: { __cuWlrootsBridgeBin: "" } };
+    const shell = (gnome, more = {}) => ({ env: GN, gnome, globals: { __cuWlrootsBridgeBin: "", __cuGnomeBridgeBin: BRIDGE }, ...more });
+    const file = (route) => ({ route, locked: true });
+    // [label, world, route, choice, canExtra, canAnthropic, lock]
+    for (const [label, o, ...want] of [
+      ["KDE Plasma 6.6+, nothing stored", { ...plasma, route: "" }, "extra", true, true, true, ""],
+      ["... no reader for the setting", plasma, "extra", true, true, true, ""],
+      ["... a reader that throws", { ...plasma, route: () => { throw new Error("x"); } }, "extra", true, true, true, ""],
+      ["... Anthropic's chosen", { ...plasma, route: "anthropic" }, "anthropic", true, true, true, ""],
+      ["... ours chosen", { ...plasma, route: "extra" }, "extra", true, true, true, ""],
+      ["... Anthropic's in the .jsonc", { ...plasma, route: file("anthropic") }, "anthropic", true, true, true, "file"],
+      ["... ours in the .jsonc", { ...plasma, route: file("extra") }, "extra", true, true, true, "file"],
+      ["... CDB_QUICK_WRITE_WAYLAND=0 over ours in the .jsonc", { ...plasma, env: { ...KDE, ...OFF }, route: file("extra") }, "anthropic", true, true, true, "environment"],
+      ["KDE Plasma below 6.6", plasma5, "anthropic", false, false, true, ""],
+      ["... ours stored: ignored", { ...plasma5, route: "extra" }, "anthropic", false, false, true, ""],
+      ["KDE Plasma, our helper cannot run", { ...plasma5, globals: { ...plasma5.globals, __cuBridgeFail: { "kwin-portal-bridge": { cause: "x" } } }, route: "extra" }, "anthropic", false, false, true, ""],
+      ["sway", { route: "anthropic" }, "extra", false, true, false, ""],
+      ["sway, CDB_QUICK_WRITE_WAYLAND=0", { env: OFF }, "none", false, true, false, "environment"],
+      ["sway that calls itself GNOME", { env: { XDG_CURRENT_DESKTOP: "GNOME" }, gnome: null, route: "anthropic" }, "extra", false, true, false, ""],
+      ["GNOME 48 without a helper of ours", { ...shell("48.4"), globals: { __cuWlrootsBridgeBin: "" }, route: "extra" }, "anthropic", false, false, true, ""],
+      ["GNOME 51 without a helper of ours", { ...shell("51.0"), globals: { __cuWlrootsBridgeBin: "" } }, "none", false, false, false, ""],
+      ...["46.1", "47.0"].map((v) => ["GNOME " + v + " with a helper, ours stored: ignored", shell(v, { route: "extra" }), "anthropic", false, false, true, ""]),
+      ...["48.4", "49.2", "50.0"].map((v) => ["GNOME " + v + " with a helper", shell(v), "anthropic", true, true, true, ""]),
+      ["GNOME 48 with a helper, ours chosen", shell("48.4", { route: "extra" }), "extra", true, true, true, ""],
+      ["GNOME 48 with a helper, ours in the .jsonc", shell("48.4", { route: file("extra") }), "extra", true, true, true, "file"],
+      ["GNOME 45 with a helper", shell("45.9", { route: "extra" }), "none", false, false, false, ""],
+      ["GNOME 5.0 with a helper", shell("5.0"), "none", false, false, false, ""],
+      ...["51.0", "52.alpha", "100.1"].map((v) => ["GNOME " + JSON.stringify(v) + " with a helper, Anthropic's stored: ignored", shell(v, { route: "anthropic" }), "extra", false, true, false, ""]),
+      // No version, whatever was tried: the stored choice, else ours, never nobody.
+      ...[["claude-native throws", () => { throw new Error("x"); }], ["no version", null], ["no text", ""]].flatMap(([l, v]) => [["", "extra"], ["anthropic", "anthropic"], ["extra", "extra"]].map(([route, who]) =>
+        ["GNOME, " + l + " to the end, " + (route || "nothing") + " stored", shell(v, { route, times: { SHELL: 20, BACKOFF: 2 }, settle: 60 }), who, true, true, true, ""])),
+      ["GNOME, no version, no helper of ours", { ...shell(null, { times: { SHELL: 20, BACKOFF: 2 }, settle: 60 }), globals: { __cuWlrootsBridgeBin: "" } }, "anthropic", false, false, true, ""],
+      ["GNOME, only the installed program knows: 48", shell(null, { program: "48.2", times: { BACKOFF: 2 }, settle: 60 }), "anthropic", true, true, true, ""],
+      ["GNOME, only the installed program knows: 51", shell(() => { throw new Error("x"); }, { program: "51.1", times: { BACKOFF: 2 }, settle: 60 }), "extra", false, true, false, ""],
+      ["GNOME, only our helper knows: 48", shell(null, { doctor: '{"gnome_shell_version":"48.7"}', times: { BACKOFF: 2 }, settle: 400 }), "anthropic", true, true, true, ""],
+      ["GNOME, only our helper knows: 51", shell(() => { throw new Error("x"); }, { doctor: '{"gnome_shell_version":"51.2"}', times: { BACKOFF: 2 }, settle: 400 }), "extra", false, true, false, ""],
+      ["COSMIC", { env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "COSMIC" }, route: "extra" }, "none", false, false, false, ""],
+      ["X11 on KDE", { ...plasma, env: { ...KDE, XDG_SESSION_TYPE: "x11" }, route: "extra" }, "anthropic", false, false, true, ""],
+    ]) {
+      const w = await world({ start: false, ...o }); if (o.settle) await sleep(o.settle);
+      const ours = want[0] === "extra", x11 = /X11/.test(label);
+      const facts = () => { const t = w.qw.status(); return [t.route, t.choice, t.canExtra, t.canAnthropic, t.routeLock]; };
+      eq(label + ": " + want[0] + (want[1] ? ", a choice" : ", no choice"), facts(), want);
+      const before = [w.qw.provides(), w.qw.status().provided, w.qw.status().upstream];
+      eq("... provided by us, left to Anthropic", before, [ours, ours, want[0] === "anthropic" && !x11]);
+      const n = await w.qw.native(w.native);
+      eq("... native() does the same, and nothing moves after it", [x11 ? n === w.native : n !== null, w.qw.provides(), w.qw.status().provided, w.qw.status().upstream, facts()], [x11 || ours, ...before, want]);
+      if (!ours) eq("... available() starts nothing", [await w.qw.available(), (await w.qw.recheck()).provided, (await w.qw.runSetup("a")).done, w.kids.length], [false, false, false, 0]);
+      ok(want[1] || w.prefs.length === 0, "... the stored choice is read only where there is one", w.prefs);
+    }
+    {
+      const w = await world({ start: false, ...plasma, route: "anthropic" });
+      w.native.sableOtterAvailable = async () => true;
+      const win = w.qw.hudWindow(w.electron, { title: "Claude" });
+      eq("Anthropic's chosen: upstream's native object, clipboard, window and key names", [w.qw.native(w.native), w.qw.clipboard(w.electron) === w.electron.clipboard, win.options.title, Object.hasOwn(win, "getNativeWindowHandle"), w.qw.keyHint("talk", "K")], [null, true, "Claude", false, "K"]);
+      const t = w.qw.status();
+      eq("... status(): no helper, and why", [t.backend, t.usable, t.running, t.reason, t.defaultRoute, t.desktopKey, t.extraWhy], ["", false, false, "Anthropic's version of Quick write is chosen for this desktop", "extra", "kde", ""]);
+      ok(w.logged(/init: Wayland, left to upstream: Anthropic's version of Quick write is chosen/) === 1, "... and the log line");
+    }
+    {
+      // The file changes while the app runs: this run stays as it is.
+      let now = "extra";
+      const w = await world({ start: false, ...plasma, route: () => ({ route: now, locked: false }) });
+      ok(w.qw.provides(), "ours chosen"); now = "anthropic";
+      eq("changed before native(): still what was read first", [w.qw.provides(), w.qw.status().route, w.qw.native(w.native) !== null, await w.qw.available(), w.qw.status().route], [true, "extra", true, true, "extra"]);
+      eq("... read once, for this desktop", w.prefs, ["kde"]);
+      const g = await world({ start: false, ...shell("48.4", { route: (key) => ({ route: key === "gnome" ? "extra" : "anthropic", locked: false }) }) });
+      eq("the choice is asked for per desktop", [g.qw.status().route, g.prefs], ["extra", ["gnome"]]);
+    }
+    {
+      // GNOME's answer is late: native() waits for it, so it still counts.
+      let say; const later = () => new Promise((r) => { say = r; });
+      for (const [v, stored, ours] of [["51.0", "", true], ["48.4", "", false], ["48.4", "extra", true], ["51.0", "anthropic", true]]) {
+        const w = await world({ start: false, ...shell(later, { route: stored }) });
+        const p = w.qw.native(w.native); let done = false; p.then(() => { done = true; });
+        await sleep(20);
+        eq("GNOME's version is late: native() waits, nothing is latched", [done, w.kids.length, w.qw.status().gnomeVersion], [false, 0, ""]);
+        say(v);
+        eq("... " + v + ", " + (stored || "nothing") + " stored: " + (ours ? "ours" : "Anthropic's"), [(await p) !== null, w.qw.provides(), w.qw.status().route, w.shell], [ours, ours, ours ? "extra" : "anthropic", 1]);
+      }
+      // It fails at first (a Shell that is still starting), then it answers.
+      let n = 0; const slow = (v) => () => { if (++n < 3) throw new Error("NameHasNoOwner"); return v; };
+      for (const [v, ours] of [["48.4", false], ["51.0", true]]) {
+        n = 0;
+        const w = await world({ start: false, ...shell(slow(v), { times: { BACKOFF: 5 } }) });
+        eq("GNOME's version fails twice, then " + v, [(await w.qw.native(w.native)) !== null, w.qw.status().route, w.qw.status().choice, w.shell], [ours, ours ? "extra" : "anthropic", !ours, 3]);
+      }
+      // One question that never comes back does not hold it up.
+      n = 0;
+      const h = await world({ start: false, ...shell(() => (++n < 2 ? new Promise(() => {}) : "51.0"), { times: { SHELLASK: 20, BACKOFF: 5 } }) });
+      eq("... a question without an answer is asked again", [(await h.qw.native(h.native)) !== null, h.shell], [true, 2]);
+      for (const env of [{}, { XDG_SESSION_TYPE: "x11", XDG_CURRENT_DESKTOP: "GNOME" }, KDE]) eq("GNOME's version is not asked for with " + JSON.stringify(env), (await world({ start: false, env })).shell, 0);
+    }
+    const f = await world({ start: false, env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: undefined, KDE_FULL_SESSION: "true" }, globals: plasma.globals });
+    eq("the desktop as upstream names it: KDE_FULL_SESSION without XDG_CURRENT_DESKTOP", [f.qw.status().desktopKey, f.qw.status().choice], ["kde", true]);
+    const m = await world({ start: false, ...plasma });
+    eq("claude-native without a microphone: left to upstream", [m.qw.native({}), m.qw.provides(), m.qw.status().route, m.qw.status().upstream], [null, false, "anthropic", true]);
+    eq("... no choice then: a restart would not help, and why", [m.qw.status().choice, m.qw.status().canExtra, m.qw.status().extraWhy], [false, false, "claude-native has no microphone functions"]);
   });
 
   await part("[2] start", async () => {
@@ -515,8 +745,8 @@ async function main() {
     eq("... it is not started over and over", un.kids.length, 1);
     const un2 = await world({ start: false, fake: { hello: { ev: "unavailable", reason: "Needs Plasma 6.6.", setup: [] } } });
     eq("unavailable without one: not shown", [await un2.qw.available(), un2.qw.status().usable, un2.qw.status().reason], [false, false, "Needs Plasma 6.6."]);
-    const gn = await world({ start: false, fake: { hello: { ev: "ready", proto: 1, desktop: "gnome", caps: { keys: "chord", clipboard: true, window: true, hud: "host", setup: [{ id: "x", for: ["keys", "hud"], text: "Do.", run: true }] } } } });
-    eq("a helper that wants a HUD host: no step helps, not shown", await gn.qw.available(), false);
+    const gn = await world({ start: false, fake: { hello: { ev: "ready", proto: 1, desktop: "x", caps: { keys: "chord", clipboard: true, window: true, hud: "mirror", setup: [{ id: "x", for: ["keys", "hud"], text: "Do.", run: true }] } } } });
+    eq("a helper that wants a HUD this build does not have: no step helps, not shown", await gn.qw.available(), false);
     eq("... probe", (await un.a.sableOtterProbe()).verdict, "unreadable");
     ok(un.qw.status().reason === LONG, "... the helper's reason is kept", un.qw.status().reason);
     eq("... with the step that would help", un.qw.status().caps.setup.map((x) => x.id), ["xwayland"]);
@@ -782,7 +1012,7 @@ async function main() {
     const hello = (caps) => ({ hello: { ev: "ready", proto: 1, desktop: "kde", caps } });
     const w = await world({ fake: { ...hello({ ...good, setup }), recheck: good } }), from = w.since();
     eq("steps in status() as they came", w.qw.status().caps.setup, setup);
-    eq("desktops this build serves: GNOME is Anthropic's", w.qw.status().supported, ["KDE Plasma", "sway", "Hyprland"]);
+    eq("desktops this build serves", w.qw.status().supported, ["KDE Plasma", "sway", "Hyprland", "Umbriel", "Wayfire", "GNOME"]);
     for (const bad of ["by-hand", "nope", setup[0].command, "Kwin-Keys", "-x", "", "kwin-keys\n", "a".repeat(65), null, 7, ["kwin-keys"], { id: "kwin-keys" }]) {
       const r = await w.qw.runSetup(bad);
       ok(r.done === false && !!r.message && r.status.running === true, "refused: " + JSON.stringify(bad).slice(0, 40), r);
@@ -826,6 +1056,105 @@ async function main() {
     eq("Quick write off: the helper stays as long as the step takes", (await q.qw.runSetup("kwin-keys")).done, true);
     ok(await until(() => q.kid.closed) && q.kids.length === 1, "... and ends after it");
     eq("... active for the step only", q.ops().filter((x) => /activate|setup|set-keys/.test(x)), ["activate", "setup-run", "deactivate"]);
+  });
+
+  await part("[H] hold keys of the user's own", async () => {
+    const K = (name, cls, label) => ({ name, cls, label });
+    const F8 = K("f8", "function", "F8"), RC = K("right-control", "right-modifier", "Right Ctrl"), LA = K("left-option", "left-modifier", "Left Alt"), PAIR = K("left-control+right-shift", "modifier-pair", "Left Ctrl + Right Shift");
+    const HK = { classes: { "right-modifier": "shared", "left-modifier": "shared", "modifier-pair": "shared", function: "taken" }, defaults: null, confirm: false };
+    const base = { keys: "modifier", stray: true, swallow: true, clipboard: true, hud: "managed", window: true, field: true, setup: [], notes: [] };
+    const hello = (more = { holdKeys: HK }) => ({ hello: { ev: "ready", proto: 1, desktop: "sway", caps: { ...base, ...more } } });
+    const sets = (w) => w.reqs.filter((r) => r.op === "set-keys").map(({ id, op, ...r }) => r), today = { talk: "right-control+right-shift", card: "right-option", dictate: "right-control" };
+    const role = (w, r) => w.qw.status().holdKeys.roles[r];
+    // Without an own key, and with a helper that offers none: today's request to the byte.
+    for (const [label, o] of [["no own key", { own: {}, fake: hello() }], ["a helper that does not know own keys", { own: { dictate: F8 }, fake: hello({}) }], ["only a key of a class it does not offer", { own: { dictate: K("ctrl+alt+d", "chord", "Ctrl+Alt+D") }, fake: hello() }], ["no Custom Shortcuts in this build", { fake: hello() }]]) {
+      const w = await world(o); await w.sync();
+      eq(label + ": the same request as ever", JSON.stringify(w.reqs.find((r) => r.op === "set-keys")).replace(/"id":\d+/, ""), '{,"op":"set-keys","talk":"right-control+right-shift","card":"right-option","dictate":"right-control"}');
+      eq("... activate too, and the page sees the menu's key", [Object.keys(w.reqs[0]).join(), role(w, "dictate").source, role(w, "dictate").key], ["id,op", "dropdown", "right-control"]);
+      eq("... own keys possible", !!w.qw.status().holdKeys.classes, !/does not know/.test(label));
+    }
+    const w = await world({ own: { dictate: F8, card: LA }, fake: hello() }); await w.sync();
+    eq("own keys per role, the menu for the rest", sets(w), [{ ...today, dictate: "f8", card: "left-option" }]);
+    eq("... status()", [role(w, "dictate").source, role(w, "dictate").key, role(w, "talk").source, w.qw.status().holdKeys.confirm], ["own", "f8", "dropdown", false]);
+    ok(w.logged(/keys talk=right-control\+right-shift card=left-option dictate=f8 -> bound/) === 1, "... and the log");
+    w.a.sableOtterSetKeys("off", "right-option", "off"); await w.sync();
+    eq("Off in the menu wins over the own key", [sets(w).at(-1), role(w, "dictate").source], [{ talk: "off", card: "left-option", dictate: "off" }, "off"]);
+    w.a.sableOtterSetKeys(today.talk, today.card, today.dictate); w.own = { talk: PAIR };
+    eq("a changed key applies at once, without a restart", [await w.qw.applyHoldKeys(), (await w.sync(), sets(w).at(-1)), w.kids.length], ["applied", { ...today, talk: "left-control+right-shift" }, 1]);
+    // Menu and own key collide: the own one keeps it.
+    w.own = { card: RC }; await w.qw.applyHoldKeys(); await w.sync();
+    eq("a menu that names a key of the user's own for another mode is refused", [sets(w).at(-1), role(w, "dictate").code, w.qw.status().refused.dictate, role(w, "dictate").key], [{ ...today, card: "right-control", dictate: "off" }, "same-key", "Right Ctrl is your own key for Type", "right-control"]);
+    w.kid.send({ exit: 1 }); await until(() => w.kids.length === 2 && w.kid.reqs.some((r) => r.op === "set-keys")); await w.sync();
+    eq("the next helper gets the same", w.kid.reqs.filter((r) => r.op === "set-keys").map((r) => [r.card, r.dictate]), [["right-control", "off"]]);
+    // The bar's hint.
+    for (const [own, talk, card] of [[{ talk: F8, card: LA }, "F8", "left Alt"], [{ talk: PAIR, card: RC }, "left Ctrl+right Shift", "right-control"], [{}, "T", "C"]]) {
+      w.own = own; await w.qw.applyHoldKeys(); await w.sync();
+      eq("the bar names " + JSON.stringify([talk, card]), [w.qw.keyHint("talk", "T"), w.qw.keyHint("card", "C")], [talk, card]);
+    }
+    const x = await world({ start: false, env: { XDG_SESSION_TYPE: "x11" }, own: { talk: F8 }, menus: { dictate: "right-shift", talk: "off", card: "right-option" } });
+    eq("X11: upstream's text, nothing of ours, the menus for the page", [x.qw.keyHint("talk", "T"), role(x, "dictate").key, role(x, "talk").source, x.qw.status().holdKeys.classes, await x.qw.applyHoldKeys(), x.kids.length], ["T", "right-shift", "off", null, "later", 0]);
+    // Refused by the desktop: said, no other key in its place.
+    const r = await world({ own: { card: K("f9", "function", "F9") }, fake: { ...hello(), result: { "set-keys": { bound: ["dictate", "talk"], refused: { card: "F9 is already used by KWin: Present Windows" }, detail: { dictate: { cost: "shared" }, card: { code: "owned", owner: "KWin: Present Windows" } } } } } });
+    await until(() => role(r, "card").refused);
+    const c = role(r, "card");
+    eq("refused: the sentence, code and owner; the key stays the own one", [c.refused, c.code, c.owner, c.key, c.source, r.qw.keyHint("card", "C"), role(r, "dictate").cost], ["F9 is already used by KWin: Present Windows", "owned", "KWin: Present Windows", "f9", "own", "", "shared"]);
+    // KDE's helper finds that out later as well: a `caps` event in which only the keys changed.
+    const q = await world({ own: { dictate: F8 }, fake: hello() }), sent = (await q.sync(), sets(q).length);
+    await q.kid.send({ emit: { ev: "caps", caps: hello().hello.caps, keys: { bound: ["talk", "card"], refused: { dictate: "F8 is already used by Some App" }, detail: { dictate: { code: "owned", owner: "Some App" } } } } }); await q.sync();
+    eq("a refusal found later reaches the page, and nothing is asked for again", [role(q, "dictate").bound, role(q, "dictate").refused, role(q, "dictate").owner, sets(q).length - sent, q.qw.status().running], [false, "F8 is already used by Some App", "Some App", 0, true]);
+    await q.kid.send({ emit: { ev: "caps", caps: hello().hello.caps, keys: { bound: ["talk", "card", "dictate"], refused: {}, detail: {} } } }); await q.sync();
+    eq("... and so does its end", [role(q, "dictate").bound, role(q, "dictate").refused], [true, ""]);
+    // Recording: the helper lets go, and nothing arms the keys meanwhile.
+    const p = await world({ own: {}, fake: hello(), times: { NO_TTL: 1 } }); await p.sync();
+    const since = p.since(), ops = () => since().filter((q) => /keys/.test(q.op)).map((q) => q.op + (q.on === undefined ? "" : " " + q.on));
+    await p.qw.pauseKeys(true); p.a.sableOtterSetKeys("off", today.card, today.dictate); await p.qw.available(); await p.sync();
+    eq("while a key is recorded: paused, and a changed menu waits", [ops(), p.qw.status().holdKeys.paused], [["pause-keys true"], true]);
+    await p.qw.pauseKeys(false); await p.sync();
+    eq("... then the menu's change, which ends the pause", ops(), ["pause-keys true", "set-keys"]);
+    await p.qw.pauseKeys(true); await p.qw.pauseKeys(false); await p.qw.pauseKeys(false); await p.sync();
+    eq("... without one it is ended as such, once", ops().slice(2), ["pause-keys true", "pause-keys false"]);
+    await p.qw.pauseKeys(true); p.own = { dictate: F8 }; await p.qw.applyHoldKeys(); await p.sync();
+    eq("... and a recorded key ends it by itself", ops().slice(4), ["pause-keys true", "set-keys"]);
+    // A helper that is not ready gets no set-keys, and recheck does not end the pause: it
+    // has to be told, or its keys stay off until its own limit of 60 s.
+    const all = hello().hello.caps, keysOnly = (x) => { const n = x.since(); return () => n().filter((q) => /keys/.test(q.op)).map((q) => q.op + " " + q.on); };
+    const n1 = await world({ own: {}, fake: hello() }), less = { ...all, clipboard: false }; await n1.kid.send({ set: { recheck: less } });
+    await n1.kid.send({ emit: { ev: "caps", caps: less } }); await until(() => !n1.qw.status().running); await n1.qw.pauseKeys(true); await n1.sync();
+    const said1 = keysOnly(n1); n1.own = { dictate: F8 }; await n1.qw.applyHoldKeys(); await n1.sync();
+    eq("a key recorded while something else is missing: the pause is ended as such", [said1(), n1.qw.status().holdKeys.paused], [["pause-keys false"], false]);
+    const n2 = await world({ own: {}, fake: hello() }); await n2.sync(); await n2.qw.pauseKeys(true); n2.a.sableOtterSetKeys("off", today.card, today.dictate);
+    await n2.kid.send({ emit: { ev: "caps", caps: { ...all, keys: "none" } } }); await until(() => !n2.qw.status().running); await n2.sync();
+    const said2 = keysOnly(n2); await n2.qw.pauseKeys(false); await n2.sync();
+    eq("... and when a menu was changed and the keys went away during the recording", said2(), ["pause-keys false"]);
+    const old = await world({ own: {}, fake: hello({}) }); await old.qw.pauseKeys(true); await old.sync();
+    ok(!old.ops().includes("pause-keys"), "a helper without own keys is not asked to pause");
+    // KDE with key forwarding off: no modifier can be held, a function key can.
+    const none = { ...base, keys: "none", holdKeys: { classes: { function: "taken" }, defaults: null, confirm: false }, setup: [{ id: "kde-forward-modifiers", for: ["keys"], text: "x", run: true }] };
+    const k0 = await world({ start: false, own: {}, fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps: none } } });
+    k0.begin(k0.qw.native(k0.native)); await until(() => k0.ops().includes("activate")); await sleep(80); await k0.sync();
+    ok(!k0.ops().includes("set-keys") && k0.qw.status().holdKeys.classes.function === "taken", "caps.keys none and no own key: none is sent, own keys can still be set", k0.ops());
+    k0.own = { dictate: F8 }; k0.kid.send({ set: { recheck: { ...none, keys: "modifier" } } });
+    await k0.qw.applyHoldKeys();
+    ok(await until(() => k0.qw.status().running), "... a function key brings Quick write up", k0.log.slice(-6));
+    const k1 = await world({ start: false, own: { dictate: F8 }, fake: { gate: ["set-keys"], hello: { ev: "ready", proto: 1, desktop: "kde", caps: none } } });
+    k1.begin(k1.qw.native(k1.native)); await k1.ready();
+    await k1.kid.send({ emit: { ev: "caps", caps: { ...none, keys: "modifier" } } }); await k1.kid.send({ release: "set-keys" });
+    ok(await until(() => k1.qw.status().running && k1.ops().length > 3), "... also at the start, where caps come before the answer");
+    eq("... the HUD's rules are there before it runs", k1.ops().slice(0, 4), ["activate", "set-keys", "hud", "set-keys"]);
+    const k2 = await world({ start: false, own: { dictate: F8 }, fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps: none } } });
+    k2.begin(k2.qw.native(k2.native)); await k2.ready(); await sleep(80); await k2.sync();
+    eq("... and one that does not help is tried once", sets(k2).length, 1);
+    // Its helper dies while a key is recorded, and the recording is cancelled.
+    const k3 = await world({ start: false, own: { dictate: F8 }, fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps: none } } });
+    k3.begin(k3.qw.native(k3.native)); await k3.ready(); await k3.qw.pauseKeys(true); k3.kid.send({ exit: 1 });
+    await until(() => k3.kids.length === 2 && k3.kid.reqs.some((q) => q.op === "activate")); await sleep(60); await k3.sync();
+    const quiet = k3.kid.reqs.some((q) => q.op === "set-keys"); await k3.qw.pauseKeys(false); await k3.sync();
+    eq("... the helper dies during a recording that is cancelled: the next one gets the key, not before", [quiet, k3.kid.reqs.filter((q) => q.op === "set-keys").map((q) => q.dictate)], [false, ["f8"]]);
+    // Only looked at: nothing is activated for the page.
+    const l = await world({ start: false, own: { dictate: F8 }, menus: { dictate: "right-control", talk: "off", card: "right-option" }, fake: hello() });
+    eq("Quick write off, nothing known", [l.qw.status().holdKeys.classes, l.kids.length], [null, 0]);
+    await l.qw.lookHoldKeys();
+    eq("... a passive look tells what is possible, with the menus from the file", [l.qw.status().holdKeys.classes, l.kids.length, l.ops(), role(l, "dictate").key, role(l, "talk").source], [HK.classes, 1, [], "f8", "off"]);
   });
 
   await part("[8] clipboard shapes", async () => {
@@ -936,8 +1265,717 @@ async function main() {
     eq("... and the window did it", calls, ["showInactive", "showInactive", "hide"]);
   });
 
+  await part("[9b] GNOME: the bar's own process", gnomeHost);
+
+  await part("[V] GNOME: what a review found", async () => {
+    const URL1 = "claude-ui-generated://quick-write/index.html", HUD_ID = 1099511627776;
+    const opened = async (w) => {
+      const win = w.qw.hudWindow(w.electron, { width: 508, height: 590, title: "Claude", webPreferences: { preload: "/p.js" } }), ev = [];
+      for (const e of ["closed", "focus", "blur"]) win.on(e, () => ev.push(e));
+      win.webContents.session.protocol.handle("claude-ui-generated", async () => new Response("<p>", { headers: { "Content-Type": "text/html" } }));
+      await win.webContents.loadURL(URL1); return { win, ev };
+    };
+    {
+      // The box is drawn again while it is open (a paste, the window's text), then the user clicks the app.
+      const w = await world({ bar: {}, times: { FOCUS: 150 } }), b = await opened(w), h = w.host;
+      b.win.showInactive(); w.a.focusWindow(HUD_ID); await until(() => b.ev.includes("focus"));
+      w.a.focusWindow(HUD_ID); await sleep(30);
+      h.js("T.typing.f = false; T.typing.emit('blur')"); await sleep(400);
+      eq("a box drawn again and left for the app stays, with its text", [b.ev, b.win.isDestroyed(), w.hosts.length], [["focus", "blur"], false, 1]);
+      w.a.sableOtterStop();
+    }
+    {
+      // Two inserts: the first one's late question must not take the second one's answer.
+      const w = await world({ bar: {} }), c = w.qw.clipboard(w.electron);
+      await c.read(); w.a.sableOtterCopy("first"); await c.readText(); w.a.sableOtterCopy("second"); await c.readText();
+      await w.kid.send({ clip: [{ mime: "text/plain", text: "second" }] }); // GNOME kept the text without the mark
+      eq("our own text is known without its mark, however often it is asked for", [await c.has(MARK), await c.has(MARK)], [true, true]);
+      await w.kid.send({ clip: [{ mime: "text/plain", text: "the user's" }] });
+      eq("... and another text is not ours", await c.has(MARK), false);
+      w.a.sableOtterStop();
+    }
+    {
+      // A slow portal: putting the user's clipboard back has the time, and the helper is told.
+      const w = await world({ bar: {}, times: { REQUEST: 250 } }), c = w.qw.clipboard(w.electron), old = await c.read();
+      w.a.sableOtterCopy("dictated"); await c.readText();
+      await w.kid.send({ set: { delay: { "clip-write": 600 } } }); await c.write(old);
+      eq("a restore says how long it waits, and waits", [w.reqs.filter((r) => r.op === "clip-write").map((r) => r.wait), w.clip[0].text, w.kids.length, w.electron.clipboard.log], [[undefined, 20000], "before", 1, []]);
+      await w.kid.send({ set: { delay: {}, result: { "clip-write": { deferred: true } } } });
+      const again = await c.read(); w.a.sableOtterCopy("second"); await c.readText();
+      eq("... put off until the screen is unlocked counts as done", [await threw(() => c.write(again)), w.electron.clipboard.log], [null, []]);
+      w.a.sableOtterStop();
+    }
+    {
+      const w = await world({ start: false, bar: { host: { mute: true } }, times: { HOST: 300 } });
+      w.begin(await w.qw.native(w.native)); await until(() => w.hosts.length === 1);
+      const now = () => [w.qw.status().offered, w.qw.status().usable, w.qw.status().starting];
+      eq("while the bar starts the settings section stays", [await w.qw.available(), ...now()], [true, true, null, "yes"]);
+      await until(() => w.hosts.length === 2);
+      eq("... and when it does not come at first", [await w.qw.available(), ...now()], [true, true, null, "again"]);
+      ok(await until(() => /stopped 4 times/.test(w.qw.status().reason)) && w.qw.status().starting === "" && w.qw.status().offered, "... until it is given up, with the reason");
+      w.a.sableOtterStop();
+    }
+    {
+      // Nobody can say GNOME's version. 46 and 47 have no portal for the keys: our helper refuses.
+      const at = (hello, more) => world({ start: false, gnome: null, route: "", env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "GNOME" }, globals: { __cuWlrootsBridgeBin: "", __cuGnomeBridgeBin: BRIDGE }, times: { SHELL: 20, BACKOFF: 2 }, fake: { hello }, ...more });
+      const no = { ev: "unavailable", reason: "Quick write needs GNOME 48 or newer.", setup: [] }, yes = { ev: "ready", proto: 1, desktop: "gnome", caps: GNOME };
+      for (const [label, hello, route, want] of [["it refuses", no, "", "anthropic"], ["it refuses, ours stored", no, "extra", "anthropic"], ["it can serve", yes, "", "extra"], ["Anthropic's stored: not asked", yes, "anthropic", "anthropic"]]) {
+        const w = await at(hello, { route }), n = await w.qw.native(w.native), t = w.qw.status();
+        eq("no version of GNOME, our helper decides: " + label, [n !== null, t.route, t.upstream, w.kids.length, w.ops().includes("activate")], [want === "extra", want, want === "anthropic", /not asked/.test(label) ? 0 : 1, false]);
+      }
+    }
+    {
+      // The package was replaced under the running app: its new code may not know the bar.
+      const res = join(scratch, "res"); mkdirSync(res); writeFileSync(join(res, "app.asar"), "one");
+      const w = await world({ start: false, resources: res, bar: {} }); writeFileSync(join(res, "app.asar"), "another");
+      w.begin(await w.qw.native(w.native));
+      ok(await until(() => /^Claude was updated while it was running: restart it/.test(w.qw.status().reason)) && w.hosts.length === 0, "app.asar was replaced: no bar is started from it, restart Claude", [w.qw.status().reason, w.hosts.length]);
+      w.a.sableOtterStop();
+    }
+  });
+
+  await part("[G] own hold keys on GNOME: one question for all of them", async () => {
+    const K = (name, cls, label) => ({ name, cls, label }), F2 = K("f2", "function", "F2");
+    const HK = { classes: { function: "taken", chord: "toggle" }, defaults: { dictate: "f8", talk: "f9", card: "f7" }, confirm: true };
+    const caps = { ...GNOME, holdKeys: HK }, name = (n) => ({ key: n.toUpperCase(), name: n, hold: !n.includes("+") });
+    const have = (d, t = "f9", c = "f7", detail = {}) => ({ bound: ["dictate", "talk", "card"], refused: {}, chosen: { dictate: name(d), talk: name(t), card: name(c) }, detail: { dictate: { cost: "taken" }, talk: { cost: "taken" }, card: { cost: "taken" }, ...detail } });
+    const roles3 = ["dictate", "talk", "card"], pending = { bound: [], chosen: {}, refused: Object.fromEntries(roles3.map((r) => [r, "GNOME is asking which keys to use"])), detail: Object.fromEntries(roles3.map((r) => [r, { code: "pending" }])) };
+    const mk = async (own, first = have("f8")) => { const w = await world({ own, bar: { caps: { holdKeys: HK } }, fake: { hello: { ev: "ready", proto: 1, desktop: "gnome", caps }, result: { "set-keys": first } } }); await until(() => w.qw.status().bound.length === 3 || w.qw.status().holdKeys.asking); await w.sync(); return w; };
+    const done = (w, keys) => w.kid.send({ emit: { ev: "caps", caps, keys } });
+    const last = (w) => { const { id, ...r } = w.reqs.filter((q) => q.op === "set-keys").at(-1); return r; };
+    const today = { op: "set-keys", talk: "right-control+right-shift", card: "right-option", dictate: "right-control" };
+    const w = await mk({});
+    eq("no own key: today's requests, GNOME's keys for the page", [Object.keys(w.reqs[0]), last(w), w.qw.status().holdKeys.roles.dictate.key, w.qw.status().holdKeys.roles.dictate.label, w.qw.status().holdKeys.roles.dictate.source, w.stored], [["id", "op"], today, "f8", "F8", "desktop", []]);
+    eq("the bar names a key that is held", w.qw.keyHint("talk", "T"), "F9");
+    await w.kid.send({ set: { result: { "set-keys": pending } } });
+    let how = ""; w.qw.applyHoldKeys({ dictate: "f2" }).then((h) => { how = h; });
+    await until(() => w.qw.status().holdKeys.asking);
+    eq("Apply: all keys in one request, marked as asked for", last(w), { ...today, dictate: "f2", ask: true });
+    eq("... GNOME asks: nothing is over, nothing stored", [how, w.stored], ["", []]);
+    w.a.sableOtterSetKeys("right-control+right-shift", "right-option", "right-shift"); await w.sync();
+    eq("... a menu that changes meanwhile does not take the wish back", last(w), { ...today, dictate: "f2" });
+    const n = w.reqs.length; await w.qw.available(); await w.sync();
+    eq("... and nothing asks again behind the window", w.reqs.length, n);
+    await done(w, have("f2", "f9", "f3")); await until(() => how);
+    eq("confirmed: what GNOME has is stored, also a key typed there for another mode", [how, w.stored, w.qw.status().holdKeys.asking], ["applied", [[{ card: "f3", dictate: "f2" }, HK.defaults]], false]);
+    // Same caps, no keys changed: the event still ends the question.
+    how = ""; w.stored.length = 0; w.qw.applyHoldKeys({ dictate: "f4" }).then((h) => { how = h; }); await until(() => w.qw.status().holdKeys.asking);
+    await done(w, have("f2", "f9", "f3", { dictate: { cost: "taken", code: "declined", wish: "f4", text: "Nothing was changed, GNOME's window was closed." } })); await until(() => how);
+    eq("cancelled: the old keys, nothing stored", [how, w.stored, w.qw.status().holdKeys.roles.dictate.key], ["declined", [], "f2"]);
+    await w.kid.send({ set: { result: { "set-keys": have("f2", "f9", "f3", { dictate: { cost: "taken", code: "owned", wish: "f1", owner: "GNOME: Help", text: "F1 is taken by GNOME: Help." }, card: { cost: "taken", code: "not-asked", wish: "f6" } }) } } });
+    eq("a key that is taken: known at once, no question, nothing stored", [await w.qw.applyHoldKeys({ dictate: "f1", card: "f6" }), w.stored, w.qw.status().holdKeys.roles.dictate.code, w.qw.status().holdKeys.roles.dictate.text], ["refused", [], "owned", "F1 is taken by GNOME: Help."]);
+    await w.kid.send({ set: { result: { "set-keys": have("f8", "f9", "f3") } } });
+    eq("back to the default: the default itself is sent", [await w.qw.applyHoldKeys({ dictate: "f8" }), last(w).dictate, w.stored.at(-1)[0].dictate], ["applied", "f8", "f8"]);
+    await w.kid.send({ set: { result: { "set-keys": pending } } });
+    how = ""; w.qw.applyHoldKeys({ dictate: "f2" }).then((h) => { how = h; }); await until(() => w.qw.status().holdKeys.asking); w.kid.send({ exit: 1 });
+    ok(await until(() => how === "ended"), "the helper ends under an open question: over, not stored", how);
+    // Recorded while Quick write was off: the first question proposes it.
+    const f = await mk({ dictate: F2, card: K("right-shift", "right-modifier", "Right Shift") }, pending);
+    eq("own keys stored before: in the first question; one GNOME cannot have is left out", [f.reqs[0].keys, last(f)], [{ dictate: "f2" }, { ...today, dictate: "f2" }]);
+    await done(f, have("f5", "f9", "f7", { dictate: { cost: "taken", code: "changed", wish: "f2" } })); await until(() => f.qw.status().bound.length === 3);
+    eq("... another key typed there counts, and the stored one stays: the page did not ask", [f.stored, f.qw.status().holdKeys.roles.dictate.key], [[], "f5"]);
+    // A key stored for another desktop, which GNOME cannot use, is not GNOME's to replace.
+    const PAIR = K("right-control+right-shift", "modifier-pair", "Right Ctrl + Right Shift"), o = await mk({ talk: PAIR, card: F2 }, have("f8", "f9", "f2"));
+    await o.kid.send({ set: { result: { "set-keys": have("f3", "f5", "f2") } } });
+    eq("Apply writes back what was asked for; a stored key GNOME cannot use stays, also when GNOME has another one for that mode", [await o.qw.applyHoldKeys({ dictate: "f3" }), o.stored], ["applied", [[{ dictate: "f3" }, HK.defaults]]]);
+    await o.kid.send({ set: { result: { "set-keys": have("f3", "f6", "f2") } } });
+    eq("... until the user picks a new key for it", [await o.qw.applyHoldKeys({ talk: "f6" }), o.stored.at(-1)[0]], ["applied", { talk: "f6" }]);
+    const o2 = await mk({ dictate: F2, talk: PAIR }, pending);
+    await done(o2, have("f4", "f5", "f7", { dictate: { cost: "taken", code: "changed", wish: "f2" }, talk: { cost: "taken", code: "changed" } })); await until(() => o2.qw.status().bound.length === 3);
+    eq("... nor does GNOME's first window replace anything", o2.stored, []);
+    // A stored key GNOME did not take is no part of a question about another mode.
+    await o2.kid.send({ set: { result: { "set-keys": have("f4", "f5", "f3") } } });
+    eq("Apply asks for the changed mode alone", [await o2.qw.applyHoldKeys({ card: "f3" }), o2.reqs.filter((q) => q.ask).map((q) => [q.dictate, q.talk, q.card]), o2.stored], ["applied", [["f4", "right-control+right-shift", "f3"]], [[{ card: "f3" }, HK.defaults]]]);
+    // GNOME's own shortcuts could not be read, or are being read: the keys are bound.
+    const un = { cost: "taken", code: "unchecked", text: "GNOME's own shortcuts could not be checked." }, late = { cost: "taken", code: "pending", wish: "f3" };
+    const u = await mk({}, have("f8"));
+    await u.kid.send({ set: { result: { "set-keys": have("f8", "f9", "f7", { dictate: late, talk: { cost: "taken", code: "pending" }, card: { cost: "taken", code: "pending" } }) } } });
+    how = ""; u.qw.applyHoldKeys({ dictate: "f3" }).then((h) => { how = h; }); await until(() => u.qw.status().holdKeys.roles.dictate.code === "pending"); await u.sync();
+    eq("GNOME's settings are being read: the keys work, no window is open, the answer is still to come", [u.qw.status().holdKeys.asking, how, u.stored], [false, "", []]);
+    await done(u, have("f3", "f9", "f7", { dictate: un, talk: un, card: un })); await until(() => how);
+    eq("... could not be read: applied and stored, with GNOME's sentence", [how, u.stored, u.qw.status().holdKeys.roles.dictate.text], ["applied", [[{ dictate: "f3" }, HK.defaults]], un.text]);
+    const t = await mk({ talk: K("ctrl+alt+d", "chord", "Ctrl+Alt+D") }, have("f8", "ctrl+alt+d"));
+    eq("a combination is pressed, not held: the bar does not say hold", [t.qw.keyHint("talk", "T"), t.qw.status().holdKeys.roles.talk.label], ["", "CTRL+ALT+D"]);
+  });
+
+  await part("[K] this module and the real key storage", async () => {
+    const GK = { classes: { function: "taken", chord: "toggle" }, defaults: { dictate: "f8", talk: "f9", card: "f7" }, confirm: true }, gcaps = { ...GNOME, holdKeys: GK };
+    const key = (n) => ({ key: n.toUpperCase(), name: n, hold: true }), have = (d, t, c) => ({ bound: ["dictate", "talk", "card"], refused: {}, chosen: { dictate: key(d), talk: key(t), card: key(c) }, detail: {} });
+    const roles3 = ["dictate", "talk", "card"], pending = { bound: [], chosen: {}, refused: Object.fromEntries(roles3.map((r) => [r, "GNOME is asking which keys to use"])), detail: Object.fromEntries(roles3.map((r) => [r, { code: "pending" }])) };
+    const KDE = { dictate: "RightAlt", talk: "RightCtrl+RightShift" }, prefs = { sableOtterCardHold: "right-shift" };
+    const gnome = async (holdKeys, first, more) => { const w = await world({ shortcuts: { json: { customShortcuts: { holdKeys } }, prefs, ...more }, bar: { caps: { holdKeys: GK } }, fake: { hello: { ev: "ready", proto: 1, desktop: "gnome", caps: gcaps }, result: { "set-keys": first } } }); await until(() => w.qw.status().bound.length === 3); await w.sync(); return w; };
+    const asks = (w) => w.reqs.filter((r) => r.op === "set-keys" && r.ask).map(({ id, op, ask, ...r }) => r);
+    const w = await gnome(KDE, have("f8", "f9", "f7"));
+    let r = await w.rows();
+    eq("GNOME, two keys stored for KDE: the defaults count and the rows say why", [r.dictate.key, /^Hold this key.* Your key Right Alt cannot be used on GNOME, so the default F8 counts here\./.test(r.dictate.note), r.dictate.canReset, r.talk.key, r.card.canReset], ["F8", true, true, "F9", false]);
+    await w.kid.send({ set: { result: { "set-keys": pending } } });
+    await w.call("hold-bind", "card", "F2"); await w.call("hold-apply");
+    ok(await until(async () => asks(w).length === 1 && (await w.hold()).asking), "Type = F2, one Apply: GNOME is asked");
+    await w.kid.send({ emit: { ev: "caps", caps: gcaps, keys: have("f8", "f9", "f2") } }); await until(async () => !(await w.hold()).asking);
+    eq("... the keys for KDE are still in the file", [(await w.hold()).message.text, w.file()], ["Done.", { ...KDE, card: "F2" }]);
+    // GNOME's own shortcuts could not be read in time.
+    const text = "GNOME's own shortcuts could not be checked. If this key does nothing, one of them has it.", un = { cost: "taken", code: "unchecked", text };
+    const x = await gnome({}, have("f8", "f9", "f7")), late = { ...have("f2", "f9", "f7"), detail: { dictate: un, talk: un, card: un } };
+    await x.kid.send({ set: { result: { "set-keys": late } } });
+    await x.call("hold-bind", "dictate", "F2"); await x.call("hold-apply"); await until(async () => !(await x.hold()).asking);
+    r = await x.rows();
+    eq("a key that could not be checked: set, not called done, not called refused", [x.file(), (await x.hold()).message, r.dictate.note.includes(text), r.dictate.error, x.logged(/dictate=f2 -> .*, could not check talk, could not check card, could not check dictate$/)], [{ dictate: "F2" }, { text: "Set, but it could not be checked whether another shortcut has a key. See the rows.", bad: false }, true, "", 1]);
+    // The x and Reset all, where nothing has to be asked.
+    const a = await w.call("hold-bind", "dictate", "");
+    eq("x on a key GNOME cannot use: gone from the file at once, no question", [a.ok, w.file(), asks(w).length, (await w.hold()).dirty, (await w.rows()).dictate.canReset], [true, { talk: KDE.talk, card: "F2" }, 1, false, false]);
+    await w.kid.send({ set: { result: { "set-keys": pending } } });
+    const all = await w.call("reset"); await until(() => asks(w).length === 2); await w.sync();
+    eq("Reset all: what GNOME does not have goes at once, the key it has is asked about", [w.file(), asks(w).at(-1).card, all.said], [{ card: "F2" }, "f7", "Shortcuts cleared. GNOME now asks about the Quick write keys."]);
+    await w.kid.send({ emit: { ev: "caps", caps: gcaps, keys: have("f8", "f9", "f7") } }); await until(async () => !(await w.hold()).asking);
+    r = await w.rows();
+    eq("... confirmed: nothing is stored any more, nothing left to reset", [w.file(), Object.values(r).some((x) => x.canReset)], [{}, false]);
+    // GNOME's window was closed without adding the keys: nothing is bound, and no row
+    // looks as if it were. The answers are those of the real helper.
+    {
+      const step = { id: "gnome-bind-keys", for: ["keys"], text: "Add the Quick write keys in the window that GNOME opens.", run: true }, shut = { ...gcaps, keys: "none", setup: [step] }, why = "the keys were not added in GNOME's window";
+      const closed = (wish = {}) => ({ bound: [], chosen: {}, refused: Object.fromEntries(roles3.map((q) => [q, why])), detail: Object.fromEntries(roles3.map((q) => [q, { code: "declined", ...(wish[q] && { wish: wish[q], text: "Nothing was changed, GNOME's window was closed." }) }])) });
+      const says = (key) => key + " is not set: the keys were not added in GNOME's window. To add them, open the Extra panel in Settings > Desktop app > Quick write and click Run.";
+      const start = async (holdKeys, activated) => { const x = await world({ start: false, shortcuts: { json: { customShortcuts: { holdKeys } }, prefs }, bar: { caps: { holdKeys: GK } }, fake: { hello: { ev: "ready", proto: 1, desktop: "gnome", caps: activated ? shut : gcaps }, activated: activated ? shut : null, recheck: activated ? shut : null, result: { "set-keys": activated ? closed({ talk: "f10" }) : pending } } }); x.begin(await x.qw.native(x.native)); return x; };
+      const x = await start({ talk: "F10" }); await until(() => x.qw.status().holdKeys.asking);
+      await x.kid.send({ set: { recheck: shut, result: { "set-keys": closed({ talk: "f10" }) } } }); await x.kid.send({ emit: { ev: "caps", caps: shut, keys: closed({ talk: "f10" }) } }); await until(() => x.qw.status().usable === false); await x.sync();
+      const look = async (y) => { const q = await y.rows(); return roles3.map((n) => [q[n].key, q[n].error, /Apps do not get/.test(q[n].note)]); };
+      eq("GNOME's window closed, F10 stored: every row says that its key is not set, and where to go", [await look(x), x.file()], [[["F8", says("F8"), false], ["F10", says("F10"), false], ["F7", says("F7"), false]], { talk: "F10" }]);
+      eq("... the reason names it", x.qw.status().reason, why);
+      await x.kid.send({ set: { result: { "set-keys": pending } } }); await x.call("hold-bind", "dictate", "F2"); await x.call("hold-apply"); await until(() => asks(x).length === 1); await x.sync();
+      await x.kid.send({ set: { result: { "set-keys": closed({ talk: "f10" }) } } }); await x.kid.send({ emit: { ev: "caps", caps: shut, keys: closed({ dictate: "f2", talk: "f10" }) } }); await until(async () => !(await x.hold()).asking); await x.sync();
+      eq("... Apply, closed again: the default key is not shown as set either", [await look(x), (await x.hold()).message.text, x.file()], [[["F8", says("F8"), false], ["F10", says("F10"), false], ["F7", says("F7"), false]], "Nothing was changed.", { talk: "F10" }]);
+      const z = await start({ talk: "F10" }, true); await until(() => z.qw.status().usable === false && z.ops().includes("activate")); await sleep(60); await z.sync();
+      eq("a second start in that state: the same rows, the same reason", [await look(z), z.qw.status().reason, z.logged(/cannot report a held key/)], [[["F8", says("F8"), false], ["F10", says("F10"), false], ["F7", says("F7"), false]], why, 0]);
+      const n = await start({}, true); await until(() => n.qw.status().usable === false && n.ops().includes("activate")); await sleep(60); await n.sync();
+      eq("... also where the helper gave no word per key", [n.qw.status().holdKeys.roles.dictate.refused, (await look(n))[0]], ["", ["F8", says("F8"), false]]);
+      await n.kid.send({ emit: { ev: "caps", caps: gcaps, keys: have("f8", "f9", "f7") } }); await until(() => n.qw.status().bound.length === 3);
+      eq("... added after all: the rows are fine", (await look(n))[0], ["F8", "", true]);
+    }
+    // Only such keys: no question at all.
+    const o = await gnome(KDE, have("f8", "f9", "f7")), none = await o.call("reset"); await o.sync();
+    eq("Reset all with only such keys: cleared without a question, and said so", [o.file(), asks(o).length, none.said, (await o.hold()).asking], [{}, 0, "Cleared editable custom shortcuts", false]);
+    // F10 set on KDE, then a start on GNOME: cancelled in its window, or known to the
+    // helper from before and answered without one. Nobody clicked Apply.
+    for (const [label, code, now] of [["the user cancels GNOME's window", "declined", have("f8", "f9", "f7")], ["GNOME was asked before, no window", "changed", have("f8", "f9", "f7")]]) {
+      const kept = { ...KDE, talk: "F10" }, first = { ...now, detail: { talk: { cost: "taken", code, wish: "f10", text: "x" } } };
+      const x = await gnome(kept, code === "declined" ? { ...first, detail: { talk: { code: "pending" } } } : first);
+      if (code === "declined") { await x.kid.send({ emit: { ev: "caps", caps: gcaps, keys: first } }); await x.sync(); }
+      r = await x.rows();
+      eq("a start on GNOME, " + label + ": the key for KDE stays, the row says what counts", [x.file(), r.talk.key, r.talk.note.includes("Your key F10 is not set on GNOME, so F9 counts here. To use it here too, record it again and click Apply."), r.talk.note.includes("Your own key."), r.talk.canReset, r.talk.error], [kept, "F9", true, false, true, ""]);
+      eq("... another mode cannot take it", (await x.call("hold-bind", "card", "F10")).error, "F10 is your own key for Speak, saved for your other desktops. Remove it there first.");
+      await x.call("hold-bind", "talk", "F10"); eq("... recorded again it waits for Apply", (await x.rows()).talk.draft, true);
+      await x.call("hold-bind", "talk", ""); await x.call("hold-bind", "talk", ""); await x.sync();
+      eq("... and the x removes it, without a question", [x.file(), asks(x).length], [{ dictate: KDE.dictate }, 0]);
+    }
+    // The same file on a desktop that can use them.
+    const hk = { classes: { "right-modifier": "shared", "left-modifier": "shared", "modifier-pair": "shared", function: "taken" }, defaults: null, confirm: false };
+    const kcaps = { keys: "modifier", stray: true, swallow: true, clipboard: true, hud: "managed", window: true, field: true, setup: [], notes: [], holdKeys: hk };
+    const kde = (holdKeys, caps, more) => world({ env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "KDE", KWIN_PORTAL_BRIDGE_BIN: BRIDGE }, globals: { __cuKwinBridgeBin: BRIDGE }, shortcuts: { json: { customShortcuts: { holdKeys } } }, fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps } }, ...more });
+    const k = await kde({ ...KDE, card: "F2" }, kcaps); await k.sync();
+    eq("KDE with that file: all three own keys count", (({ dictate, talk, card }) => [dictate, talk, card])(k.reqs.find((q) => q.op === "set-keys")), ["right-option", "right-control+right-shift", "f2"]);
+    // Hyprland, a bind of the user's inside a submap: the helper's own words, quotes and all.
+    const place = '"users-sub" in the submap "resize"', taken = 'F8 is already used by your Hyprland configuration (' + place + ")";
+    const hy = await world({ env: { SWAYSOCK: "", HYPRLAND_INSTANCE_SIGNATURE: "x" }, shortcuts: { json: { customShortcuts: { holdKeys: { dictate: "F8" } } } }, fake: { hello: { ev: "ready", proto: 1, desktop: "hyprland", caps: kcaps }, result: { "set-keys": { bound: ["talk", "card"], refused: { dictate: taken }, detail: { dictate: { code: "owned", owner: "Hyprland: " + place } } } } } });
+    await until(() => hy.qw.status().refused.dictate); r = await hy.rows();
+    eq("Hyprland, a key taken inside a submap: the row names the bind and the way out, the key stays stored", [r.dictate.key, r.dictate.error, hy.qw.status().holdKeys.roles.dictate.owner, hy.file(), r.talk.error], ["F8", taken + ". Pick another key.", "Hyprland: " + place, { dictate: "F8" }, ""]);
+    // KDE that passes no keys to X11 apps: the default cannot be held, a function key can.
+    const off = { ...kcaps, keys: "none", holdKeys: { ...hk, classes: { function: "taken" } }, setup: [{ id: "kde-forward-modifiers", for: ["keys"], text: "Allow it.", run: true }] };
+    const n = await kde({}, off, { start: false }); n.begin(n.qw.native(n.native)); await until(() => n.ops().includes("activate")); await n.sync();
+    r = await n.rows();
+    eq("KDE without key forwarding, no own key: the rows say that the defaults cannot be held, and what does", [r.dictate.key, r.dictate.error, r.dictate.editable, (await n.hold()).line], ["Right Ctrl", "Right Ctrl cannot be held on this desktop the way it is set up. Record a function key such as F8 here, that works, or do the step in Settings > Desktop app > Quick write.", true, "Quick write is off until it has a key that can be held. A function key set here works at once."]);
+    await n.kid.send({ set: { recheck: { ...off, keys: "modifier" } } });
+    ok((await n.call("hold-bind", "dictate", "F8")).ok && await until(() => n.qw.status().running), "... F8 brings Quick write up");
+    r = await n.rows();
+    eq("... its row is fine, the others still say so", [r.dictate.key, r.dictate.error, /^Right Ctrl \+ Right Shift cannot be held/.test(r.talk.error), (await n.hold()).line], ["F8", "", true, ""]);
+  });
+
+  await part("[C] GNOME: the helper that puts the user's clipboard back", clipboardBack);
+
   await part("[R] upstream's own controller", realController);
   eq("no helper, in all of this, was asked for anything active before activate", early, []);
+}
+
+// ---------------------------------------------------------------- [C]
+async function clipboardBack() {
+  const text = (t) => [{ mime: "text/plain", text: t }], clips = (w) => w.reqs.filter((r) => /^clip-(write|clear)$/.test(r.op)).map((r) => [r.op, r.items?.[0].text, r.wait]);
+  // An insert as upstream does it: what was there, our text, its read-back.
+  const insert = async (w, c, t) => { const secret = await c.has(HINT), was = secret ? [] : await c.read(); w.a.sableOtterCopy(t); const e = await threw(() => c.readText()); return { was, e }; };
+  // Its end: the mark, then the user's clipboard, or clear() when that was empty.
+  const finish = async (c, was) => { const mine = await c.has(MARK); if (mine) await (was.length ? c.write(was) : c.clear()); return mine; };
+  {
+    // `wait` says "the user's own": only what puts that back carries it.
+    const w = await world({ bar: {} }), c = w.qw.clipboard(w.electron);
+    let i = await insert(w, c, "one"); await finish(c, i.was);
+    await w.kid.send({ clip: [] }); i = await insert(w, c, "two"); await finish(c, i.was);
+    await c.writeText("copied"); await c.write([new w.electron.ClipboardItem({ "text/plain": "also copied" })]); await w.sync();
+    eq("only a restore carries `wait`, clearing after an insert is one, a copy is none", clips(w), [["clip-write", "one", undefined], ["clip-write", "before", 20000], ["clip-write", "two", undefined], ["clip-clear", undefined, 20000], ["clip-write", "copied", undefined], ["clip-write", "also copied", undefined]]);
+    const x = await world(), xc = x.qw.clipboard(x.electron); i = await insert(x, xc, "one"); await finish(xc, i.was); await xc.clear(); await x.sync();
+    eq("... other desktops: the requests are as ever", clips(x).map((r) => r[2]), [undefined, undefined, undefined]);
+  }
+  {
+    // Clearing has the time a restore has.
+    const w = await world({ bar: {}, times: { REQUEST: 250 }, fake: { clip: [] } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated");
+    await w.kid.send({ set: { delay: { "clip-clear": 700 } } }); await finish(c, i.was);
+    eq("a slow clear is waited for", [w.clip, w.logged(/clip-clear failed/), w.kids.length], [[], 0, 1]);
+  }
+  for (const [label, clip] of [["the user's clipboard", text("before")], ["an empty clipboard", []]]) {
+    const w = await world({ bar: {}, fake: { clip, defer: true } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated");
+    eq("deferred, " + label + ": a success, nothing done behind the helper's back, one line in the log", [await threw(() => finish(c, i.was)), w.electron.clipboard.log, w.logged(/puts the user's clipboard back later/)], [null, [], 1]);
+  }
+  {
+    // GNOME does not say what is there. The user's copy may be there: it is never cleared.
+    const w = await world({ bar: {}, fake: { clip: [] } }), c = w.qw.clipboard(w.electron);
+    let i = await insert(w, c, "first"); await finish(c, i.was); // the last insert this helper knows of
+    await w.kid.send({ clip: text("the user's") }); await w.kid.send({ set: { unknown: true } });
+    const from = w.since(); i = await insert(w, c, "dictated"); await threw(() => finish(c, i.was)); await w.sync();
+    eq("every look fails: the copy is refused, and nothing is written or cleared", [/could not be saved first/.test(i.e?.message), from().filter((r) => /^clip-(write|clear)$/.test(r.op)).length], [true, 0]);
+    await w.kid.send({ set: { unknown: false } }); i = await insert(w, c, "again");
+    eq("... it says so again: the next insert works", [i.e, await finish(c, i.was), (await w.sync(), w.clip)], [null, true, text("the user's")]);
+    // Only the read fails: that is not "empty" either.
+    await c.has(HINT); await w.kid.send({ set: { error: { "clip-read": "GNOME does not say what is on the clipboard" } } }); const none = await c.read(), then = w.since();
+    eq("a read that fails is no empty clipboard", none.map((x) => x.types), [[SAVED]]);
+    w.a.sableOtterCopy("dictated"); await c.readText(); await finish(c, none); await w.sync();
+    eq("... and the panel says that it was not put back", w.qw.status().error, "What you had copied before the last text could not be read, so it was not put back");
+    eq("... so nothing is cleared afterwards", then().filter((r) => /^clip-(write|clear)$/.test(r.op)).map((r) => r.items?.[0].text), ["dictated"]);
+  }
+  {
+    // The helper that wrote our text is gone, the next one cannot say what is there.
+    const w = await world({ bar: {}, fake: { clip: [] } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated");
+    w.env.QW_FAKE = JSON.stringify({ ...JSON.parse(w.env.QW_FAKE), clip: text("the user's"), unknown: true });
+    w.kid.send({ exit: 3 }); await until(() => w.kids.length === 2 && w.kid.reqs.some((r) => r.op === "set-keys"));
+    await finish(c, i.was); await w.sync();
+    eq("a new helper that cannot say what is there: not cleared", [w.kid.reqs.some((r) => r.op === "clip-clear"), w.logged(/not known whose it is/)], [false, 1]);
+  }
+  for (const why of ["the permission is gone", "the desktop did not answer in time", "it took too long"]) {
+    const w = await world({ bar: {} }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated");
+    await w.kid.send({ set: { error: { "clip-write": why } } });
+    eq("a restore refused (" + why + "): Electron's own clipboard", [await threw(() => finish(c, i.was)), w.electron.clipboard.log, w.kids.length], [null, ["write"], 1]);
+  }
+  // Why a look failed does not matter, and "nothing, but not whole" is not empty.
+  for (const why of ["GNOME does not say what is on the clipboard", "the screen is locked", "GNOME has not given the permission yet", "it took too long", "the desktop did not answer in time", "the portal session ended"]) {
+    const w = await world({ bar: {}, fake: { clip: [] } }), c = w.qw.clipboard(w.electron); let i = await insert(w, c, "first"); await finish(c, i.was);
+    await w.kid.send({ clip: text("the user's") }); await w.kid.send({ set: { error: { "clip-has": why, "clip-read": why, "clip-read-text": why } } });
+    const from = w.since(); i = await insert(w, c, "dictated"); await threw(() => finish(c, i.was)); await w.sync();
+    eq("a look fails (" + why + "): copy refused, nothing written or cleared", [!!i.e, from().filter((r) => /^clip-(write|clear)$/.test(r.op)).length], [true, 0]);
+  }
+  {
+    const w = await world({ bar: {}, fake: { result: { "clip-read": { items: [], incomplete: true } } } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated"); await finish(c, i.was); await w.sync();
+    eq("read without items but not whole: not taken for empty, not cleared, said in the panel", [i.was.map((x) => x.types), clips(w).map((r) => r[1]), /could not be read, so it was not put back/.test(w.qw.status().error)], [[[SAVED]], ["dictated"], true]);
+  }
+  {
+    // One clip-* at a time, whoever asks.
+    const w = await world({ bar: {}, fake: { delay: { "clip-has": 60, "clip-read": 60, "clip-read-text": 60, "clip-write": 90, "clip-clear": 60 } } }), c = w.qw.clipboard(w.electron), was = await c.read();
+    w.a.sableOtterCopy("one"); await Promise.all([c.readText(), c.has(MARK), c.write(was), c.has(HINT), c.read(), c.writeText("x"), c.clear(), c.readText()]); await w.sync();
+    eq("eight clipboard calls at once: the helper gets them one after the other, in their order", [w.overlaps, w.ops().filter((o) => /^clip-/.test(o))], [undefined, ["clip-read", "clip-write", "clip-read-text", "clip-has", "clip-write", "clip-has", "clip-read", "clip-write", "clip-clear", "clip-read-text"]]);
+  }
+  {
+    // Three crashes of GNOME's portal: `failed`, without a clipboard, until the next hold.
+    const w = await world({ bar: {}, times: { SETUP: 3000 } }), caps = w.qw.status().caps, step = { id: "gnome-allow-paste", for: ["paste", "clipboard"], text: "Let Quick write ask GNOME for the keyboard again, the last try did not work.", run: true };
+    const from = w.since(), failed = { ...caps, paste: "failed", clipboard: false, setup: [step] }; await w.kid.send({ emit: { ev: "caps", caps: failed } }); await until(() => w.qw.status().caps.paste === "failed"); await w.sync();
+    const s = w.qw.status(); eq("paste failed: the keys stay, the step is there", [s.running, s.usable, s.bound.length, s.caps.setup.map((x) => x.id), from().some((r) => r.op === "set-keys" && r.dictate === "off")], [true, true, 3, ["gnome-allow-paste"], false]);
+    w.kid.send({ emit: { ev: "hold", key: "dictate", down: true } }); const look = w.a.sableOtterProbe(); await sleep(60); w.kid.send({ emit: { ev: "caps", caps } });
+    eq("... a hold arrives, and the field can be typed into once the helper is ready again", [(await look).verdict, w.events.length], ["ready", 1]);
+    eq("... the step is gone and cannot be sent any more", [(await w.qw.runSetup("gnome-allow-paste")).done, w.ops().includes("setup-run")], [false, false]);
+    await w.kid.send({ emit: { ev: "caps", caps: failed } }); await until(() => w.qw.status().caps.paste === "failed");
+    eq("... while it is listed it can", [(await w.qw.runSetup("gnome-allow-paste")).done, w.ops().includes("setup-run")], [true, true]);
+    const t = Date.now(); await w.kid.send({ emit: { ev: "caps", caps: failed } }); await until(() => w.qw.status().caps.paste === "failed");
+    ok((await w.a.sableOtterProbe()).verdict === "unreadable" && Date.now() - t < 3000, "... and one that stays failed: copy instead, after a moment");
+  }
+  {
+    // The question about the permission itself failed: a hold does not cure that. As
+    // long as this helper was never ready, `failed` means off, with the step.
+    const step = { id: "gnome-allow-paste", for: ["paste", "clipboard"], text: "Let Quick write ask GNOME for the keyboard again, the last try did not work.", run: true }, failed = { ...GNOME, paste: "failed", clipboard: false, setup: [step] };
+    const w = await world({ start: false, bar: { caps: { paste: "starting" } }, fake: { activated: failed, recheck: failed } }); w.begin(await w.qw.native(w.native)); await until(() => w.qw.status().usable === false); await w.sync();
+    const s = () => { const x = w.qw.status(); return [x.running, x.usable, x.bound.length, x.caps.setup.map((y) => y.id)]; };
+    eq("failed before it was ever ready: off, the step is there", [s(), w.ops().includes("set-keys"), await w.qw.available()], [[false, false, 0, ["gnome-allow-paste"]], false, true]);
+    w.kid.send({ emit: { ev: "hold", key: "dictate", down: true } }); await w.sync(); eq("... no hold reaches upstream", w.events, []);
+    await w.kid.send({ set: { recheck: null } }); await w.kid.send({ emit: { ev: "caps", caps: { ...GNOME } } }); await until(() => w.qw.status().running && w.qw.status().bound.length === 3);
+    await w.kid.send({ emit: { ev: "caps", caps: failed } }); await until(() => w.qw.status().caps.paste === "failed"); eq("... once allowed, a later failure keeps the keys", s(), [true, true, 3, ["gnome-allow-paste"]]);
+    w.env.QW_FAKE = JSON.stringify({ ...JSON.parse(w.env.QW_FAKE), activated: failed }); w.kid.send({ exit: 1 }); await until(() => w.kids.length === 2 && w.qw.status().usable === false);
+    eq("... the next helper has to be ready itself first", s(), [false, false, 0, ["gnome-allow-paste"]]);
+    // GNOME's rule only.
+    const kde = { keys: "modifier", stray: true, swallow: true, clipboard: true, hud: "managed", window: true, field: true, paste: "ready", setup: [], notes: [] };
+    const k = await world({ env: { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "KDE" }, globals: { __cuWlrootsBridgeBin: undefined, __cuKwinBridgeBin: BRIDGE }, fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps: kde } } }); await until(() => k.qw.status().running);
+    await k.kid.send({ emit: { ev: "caps", caps: { ...kde, paste: "failed", clipboard: false } } }); await until(() => !k.qw.status().running);
+    eq("KDE without a clipboard: off, also after it was ready", [k.qw.status().running, k.qw.status().usable], [false, false]);
+  }
+  {
+    // What queues behind a paste says nothing about the helper.
+    const w = await world({ bar: {}, times: { PROBE: 150, PASTE: 4000 } }); await w.kid.send({ set: { busy: 1, delay: { paste: 1500 }, silent: ["probe"] } });
+    await w.kid.send({ set: { busy: 0 } }); const p = w.a.sableOtterPaste(w.a.getActiveWindowHandle()); for (let n = 0; n < 5; n++) await w.a.sableOtterProbe();
+    eq("five looks time out behind a paste: the helper stays, the paste counts", [w.kids.length, await p], [1, true]);
+  }
+  {
+    // The helper's own word that it could not be put back.
+    const w = await world({ bar: {} }), lost = "The clipboard from before the last text could not be put back."; w.kid.send({ emit: { ev: "error", msg: lost } });
+    ok(await until(() => w.qw.status().error === lost) && w.logged(/reports: The clipboard from before the last text could not be put back\.$/) === 1 && w.qw.status().running, "the clipboard could not be put back: in the log, for the panel, nothing stops");
+  }
+  {
+    // A restore that takes its time holds up what the helper does one after the other.
+    const w = await world({ bar: {}, times: { REQUEST: 300, PROBE: 200, IDLE: 250, SLOW: 300 } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated");
+    await w.kid.send({ set: { busy: 3000, silent: ["swallow-off"] } }); const back = finish(c, i.was); await until(() => clips(w).length === 2);
+    const seen = []; for (let n = 0; n < 5; n++) seen.push((await w.a.sableOtterProbe()).verdict);
+    eq("five requests time out behind a restore: the helper is not killed", [seen, w.kids.length, w.kid.closed], [Array(5).fill("unreadable"), 1, false]);
+    await w.kid.send({ set: { silent: [] } }); await back; await w.sync();
+    eq("... and it puts the clipboard back", [w.clip, w.logged(/unanswered|stopped answering/), w.kids.length], [text("before"), 0, 1]);
+  }
+  {
+    // The microphone is open during a hold: that limit holds behind a restore as well.
+    const w = await world({ bar: {}, times: { BEAT: 400, CLIPWAIT: 9000, GRACE: 200, KILL: 200, RESTORE: 300 } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated");
+    await w.kid.send({ set: { silent: ["clip-write", "swallow-off", "swallow"] } }); const back = finish(c, i.was); await until(() => clips(w).length === 2);
+    const t = Date.now(); w.kid.send({ emit: { ev: "hold", key: "dictate", down: true } });
+    ok(await until(() => w.events.length === 3, 7000), "a helper that hangs in a restore during a hold: the hold ends at the first missed beat, not after the restore's time", [w.events, Date.now() - t]);
+    eq("... cancelled, and the next helper puts the clipboard back", [w.events.slice(1), (await back, await w.sync(), w.clip)], [[{ kind: "stray" }, { kind: "hold", key: "dictate", down: false }], text("before")]);
+  }
+  {
+    // The user copied something: that insert has no end of ours. The next one is refused.
+    const w = await world({ bar: {}, fake: { clip: [] } }), c = w.qw.clipboard(w.electron); let i = await insert(w, c, "first");
+    await w.kid.send({ clip: text("the user's") }); eq("not ours any more", await finish(c, i.was), false);
+    await w.kid.send({ set: { unknown: true } }); const from = w.since(); i = await insert(w, c, "second"); await threw(() => finish(c, i.was)); await w.sync();
+    eq("... a refused copy after that clears nothing", from().filter((r) => /^clip-(write|clear)$/.test(r.op)).length, 0);
+  }
+  {
+    // One that still has the user's clipboard gets longer: the next helper waits for its end.
+    const w = await world({ bar: {}, times: { GRACE: 200, KILL: 200, RESTORE: 2500 }, fake: { defer: true, ignoreQuit: true, ignoreTerm: true } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated"), old = w.kid;
+    await finish(c, i.was); w.kid.send({ raw: "garbage\n" }); await until(() => w.kids.length === 2);
+    eq("a broken helper with a deferred restore: never two at a time", old.closed, true);
+  }
+  {
+    const w = await world({ bar: {}, times: { RESTORE: 1500 }, fake: { defer: true } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated");
+    await finish(c, i.was); const t = Date.now(); w.a.sableOtterStop(); await until(() => w.ops().includes("deactivate"));
+    ok(Date.now() - t >= 1200, "turned off right after a deferred restore: the helper stays active a little for it", Date.now() - t);
+  }
+  {
+    // One that never answers is given up after its own time, not before.
+    const w = await world({ bar: {}, times: { REQUEST: 300, CLIPWAIT: 1500, GRACE: 300, KILL: 300, RESTORE: 600 } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated");
+    await w.kid.send({ set: { silent: ["clip-write"] } }); const t = Date.now(); await finish(c, i.was);
+    ok(w.kids.length === 2 && Date.now() - t >= 1500, "a restore nobody answers: the next helper does it, after the time it was given", [w.kids.length, Date.now() - t]);
+    eq("... with what the user had", [w.kid.reqs.at(-1).op, w.kid.reqs.at(-1).items], ["clip-write", text("before")]);
+  }
+  // It ends while it still has the user's clipboard: time to put it back, then the kill.
+  for (const [label, leave, deaf] of [["app quit", (w) => w.app["will-quit"]()], ["Quick write turned off", (w) => w.a.sableOtterStop()], ["app quit, a helper that does not end", (w) => w.app["will-quit"](), true]]) {
+    const w = await world({ bar: {}, times: { GRACE: 200, KILL: 200, RESTORE: 2500, LINGER: 50 }, fake: { defer: true, quitMs: 1200, ignoreQuit: !!deaf, ignoreTerm: !!deaf } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated"), t = Date.now();
+    await finish(c, i.was); leave(w); await until(() => !existsSync("/proc/" + w.kid.pid), 12000);
+    if (deaf) ok(!existsSync("/proc/" + w.kid.pid) && Date.now() - t < 9000, label + ": killed after a few seconds", Date.now() - t);
+    else eq(label + " with a deferred restore: done before the helper ends, no signal", [w.late, w.kid.ends], [text("before"), ["clean"]]);
+  }
+  for (const [label, fake, wait] of [["not answered yet", { hang: true }, false], ["answered a moment ago", {}, true]]) for (const [how, leave] of [["app quit", (w) => w.app["will-quit"]()], ["the helper is replaced", (w) => w.kid.send({ raw: "garbage\n" })]]) {
+    const w = await world({ bar: {}, times: { GRACE: 200, KILL: 200, RESTORE: 2500 }, fake: { ...fake, quitMs: 1200 } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated"), old = w.kid;
+    const back = finish(c, i.was).catch(() => {}); if (wait) await back; else await until(() => clips(w).length === 2);
+    await sleep(30); leave(w); await until(() => !existsSync("/proc/" + old.pid), 12000);
+    eq(how + " with a restore " + label + ": the helper has its time", [old.ends, w.late], [["clean"], wait ? undefined : text("before")]);
+  }
+  {
+    // ... and at once when there is nothing of the user's left to do.
+    const w = await world({ bar: {}, times: { GRACE: 200, KILL: 200, RESTORE: 9000, SETTLED: 1 }, fake: { ignoreQuit: true, ignoreTerm: true } }), c = w.qw.clipboard(w.electron), i = await insert(w, c, "dictated"), t = Date.now();
+    await finish(c, i.was); await sleep(5); w.app["will-quit"](); ok(await until(() => !existsSync("/proc/" + w.kid.pid), 12000) && Date.now() - t < 5000, "a clipboard that is back needs no longer wait", Date.now() - t);
+  }
+}
+
+// ---------------------------------------------------------------- [9b]
+async function gnomeHost() {
+  const options = { title: "Claude", width: 508, height: 590, webPreferences: { preload: "/app/p.js", sandbox: true } }, URL1 = "claude-ui-generated://page/so-hud/1";
+  const hudDirs = () => readdirSync(scratch).filter((f) => f.startsWith("cdb-qw-hud-"));
+  const bar = (w) => { const win = w.qw.hudWindow(w.electron, options), out = { win, ev: [] }; for (const e of ["closed", "focus", "blur"]) win.on(e, () => out.ev.push(e)); win.webContents.on("render-process-gone", (e, d) => { out.ev.push("gone " + d.reason); win.destroy(); }); win.webContents.once("destroyed", () => out.ev.push("destroyed")); return out; };
+  const opened = async (w) => { const b = bar(w); b.win.webContents.session.protocol.handle("claude-ui-generated", async (r) => new Response("<p>" + r.url, { headers: { "Content-Type": "text/html" } })); await b.win.webContents.loadURL(URL1); return b; };
+  const HUD_ID = 1099511627776;
+  const passive = (h) => h.acts.filter((a) => /^(typing|passive)$/.test(a[0]) && /show|hide|focus/.test(a[1])).map((a) => a[0] + " " + a[1]);
+  {
+    const w = await world({ start: false, bar: {} });
+    eq("Settings asks: offered, only looked at", [await w.qw.available(), w.ops().includes("activate"), w.hosts.length, hudDirs()], [true, false, 0, []]);
+    w.qw.native(w.native);
+    ok(await until(() => w.kid.closed) && w.hosts.length === 0, "... and no bar process while Quick write is off");
+    const s = await world({ start: false, bar: { caps: { setup: [{ id: "gnome-allow-paste", for: ["paste"], text: "Allow it.", run: true }] } } });
+    await s.qw.available();
+    eq("a setup step alone starts none either", [(await s.qw.runSetup("gnome-allow-paste")).done, s.hosts.length, s.ops().includes("hud")], [true, 0, false]);
+  }
+  {
+    const w = await world({ bar: { switches: { "no-sandbox": "", "use-angle": "gl", "remote-debugging-port": "1" } }, fake: { result: { "set-keys": { bound: ["dictate", "card"], refused: { talk: "no key is set in GNOME Settings" }, chosen: { dictate: { key: "F8", hold: true }, card: { key: "Ctrl+Alt+Q", hold: false }, talk: { key: "F9", hold: true } } } } } });
+    const i = w.host.info;
+    eq("on: activate, the bar process, its pid to the helper, then the keys", w.reqs.slice(0, 3).map(({ id, ...r }) => r), [{ op: "activate" }, { op: "hud", action: "prepare", pid: i.pid }, { op: "set-keys", talk: "right-control+right-shift", card: "right-option", dictate: "right-control" }]);
+    eq("... this very binary on X11, away from the Wayland display", [i.argv.includes("--ozone-platform=x11"), i.env.wayland, i.env.display, i.env.gdk, i.argv.some((a) => /asar/.test(a))], [true, undefined, ":9", "x11", false]);
+    eq("... with a private directory", [hudDirs().length, i.argv.includes("--user-data-dir=" + join(scratch, hudDirs()[0]))], [1, true]);
+    eq("... our sandbox and drawing switches, no other", i.argv.filter((a) => /sandbox|angle|debug/.test(a)), ["--no-sandbox", "--use-angle=gl"]);
+    ok(w.host.did("menu", null) && w.host.did("scheme", "claude-ui-generated") && !w.host.did("new", "passive"), "... no menu, upstream's page scheme, no window yet");
+    ok(await until(() => w.qw.status().bound.length === 2), "keys bound");
+    eq("the keys picked in GNOME, for the settings page", w.qw.status().chosen, { dictate: { key: "F8", hold: true }, card: { key: "Ctrl+Alt+Q", hold: false } });
+    const b = bar(w), win = b.win, wc = win.webContents, h = w.host, id = Number(win.getNativeWindowHandle().readBigInt64LE(0));
+    const got = [];
+    wc.ipc.handle("ch_submit", async (e, ...a) => { got.push([e.senderFrame.url, e.senderFrame.parent, e.senderFrame.top === e.senderFrame, e.senderFrame.origin, e.sender === wc, e.processId === e.senderFrame.processId && e.frameId === e.senderFrame.routingId, ...a]); if (a[0] === "bad") throw new Error("no"); return { ok: 1 }; });
+    ok(!wc.session.protocol.isProtocolHandled("claude-ui-generated"), "page scheme not handled yet");
+    wc.session.protocol.handle("claude-ui-generated", async (r) => new Response("<p>" + r.url, { headers: { "Content-Type": "text/html" } }));
+    await wc.loadURL(URL1);
+    ok(h.did("page", "loaded", 200, "<p>" + URL1) && h.did("view", { preload: "/app/p.js", sandbox: true }), "upstream's page is served from the app, sandboxed, with its preload");
+    w.electron.nativeTheme.shouldUseDarkColors = false; w.themed(); await h.when("theme", "light");
+    eq("dark or light as Claude is, also when that changes", h.acts.filter((a) => a[0] === "theme").map((a) => a[1]), ["dark", "light"]);
+    eq("the key names on cards are hidden", h.acts.filter((a) => a[1] === "css").map((a) => a[2]), [":root:not([data-cdb-keys]) :is(.foot>.cap,.taps){display:none!important}"]);
+    w.host.js('T.call("ch_submit",["héllo",new Uint8Array([1,2])])'); await h.when("answer", "ch_submit");
+    eq("a call of the page arrives with its sender, the answer goes back", [got[0].slice(0, 7), [...got[0][7]], h.did("answer", "ch_submit", { ok: 1 })], [["claude-ui-generated://page/so-hud/x", null, true, "claude-ui-generated://page", true, true, "héllo"], [1, 2], true]);
+    w.host.js('T.call("ch_submit",["bad"])'); ok(await h.when("refused", "ch_submit", "no"), "... an error too");
+    const n = got.length;
+    w.host.js('T.call("ch_submit",["x"],{parent:{}})'); w.host.js('T.call("ch_submit",["x"],{routingId:9})');
+    ok(await until(() => h.acts.filter((a) => a[0] === "refused" && /not the Quick write page/.test(a[2])).length === 2) && got.length === n, "... another frame is refused in the bar process");
+    wc.send("render", { line: "hi" }, new Uint8Array([3])); win.setBounds({ x: 5, y: 6, width: 508, height: 590 }); win.setShape([{ x: 0, y: 0, width: 1, height: 1 }]); win.setIgnoreMouseEvents(true); win.showInactive();
+    eq("visible at once for upstream", win.isVisible(), true);
+    ok(await h.when("passive", "showInactive"), "the bar is shown without the keyboard");
+    eq("... after its content, placed by its own screen", [h.acts.findIndex((a) => a[1] === "send") < h.acts.findIndex((a) => a[1] === "showInactive"), h.did("passive", "bounds", 546, 410, 508, 590)], [true, true]);
+    eq("... never the window that can take it", [h.did("new", "typing"), win.isFocused()], [false, false]);
+    let mark = h.acts.length;
+    win.setIgnoreMouseEvents(false); await h.when("passive", "ignore", false); await until(() => h.acts.length >= mark + 3);
+    eq("a card: takes clicks, moved by a pixel and back", h.acts.slice(mark), [["passive", "ignore", false], ["passive", "bounds", 547, 410, 508, 590], ["passive", "bounds", 546, 410, 508, 590]]);
+    // upstream: show with focus
+    win.showInactive(); w.a.focusWindow(id); wc.focus();
+    ok(await until(() => win.isFocused()), "the box for a typed request gets the keyboard");
+    eq("... in the other window, same page", passive(h).slice(-3), ["typing show", "passive hide", "typing focus"]);
+    eq("... is ours for upstream", [w.a.getActiveWindowHandle(), b.ev], [id, ["focus"]]);
+    ok(!w.ops().includes("focus"), "... GNOME's helper is not asked for the impossible");
+    const target = EDITOR, seen = await w.a.sableOtterProbe();
+    w.kid.send({ set: { probe: { hwnd: HUD, pid: i.pid, verdict: "own_process" } } }); await w.sync();
+    const p = await w.a.sableOtterProbe();
+    eq("a look while the box has the keyboard: the app it was opened for, not typed into", [p.verdict, p.hwnd, p.pid, p.bundleId, p.takesText, p.elementId], ["unreadable", seen.hwnd, seen.pid, seen.bundleId, false, ""]);
+    w.kid.send({ set: { probe: {} } }); await w.sync();
+    mark = passive(h).length;
+    w.a.focusWindow(seen.hwnd); win.showInactive(); await until(() => passive(h).length >= mark + 2);
+    eq("the keyboard goes back, the card stays", [passive(h).slice(mark), win.isVisible()], [["passive showInactive", "typing hide"], true]);
+    ok(await until(() => b.ev.at(-1) === "blur"), "... upstream hears of it");
+    w.a.focusWindow(id); await until(() => win.isFocused()); mark = passive(h).length;
+    w.a.focusWindow(seen.hwnd); win.hide(); win.setShape([]); await until(() => passive(h).length > mark); await sleep(30);
+    eq("closing the box: hidden in one go, nothing flashes", passive(h).slice(mark), ["typing hide"]);
+    // Claude's own window in front, which GNOME's helper may not see.
+    w.front = { id: 4, isDestroyed: () => false, focus() {} };
+    const own = await w.a.sableOtterProbe();
+    eq("Claude's own window: from Electron", [own.verdict, own.pid], ["own_process", process.pid]);
+    const before = w.ops().filter((o) => o === "paste").length;
+    eq("... nothing is pasted into it", [await w.a.sableOtterPaste(seen.hwnd), w.ops().filter((o) => o === "paste").length], [false, before]);
+    w.front = null;
+    eq("... it is again when the app is in front", await w.a.sableOtterPaste(w.a.getActiveWindowHandle()), true);
+    // The process dies under a visible card.
+    win.showInactive(); w.host.js("process.kill(process.pid,'SIGKILL')");
+    ok(await until(() => b.ev.includes("closed")), "the bar process dies: upstream's window is gone");
+    eq("... as a crash, then closed, once", b.ev.slice(-3), ["gone host", "destroyed", "closed"]);
+    eq("... calls after that do nothing", [win.isDestroyed(), win.isVisible(), (win.showInactive(), win.hide(), wc.send("x"), win.destroy())], [true, false, undefined]);
+    ok(await until(() => w.hosts.length === 2 && w.reqs.filter((r) => r.action === "prepare").at(-1).pid === w.host.info?.pid), "... a new one is started, the helper learns its pid");
+    ok(w.kids.length === 1 && w.qw.status().running, "... the keys were never off");
+    const b2 = await opened(w); b2.win.showInactive();
+    ok(await w.host.when("passive", "showInactive"), "... and shows the next bar");
+    const second = w.host;
+    w.a.sableOtterStop();
+    ok(await until(() => second.closed) && b2.ev.includes("closed"), "turned off: the bar process ends");
+    ok(await until(() => hudDirs().length === 0), "... and leaves no directory", hudDirs());
+    ok(await until(() => w.ops().includes("deactivate")) && w.hosts.length === 2, "... no new one");
+  }
+  {
+    const w = await world({ bar: {} }), b = bar(w); b.win.webContents.session.protocol.handle("claude-ui-generated", () => new Promise(() => {}));
+    const late = b.win.webContents.loadURL(URL1).then(() => "loaded", (e) => e.message);
+    await w.host.when("new", "passive"); w.host.js("process.exit(0)");
+    ok(/bar ended|not there|closed/.test(await late), "dies while loading: the load fails, upstream is not left waiting", await late);
+    w.a.sableOtterStop(); await until(() => hudDirs().length === 0);
+    const before = hudDirs(), q = await world({ bar: {} }), mine = hudDirs().filter((d) => !before.includes(d)); q.app["will-quit"]();
+    ok(await until(() => q.host.closed), "app quit ends it");
+    ok(mine.length === 1 && (await until(() => !hudDirs().includes(mine[0]))), "... and its directory, written once more at its end", hudDirs());
+  }
+  {
+    // The app killed: only something outside of it can clean up. The module in a
+    // process of its own, against this world's helper and bar.
+    const w = await world({ start: false, bar: {} }), old = hudDirs(), main = join(scratch, "app.cjs");
+    writeFileSync(main, `const e = { app: { whenReady: () => Promise.resolve(), on() {} } }; globalThis.__cdbDiag = () => {}; globalThis.__cuGnomeBridgeBin = ${JSON.stringify(BRIDGE)};
+      new Function("require", "process", ${JSON.stringify(source)})((n) => (n === "electron" ? e : n === "@ant/claude-native" ? { sableOtterGnomeVersion: async () => "51.0" } : require(n)), new Proxy(process, { get: (t, k) => (k === "execPath" ? ${JSON.stringify(APP)} : typeof t[k] === "function" ? t[k].bind(t) : t[k]) }));
+      Promise.resolve(globalThis.__cdbQuickWrite.native({ watchVoiceoverStart() {} })).then((n) => { n.sableOtterStart(() => {}); n.sableOtterSetKeys("right-control", "off", "off"); }); setInterval(() => {}, 1000);`);
+    const p = spawn(process.execPath, [main], { env: w.env, stdio: "inherit" });
+    ok(await until(() => w.host?.did("menu", null) && w.ops().includes("set-keys")) && hudDirs().length === old.length + 1, "an app of its own with its bar");
+    p.kill("SIGKILL");
+    ok(await until(() => w.host.closed), "the app is killed: the bar ends");
+    ok(await until(() => hudDirs().every((d) => old.includes(d))), "... and leaves no directory", hudDirs());
+  }
+  {
+    // Left over from a crash that took the cleaning shell too.
+    const ns = readlinkSync("/proc/self/ns/pid").replace(/\D/g, ""), stat = readFileSync("/proc/self/stat", "latin1"), born = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    const make = (n) => { mkdirSync(join(scratch, n)); return n; };
+    const dead = make("cdb-qw-hud-" + ns + "-999999999-5-aaaaaa"), reused = make("cdb-qw-hud-" + ns + "-" + process.pid + "-1-bbbbbb"), lives = make("cdb-qw-hud-" + ns + "-" + process.pid + "-" + born + "-cccccc"), other = make("cdb-qw-hud-1-999999999-5-dddddd"), link = "cdb-qw-hud-" + ns + "-999999999-6-eeeeee";
+    symlinkSync(scratch, join(scratch, link));
+    const w = await world({ bar: {} });
+    ok(await until(() => !hudDirs().includes(dead) && !hudDirs().includes(reused)), "a start removes what a dead app left, also under a number used again");
+    eq("... not one of an app that runs, of another container, or a link", [lives, other, link].map((d) => hudDirs().includes(d)), [true, true, true]);
+    [lives, other].forEach((d) => rmSync(join(scratch, d), { recursive: true })); rmSync(join(scratch, link));
+    w.a.sableOtterStop();
+  }
+  {
+    // No use for a bar any more: it ends.
+    const w = await world({ bar: {}, fake: { dieOn: "swallow" } }), b = await opened(w), h = w.host;
+    b.win.showInactive(); await h.when("passive", "showInactive");
+    for (let n = 1; n <= 4; n++) { w.a.sableOtterSwallow(["escape"]); if (n < 4) await until(() => w.kids.length === n + 1 && w.qw.status().running); }
+    ok(await until(() => w.qw.status().failed), "the helper is given up");
+    await sleep(60); eq("... a card on the screen stays", [h.closed, b.win.isVisible()], [false, true]);
+    b.win.hide();
+    ok(await until(() => h.closed) && b.ev.includes("closed"), "... and with it gone the bar process ends");
+    await sleep(700); eq("... no new one", w.hosts.length, 1);
+    const l = await world({ bar: {} }); await l.kid.send({ emit: { ev: "caps", caps: { ...GNOME, keys: "none" } } });
+    ok(await until(() => l.host.closed), "no keys any more: the bar process ends");
+    l.kid.send({ emit: { ev: "caps", caps: GNOME } });
+    ok(await until(() => l.hosts.length === 2 && l.qw.status().running), "... they are back: so is the bar");
+    const u = await world({ bar: {} }); await u.kid.send({ exit: 1 }); u.env.QW_FAKE = JSON.stringify({ hello: { ev: "unavailable", reason: "Gone.", setup: [] } });
+    ok(await until(() => u.host.closed), "the next helper cannot serve the desktop: the bar process ends");
+    [l, u].forEach((x) => x.a.sableOtterStop());
+  }
+  {
+    const w = await world({ start: false, bar: { host: { v8: 99 } } });
+    w.begin(w.qw.native(w.native));
+    ok(await until(() => /^Claude was updated while it was running: restart it/.test(w.qw.status().reason)), "a bar of a newer build, whose messages cannot be read: restart Claude", w.qw.status().reason);
+    eq("... said at the first try", w.hosts.length, 1);
+    const f = await world({ bar: {}, times: { IDLE: 150, SLOW: 400 } }), fh = f.host, fb = await opened(f);
+    fb.win.showInactive(); await sleep(700); eq("a bar that answers is left alone", f.hosts.length, 1);
+    process.kill(fh.info.pid, "SIGSTOP");
+    ok(await until(() => fb.ev.includes("closed") && f.hosts.length === 2 && f.logged(/bar: ended \(stopped answering\)/) === 1), "a bar that hangs is replaced");
+    process.kill(fh.info.pid, "SIGKILL");
+    f.a.sableOtterStop();
+  }
+  {
+    const w = await world({ bar: { host: { nofocus: true } }, times: { FOCUS: 60 } }), b = await opened(w), id = Number(b.win.getNativeWindowHandle().readBigInt64LE(0));
+    b.win.showInactive(); w.a.focusWindow(id);
+    ok(await until(() => b.ev.includes("closed")), "GNOME does not give the keyboard: the box is closed", b.ev);
+    eq("... through upstream's own way out", b.ev.slice(0, 3), ["gone focus", "destroyed", "closed"]);
+    ok(await until(() => w.hosts.length === 2 && w.logged(/bar: ready/) === 2) && w.qw.status().running, "... Dictate goes on with a new one");
+  }
+  {
+    // Scaling is Chromium's: it reads what GNOME tells X11 programs, as every other
+    // X11 app does. A factor of ours made the bar half as large at 200 %.
+    const w = await world({ bar: { host: { width: 3200 } } }), b = await opened(w);
+    ok(!w.host.info.argv.some((a) => /scale-factor/.test(a)), "the bar's process is told no scale");
+    b.win.showInactive(); await w.host.when("passive", "showInactive");
+    ok(w.host.did("passive", "bounds", 1346, 410, 508, 590), "... it stands in the middle of the screen it sees", w.host.acts.filter((a) => a[1] === "bounds"));
+    w.host.js("B.width = 1600; T.screen.emit('display-metrics-changed')");
+    ok(await w.host.when("passive", "bounds", 546, 410, 508, 590), "the screen changes: placed again");
+    await sleep(60); eq("... by the same process", [w.hosts.length, w.host.closed], [1, false]);
+    w.a.sableOtterStop();
+  }
+  {
+    // A card that asks something: Enter, Escape and Tab are its own.
+    const w = await world({ bar: {} }), b = await opened(w), h = w.host, target = w.a.getActiveWindowHandle();
+    const card = (more = {}) => ({ buttons: ["Replace"], keys: [{ cap: "Esc" }], bodyKind: "draft", ...more }), seen = () => w.events.filter((e) => e.kind === "swallowed").map((e) => e.vk + (e.down ? " down" : " up"));
+    ok(await h.when("page", "world", 1394), "the page gets a script world of ours for that");
+    w.a.sableOtterSwallow(["escape", "return", "tab"]); b.win.webContents.send("render", card({ buttons: [], keys: [{ cap: "Esc", icon: "stop" }] })); b.win.showInactive();
+    await h.when("passive", "showInactive"); await sleep(30);
+    eq("while Claude writes: nothing to confirm, the app keeps the keyboard", h.did("new", "typing"), false);
+    b.win.webContents.send("render", card()); b.win.showInactive();
+    ok(await until(() => h.did("typing", "focus")), "a card with a button, Enter taken: it gets the keyboard");
+    eq("... at once: shown, the other hidden, then the focus", passive(h).slice(-3), ["typing show", "passive hide", "typing focus"]);
+    eq("... to upstream it is as unfocused as on X11", [b.win.isFocused(), b.ev], [false, []]);
+    ok(await h.when("page", "deaf", true) && await h.when("page", "names", true), "... the page hears no key, and the key names are shown");
+    h.js('T.key("Enter","keyDown"); T.key("Enter","keyDown",{isAutoRepeat:true}); T.key("Enter","keyDown",{isAutoRepeat:true}); T.key("Enter","keyUp"); T.key("a","keyDown"); T.key("a","keyUp"); T.key("PageUp","keyDown")');
+    ok(await h.when("key", "PageUp", "keyDown")); await until(() => seen().length === 2);
+    eq("Enter: pressed and released once, also when held; other keys are not reported", seen(), ["return down", "return up"]);
+    eq("... Chromium is not stopped from telling of the release", h.acts.filter((a) => a[0] === "key" && a[3] !== false), []);
+    w.events.length = 0;
+    // The box before it was closed by Enter: its release went to the app.
+    h.js('T.key("Enter","keyDown",{isAutoRepeat:true}); T.key("Enter","keyUp")'); await until(() => seen().length === 2);
+    eq("a press that Chromium takes for a repeat", seen(), ["return down", "return up"]);
+    w.events.length = 0;
+    h.js('for (let i = 0; i < 4; i++) T.key("Enter","keyDown",{isAutoRepeat:true}); T.key("Enter","keyUp"); T.key("Escape","keyDown"); T.key("Escape","keyUp")'); await until(() => seen().length === 2);
+    eq("... a key held since before the card is not one", seen(), ["escape down", "escape up"]);
+    w.a.sableOtterSwallow(["escape", "return", "ctrl-return", "tab", "page"]); w.events.length = 0; await sleep(30);
+    h.js('T.key("Enter","keyDown",{control:true}); T.key("Enter","keyUp",{control:true}); T.key("PageDown","keyDown"); T.key("PageDown","keyUp")'); await until(() => seen().length === 4);
+    eq("what upstream wants taken changes while it is open", seen(), ["ctrl-return down", "ctrl-return up", "pagedown down", "pagedown up"]);
+    // The user clicks the app: the card stays, and does not take the keyboard again.
+    let mark = passive(h).length;
+    h.js("T.typing.f = false; T.typing.emit('blur')"); await sleep(30); w.a.sableOtterSwallow(["escape", "return", "ctrl-return", "tab", "page"]); await sleep(60);
+    eq("the user goes back to the app: the card stays and does not take the keyboard again", [passive(h).slice(mark), h.acts.filter((a) => a[1] === "names").at(-1)[2]], [[], false]);
+    w.a.sableOtterSwallow(["escape", "tab"]); await until(() => passive(h).length > mark);
+    eq("Enter not wanted any more: the keyboard goes back, the card stays", passive(h).slice(mark), ["passive showInactive", "typing hide"]);
+    ok(await until(() => h.acts.filter((a) => a[1] === "deaf").at(-1)[2] === false), "... the page hears its keys again");
+    w.a.sableOtterSwallow(["escape", "return", "tab"]); await until(() => passive(h).at(-1) === "typing focus"); mark = passive(h).length;
+    w.a.sableOtterSwallowOff(); w.a.focusWindow(target); await until(() => passive(h).length > mark + 1);
+    eq("answered: the keyboard goes back before the text is typed", passive(h).slice(mark), ["passive showInactive", "typing hide"]);
+    // A text that is only kept, and a card that becomes the box.
+    w.a.sableOtterSwallow(["escape", "return", "tab"]); await until(() => passive(h).at(-1) === "typing focus"); mark = passive(h).length;
+    b.win.webContents.send("render", card({ bodyKind: "kept" })); await until(() => passive(h).length > mark + 1);
+    eq("a text that is only kept leaves the keyboard to the app", passive(h).slice(mark), ["passive showInactive", "typing hide"]);
+    b.win.webContents.send("render", card()); await until(() => passive(h).at(-1) === "typing focus"); mark = passive(h).length;
+    b.win.webContents.send("render", card({ buttons: [], fieldPlaceholder: "x" })); w.a.sableOtterSwallowOff(); b.win.showInactive(); w.a.focusWindow(HUD_ID);
+    ok(await until(() => b.win.isFocused()), "Tab, the request again: the box has the keyboard, as upstream sees it", b.ev);
+    ok(!passive(h).slice(mark).includes("typing hide"), "... without giving it back in between", passive(h).slice(mark));
+    b.win.hide(); await until(() => passive(h).at(-1) === "typing hide");
+    w.events.length = 0; h.js('T.key("Enter","keyDown"); T.key("Enter","keyUp")'); await sleep(40);
+    eq("no card, no key", seen(), []);
+    w.a.sableOtterStop();
+  }
+  {
+    const w = await world({ bar: { host: { nofocus: true } }, times: { FOCUS: 60 } }), b = await opened(w), h = w.host;
+    w.a.sableOtterSwallow(["escape", "return", "tab"]); b.win.webContents.send("render", { buttons: ["Insert"], keys: [] }); b.win.showInactive();
+    ok(await until(() => passive(h).at(-1) === "typing hide") && w.logged(/GNOME did not give a card the keyboard/) === 1, "GNOME does not give a card the keyboard: it stays, for clicks");
+    w.a.sableOtterSwallow(["escape", "return", "tab"]); await sleep(120);
+    eq("... not tried again on this card, nothing closed", [passive(h).filter((x) => x === "typing show").length, b.win.isVisible(), b.ev, w.hosts.length], [1, true, [], 1]);
+    w.a.sableOtterStop();
+  }
+  {
+    // GNOME without XWayland: a step, and no question of GNOME's before it is done.
+    const w = await world({ start: false, bar: {}, env: { DISPLAY: "" } });
+    eq("no XWayland: the section stays, with a step", [await w.qw.available(), w.qw.status().usable, w.qw.status().xwayland, w.qw.status().caps.setup.map((s) => [s.id, s.run])], [true, false, false, [["xwayland", false]]]);
+    ok(/needs XWayland, which is not there/.test(w.qw.status().reason), "... and says so", w.qw.status().reason);
+    w.begin(w.qw.native(w.native)); await until(() => w.qw.status().started); await sleep(80);
+    eq("... on: neither asked for keys nor for the keyboard, no bar", [w.ops().includes("activate"), w.ops().includes("set-keys"), w.hosts.length, w.qw.status().running], [false, false, 0, false]);
+    eq("... the step cannot be run from here", (await w.qw.runSetup("xwayland")).done, false);
+    w.a.sableOtterStop();
+  }
+  {
+    // GNOME keeps a copied text when its owner goes, but not our mark: upstream asks
+    // for the mark up to 3 s after the paste, and the helper's session is over then.
+    const w = await world({ bar: {} }), clipboard = w.qw.clipboard(w.electron), mark = async (text) => { await w.kid.send({ set: { result: { "clip-has": { has: false }, "clip-read-text": { text } } } }); return clipboard.has(MARK); };
+    const saved = await clipboard.read();
+    w.a.sableOtterCopy("dictated"); await until(() => w.reqs.some((r) => r.op === "clip-write")); await sleep(20);
+    eq("our text without its mark is still ours: the user's clipboard is put back", await mark("dictated"), true);
+    await clipboard.write(saved);
+    eq("... until the user's clipboard is back", await mark("dictated"), false);
+    w.a.sableOtterCopy("dictated"); await until(() => w.reqs.filter((r) => r.op === "clip-write").length === 2); await sleep(20);
+    eq("... another text is the user's own copy", await mark("copied by the user"), false);
+    w.a.sableOtterStop();
+  }
+  {
+    // What the helper can do on a click (caps.actions), and what it says about cards.
+    const w = await world({ bar: { caps: { notes: ["Hold F8 to dictate.", "Click the buttons on a card, the Enter, Tab and Escape keys still go to your app."], actions: [{ id: "gnome-choose-keys", for: ["keys"], text: "Change the Quick write keys.", run: true }] } } });
+    eq("an action is no step: usable, nothing to do", [w.qw.status().usable, w.qw.status().caps.setup, w.qw.status().caps.actions.map((a) => a.id)], [true, [], ["gnome-choose-keys"]]);
+    eq("... the sentence about clicks only is not true here", w.qw.status().caps.notes, ["Hold F8 to dictate."]);
+    eq("... it can be run", [(await w.qw.runSetup("gnome-choose-keys")).done, w.reqs.filter((r) => r.op === "setup-run").map((r) => r.step), (await w.qw.runSetup("other")).done], [true, ["gnome-choose-keys"], false]);
+    // The square in GNOME's sharing symbol, and the next hold.
+    const caps = w.qw.status().caps;
+    w.kid.send({ emit: { ev: "caps", caps: { ...caps, paste: "stopped" } } }); await until(() => w.qw.status().caps.paste === "stopped");
+    eq("sharing ended by the user: still usable, the keys stay, the text is copied", [w.qw.status().usable, w.qw.status().bound.length > 0, (await w.a.sableOtterProbe()).verdict], [true, true, "unreadable"]);
+    w.kid.send({ emit: { ev: "caps", caps: { ...caps, paste: "ready" } } }); await until(() => w.qw.status().caps.paste === "ready");
+    eq("... the next hold clears it", (await w.a.sableOtterProbe()).verdict, "ready");
+    w.a.sableOtterStop();
+  }
+  for (const [label, bar, times] of [["exits at once", { host: { exit: 3 } }, {}], ["is not there", { exec: join(scratch, "nobody") }, {}], ["never answers", { host: { mute: true } }, { HOST: 1200 }]]) {
+    const kept = hudDirs(), w = await world({ start: false, bar, times });
+    w.begin(w.qw.native(w.native));
+    ok(await until(() => w.logged(/the listening bar stopped 4 times in a row/) > 0), "a bar process that " + label + ": given up");
+    ok(await until(() => /^the listening bar/.test(w.qw.status().reason)) && !w.ops().includes("set-keys"), "... no key is armed, status() says why", w.qw.status().reason);
+    eq("... Settings keeps the section", await w.qw.available(), true);
+    ok(await until(() => hudDirs().every((d) => kept.includes(d))), "... nothing left behind", hudDirs());
+    if (label === "exits at once") {
+      // "Check again" of the panel, once the reason is gone.
+      const n = w.hosts.length; w.env.QW_HOST = "{}"; await w.qw.recheck();
+      ok(await until(() => w.qw.status().running && w.qw.status().bound.length === 3), "Check again starts it anew and Quick write is back", w.qw.status());
+      eq("... with nothing left of the reason", [w.qw.status().reason, w.qw.status().usable, w.hosts.length], ["", true, n + 1]);
+      w.a.sableOtterStop();
+    }
+  }
+  {
+    const file = join(BUILD_DIR, "launcher.js"), bin = join(ROOT, "patches", "linux", "fix_quick_write_hud_host");
+    if (!existsSync(file) || !existsSync(bin)) { console.log("  SKIP no extract or patch not compiled"); return; }
+    const staged = join(scratch, "launcher.js"), text = readFileSync(file, "utf8");
+    const run = (t) => { writeFileSync(staged, t); const r = spawnSync(bin, [staged], { encoding: "utf8" }); return { code: r.status, out: r.stdout + r.stderr, text: readFileSync(staged, "utf8") }; };
+    const one = run(text), two = run(one.text), strict = '"use strict";';
+    ok(one.code === 0 && two.code === 0 && two.text === one.text && /idempotent/.test(two.out), "the compiled patch applies to launcher.js, and once", one.out + two.out);
+    ok(one.text === strict + 'if(process.env.CDB_QW_HUD_HOST==="1"){' + readFileSync(join(ROOT, "js", "quick_write_hud_host.js"), "utf8") + "return}" + text.slice(strict.length), "... upstream's launcher follows byte for byte");
+    ok(spawnSync(process.execPath, ["--check", staged]).status === 0, "... node --check");
+    for (const [what, t] of [["no use strict", text.slice(3)], ["another start file", text.replace('require("./index.pre.js")', 'require("./main.js")')], ["an older host", one.text.replace("var PROTO = 1", "var PROTO = 0")]]) { const r = run(t); ok(r.code === 1 && r.text === t, "... refused, untouched: " + what, r.out); }
+    run(text);
+    const w = await world({ bar: { js: staged } }), b = await opened(w);
+    b.win.showInactive(); ok(await w.host.when("passive", "showInactive"), "the patched launcher.js runs the bar, and nothing of upstream's");
+    w.a.sableOtterStop(); await until(() => w.host.closed);
+    const chunk = readdirSync(BUILD_DIR).filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(BUILD_DIR, f), "utf8")).find((c) => c.includes("exports.initSableOtterLinux="));
+    ok(chunk.includes('el("div","foot")') && chunk.includes('el("div","taps")') && chunk.includes('el("span","cap",text)'), "upstream's card still names its keys in .foot > .cap and .taps");
+    ok(chunk.includes('==="claude-ui-generated://page"'), "... and is served from the scheme the bar registers");
+  }
 }
 
 // ---------------------------------------------------------------- [P]
@@ -1029,7 +2067,7 @@ async function realController() {
     };
     return new Function("scope", "with(scope){" + accountFn + ";" + deskFn + ";var " + versions + "=" + VERSIONS + ";return (" + fn + ")()}")(scope);
   };
-  const GN = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, KD = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "KDE" }, KWIN = { __cuWlrootsBridgeBin: "", __cuKwinBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE };
+  const GN = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "ubuntu:GNOME" }, KD = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "KDE" }, KWIN = { __cuWlrootsBridgeBin: "", __cuKwinBridgeBin: BRIDGE, __cuGnomeBridgeBin: BRIDGE }, KWIN_NOT = { __cuWlrootsBridgeBin: "", __cuGnomeBridgeBin: BRIDGE };
   const yes = { status: "supported" }, no = { status: "unavailable" };
   {
     const w = await world({ start: false });
@@ -1055,6 +2093,14 @@ async function realController() {
     eq("... flag off: upstream's own refusal", await gnome({ rolledOut: false, gnome: "48.4" }), [no, 0, ["flag 3834698282"], []]);
     eq("Settings, KDE below 6.6 with the flag on: upstream's own answer", await gnome({ rolledOut: true }, KD), [yes, 0, ["flag 3834698282", "portals"], [["sableOtterAvailable"]]]);
     eq("Settings, KDE 6.6 with CDB_QUICK_WRITE_WAYLAND=0: upstream's own answer", await gnome({ rolledOut: true }, { ...KD, CDB_QUICK_WRITE_WAYLAND: "0" }), [yes, 0, ["flag 3834698282", "portals"], [["sableOtterAvailable"]]]);
+    // The user's choice, through upstream's real gates.
+    for (const rolledOut of [true, false]) {
+      const k = await world({ start: false, env: KD, globals: KWIN, route: "anthropic" });
+      k.native.sableOtterAvailable = async () => true;
+      eq("Settings, KDE 6.6, Anthropic's chosen, flag " + (rolledOut ? "on" : "off") + ": upstream's own answer, nothing of ours", [await settings(k, { rolledOut }), k.kids.length, k.asked], [rolledOut ? yes : no, 0, ["flag 3834698282", ...(rolledOut ? ["portals"] : [])]]);
+      const g = await world({ start: false, env: GN, globals: KWIN_NOT, route: "extra" });
+      eq("Settings, GNOME with a helper of ours, ours chosen, flag " + (rolledOut ? "on" : "off") + ": the helper answers", [await settings(g, { rolledOut, gnome: "48.4" }), g.kids.length, g.asked], [yes, 1, []]);
+    }
     // H: "double tap to keep dictating".
     const latch = new Function("globalThis", pick(/"sableOtterCanLatch",\(\(\)=>[^)]*\)&&([\w$]+)\("4059587315"/, mainCode), "return " + /"sableOtterCanLatch",\(\(\)=>(.*?\|\|void 0)\)/.exec(mainCode)[1]);
     const lw = await world({ start: false }), lx = await world({ start: false, env: { XDG_SESSION_TYPE: "x11" } }), lg = await world({ start: false, env: GN });
@@ -1097,11 +2143,27 @@ async function realController() {
       await until(() => w.out.length > 0, 30000); };
     return w;
   }
+  // Anthropic's GNOME Shell extension does nothing unless a program owns
+  // com.anthropic.Claude.Dictation. claude-native takes that name in
+  // sableOtterGnomeStart, and only the chunk behind onWayland calls it: the one that
+  // init does not load with our native object (next checks).
+  {
+    const files = readdirSync(BUILD_DIR).filter((f) => f.endsWith(".js")).map((f) => [f, readFileSync(join(BUILD_DIR, f), "utf8")]);
+    const callers = files.filter(([, t]) => /sableOtterGnome(Start|TakeKeys|EnableExtension)/.test(t)).map(([f]) => f), loads = files.filter(([, t]) => callers.some((c) => t.includes("require(\"./" + c + "\")")));
+    eq("the extension's bus name is only taken by upstream's own Wayland route", [callers.length, loads.map(([, t]) => t.includes("exports.initSableOtterLinux=")), files.find(([f]) => f === callers[0])?.[1].includes("exports.onWayland=")], [1, [true], true]);
+  }
   // One route at a time, on the real init function.
   for (const rolledOut of [true, false]) {
     const w = await app({ env: KD, globals: KWIN, rolledOut, idle: true });
     eq("KDE 6.6 with upstream's flag " + (rolledOut ? "on" : "off") + ": our adapter, upstream's Wayland route never entered", [!!w.c, w.route, w.logged(/^\[quick-write\] init: Wayland, kwin-portal-bridge/)], [true, [], 1]);
     ok(w.c.native !== w.native && w.c.native.sableOtterPaste !== w.native.sableOtterPaste, "... the controller has our native object");
+  }
+  for (const rolledOut of [true, false]) {
+    const w = await app({ env: KD, globals: KWIN, route: "anthropic", rolledOut, idle: true });
+    eq("KDE 6.6, Anthropic's chosen, flag " + (rolledOut ? "on" : "off") + ": upstream's route alone", [w.route, w.kids.length, w.qw.provides()], [rolledOut ? ["desktop asked", "onWayland"] : ["waits for flag 3834698282"], 0, false]);
+    if (rolledOut) ok(w.theirs.native === w.native && w.c.clipboard.theirs === true, "... with upstream's native object and clipboard");
+    const g = await app({ env: { ...GN, DISPLAY: ":9" }, globals: KWIN_NOT, route: "extra", rolledOut, idle: true });
+    eq("GNOME with a helper of ours, ours chosen, flag " + (rolledOut ? "on" : "off") + ": our adapter alone", [!!g.c, g.route, g.qw.provides()], [true, [], true]);
   }
   for (const [label, env, opts, route] of [
     ["GNOME, flag on", GN, { rolledOut: true }, ["desktop asked", "onWayland"]],
@@ -1351,6 +2413,17 @@ async function realController() {
     await w.sync();
     eq("the clipboard cannot be written: says so, no paste", [w.out[0]?.outcome, w.ops().includes("paste"), w.c.state.kind, w.c.state.text], ["failed_insert", false, "keeping", "hello world"]);
   }
+  // The helper does not press the keys: at once, or at the end of its 2 s behind a restore.
+  for (const [reason, ms] of [["the text is not on the clipboard any more", 0], ["the desktop did not answer in time", 2000]]) {
+    const w = await app({ bar: {}, fake: { result: { paste: { pasted: false, reason } }, delay: { paste: ms } } }); await w.dictate();
+    ok(await until(() => w.reqs.filter((r) => r.op === "clip-write").length === 2), "paste refused (" + reason + "): the user's clipboard comes back"); await w.sync();
+    eq("... not reported as inserted, the text is on a card", [w.out.map((o) => o.outcome), w.field, w.c.state.kind, w.c.state.text, w.clip[0].text], [["target_changed"], "", "keeping", "hello world", "before"]);
+  }
+  {
+    // The clipboard cannot be looked at: the text is never lost without a word.
+    const w = await app({ bar: {}, fake: { unknown: true } }); await w.dictate(); await w.sync();
+    eq("GNOME does not say what is on the clipboard: nothing touched, the text is on a card", [w.out[0]?.outcome, w.ops().some((o) => /^(paste|clip-write|clip-clear)$/.test(o)), w.c.state.kind, w.c.state.text, w.host.did("passive", "showInactive")], ["failed_insert", false, "keeping", "hello world", true]);
+  }
   {
     const w = await app(); w.hold("dictate", true);
     await until(() => w.c.state.kind === "listening" && w.c.state.speech);
@@ -1502,6 +2575,26 @@ async function realController() {
     eq("X11: inserted through claude-native and Electron's clipboard", [w.out[0]?.outcome, w.real.filter((r) => /Paste|Copy/.test(r[0])).map((r) => r[0]), w.electron.clipboard.log.includes("readText")], ["inserted", ["sableOtterCopy", "sableOtterPaste"], true]);
     eq("... upstream's HUD title, no helper", [w.win.options.title, w.kids.length], ["Claude", 0]);
   }
+  {
+    const w = await app({ bar: {} });
+    await w.dictate();
+    eq("GNOME, dictation: inserted, bar in its own process, no window here", [w.out[0]?.outcome, w.field, w.win], ["inserted", "hello world", undefined]);
+    ok(w.host.did("passive", "showInactive") && !w.host.did("new", "typing"), "... it never took the keyboard");
+    w.out = [];
+    w.hold("card", true); await until(() => w.c.state.kind === "composing"); w.hold("card", false);
+    ok(await until(() => w.c.hud.focused), "GNOME, Type: the box gets the keyboard");
+    await sleep(1300);
+    eq("... and keeps it over three focus polls", [w.c.state.kind, w.c.away], ["composing", null]);
+    await w.page.submit("write a haiku");
+    ok(await until(() => w.asked) && (await until(() => !w.c.hud.focused)), "... submit gives it back");
+    await w.c.completeRequest(w.asked.requestId, "write", " one two");
+    ok(await until(() => w.c.state.kind === "previewing") && (await until(() => w.host.did("passive", "ignore", false))), "... the draft card takes clicks");
+    await sleep(520); w.page.button(0);
+    ok(await until(() => / one two$/.test(w.field)), "... and a click on Insert inserts it", [w.field, w.out, w.log.slice(-12)]);
+    w.hold("card", true); await until(() => w.c.state.kind === "composing"); w.hold("card", false); await until(() => w.c.hud.focused);
+    w.host.js("process.kill(process.pid,'SIGKILL')");
+    ok(await until(() => w.c.state.kind === "idle"), "GNOME, the bar process dies under the box: the request is cancelled, not stuck");
+  }
   // The hint after a dictation, as upstream's HUD page gets it.
   const chord = { hello: { ev: "ready", proto: 1, desktop: "gnome", caps: { keys: "chord", stray: true, swallow: true, clipboard: true, hud: "managed", window: true, field: true } } };
   const bound = (list) => ({ result: { "set-keys": { bound: list, refused: {} } } }), talk = ["right Ctrl", "Shift"], none = { line: "", caps: undefined };
@@ -1511,6 +2604,7 @@ async function realController() {
     ["talk off in Settings", { fake: bound(["card", "dictate"]) }, { holdTalk: "off" }, { line: "Hold {keys} to change it", caps: ["right Alt"] }],
     ["both refused", { fake: bound(["dictate"]) }, {}, none],
     ["keys picked in the desktop's dialog", { fake: chord }, {}, none],
+    ["GNOME", { bar: {} }, {}, none],
     ["X11", { env: { XDG_SESSION_TYPE: "x11" } }, {}, { line: "Hold {keys} to change it", caps: talk }],
   ]) {
     const w = await app(opts, { ...config, dictateHint: true });
@@ -1530,7 +2624,7 @@ async function realController() {
 }
 
 main().catch((e) => { failures.push("harness error"); console.log("  FAIL harness error -> " + (e && e.stack)); }).finally(async () => {
-  for (const w of worlds) { try { w.app["will-quit"]?.(); w.server.close(); w.kids.forEach((k) => k.s.destroy()); } catch {} }
+  for (const w of worlds) { try { w.app["will-quit"]?.(); w.server.close(); w.kids.forEach((k) => k.s.destroy()); w.hostServer?.close(); w.hosts?.forEach((h) => h.s.destroy()); } catch {} }
   await sleep(50);
   rmSync(scratch, { recursive: true, force: true });
   console.log("\n" + pass + " checks passed, " + failures.length + " failed");

@@ -6,13 +6,15 @@
 # Upstream's Quick write (internal name sableOtter) is an X11 client. Since
 # v19.56994.1 it also has a Wayland route of its own (chunk `onWayland`: GNOME 46
 # to 50 through a GNOME Shell extension, KDE through the desktop portals), which
-# waits for the rollout flag 3834698282. sway and Hyprland are not served by it.
+# waits for the rollout flag 3834698282. It serves no other desktop.
 # On the desktops where js/quick_write_wayland.js has a bridge (provides(): sway,
-# Hyprland, KDE Plasma 6.6+) this patch hands the controller that module's native
+# Hyprland, Umbriel, Wayfire, KDE Plasma 6.6+, GNOME 48+) this patch hands the controller that module's native
 # object instead (a `<bridge> quick-write` child for keys, focus, field probe,
 # paste and clipboard; microphone and speech stay with claude-native). Exactly
-# one route runs: the module decides once, in native(). Everywhere else - X11,
-# GNOME, any other desktop - upstream's code runs with upstream's objects.
+# one route runs: the module decides once, in native(), by the user's choice
+# (quickWriteRoute) where both could (KDE Plasma 6.6+, GNOME 48 to 50); without one of
+# ours, or with Anthropic's chosen, it steps aside. Then, on X11 and on any other
+# desktop, upstream's code runs with upstream's objects.
 #
 # Sub-patches (names as of v19.56994.1):
 #   A  init gate, controller chunk, initSableOtterLinux:
@@ -21,8 +23,9 @@
 #        else if(await t.pot()&&await e.sableOtterAvailable()){let{onWayland:t}=...
 #      zcn = "Wayland session", at() waits for the rollout flag, pot = "a desktop
 #      upstream serves". On Wayland the native object is
-#      __cdbQuickWrite.native(<claude-native>); with one, neither the wait nor
-#      upstream's Wayland branch is reached. null = upstream's code, unchanged.
+#      __cdbQuickWrite.native(<claude-native>), awaited: on GNOME it has to know the
+#      Shell's version first. With one, neither the wait nor upstream's Wayland
+#      branch is reached. null = upstream's code, unchanged.
 #   B  Settings gate, main chunk: `(!X_()||await P0a())&&await(<claude-native>
 #      .sableOtterAvailable())` becomes __cdbQuickWrite.available() where the module
 #      serves the session. Upstream's account checks stay in front of it.
@@ -37,9 +40,10 @@
 #   E  the HUD's `new BrowserWindow(` becomes __cdbQuickWrite.hudWindow(...):
 #      upstream's plain window unless the module serves.
 #   F  the one place that names a hold key in the HUD ("Hold <key> to change it"
-#      after a dictation): the role is asked through __cdbQuickWrite.keyHint();
-#      a role without a working key on this desktop is skipped, and with none
-#      left upstream's own no-hint pill (a check mark) is shown.
+#      after a dictation): the text comes from __cdbQuickWrite.keyHint(role, key):
+#      upstream's own on X11, the user's own key where one is set. A role without a
+#      working key on this desktop is skipped, and with none left upstream's own
+#      no-hint pill (a check mark) is shown.
 #   G  no rewrite: the native methods the controller uses are exactly the ones
 #      the module knows. A new one is X11 code until somebody has read it; the
 #      module refuses it at run time, this stops the build and names it.
@@ -85,7 +89,7 @@ const
   GATE_OLD =
     re2"""(async function [\w$]+\(\)\{)([\w$]+)\.([\w$]+)\(\)&&(await [\w$]+\(\);)let ([\w$]+)=([\w$]+)\.([\w$]+)\(\)(,[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;)if\(!([\w$]+)\.([\w$]+)\(\)\)([\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);)(else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:)"""
   GATE_NEW =
-    re2"""async function [\w$]+\(\)\{let cdbQwNative=[\w$]+\.[\w$]+\(\)\?globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;[\w$]+\.[\w$]+\(\)&&!cdbQwNative&&await [\w$]+\(\);let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;if\(cdbQwNative\|\|![\w$]+\.[\w$]+\(\)\)[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:"""
+    re2"""async function [\w$]+\(\)\{let cdbQwNative=[\w$]+\.[\w$]+\(\)\?await globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;[\w$]+\.[\w$]+\(\)&&!cdbQwNative&&await [\w$]+\(\);let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;if\(cdbQwNative\|\|![\w$]+\.[\w$]+\(\)\)[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:"""
   # Groups: 0 head, 1 answer, 2 answer, 3 upstream's checks, 4 Wayland test,
   # 5 answer, 6 answer.
   SETTINGS_OLD =
@@ -119,7 +123,7 @@ const
   HINT_OLD =
     re2"""\[this\.config\.holdTalk,this\.config\.holdCard\]\.find\(\(([\w$]+)=>([\w$]+)!==["`]off["`]\)\)(;this\.hud\.show\([\w$]+\?\{\.\.\.[\w$]+\(["`]ok["`],["`]Hold \{keys\} to change it["`]\),caps:)"""
   HINT_NEW =
-    re2"""\[this\.config\.holdTalk,this\.config\.holdCard\]\.find\(\(\([\w$]+,cdbRole\)=>[\w$]+!=="off"&&globalThis\.__cdbQuickWrite\.keyHint\(cdbRole\?"card":"talk",[\w$]+\)\)\);this\.hud\.show\([\w$]+\?\{\.\.\.[\w$]+\(["`]ok["`],["`]Hold \{keys\} to change it["`]\),caps:"""
+    re2"""\[this\.config\.holdTalk,this\.config\.holdCard\]\.map\(\(\([\w$]+,cdbRole\)=>[\w$]+!=="off"\?globalThis\.__cdbQuickWrite\.keyHint\(cdbRole\?"card":"talk",[\w$]+\):""\)\)\.find\(Boolean\);this\.hud\.show\([\w$]+\?\{\.\.\.[\w$]+\(["`]ok["`],["`]Hold \{keys\} to change it["`]\),caps:"""
   # The page's two readers of the placeholder and the one hint of F.
   KEYS_PLACEHOLDER = ("{keys}", 3)
   NATIVE_USE =
@@ -254,7 +258,7 @@ proc apply*(input: string): string =
         fail("A init gate: the two halves are not in one function any more")
       let wayland = g[1] & "." & g[2] & "()"
       let native = g[5] & "." & g[6] & "()"
-      g[0] & "let " & LOCAL & "=" & wayland & "?globalThis.__cdbQuickWrite.native(" &
+      g[0] & "let " & LOCAL & "=" & wayland & "?await globalThis.__cdbQuickWrite.native(" &
         native & "):null;" & wayland & "&&!" & LOCAL & "&&" & g[3] & "let " & g[4] & "=" &
         LOCAL & "||" & native & g[7] & "if(" & LOCAL & "||!" & wayland & ")" & g[10] &
         g[11],
@@ -279,10 +283,10 @@ proc apply*(input: string): string =
     HINT_NEW,
     proc(g: seq[string]): string =
       same("F key hint (key)", g[0], g[1])
-      "[this.config.holdTalk,this.config.holdCard].find(((" & g[0] & ",cdbRole)=>" & g[
+      "[this.config.holdTalk,this.config.holdCard].map(((" & g[0] & ",cdbRole)=>" & g[0] &
+        "!==\"off\"?globalThis.__cdbQuickWrite.keyHint(cdbRole?\"card\":\"talk\"," & g[
         0
-      ] & "!==\"off\"&&globalThis.__cdbQuickWrite.keyHint(cdbRole?\"card\":\"talk\"," &
-        g[0] & ")))" & g[2],
+      ] & "):\"\")).find(Boolean)" & g[2],
   )
   inc patchesApplied
 

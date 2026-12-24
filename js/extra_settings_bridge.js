@@ -166,6 +166,16 @@
     customShortcutsReset: function () {
       return ipcRenderer.invoke("cdb-shortcuts:reset");
     },
+    customShortcutsHoldRead: function () {
+      return ipcRenderer.invoke("cdb-shortcuts:hold-read");
+    },
+    // The key of one Quick write mode ("dictate", "talk", "card"); "" is the default.
+    customShortcutsHoldBind: function (role, key) {
+      return ipcRenderer.invoke("cdb-shortcuts:hold-bind", String(role || ""), String(key || ""));
+    },
+    customShortcutsHoldApply: function () {
+      return ipcRenderer.invoke("cdb-shortcuts:hold-apply");
+    },
     customShortcutsRecording: function (active) {
       return ipcRenderer.invoke("cdb-shortcuts:recording", active === true);
     },
@@ -589,6 +599,11 @@
     quickWriteSetUpstream: function (on) {
       if (typeof on !== "boolean") return Promise.resolve({ ok: false, error: "on must be a boolean" });
       return ipcRenderer.invoke("cdb-quick-write:set-upstream", on);
+    },
+    // Which version provides Quick write on this desktop, from the next start on.
+    quickWriteSetRoute: function (route) {
+      if (route !== "extra" && route !== "anthropic") return Promise.resolve({ ok: false, error: "route must be \"extra\" or \"anthropic\"" });
+      return ipcRenderer.invoke("cdb-quick-write:set-route", route);
     },
     // Navigate this view to upstream's settings; the page then opens the
     // Extra panel it was asked for. The route is fixed on the main side.

@@ -637,10 +637,41 @@
   }
 
   // "Dictate anywhere" as upstream saved it for this profile, whatever session it
-  // was turned on in (for the Quick write panel, __cdbEx_qwUpstreamView); false when off, unset or unreadable.
+  // was turned on in (for the Quick write panel, __cdbEx_qwUpstreamLines); false when off, unset or unreadable.
   function __cdbEx_qwDictating() {
     var prefs = __cdbEx_readFileKey(_path.join(__cdbEx_paths().userData, "claude_desktop_config.json"), "preferences");
     return !!prefs && prefs.sableOtterEnabled === true;
+  }
+
+  // Who provides Quick write, Anthropic or this package (the panel: __cdbEx_qwRoute).
+  // Two versions exist on some desktops (status().choice). The user's pick is kept
+  // per desktop, one profile is used on several: quickWriteRoute = {kde, gnome},
+  // each "extra" or "anthropic". A valid value in the .jsonc wins and locks that
+  // desktop's choice; anything else, there or in the .json, counts as not set.
+  // The adapter reads it once per run, so a change needs a restart.
+  var __cdbEx_QW_ROUTE_KEY = "quickWriteRoute";
+  var __cdbEx_QW_ROUTES = { extra: "Claude Desktop Extra", anthropic: "Anthropic" };
+  function __cdbEx_qwRoutePref(key) {
+    var p = __cdbEx_paths();
+    function own(file) {
+      var o = __cdbEx_qwObj(__cdbEx_readFileKey(file, __cdbEx_QW_ROUTE_KEY));
+      var v = o && __cdbEx_qwHas(o, key) ? o[key] : "";
+      return typeof v === "string" && __cdbEx_qwHas(__cdbEx_QW_ROUTES, v) ? v : "";
+    }
+    var jsonc = own(p.jsonc);
+    return jsonc ? { route: jsonc, locked: true } : { route: own(p.json), locked: false };
+  }
+  if (process.platform === "linux") {
+    globalThis.__cdbQuickWriteRoutePref = function (key) {
+      try { return __cdbEx_qwRoutePref(key); } catch (e) { return { route: "", locked: false }; }
+    };
+  }
+  // Is Anthropic's GNOME Shell extension installed for this user?
+  var __cdbEx_QW_EXTENSION = "dictation+local@claude.com";
+  function __cdbEx_qwExtensionThere() {
+    var data = process.env.XDG_DATA_HOME;
+    if (!data || data.charAt(0) !== "/") data = _path.join(process.env.HOME || require("os").homedir(), ".local", "share");
+    try { return _fs.existsSync(_path.join(data, "gnome-shell", "extensions", __cdbEx_QW_EXTENSION)); } catch (e) { return false; }
   }
   if (process.platform === "linux") {
     globalThis.__cdbCuGlowEnabled = function () {
@@ -2338,7 +2369,7 @@
     var e = {};
     Object.keys(process.env).forEach(function (k) { e[k] = process.env[k]; });
     ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "GDK_BACKEND", "QT_QPA_PLATFORM", "XDG_SESSION_TYPE",
-      "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET"].forEach(function (k) { delete e[k]; });
+      "SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET", "WAYFIRE_SOCKET", "WAYFIRE_CONFIG_FILE"].forEach(function (k) { delete e[k]; });
     if (overlay) Object.keys(overlay).forEach(function (k) { e[k] = overlay[k]; });
     if (kind === "x11") { e.DISPLAY = display; e.XDG_SESSION_TYPE = "x11"; }
     else { e.WAYLAND_DISPLAY = display; e.XDG_SESSION_TYPE = "wayland"; }
@@ -2845,7 +2876,10 @@
   // sentences (caps.notes) and open steps (caps.setup) pass through verbatim;
   // nothing about a desktop is made up here. From status alone this says only:
   // why Quick write is off and what to do, refused keys, the last error, and two
-  // structural facts (keys set in the desktop's dialog; the bar has its own window).
+  // structural facts (keys set in the desktop's dialog, with the ones in use; the bar
+  // has its own window).
+  // Besides that it holds what is the user's to decide: which version runs, and
+  // Anthropic's rollout switch (both below), with a text of ours on each version.
   // "Run" on a setup step (cdb-quick-write:run-setup) takes the step's id and
   // nothing else: it must name a step that is open right now and marked run:true,
   // and the helper then does its own built-in action for that id. A command
@@ -2856,7 +2890,7 @@
   // cannot be run at all.
   // Every text for the page goes through __cdbEx_qwText: no control or bidi
   // characters, the home directory as "~", other absolute paths as their name.
-  var __cdbEx_QW_DESKTOPS = { sway: "sway", hyprland: "Hyprland", niri: "niri", kde: "KDE Plasma", gnome: "GNOME" };
+  var __cdbEx_QW_DESKTOPS = { sway: "sway", hyprland: "Hyprland", umbriel: "Umbriel", wayfire: "Wayfire", niri: "niri", kde: "KDE Plasma", gnome: "GNOME" };
   var __cdbEx_QW_BACKENDS = { "kwin-portal-bridge": "kde" };
   var __cdbEx_QW_ROLES = { dictate: "Dictate", talk: "Speak", card: "Type" };
   // Both longer than the adapter's own limits, so its answer arrives: it may
@@ -2904,27 +2938,87 @@
   function __cdbEx_qwDot(t) { return /[.!?]$/.test(t) ? t : t + "."; }
   function __cdbEx_qwHas(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
+  // --- who provides Quick write: Anthropic or this package --------------------
+  // The stored value and its rules: __cdbEx_qwRoutePref.
+  // What differs, one honest text per version and desktop.
+  var __cdbEx_QW_ABOUT = {
+    kde: {
+      extra: "Types into KDE and GTK apps, with the keys set under Quick write. KDE asks once for keyboard control. Plasma's accessibility support is on while Quick write runs.",
+      anthropic: "Uses KDE's portals, and KDE asks for permission. If you refuse, Claude turns Dictate anywhere off, for both versions. With Plasma's on-screen keyboard on, as on Fedora, many dictations are cancelled or only copied. With it off, it typed into KDE and GTK apps in a test."
+    },
+    gnome: {
+      extra: "GNOME asks once for the keys, in a dialog of its own (F8, F9 and F7 are suggested), and once for keyboard control. GNOME shows its orange sharing symbol for some seconds when a text is inserted. Works without a new login.",
+      anthropic: "Uses Right Ctrl, Right Shift and Right Alt through a GNOME Shell extension, Claude Dictation, which Claude installs. It needs one new login. For GNOME 46 to 50."
+    }
+  };
+  // Measured: Anthropic's version switches Plasma's accessibility support on, the
+  // on-screen keyboard (plasma-keyboard, Fedora's default) then reports itself there,
+  // and Anthropic's version takes it for the active window. A new login alone does not
+  // help. Ours asks KWin for the window.
+  var __cdbEx_QW_KEYBOARD = "With Plasma's on-screen keyboard on, Anthropic's version cancels many dictations or only copies the text. If you see that, choose None in System Settings > Keyboard > Virtual Keyboard, then log out and in.";
+  var __cdbEx_QW_OURS_FINE = " Claude Desktop Extra's version is not affected.";
+  // The control, or null where there is nothing to choose. It never depends on
+  // Anthropic's rollout: a way to one version is always a way back as well.
+  //   chosen   what counts from the next start    now    what this run uses
+  //   lock     "" | "file" | "environment"        explicit  somebody chose it
+  function __cdbEx_qwRoute(st) {
+    var key = st.desktopKey, names = __cdbEx_QW_ROUTES;
+    if (st.wayland !== true || st.choice !== true || !__cdbEx_qwHas(__cdbEx_QW_ABOUT, key)) return null;
+    var env = st.routeLock === "environment", p = __cdbEx_qwRoutePref(key);
+    var chosen = env ? "anthropic" : p.route || st.defaultRoute, now = st.route;
+    if (!__cdbEx_qwHas(names, chosen)) return null;
+    var pending = !env && chosen !== now;
+    var r = { desktop: key, chosen: chosen, now: now, explicit: !env && p.route !== "", pending: pending, lock: env ? "environment" : p.locked ? "file" : "", line: "", after: [],
+      options: Object.keys(names).map(function (id) { return { id: id, name: names[id], text: __cdbEx_QW_ABOUT[key][id], standard: id === st.defaultRoute }; }) };
+    if (env) r.line = "Set by CDB_QUICK_WRITE_WAYLAND=0. Start Claude without that variable to choose here.";
+    else if (p.locked) r.line = "Set in claude-desktop-extra.jsonc, edit that file to change it.";
+    if (pending) r.line += (r.line ? " " : "") + "Not applied yet: " + (now === "none" ? "nothing runs until Claude restarts." : names[now] + "'s version is used until Claude restarts.");
+    if (pending && chosen === "anthropic") r.after.push({ text: key === "kde" ? __cdbEx_QW_KEYBOARD + __cdbEx_QW_OURS_FINE
+      : "Anthropic's GNOME Shell extension is installed after the restart, while Dictate anywhere is on. GNOME loads it at the next login: log out and in once." });
+    if (key === "gnome" && chosen === "extra" && __cdbEx_qwExtensionThere()) r.after.push({ text: "Anthropic's GNOME Shell extension stays installed and does nothing while Claude Desktop Extra's version runs. To remove it:", command: "gnome-extensions uninstall " + __cdbEx_QW_EXTENSION });
+    return r;
+  }
+  // The page names one of the two; the desktop is the one this session has.
+  function __cdbEx_qwSetRoute(route) {
+    if (typeof route !== "string" || !__cdbEx_qwHas(__cdbEx_QW_ROUTES, route)) return { ok: false, error: "route must be \"extra\" or \"anthropic\"" };
+    var now = __cdbEx_qwStatus().route;
+    if (!now) return { ok: false, error: "there is nothing to choose on this desktop" };
+    if (now.lock) return { ok: false, error: now.lock === "file" ? "set in claude-desktop-extra.jsonc" : "set by CDB_QUICK_WRITE_WAYLAND" };
+    if (now.chosen !== route) {
+      var res = __cdbEx_writeCfg(function (cfg) {
+        cfg[__cdbEx_QW_ROUTE_KEY] = Object.assign({}, __cdbEx_qwObj(cfg[__cdbEx_QW_ROUTE_KEY]));
+        cfg[__cdbEx_QW_ROUTE_KEY][now.desktop] = route;
+      });
+      if (!res.ok) return { ok: false, error: __cdbEx_qwText(res.error) };
+      __cdbEx_qwLog("version on " + now.desktop + " set to " + route + ", counts from the next start");
+    }
+    return __cdbEx_qwStatus();
+  }
+
   // --- Anthropic's own Wayland route, switched on early -----------------------
   // Where that route is the only candidate (status().upstream: GNOME, and KDE
-  // where the adapter does not serve) upstream waits for its rollout flag. The
+  // where the adapter does not serve) or the one the user chose, upstream waits for
+  // its rollout flag. The
   // panel offers one opt-in switch for it, off by default. It is NOT a setting of
   // its own: on is the entry Settings > Extra > Anthropic writes for that flag
   // (growthbookOverrides in claude-desktop-extra.json, applied by
   // js/growthbook_overrides.js), off removes that entry. No gate is rewritten,
-  // and without the entry the flag is whatever Anthropic serves.
+  // and without the entry the flag is whatever Anthropic serves. Choosing
+  // Anthropic's version never writes it.
   //
   // Precedence, as for every flag: claude-desktop-extra.jsonc, then the .json,
   // then the account's rollout. A value in the .jsonc locks the switch and is
   // never written; a `false` made on the Anthropic page is named before the
   // switch replaces it.
   //
-  // null where the switch could do nothing: another desktop, or Anthropic has
-  // the flag on for the account and nothing here overrides it. With an `on` of
-  // ours as well, Off only removes that entry and with it this switch.
+  // null where the switch could do nothing: Anthropic has the flag on for the
+  // account and nothing here overrides it. With an `on` of ours as well, Off only
+  // removes that entry and with it this switch.
+  // `off`: the plain sentence when Quick write is off for that reason.
   var __cdbEx_QW_FLAG = "3834698282";
-  function __cdbEx_qwRollout(st) {
+  function __cdbEx_qwRollout(later) {
     var gb = __cdbEx_gb();
-    if (st.wayland !== true || st.provided === true || st.upstream !== true || !gb || !__cdbEx_knownId(__cdbEx_QW_FLAG)) return null;
+    if (!gb || !__cdbEx_knownId(__cdbEx_QW_FLAG)) return null;
     var p = __cdbEx_paths(), server = null, effective = null;
     try { server = gb.server(); effective = gb.effective(); } catch (e) {}
     function flagOn(map) { var e = map && map[__cdbEx_QW_FLAG]; return !!e && e.on === true; }
@@ -2940,11 +3034,13 @@
     var follow = mine === undefined || mine === null;
     var on = follow ? flagOn(server) : mine !== false;
     var running = effective ? flagOn(effective) : null; // null: no flags loaded yet
-    var line = on ? "On." : follow ? (server ? "Off. Anthropic has not switched it on for your account." : "Off. Anthropic decides.") : "Off, forced off by your own override.";
+    var line = on ? "On." : follow && !server ? "Off. Anthropic decides." : "Off.";
     if (locked) line = (on ? "On" : "Off") + ". Set in claude-desktop-extra.jsonc, edit that file to change it.";
     else if (mine === false) line += " Switching it on replaces that override.";
     else if (!follow && flagOn(server)) line = "On. Anthropic has it on for your account too: switching it off here changes nothing and only removes this switch.";
-    return { on: on, locked: locked, running: running, pending: running !== null && running !== on, line: line };
+    var off = on || (follow && !server) ? "" : (later ? "Quick write will be off after the restart: " : "Quick write is off: ") +
+      (follow ? "Anthropic has not switched its version on for this account." : "Anthropic's version is forced off by your own override.");
+    return { on: on, locked: locked, running: running, pending: running !== null && running !== on, line: line, off: off };
   }
   function __cdbEx_qwSetUpstream(on) {
     if (typeof on !== "boolean") return { ok: false, error: "on must be a boolean" };
@@ -2958,39 +3054,89 @@
     }
     return __cdbEx_qwStatus();
   }
-  // KDE is asked for first, as upstream does. Upstream starts listening, and with
-  // it writes the GNOME extension or asks KDE, as soon as flag and "Dictate
-  // anywhere" are both on: no further step where the latter is on already.
-  function __cdbEx_qwUpstreamView(v, rollout) {
-    var kde = /(^|:)kde(:|$)/i.test(process.env.XDG_CURRENT_DESKTOP || "");
-    v.desktop = __cdbEx_QW_DESKTOPS[kde ? "kde" : "gnome"];
-    var already = rollout.running !== true && __cdbEx_qwDictating();
-    v.icon = true;
-    v.rollout = rollout;
-    v.intro = "Quick write on this desktop is Anthropic's own. Anthropic has not released it for everybody yet and switches it on per account. This switch turns it on for you before that.";
-    v.lines = [
+  // Upstream starts listening, and with it writes the GNOME extension or asks KDE,
+  // as soon as flag and "Dictate anywhere" are both on: no further step where the
+  // latter is on already.
+  function __cdbEx_qwUpstreamLines(kde, rollout, choice) {
+    var already = !!rollout && rollout.running !== true && __cdbEx_qwDictating(), test = choice ? "" : " " + __cdbEx_QW_KEYBOARD;
+    var lines = [
       "It is Anthropic's code. Claude Desktop Extra adds nothing to it, and Quick write itself must be available for your account.",
-      kde ? "It uses the desktop's portals. " + (already ? "Dictate anywhere is already on in this profile, so KDE asks for permission as soon as this switch applies." : "While Dictate anywhere is on, KDE asks for permission.") + " In a test on Plasma 6.7 it typed into GTK apps and only copied the text in a KDE app (KWrite)."
+      kde ? "It uses the desktop's portals. " + (already ? "Dictate anywhere is already on in this profile, so KDE asks for permission as soon as this switch applies." : "While Dictate anywhere is on, KDE asks for permission.") + test
         : "It needs GNOME Shell 46 to 50. " + (already ? "Dictate anywhere is already on in this profile, so Claude installs Anthropic's GNOME Shell extension, Claude Dictation, as soon as this switch applies."
-          : "While Dictate anywhere is on, Claude installs Anthropic's GNOME Shell extension, Claude Dictation. If it is already on, that happens as soon as this switch applies.") + " Log out and in once after that.",
-      "Claude reads this switch when it starts and about once an hour. Restart Claude to apply it now.",
-      "Off leaves the decision to Anthropic. " + (kde ? "" : "It does not remove the GNOME Shell extension; this command does: gnome-extensions uninstall dictation+local@claude.com. ") + "Saved for this profile in claude-desktop-extra.json, as flag " + __cdbEx_QW_FLAG + ", the same entry as in Settings > Extra > Anthropic."
+          : "While Dictate anywhere is on, Claude installs Anthropic's GNOME Shell extension, Claude Dictation." + (rollout ? " If it is already on, that happens as soon as this switch applies." : "")) + " Log out and in once after that."
     ];
-    // For the place where upstream's section is missing although the flag is on.
-    v.missing = kde ? "Anthropic's Quick write is switched on, but Claude does not offer it here."
-      : "Anthropic's Quick write is switched on, but Claude does not offer it here. It needs GNOME Shell 46 to 50 and an account with Quick write.";
+    if (rollout) lines.push("Claude reads this switch when it starts and about once an hour. Restart Claude to apply it now.",
+      "Off leaves the decision to Anthropic. " + (kde ? "" : "It does not remove the GNOME Shell extension; this command does: gnome-extensions uninstall " + __cdbEx_QW_EXTENSION + ". ") + "Saved for this profile in claude-desktop-extra.json, as flag " + __cdbEx_QW_FLAG + ", the same entry as in Settings > Extra > Anthropic.");
+    return lines;
+  }
+  // Anthropic's version runs here, or would. KDE is asked for first, as upstream does.
+  function __cdbEx_qwUpstreamView(v, st, rollout, route) {
+    var kde = st.desktopKey ? st.desktopKey === "kde" : /(^|:)kde(:|$)/i.test(process.env.XDG_CURRENT_DESKTOP || "");
+    v.desktop = __cdbEx_QW_DESKTOPS[kde ? "kde" : "gnome"];
+    v.icon = true;
+    if (rollout) v.rollout = rollout;
+    var why = kde ? __cdbEx_qwText(st.extraWhy) : "";
+    v.intro = route ? __cdbEx_QW_TWO : "Quick write on this desktop is Anthropic's own. Anthropic has not released it for everybody yet and switches it on per account. This switch turns it on for you before that. " +
+      "Claude Desktop Extra's version does not run here" + (why ? " (" + why + ")" : "") + ", so there is nothing to choose.";
+    if (!route || route.chosen === "anthropic") v.lines = __cdbEx_qwUpstreamLines(kde, rollout, !!route);
+    if (route && kde && !route.pending) v.lines.splice(2, 0, __cdbEx_QW_KEYBOARD + __cdbEx_QW_OURS_FINE);
+    if (rollout && !rollout.on && rollout.off && route && route.explicit && !route.pending) v.attention = "Quick write is off here.";
+    if (st.xwayland === false && (!route || route.chosen === "anthropic")) v.problems.push("XWayland is not there, and Anthropic's version needs it. Install it (package xwayland, xorg-xwayland or xorg-x11-server-Xwayland) and log in again.");
+    // For the place where upstream's section is missing.
+    var missing = (rollout ? "Anthropic's Quick write is switched on, but Claude does not offer it here." : "Claude does not offer Anthropic's Quick write here.") +
+      (kde ? "" : " It needs GNOME Shell 46 to 50 and an account with Quick write.");
+    v.own = route && route.pending ? route.line
+      : rollout && !(rollout.on && rollout.running === true) ? (rollout.off || rollout.line) + (rollout.pending ? " Not applied yet." : "") : missing;
     return v;
+  }
+  var __cdbEx_QW_TWO = "Two versions of Quick write can run on this desktop. Only one runs at a time.";
+  // Where only this package's version can run: that, and why.
+  function __cdbEx_qwOnlyOurs(st) {
+    var gnome = st.desktopKey === "gnome" ? __cdbEx_qwText(st.gnomeVersion) : "";
+    return "Quick write on this desktop is provided by Claude Desktop Extra, not by Anthropic. " +
+      (gnome ? "Anthropic's version supports GNOME Shell 46 to 50 and this is " + gnome : "Anthropic's version does not support this desktop") + ", so there is nothing to choose.";
   }
 
   // `icon`: the adapter serves this session (status().provided), so Quick write
-  // here is ours and is marked as such, also with nothing else to say; or
-  // Anthropic's own route waits for its rollout and the switch is offered.
+  // here is ours and is marked as such, also with nothing else to say; or there is
+  // a choice, whatever runs and whatever Anthropic's rollout says; or Anthropic's
+  // own route waits for its rollout and the switch is offered.
+  // `route`: the control of __cdbEx_qwRoute. `own`: the text for a heading of ours
+  // where upstream draws no Quick write section, so the panel stays reachable
+  // there ("" = none is wanted).
   // `attention` is the reason for the dot on the mark ("" = no dot).
+  // Keys that cannot work because somebody else in Claude has them too: another role,
+  // or a global key Electron registered for the app (Quick Entry, Custom Shortcuts,
+  // dictation). As far as Claude knows: GNOME does not say what the user changed there.
+  // -> [{roles, text}]
+  function __cdbEx_qwSameKeys(chosen) {
+    var parse = globalThis.__cdbCustomShortcuts && globalThis.__cdbCustomShortcuts._parseAccelerator, by = Object.create(null), out = [];
+    Object.keys(__cdbEx_QW_ROLES).forEach(function (role) {
+      var key = __cdbEx_qwObj(chosen[role]), name = key ? __cdbEx_qwText(key.key).slice(0, 60) : "";
+      if (!name) return;
+      var p = null;
+      try { p = parse && parse(name, true); } catch (e) {}
+      var k = p && p.ok && !p.empty ? p.canonical : name;
+      (by[k] = by[k] || { name: name, accel: p && p.ok ? p.electron : "", roles: [] }).roles.push(role);
+    });
+    Object.keys(by).forEach(function (k) {
+      var b = by[k], names = b.roles.map(function (r) { return __cdbEx_QW_ROLES[r]; }), mine = false;
+      try { mine = !!b.accel && require("electron").globalShortcut.isRegistered(b.accel); } catch (e) {}
+      if (names.length > 1) out.push({ roles: b.roles, text: names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are both on " + b.name + ", so only one of them works. Give each its own key." });
+      else if (mine) out.push({ roles: b.roles, text: names[0] + " is on " + b.name + ", which another shortcut of Claude uses too, so only one of them works. Change one of the two." });
+    });
+    return out;
+  }
+  function __cdbEx_qwHoldName(key) {
+    var parse = globalThis.__cdbCustomShortcuts && globalThis.__cdbCustomShortcuts._parseHoldKey, p = null;
+    try { p = parse && parse(key); } catch (e) {}
+    return p && p.label ? p.label : __cdbEx_qwText(key);
+  }
   function __cdbEx_qwView(st) {
     var q = globalThis.__cdbQuickWrite;
     var canRun = !!q && typeof q.runSetup === "function";
-    var v = { ok: true, state: "unknown", icon: false, running: false, desktop: "", attention: "", intro: "", setup: [], recheck: false,
-      problems: [], help: [], lines: [], marks: {} };
+    var v = { ok: true, state: "unknown", icon: false, running: false, desktop: "", attention: "", intro: "", setup: [], actions: [], recheck: false,
+      problems: [], help: [], lines: [], marks: {}, keysPage: false, resets: [], own: "" };
     st = __cdbEx_qwObj(st);
     if (!st) { v.state = "absent"; return v; }
     if (st.wayland === false) { v.state = "x11"; return v; }
@@ -3005,14 +3151,16 @@
     v.desktop = name;
     v.running = st.running === true;
     v.icon = st.provided === true;
-    // Anthropic's own Wayland version is the one that can run here (GNOME, KDE
-    // Plasma below 6.6): nothing of ours but the switch for its rollout.
-    if (!v.icon && st.upstream === true) {
+    var route = __cdbEx_qwRoute(st);
+    if (route) { v.route = route; v.icon = true; }
+    // Anthropic's version is the one this run left Quick write to: nothing of ours
+    // but the choice, and the switch for its rollout.
+    if (st.provided !== true && st.upstream === true) {
       v.state = "upstream"; v.running = false;
-      var rollout = __cdbEx_qwRollout(st);
-      return rollout ? __cdbEx_qwUpstreamView(v, rollout) : v;
+      var rollout = route && route.chosen !== "anthropic" ? null : __cdbEx_qwRollout(false);
+      return rollout || route ? __cdbEx_qwUpstreamView(v, st, rollout, route) : v;
     }
-    if (v.icon) v.intro = "Quick write on this desktop is provided by Claude Desktop Extra, not by Anthropic.";
+    if (v.icon) v.intro = route ? __cdbEx_QW_TWO : __cdbEx_qwOnlyOurs(st);
 
     // The reason of an earlier try means nothing once a helper runs.
     var off = st.failed === true || st.usable === false || !backend || (!!caps && caps.keys === "none") || (!!why && !v.running);
@@ -3031,11 +3179,26 @@
       step.run = canRun && step.id !== "" && s.run === true && (!has || shown);
       v.setup.push(step);
     });
-    // Off only until the open steps are done: the steps say it, not a reason.
-    if (off && v.setup.length && st.usable === false && st.failed !== true) off = false;
+    // Off only until the open steps are done: the steps say it, not a reason. Not
+    // when they do not cover what is missing: upstream draws no section then.
+    if (off && v.setup.length && st.usable === false && st.failed !== true && st.offered !== false) off = false;
     v.state = off ? "unavailable" : v.running ? "running" : "idle";
     // Looking again can help with a step or a helper, not with the desktop itself.
     v.recheck = v.setup.length > 0 || (off && !!backend);
+    // The hold keys can be changed in Settings > Extra > Custom Shortcuts.
+    var hold = __cdbEx_qwObj(st.holdKeys), holds = (hold && hold.classes && __cdbEx_qwObj(hold.roles)) || null;
+    v.keysPage = !!holds && st.provided === true;
+    // What the helper can do on a click and nobody has to: the same channel and
+    // question as a step.
+    (caps && Array.isArray(caps.actions) ? caps.actions : []).slice(0, 5).forEach(function (a) {
+      a = __cdbEx_qwObj(a);
+      var text = a ? __cdbEx_qwText(a.text) : "";
+      // The keys have a page of their own (v.keysPage).
+      if (a && a.id === "gnome-choose-keys" && v.keysPage) return;
+      if (!text || !canRun || a.run !== true || a.command !== undefined || typeof a.id !== "string" || !__cdbEx_QW_ID.test(a.id)) return;
+      if (v.setup.concat(v.actions).some(function (o) { return o.id === a.id; })) return;
+      v.actions.push({ id: a.id, text: text.replace(/[.]$/, ""), run: true });
+    });
 
     if (off) {
       v.problems.push(why ? __cdbEx_qwDot((/^Quick write/.test(why) ? "" : "Quick write is off: ") + why)
@@ -3048,31 +3211,80 @@
         var on = __cdbEx_qwTexts(st.supported, 12);
         if (on.length) v.help.push("Claude Desktop Extra serves it on " + (on.length > 1 ? on.slice(0, -1).join(", ") + " and " + on[on.length - 1] : on[0]) + ", and in X11 sessions.");
       } else if (st.failed === true) v.help.push("Turn Dictate anywhere off and on again, or restart Claude.");
-      if (!v.setup.length) v.help.push("For a report, run in a terminal: claude-desktop --diagnose");
+      if (!v.setup.length || st.offered === false) v.help.push("For a report, run in a terminal: claude-desktop --diagnose");
     }
 
     var refused = __cdbEx_qwObj(st.refused) || {};
-    var refusals = 0;
+    // The key GNOME's own dialog gave the role, and where to change it.
+    var chosen = __cdbEx_qwObj(st.chosen) || {};
+    var where = holds ? "To change it, open Settings > Extra > Custom Shortcuts." : id === "gnome" ? "To change it, open the Extra panel of this section." : (name || "Your desktop") + " sets this key in its own shortcut dialog.";
+    var refusals = 0, asks = false;
     Object.keys(__cdbEx_QW_ROLES).forEach(function (role) {
-      var t = __cdbEx_qwText(refused[role]);
+      var t = __cdbEx_qwText(refused[role]), hk = (holds && __cdbEx_qwObj(holds[role])) || {};
+      // An own key counts instead of the menu, which keeps its Off.
+      if (hk.source === "own" && hold.confirm !== true) v.resets.push(role);
+      if (t && hk.code === "pending") { asks = true; return; }
       if (t) {
         refusals++;
         v.marks[role] = __cdbEx_qwDot("This key does not work here: " + t);
         v.problems.push(__cdbEx_qwDot(__cdbEx_QW_ROLES[role] + " key does not work: " + t));
       } else if (caps && caps.keys === "chord") {
-        v.marks[role] = "This choice has no effect here. " + (name || "Your desktop") + " sets this key in its own shortcut dialog.";
+        var key = __cdbEx_qwObj(chosen[role]), cap = key ? __cdbEx_qwText(key.key).slice(0, 60) : "";
+        v.marks[role] = (holds ? "Only Off has an effect in this menu here. " : "This menu has no effect here. ") + (cap ? __cdbEx_QW_ROLES[role] + " is on " + cap + (key.hold === true ? " (hold it). " : " (press to start, press again to stop). ") : "") +
+          (hk.code === "unchecked" ? __cdbEx_qwDot(__cdbEx_qwText(hk.text) || "This key could not be checked") + " " : "") + where;
+      } else if (hk.source === "own") {
+        v.marks[role] = "Your own key " + __cdbEx_qwHoldName(hk.key) + " is used instead of this one. Off still turns the mode off.";
       }
     });
+    // Also for a moment while GNOME only gives back the keys it has stored: no window then.
+    if (asks) v.problems.push((name || "Your desktop") + " has not given Quick write its keys yet, so none of them works. If it has a window open that asks for them, answer it.");
+    // A key that two of them have: GNOME takes it and says nothing, and one stays dead.
+    var same = caps && caps.keys === "chord" ? __cdbEx_qwSameKeys(chosen) : [];
+    same.forEach(function (k) { v.problems.push(k.text); k.roles.forEach(function (role) { v.marks[role] = k.text; }); });
+    // The square in GNOME's sharing symbol. The helper says it as a note.
+    var stopped = !!caps && caps.paste === "stopped";
+    if (stopped) v.problems.push("You ended the sharing in GNOME's top bar, so nothing was typed. Quick write types again with the next key press.");
     if (__cdbEx_qwText(st.error)) v.problems.push(__cdbEx_qwDot("Last problem: " + __cdbEx_qwText(st.error)));
 
+    // Turned on a moment ago, or the bar does not come: said, with the section there.
+    if (!off && st.starting === "again") v.problems.push("The listening bar did not start. Claude is trying again, this can take a minute.");
+    else if (!off && st.starting === "yes") v.lines.push("Quick write is starting.");
     if (!off) {
-      if (caps && caps.keys === "chord") v.lines.push((name || "Your desktop") + " sets the keys in its own shortcut dialog. The three key choices below have no effect.");
-      if (caps && caps.hud === "host") v.lines.push("The listening bar runs in a small window of its own, through XWayland.");
-      if (caps) v.lines = v.lines.concat(__cdbEx_qwTexts(caps.notes, 40));
-      else if (!v.running) v.lines.push("Further limits of this desktop appear here once Dictate anywhere is on.");
+      var notes = (caps ? __cdbEx_qwTexts(caps.notes, 40) : []).filter(function (t) { return !stopped || !/^You ended the sharing/.test(t); });
+      // GNOME's helper says it itself once the keys are set, with the keys.
+      if (caps && caps.keys === "chord" && !notes.some(function (t) { return /key menus here have no effect/.test(t); })) v.lines.push(id === "gnome"
+        ? "GNOME asks for the keys in a window of its own when you turn on Dictate anywhere. The three key menus below have no effect."
+        : (name || "Your desktop") + " sets the keys in its own shortcut dialog. The three key menus below have no effect.");
+      if (id === "gnome" && caps) {
+        // Said by the helper already? Then not twice.
+        var told = function (re) { return notes.some(function (t) { return re.test(t); }); };
+        if (!told(/Escape[^.]*cancel|cancel[^.]*Escape/i)) v.lines.push("Escape cannot cancel a dictation on GNOME. A key of your own can: Settings, Extra, Custom Shortcuts, Cancel Quick write.");
+        if (!told(/no longer reach|not reach/i)) v.lines.push("A key you give to Quick write no longer reaches your other apps.");
+      }
+      // Umbriel and Wayfire: the helper says that apps do not see the key alone, first.
+      if (holds && Object.keys(hold.classes).some(function (k) { return hold.classes[k] === "alone-taken"; })) {
+        notes.splice(notes.length ? 1 : 0, 0, "If you need one of these keys on its own, set another key for every mode that uses it, in Settings > Extra > Custom Shortcuts. Right Ctrl is used by Dictate and by Speak unless you changed them.");
+      }
+      v.lines = v.lines.concat(notes);
+      if (caps && caps.hud === "host") v.lines.push("A card that asks something has the keyboard while it is open: Enter, Tab and Escape work on it, and what you type does not reach your app. Click your app to type there again.");
+      if (caps && caps.hud === "host") v.lines.push("The listening bar is a small window of its own, through XWayland. With several screens it is always on the main one.");
+      if (!caps && !v.running) v.lines.push("Further limits of this desktop appear here once Dictate anywhere is on.");
     }
     v.attention = v.setup.length ? "A step is needed on this desktop." : off ? "Quick write is off here."
-      : refusals ? "A key does not work here." : "";
+      : asks ? "Waiting for " + (name || "your desktop") + " to set the keys."
+      : refusals || same.length ? "A key does not work here." : stopped ? "The last text was not typed." : "";
+    if (route) {
+      // Ours cannot work and upstream may drop the section: the other version is
+      // still to be had, so our own heading stands there. Upstream's replaces it.
+      if (off) v.own = v.problems[0];
+      else if (st.usable === false) v.own = why ? __cdbEx_qwDot((/^Quick write/.test(why) ? "" : "Quick write is off: ") + why) : "Quick write is off until the step in the Extra panel is done.";
+      // Anthropic's from the next start: what will count then.
+      if (route.pending) {
+        var next = __cdbEx_qwRollout(true);
+        if (next) v.rollout = next;
+        v.lines = __cdbEx_qwUpstreamLines(route.desktop === "kde", next, true);
+      }
+    }
     return v;
   }
 
@@ -3105,7 +3317,7 @@
       return { ok: false, error: "not a step id" };
     }
     if (__cdbEx_qwRunning) return { ok: false, error: "a step is already running" };
-    function openStep() { return __cdbEx_qwStatus().setup.filter(function (s) { return s.id === id && s.run === true; })[0]; }
+    function openStep() { var v = __cdbEx_qwStatus(); return v.setup.concat(v.actions).filter(function (s) { return s.id === id && s.run === true; })[0]; }
     var step = openStep();
     __cdbEx_qwLog("run step " + id + (step ? "" : " refused: no open step of that name can be run"));
     if (!step) return { ok: false, error: "no such step" };
@@ -3116,7 +3328,7 @@
     __cdbEx_qwRunning = true; // from the dialog on: a page cannot stack dialogs
     return __cdbEx_confirm(sender, "Quick write setup", step.text, step.command
       ? "This changes a setting of your desktop, as this command does:\n\n" + step.command + "\n\nCancel changes nothing."
-      : "Your desktop will ask you to allow this in a window of its own.", "Run", "quick-write").then(function (yes) {
+      : "Your desktop will open a window of its own for this.", "Run", "quick-write").then(function (yes) {
       // The dialog may have been open for a while: still the same step?
       var now = yes ? openStep() : null;
       if (!now || now.command !== step.command) {
@@ -5415,6 +5627,7 @@
     "cdb-quick-write:status": function () { return __cdbEx_qwStatus(); },
     "cdb-quick-write:recheck": function () { return __cdbEx_qwRecheck(); },
     "cdb-quick-write:set-upstream": function (on) { return __cdbEx_qwSetUpstream(on); },
+    "cdb-quick-write:set-route": function (route) { return __cdbEx_qwSetRoute(route); },
     "cdb-quick-write:run-setup": __cdbEx_withSender(function (ev, id) { return __cdbEx_qwRunSetup(ev && ev.sender, id); }),
     "cdb-cu-status:reset-screen-sharing": function () {
       return __cdbEx_cusReset().then(null, function (e) { return { ok: false, error: (e && e.message) || String(e) }; });

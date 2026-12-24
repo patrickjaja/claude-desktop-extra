@@ -2,6 +2,23 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-24
+
+### Quick write: choose between Anthropic's version and this package's (#394)
+
+- **A choice where both versions exist** (KDE Plasma 6.6+, GNOME 48 to 50): Settings -> Desktop app -> Quick write -> rainbow Extra button -> "Who provides Quick write on this desktop". Saved per desktop, applied by a restart. Without a choice nothing changes: this package's version on KDE Plasma, Anthropic's on GNOME ([details](docs/quick-write.md#choosing-the-version)). `claude-desktop --diagnose` says who provides it and who chose.
+- **This package's version on GNOME 48 and newer**, the only one on GNOME 51. Hold F8 (Dictate), F9 (Speak) or F7 (Type). GNOME asks once for the keys and once for keyboard control, and shows its orange sharing symbol for some seconds when a text is inserted. Your previous clipboard content comes back after that, and never over something you copied since. Escape does not cancel while you speak; Cancel Quick write does ([details](docs/quick-write.md#quick-write-on-gnome)). New patch: [`fix_quick_write_hud_host.nim`](patches/linux/fix_quick_write_hud_host.nim).
+- **Quick write on Umbriel (1.1.0+) and Wayfire (0.10+).** On both, apps do not see a Quick write key pressed on its own while Quick write is on. Wayfire needs three of its plugins; the panel shows the command ([details](docs/quick-write.md#umbriel-and-wayfire)). niri is not switched on in this release.
+- **The switch that turns Anthropic's version on early** is also there on KDE Plasma 6.6+, once you choose Anthropic's version.
+- **Not tested yet:** GNOME 49; a signed-in account on any desktop but sway; a physical keyboard and microphone.
+
+### Quick write: your own keys
+
+- **Settings -> Extra -> Custom Shortcuts -> Quick write keys** sets the keys you hold in this package's version: left or right Ctrl, Shift and Alt, two of them, or a function key; on GNOME function keys and combinations. What each desktop can take: [table](docs/quick-write.md#your-own-keys). On X11 and in Anthropic's version the keys stay the ones in Anthropic's menus. A key a desktop cannot use stays saved for your other desktops, and a key that one of your own bindings has is refused by name, on Hyprland also one inside a submap.
+- **Cancel Quick write on X11:** the key no longer reaches the app when you press it while you hold the Quick write key. With `Ctrl+K` set, a "k" was typed into the document.
+- **Password fields:** if the cursor moved into a password field before the text is inserted, nothing is typed.
+- **Screen lock on sway:** locking while Claude cleans up a dictation discards it, as on the other desktops, and a screen locker that has ended no longer counts as a locked screen.
+
 ## 2026-12-23
 
 ### AUR PKGBUILD
@@ -11,7 +28,7 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ### Upstream v19.56994.1
 
-- **Quick write on GNOME: Anthropic's own version.** Anthropic now has its own Quick write for Wayland, on GNOME 46 to 50 and KDE Plasma, and switches it on per account. On GNOME, and on KDE Plasma below 6.6, this package now leaves Quick write to it; the version for GNOME installs a GNOME Shell extension ([details](docs/quick-write.md#gnome)). KDE Plasma 6.6+, sway and Hyprland keep the version of this package, also when Anthropic's is switched on for you: only one of the two ever starts. `claude-desktop --diagnose` says which one serves your desktop.
+- **Quick write on GNOME: Anthropic's own version.** Anthropic now has its own Quick write for Wayland, on GNOME 46 to 50 and KDE Plasma, and switches it on per account. On GNOME, and on KDE Plasma below 6.6, this package now leaves Quick write to it; the version for GNOME installs a GNOME Shell extension ([details](docs/quick-write.md#anthropics-version-on-gnome)). KDE Plasma 6.6+, sway and Hyprland keep the version of this package, also when Anthropic's is switched on for you: only one of the two ever starts. `claude-desktop --diagnose` says which one serves your desktop.
 - **Double tap to keep dictating** (new from Anthropic, switched on per account) is offered on X11 and in Anthropic's own version, not on KDE Plasma 6.6+, sway and Hyprland.
 - **Cancel Quick write** also works in Anthropic's version for GNOME and KDE, and ends a dictation kept on by a double tap.
 - **Patches re-fitted** for the new build: Computer Use, Escape stops Computer Use, Quick write on Wayland, Custom Shortcuts, custom models, Auto-fix authors, session-start dialog, title bar, keep awake, local agent mode and the exit fix for built-in MCP servers.

@@ -16,10 +16,12 @@
 #        -> n.initSableOtter(globalThis.__cdbQuickWriteController=new ze(e,o),...)
 #        n.initSableOtter(r,(async()=>!0))
 #        -> n.initSableOtter(globalThis.__cdbQuickWriteController=r,...)
-#      A reference, nothing else: only the action reads it, so with the switch
-#      off or no key set upstream runs as before. B also asserts the members of
-#      that controller the action relies on (ENGINE); a renamed one stops the
-#      build instead of leaving a shortcut that does nothing.
+#      A reference, nothing else: only the action reads it, and on X11 the key
+#      is taken a second time while a hold lasts (its "hold" and "outcome"
+#      events), so with the switch off or no key set upstream runs as before. B
+#      also asserts the members of that controller the action relies on (ENGINE);
+#      a renamed one stops the build instead of leaving a shortcut that does
+#      nothing.
 #   C  Stop Computer Use: upstream's "stop every holder" is kept where the action
 #      finds it, as a statement right after `Zwr`, the way its Escape goes:
 #        function Ywr(){TO>0?TO--:Zwr()}
@@ -95,6 +97,18 @@ const
       re2"""close\(\)\{let [\w$]+=this\.state,[\w$]+=this\.hud\.focused;return this\.toIdle\(\),this\.clearPendingEdit\(\),this\.hud\.hide\(\),""",
     ),
     ("hold", re2"""this\.hold=\{key:["`]talk["`],from:0,until:null,strayed:!1\}"""),
+    (
+      "the hold event",
+      re2"""this\.emit\(["`]hold["`],\{key:[\w$]+\.key===["`]talk["`]\?["`]tell["`]:[\w$]+\.key,down:[\w$]+\.down===!0\}\)""",
+    ),
+    (
+      "on()",
+      re2"""on\([\w$]+,[\w$]+\)\{\(this\.listeners\[[\w$]+\]\?\?=\[\]\)\.push\([\w$]+\)\}""",
+    ),
+    (
+      "the hold keys",
+      re2"""this\.config=\{enabled:!1,holdTalk:["`]off["`],holdCard:["`]off["`],holdDictate:["`]off["`]""",
+    ),
     (
       "toIdle()",
       re2"""this\.state=\{kind:["`]idle["`]\},this\.away=null,this\.stopWatchingForeground\(\),this\.disarm\(\)\}""",
