@@ -275,7 +275,9 @@ ok(JSON.stringify(calls) === '[["cdb-cu-wlr:read"],["cdb-cu-wlr:set",false],["cd
     writeFileSync(json, JSON.stringify(stored ? { computerUseWlrootsProbe: true } : {}));
     rmSync(doctorFile, { force: true });
     if (doc !== null) writeFileSync(doctorFile, typeof doc === "string" ? doc : JSON.stringify(doc));
-    delete msb.__cdbCuWlrootsVerdict;
+    // Removed from inside the context: the function an earlier row defined there
+    // survives `delete msb.x` on Node 24 (gone on Node 26).
+    vm.runInContext("delete globalThis.__cdbCuWlrootsVerdict", mctx);
     if (verdict === true && verdictSrc) vm.runInContext(verdictSrc[0], mctx);
     else if (verdict === "throws") msb.__cdbCuWlrootsVerdict = () => { throw new Error("boom"); };
     msb.__cdbCuDecision = Object.freeze({ v: 1, mode: "regular", wayland: true, backend: "fallback", bin: null, override: null, target: null, announceWayland: false, ...decision });
