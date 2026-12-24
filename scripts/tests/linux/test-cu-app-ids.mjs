@@ -785,11 +785,12 @@ console.log("\n[15] programs behind an id: hostile files, launcher scripts, boun
 await (async () => {
   const SRC = read("cu_exec_ids.js");
   // One module instance on its own data dir; clock: a fake one that every file call advances by `cost` ms.
-  const load = (data, cost) => {
+  // `still`: a clock that stands, for checks whose subject is not the time budget.
+  const load = (data, cost, still) => {
     let t = 0, calls = 0; const queue = [];
     const fsx = new Proxy(procFs, { get: (o, p) => { const v = o[p]; return typeof v === "function" ? (...a) => { t += cost || 0; calls++; return v.apply(realFs, a); } : v; } });
     const g = {}, env = { HOME, XDG_DATA_HOME: path.join(HOME, "none"), XDG_DATA_DIRS: data, PATH: BIN };
-    new Function("require", "process", "globalThis", "performance", "setImmediate", SRC)((n) => (n === "fs" ? fsx : n === "os" ? { homedir: () => HOME } : path), { env, pid: process.pid }, g, cost ? { now: () => t } : performance, cost ? (f) => queue.push(f) : setImmediate);
+    new Function("require", "process", "globalThis", "performance", "setImmediate", SRC)((n) => (n === "fs" ? fsx : n === "os" ? { homedir: () => HOME } : path), { env, pid: process.pid }, g, cost || still ? { now: () => t } : performance, cost || still ? (f) => queue.push(f) : setImmediate);
     return { ids: g.__cdbCuExecIds, queue, time: () => t, calls: () => calls, wait: (ms) => { t += ms; } };
   };
   const names = (l) => [...new Set(l.map((p) => path.basename(p)))].join(",");
@@ -802,7 +803,8 @@ await (async () => {
   writeFileSync(path.join(BA, "big.desktop"), HDR + "Name=Big\nExec=" + path.join(BIN, "nautilus") + "\n[Junk]\n"); realFs.truncateSync(path.join(BA, "big.desktop"), 60 << 20);
   writeFileSync(path.join(BA, "junk.desktop"), ""); realFs.truncateSync(path.join(BA, "junk.desktop"), 60 << 20);
   const child = (body) => spawnSync(process.execPath, ["-e", body], { encoding: "utf8", timeout: 20000, env: { ...process.env, HOME, XDG_DATA_HOME: path.join(HOME, "none"), XDG_DATA_DIRS: BAD, PATH: BIN + ":" + process.env.PATH } });
-  const c1 = child(`new Function("require",${J(SRC)})(require);const f=__cdbCuExecIds,t=performance.now();const o={};for(const k of ["pipe","folder","dangling","device","junk","runspipe","big","good","goodwin","nobody"])o[k]=[...new Set(f(k).map(p=>p.split("/").pop()))].join();console.log(JSON.stringify(o));console.error(performance.now()-t)`);
+  // The module's clock stands here too: ten ids against its 25 ms came back empty on a busy machine. The child's deadline is the check.
+  const c1 = child(`new Function("require","performance",${J(SRC)})(require,{now:()=>0});const f=__cdbCuExecIds,t=performance.now();const o={};for(const k of ["pipe","folder","dangling","device","junk","runspipe","big","good","goodwin","nobody"])o[k]=[...new Set(f(k).map(p=>p.split("/").pop()))].join();console.log(JSON.stringify(o));console.error(performance.now()-t)`);
   ok(c1.status === 0 && c1.stdout.trim() === J({ pipe: "", folder: "", dangling: "", device: "", junk: "", runspipe: "pipeprog", big: "nautilus", good: "steam", goodwin: "steam", nobody: "" }), "named pipe, folder, dangling link, device, 60 MB junk: skipped at once; a readable entry in a large file still counts", J([c1.status, c1.signal, c1.stdout, c1.stderr.slice(-300)]));
   const reader = /^function _readDesktopEntries\(dirs\)\{[\s\S]*?^\}/m.exec(read("cu_linux_executor.js"))[0];
   const c2 = child(`const _fs=require("fs"),_path=require("path");const _execResolvable=()=>true;const _parseDesktopEntry=(c,p,f)=>({f,n:c.length});${reader};console.log(_readDesktopEntries([${J(BA)}]).map(e=>e.f).sort().join())`);
@@ -831,7 +833,8 @@ await (async () => {
   for (const [n, [text]] of Object.entries(scripts)) { writeFileSync(path.join(OPT, "sbin/w-" + n), text); chmodSync(path.join(OPT, "sbin/w-" + n), 0o755); }
   bin(path.join(OPT, "nextdoor"));
   scripts.argzero[1] = "nextdoor";
-  const sm = load(SD, 0);
+  // 22 ids in a row against 25 ms of real time per second: a busy machine used that up, and the rest came back empty.
+  const sm = load(SD, 0, true);
   for (const [n, [, want]] of Object.entries(scripts)) { const got = names(sm.ids("s-" + n)); ok(got === ["w-" + n, want].filter(Boolean).join(), "launcher script " + n + ": " + (want || "only itself"), got); }
 
   // Bounded work: 5000 apps asked in one go, each file call 0.1 ms on a fake clock.
