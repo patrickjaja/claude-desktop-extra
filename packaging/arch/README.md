@@ -13,7 +13,7 @@
 - `libcap-ng` and `libseccomp`: linked by the bundled virtiofsd the official `.deb` ships at `resources/virtiofsd` (the package ships it at the same upstream position).
 - `libsecret`: dlopened by Chromium's os_crypt for keyring credential storage. It is not in NEEDED but it is required; upstream declares `libsecret-1-0`.
 - `libnotify`, `libdrm`, `xdg-utils`, `xdg-desktop-portal`: mirror upstream Depends.
-- `systemd-libs` (libudev) and `gcc-libs` (libstdc++ for `pty.node`) are linked but missing from most third-party Electron PKGBUILDs.
+- `systemd-libs` (libudev), `libgcc` (libgcc_s, linked by Electron, virtiofsd and two Computer Use bridges) and `libstdc++` (for `pty.node`) are linked but missing from most third-party Electron PKGBUILDs.
 
 ## Optional dependencies
 
