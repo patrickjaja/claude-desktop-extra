@@ -1845,6 +1845,120 @@ async function escTwoPages(featuresItem, cuItem) {
   window.__cuEscCalls = [];
 }
 
+// "Use wlroots-bridge on other Wayland compositors" (#400): off by default, the
+// restriction note on the row, a restart note after a flip, a session note
+// where the switch can never apply, the .jsonc lock and win32.
+async function cuWlrRow(cuItem) {
+  const SW = '.cdbx-switch[aria-label="use wlroots-bridge on other Wayland compositors"]';
+  const open = async function () { document.getElementById("row-account").click(); await sleep(20); cuItem.click(); await sleep(150); return document.querySelector(".cdbx-panel"); };
+  const state = function (row) { return row.querySelector(".cdbx-state").textContent; };
+  window.__cuWlrState = undefined;
+  window.__cuWlrCalls = [];
+  let cu = await open();
+  let sw = cu.querySelector(SW);
+  let row = sw && sw.closest(".cdbx-row");
+  ok(!!row && row.querySelector(".cdbx-id").textContent === "Use wlroots-bridge on other Wayland compositors" &&
+     !!sw.closest('[data-cdbx-section="options"]'), "wlroots switch: a row under Computer Use -> Options");
+  if (!row) return;
+  ok(sw.getAttribute("aria-checked") === "false" && /^off - /.test(state(row)) && !sw.disabled, "  off by default");
+  ok(row.querySelector(".cdbx-note").textContent === "For Wayland compositors other than sway, Hyprland, niri and Umbriel that offer the wlroots protocols (for example labwc). When the app starts, it asks wlroots-bridge whether it can serve this session and uses it if so. Otherwise Computer Use keeps its fallback (XWayland or ydotool). Not used on GNOME or KDE. Takes effect after a restart.",
+     "  says whom it is for and that it needs a restart");
+  const lim = row.querySelector("[data-cdbx-wlr-limits]");
+  ok(!!lim && /screenshots are not filtered by app/.test(lim.textContent) && /clicks are not checked against the window under them/.test(lim.textContent) &&
+     /no Escape stop key/.test(lim.textContent) && /Cloud Cowork and Dispatch are offered the computer tools on this session too/.test(lim.textContent),
+     "  the row states what such a session does not get");
+  ok(row.querySelector("[data-cdbx-wlr-session]").classList.contains("cdbx-hide"), "  no session note where the switch applies");
+  const restart = row.querySelector(".cdbx-row-aside button:not(.cdbx-switch)");
+  ok(!!restart && restart.classList.contains("cdbx-hide"), "  no Restart button before a change");
+  sw.click(); await sleep(60);
+  ok(JSON.stringify(window.__cuWlrCalls) === "[true]" && sw.getAttribute("aria-checked") === "true" && / - after a restart$/.test(state(row)) &&
+     !restart.classList.contains("cdbx-hide"), "  on: cuWlrSet(true), a restart is pending: " + state(row));
+  // "This desktop" speaks about the switch: every write reads the status again,
+  // without Re-check.
+  const realStatus = window.__cusState;
+  const realSet = window.cdbExtra.cuWlrSet;
+  const HINT = "wlroots-bridge can serve this session: switch it on under Options, then restart Claude";
+  const PENDING = "The switch is now on - restart Claude to apply it";
+  const desktop = function (fact) {
+    window.__cusState = Object.assign({}, realStatus, { rows: Object.assign({}, realStatus.rows, { desktop: { status: "na", fact: fact, note: "" } }) });
+  };
+  const fact = function (panel) { const n = panel.querySelector('[data-cus="desktop"] .cdbx-cus-fact'); return n ? n.textContent : ""; };
+  let answer = "ok";
+  window.cdbExtra.cuWlrSet = function (enabled) {
+    if (answer === "reject") { desktop("after a rejected write"); return Promise.reject(new Error("gone")); }
+    if (answer === "refuse") { desktop("after a refused write"); return Promise.resolve({ ok: false, error: "locked" }); }
+    desktop(enabled ? PENDING : HINT);
+    return realSet(enabled);
+  };
+  window.__cuWlrState = undefined;
+  desktop(HINT);
+  cu = await open();
+  sw = cu.querySelector(SW);
+  ok(fact(cu) === HINT, "  status row before the change: " + fact(cu));
+  sw.click(); await sleep(60);
+  ok(fact(cu) === PENDING, "  switched on: the status row says a restart is pending, without Re-check: " + fact(cu));
+  sw.click(); await sleep(60);
+  ok(fact(cu) === HINT, "  switched off again: back to the hint: " + fact(cu));
+  for (const how of ["refuse", "reject"]) {
+    answer = how;
+    sw.click(); await sleep(60);
+    ok(fact(cu) === "after a " + (how === "refuse" ? "refused" : "rejected") + " write" && sw.getAttribute("aria-checked") === "false",
+      "  a write that " + how + "s reads the status again too: " + fact(cu));
+  }
+  window.cdbExtra.cuWlrSet = realSet;
+  window.__cusState = realStatus;
+  window.__cuWlrState = { ok: true, enabled: true, lockedByJsonc: null, setting: true, eligible: false, session: "KDE Wayland" };
+  cu = await open();
+  sw = cu.querySelector(SW);
+  row = sw.closest(".cdbx-row");
+  const note = row.querySelector("[data-cdbx-wlr-session]");
+  ok(!note.classList.contains("cdbx-hide") && note.textContent === "On this session (KDE Wayland) this switch has no effect: it is only for Wayland sessions other than GNOME and KDE where none of sway, Hyprland, niri or Umbriel was recognised and no background display is set. Your choice is kept." &&
+     sw.getAttribute("aria-checked") === "true" && !sw.disabled, "  a session it never applies to: says so, the stored value stays and can be changed");
+  sw.click(); await sleep(60);
+  ok(!/after a restart$/.test(state(row)), "  there no restart is asked for");
+  // The state line never promises use where the note says the switch has no effect.
+  const OFF = "off - no other compositor is asked";
+  const UNUSED = "on - not used on this session";
+  const USED = "on - wlroots-bridge is used where it can serve the session";
+  const lostFacts = { session: "sway Wayland", eligible: false, lost: { desk: "sway", name: "SWAYSOCK" } };
+  for (const c of [
+    ["lost state, on", Object.assign({ enabled: true, setting: true }, lostFacts), UNUSED, OFF],
+    ["lost state, off", Object.assign({ enabled: false, setting: false }, lostFacts), OFF, UNUSED],
+    ["GNOME, on", { enabled: true, setting: true, eligible: false, session: "GNOME Wayland" }, UNUSED, OFF],
+    ["eligible, on", { enabled: true, setting: true, eligible: true, session: "labwc Wayland" }, USED, OFF + " - after a restart"],
+    ["eligible unknown, on", { enabled: true, setting: null, eligible: null, session: "" }, USED, OFF]
+  ]) {
+    window.__cuWlrState = Object.assign({ ok: true, lockedByJsonc: null }, c[1]);
+    cu = await open();
+    sw = cu.querySelector(SW);
+    row = sw.closest(".cdbx-row");
+    ok(state(row) === c[2], "  state line, " + c[0] + ": " + state(row));
+    sw.click(); await sleep(60);
+    ok(state(row) === c[3], "  state line, " + c[0] + ", after a click: " + state(row));
+  }
+  window.__cuWlrState = { ok: true, enabled: false, lockedByJsonc: null, setting: false, eligible: false, session: "Hyprland Wayland",
+    lost: { desk: "Hyprland", name: "HYPRLAND_INSTANCE_SIGNATURE" } };
+  cu = await open();
+  const lostNote = cu.querySelector("[data-cdbx-wlr-session]");
+  ok(!lostNote.classList.contains("cdbx-hide") && lostNote.textContent === "On this session (Hyprland Wayland) this switch has no effect: the desktop is named Hyprland, but HYPRLAND_INSTANCE_SIGNATURE is not set in Claude's environment. Start Claude from inside the Hyprland session; on another compositor, the desktop has to carry its own name. Your choice is kept.",
+     "  a sway / Hyprland name without its variable: the specific reason: " + lostNote.textContent);
+  window.__cuWlrState = { ok: true, enabled: true, lockedByJsonc: true, setting: true, eligible: true, session: "labwc Wayland" };
+  cu = await open();
+  sw = cu.querySelector(SW);
+  ok(sw.disabled && /set in claude-desktop-extra\.jsonc/.test(state(sw.closest(".cdbx-row"))), "  a .jsonc value locks the row");
+  window.__cuWlrState = { ok: true, enabled: false, lockedByJsonc: true, setting: false, eligible: true, session: "labwc Wayland",
+    broken: "claude-desktop-extra.jsonc cannot be parsed (boom) - the switch is off until it is fixed" };
+  cu = await open();
+  sw = cu.querySelector(SW);
+  ok(sw.disabled && state(sw.closest(".cdbx-row")) === "off - claude-desktop-extra.jsonc cannot be parsed (boom) - the switch is off until it is fixed",
+     "  a .jsonc that does not parse: locked, and says so: " + state(sw.closest(".cdbx-row")));
+  window.__cuWlrState = { ok: false, error: "the wlroots-bridge switch is Linux only" };
+  cu = await open();
+  ok(!cu.querySelector(SW), "  'Linux only': no row");
+  window.__cuWlrState = undefined;
+  window.__cuWlrCalls = [];
+}
+
 // "Drawn cursor in the glow": Anthropic's flag 1916550538 as a row of the
 // Computer Use page's Options. It must go through the very
 // channels the Anthropic page uses (flagsSet(id, bool) / flagsUnset(id)),
@@ -1887,15 +2001,15 @@ async function drawnCursorRow(cuItem, flagsItem) {
     let row = sw && sw.closest(".cdbx-row");
     ok(!!row, "Computer Use page: the drawn-cursor row is there");
     if (!row) return;
-    ok(cu.querySelector(".cdbx-h1").textContent === "Computer Use" && cu.querySelectorAll('[data-cdbx-section="options"] .cdbx-switch').length === 6,
-       "  six switches under Options with it");
+    ok(cu.querySelector(".cdbx-h1").textContent === "Computer Use" && cu.querySelectorAll('[data-cdbx-section="options"] .cdbx-switch').length === 7,
+       "  seven switches under Options with it");
     ok(!!row.closest('[data-cdbx-section="options"]') && before(cu.querySelector(AX_SW), sw) && before(cu.querySelector(BG_SW), sw),
        "  inside Options, after our own switches");
     ok(row.querySelector(".cdbx-id").textContent === "Drawn cursor in the glowAnthropic flag " + ID, "  titled, with the flag id: " + row.querySelector(".cdbx-id").textContent);
     const notes = Array.from(row.querySelectorAll(".cdbx-note")).map(function (n) { return n.textContent; }).join(" ");
     ok(/GrowthBook flag 1916550538, not a switch of this package/.test(notes) && /the glow also shows an arrow/.test(notes) && /arrow glides to each click target/.test(notes) &&
        /about half a second per click/.test(notes), "  says what it is and does");
-    ok(/wherever the glow is shown: X11 with a compositing manager, and sway, Hyprland, niri, Umbriel, KDE Plasma and GNOME \(Wayland\) when the bundled bridge draws the glow/.test(notes) &&
+    ok(/wherever the glow is shown: X11 with a compositing manager, and sway, Hyprland, niri, Umbriel, other compositors served by wlroots-bridge, KDE Plasma and GNOME \(Wayland\) when the bundled bridge draws the glow/.test(notes) &&
        /none on a background display, on X11 without a compositing manager, or with the glow switched off/.test(notes),
        "  says where it has an effect and where none");
     ok(/re-read on every flag load \(startup, about hourly, account changes\)/.test(notes) && /restart Claude Desktop/.test(notes) && !/applies live/i.test(notes),
@@ -2303,7 +2417,7 @@ async function cuGlowRow(cuItem) {
     ok(row.querySelector(".cdbx-id").textContent === "Show the glow while Claude uses the computer", "  titled: " + row.querySelector(".cdbx-id").textContent);
     const note = row.querySelector(".cdbx-note").textContent;
     ok(/Off: no glow, rim or drawn cursor; Computer Use itself works the same/.test(note) && /Applies from the next Computer Use task/.test(note) &&
-       /sway, Hyprland, niri, Umbriel, KDE Plasma and GNOME \(Wayland\) show it when the bundled bridge can draw it/.test(note) &&
+       /sway, Hyprland, niri, Umbriel, other compositors served by wlroots-bridge, KDE Plasma and GNOME \(Wayland\) show it when the bundled bridge can draw it/.test(note) &&
        /A KDE bridge without the glow overlay keeps drawing its own glow/.test(note), "  says what off does, when it applies, and the older-KDE-bridge exception");
     ok(!/\u2014/.test(row.textContent), "  no U+2014 dash");
     ok(sw.getAttribute("aria-checked") === "true" && /^on - the glow shows while Claude uses the computer$/.test(row.querySelector(".cdbx-state").textContent),
@@ -2529,8 +2643,8 @@ async function cusPanel(coworkItem, cuItem) {
   {
     const titles = Array.prototype.map.call(panel.querySelectorAll('[data-cdbx-section="options"] .cdbx-row .cdbx-id'), function (n) { return n.firstChild.textContent; });
     ok(titles.join("|") === ["Ask before Computer Use controls an app", "Escape stops Computer Use", "Computer Use on a background display",
-      "Computer Use: read app controls (accessibility)", "Show the glow while Claude uses the computer"].join("|"),
-       "our five switches under Options (the two flag rows join them when the flag catalog has their flags, see codeSessionsRow and drawnCursorRow): " + titles.join("|"));
+      "Use wlroots-bridge on other Wayland compositors", "Computer Use: read app controls (accessibility)", "Show the glow while Claude uses the computer"].join("|"),
+       "our six switches under Options (the two flag rows join them when the flag catalog has their flags, see codeSessionsRow and drawnCursorRow): " + titles.join("|"));
     ok(/claude-desktop --diagnose/.test(panel.querySelector('[data-cdbx-section="status"] [data-cdbx-diagnose]').textContent), "Status names claude-desktop --diagnose");
     ok(/Switches you set by hand here win over this page/.test(panel.textContent), "the .jsonc footnote is on this page");
   }
@@ -5182,6 +5296,17 @@ async function run() {
       await flagsPanel(items[6]);
       await drawnCursorRow(items[3], items[6]);
       await cuGlowRow(items[3]);
+      await cuWlrRow(items[3]);
+      window.__cuWlrState = undefined;
+      // What the page sends for both directions, for the bridge pipeline below.
+      await (async function () {
+        const open = async function () { document.getElementById("row-account").click(); await sleep(20); items[3].click(); await sleep(150); return document.querySelector(".cdbx-panel"); };
+        const cu = await open();
+        const sw = cu.querySelector('.cdbx-switch[aria-label="use wlroots-bridge on other Wayland compositors"]');
+        window.__cuWlrCalls = [];
+        if (sw) { sw.click(); await sleep(60); sw.click(); await sleep(60); }
+        window.__cuWlrPayloads = window.__cuWlrCalls;
+      })();
       await codeSessionsRow(items[3], items[6]);
       await deployPanel(items[7]);
       await settingsSearchPanel(items);
@@ -5723,6 +5848,12 @@ window.cdbExtra = {
   // Wake Auto-fix sessions when a PR is ready to merge: opt-in, live.
   autoFixMergeReadyRead: function () { return Promise.resolve(window.__afmrState || { ok: true, enabled: false, lockedByJsonc: null }); },
   autoFixMergeReadySet: function (enabled) { window.__afmrCalls = (window.__afmrCalls || []).concat([enabled]); return Promise.resolve({ ok: true, enabled: enabled, path: "/tmp/afmr.json" }); },
+  // wlroots-bridge on other Wayland compositors (#400): opt-in, after a restart.
+  cuWlrRead: function () { return Promise.resolve(window.__cuWlrState || { ok: true, enabled: false, lockedByJsonc: null, setting: false, eligible: true, session: "labwc Wayland" }); },
+  cuWlrSet: function (enabled) {
+    window.__cuWlrCalls = (window.__cuWlrCalls || []).concat([enabled]);
+    return Promise.resolve({ ok: true, enabled: enabled, path: "/tmp/cu-wlr.json" });
+  },
   // Escape stops Computer Use: the one Computer Use row in Community Features (opt-in).
   cuEscRead: function () { return Promise.resolve(window.__cuEscState || { ok: true, enabled: false, lockedByJsonc: null }); },
   cuEscSet: function (enabled) {
@@ -5913,7 +6044,7 @@ ${DRIVER}
   try { await run(); } catch (e) { results.push("FAIL driver threw: " + (e && e.stack || e)); }
   var pre = document.getElementById("cdb-results");
   pre.textContent = "CDB-BEGIN\\n" + results.join("\\n") + "\\nCDB-END\\nCDB-PAYLOADS " +
-    JSON.stringify({ providers: window.__cmProviderPayloads || [], models: window.__cmModelPayloads || [], preferRc: window.__cmRcPayloads || [] });
+    JSON.stringify({ providers: window.__cmProviderPayloads || [], models: window.__cmModelPayloads || [], preferRc: window.__cmRcPayloads || [], cuWlr: window.__cuWlrPayloads || [] });
   document.title = "done";
 })();
 </script>
@@ -6079,6 +6210,71 @@ for (const [name, fixture] of scenarios) {
     if (line.startsWith("PASS")) { pass++; n++; } else { fail++; console.error("[bridge-pipeline] " + line); }
   }
   console.log(`[bridge-pipeline] ${n}/${out.length} assertions passed`);
+}
+
+// The same for the wlroots switch (#400): the page's two values through the real
+// bridge into js/extra_settings_main.js, then the config file read by the real
+// preamble (js/cu_mode_preamble.js, run whole) as the app does at start.
+{
+  const out = [];
+  const check = (c, n) => out.push((c ? "PASS " : "FAIL ") + n);
+  const sent = (realPayloads && realPayloads.cuWlr) || [];
+  check(JSON.stringify(sent) === "[true,false]", "the page sent true, then false: " + JSON.stringify(sent));
+  const profile = mkdtempSync(join(tmpdir(), "cdb-wlr-pipe-"));
+  const nodeRequire = createRequire(import.meta.url);
+  const handlers = {};
+  const electron = { app: { getPath: () => profile, on: () => {}, once: () => {} }, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } } };
+  const msb = { require: (m) => (m === "electron" ? electron : nodeRequire(m)),
+    process: { platform: "linux", env: {}, pid: process.pid }, console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, Buffer, URL };
+  msb.globalThis = msb;
+  msb.__cdbDiag = () => {};
+  const mctx = vm.createContext(msb);
+  vm.runInContext(readFileSync(join(ROOT, "js/sender_guard.js"), "utf8"), mctx);
+  vm.runInContext(readFileSync(join(ROOT, "js/extra_settings_main.js"), "utf8"), mctx);
+  const ev = { sender: { getURL: () => "https://claude.ai/settings", isDestroyed: () => false }, senderFrame: { parent: null } };
+  let bridge = null;
+  const bsb = { console, require: () => ({ contextBridge: { exposeInMainWorld: (n, a) => { bridge = a; } },
+    ipcRenderer: { invoke: (ch, ...args) => (handlers[ch] ? Promise.resolve(handlers[ch](ev, ...args)) : Promise.resolve({ ok: false, error: "no handler " + ch })) } }) };
+  vm.runInNewContext(readFileSync(join(ROOT, "js/extra_settings_bridge.js"), "utf8"), vm.createContext(bsb));
+  // The preamble, on an X11 session: it reads the switch and spawns nothing of ours.
+  async function preambleSetting() {
+    const noChild = () => { throw new Error("no spawn in this test"); };
+    const sb = { setTimeout, clearTimeout, Buffer };
+    sb.globalThis = sb;
+    sb.__cdbDiag = () => {};
+    const req = (m) => (m === "electron" ? electron : m === "child_process" ? { spawn: noChild, execFile: noChild } : nodeRequire(m));
+    const fn = vm.runInContext("(async function (require, process) {" + readFileSync(join(ROOT, "js/cu_mode_preamble.js"), "utf8") + "\n})", vm.createContext(sb));
+    await fn(req, { platform: "linux", env: { XDG_SESSION_TYPE: "x11" }, resourcesPath: join(profile, "no-resources") });
+    return sb.__cdbCuWlroots && sb.__cdbCuWlroots.setting;
+  }
+  const json = join(profile, "claude-desktop-extra.json");
+  const file = () => { try { return JSON.parse(readFileSync(json, "utf8")); } catch (e) { return {}; } };
+  check(!!bridge && typeof bridge.cuWlrSet === "function" && typeof bridge.cuWlrRead === "function", "the bridge has cuWlrRead and cuWlrSet");
+  if (bridge && bridge.cuWlrSet) {
+    check((await preambleSetting()) === false, "no key: the preamble reads off");
+    let r = await bridge.cuWlrSet(sent[0]);
+    check(r.ok === true && file().computerUseWlrootsProbe === true, "true written: " + JSON.stringify(r));
+    check((await preambleSetting()) === true, "  the preamble reads it as on");
+    check((await bridge.cuWlrRead()).enabled === true, "  and the page reads it back as on");
+    r = await bridge.cuWlrSet(sent[1]);
+    check(r.ok === true && !("computerUseWlrootsProbe" in file()), "false drops the key: " + JSON.stringify(file()));
+    check((await preambleSetting()) === false, "  the preamble reads it as off");
+    // The .jsonc wins and locks, read like the preamble reads it.
+    for (const [text, want] of [['// mine\n{ "computerUseWlrootsProbe": true, }', true], ['{ "computerUseWlrootsProbe": false }', false],
+      ['{ "computerUseWlrootsProbe": "true" }', false], ['{ "computerUseWlrootsProbe": tru', false]]) {
+      writeFileSync(join(profile, "claude-desktop-extra.jsonc"), text);
+      writeFileSync(json, JSON.stringify({ computerUseWlrootsProbe: !want }));
+      const rd = await bridge.cuWlrRead(), set = await bridge.cuWlrSet(!want), pre = await preambleSetting();
+      check(rd.lockedByJsonc === true && rd.enabled === want && pre === want && set.ok === false && set.lockedByJsonc === true,
+        ".jsonc " + JSON.stringify(text) + " locks the row at " + want + ", as the preamble reads it: " + JSON.stringify({ rd: rd.enabled, pre }));
+    }
+  }
+  rmSync(profile, { recursive: true, force: true });
+  let n = 0;
+  for (const line of out) {
+    if (line.startsWith("PASS")) { pass++; n++; } else { fail++; console.error("[wlroots-pipeline] " + line); }
+  }
+  console.log(`[wlroots-pipeline] ${n}/${out.length} assertions passed`);
 }
 
 // --- source assertion: no nav metrics in our stylesheet --------------------

@@ -50,6 +50,11 @@
 //   [6] __cdbTpmAtStart: undefined until the access(2) check settles, then
 //       ok / denied (EACCES) / absent (ENOENT) / error, one log line each.
 //   [7] __cdbCuDecide as a pure table.
+//   [8] the wlroots probe (issue #400, switch computerUseWlrootsProbe): off =
+//       nothing spawned and the same log as without the key; on = wlroots-bridge
+//       only when its doctor passes every check, never asked on X11 / GNOME /
+//       KDE / a background display / with a compositor variable; every failure
+//       keeps the fallback and names the reason; the frozen __cdbCuWlroots.
 // Sections [1]-[4] SKIP when the binary or the extract is missing.
 // CDB_CU_PATCH_BIN points at another compiled binary; CDB_BUNDLE_DIR at an
 // extract (default tmp/app.asar.contents).
@@ -508,7 +513,7 @@ const GLOBALS = [
   "__cuKwinMode", "__cuKwinBridgeBin", "__cuX11BridgeBin", "__cuWlrootsBridgeBin", "__cuGnomeBridgeBin",
   "__cuBridgeFail", "__cuBridgeProbeCache", "__cuTargetRead", "__cuTargetIdentity", "__cuTargetSig",
   "__cuTargetSigSync", "__cuTgtJsoncDiag", "__cdbCuDecision", "__cdbCuWaylandAnnounce", "__cdbTpmAtStart",
-  "__cdbCuDecide", "__cdbDiag",
+  "__cdbCuDecide", "__cdbDiag", "__cdbCuWlroots", "__cdbCuWlrootsVerdict",
 ];
 const BASE_ENV = { HOME: "/home/u", PATH: "/usr/bin:/bin", XDG_RUNTIME_DIR: "/run/user/1000" };
 const HOSTS = {
@@ -516,6 +521,7 @@ const HOSTS = {
   sway: { XDG_CURRENT_DESKTOP: "sway", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-1", DISPLAY: ":0", SWAYSOCK: "/run/user/1000/sway-ipc.sock" },
   umbriel: { XDG_CURRENT_DESKTOP: "umbriel", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":1", UMBRIEL_SOCKET: "/run/user/1000/umbriel-wayland-0.sock" },
   gnome: { XDG_CURRENT_DESKTOP: "ubuntu:GNOME", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
+  labwc: { XDG_CURRENT_DESKTOP: "labwc:wlroots", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
   exotic: { XDG_CURRENT_DESKTOP: "Weston", XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
   x11: { XDG_CURRENT_DESKTOP: "XFCE", XDG_SESSION_TYPE: "x11", DISPLAY: ":0" },
 };
@@ -523,7 +529,11 @@ const ALL_GOOD = ["kwin-portal-bridge", "x11-bridge", "wlroots-bridge", "gnome-p
 
 // opts: host, env, bad (bridge names whose --version fails), missing (bridge
 // names not on disk), cfg (claude-desktop-extra.json object), tpm (errno or
-// "ok"), throwOn (require id that throws), keep (do not reset globals).
+// "ok"), throwOn (require id that throws), keep (do not reset globals), files
+// (raw config files by name), doctor (wlroots-bridge doctor: {doc} | {out, code,
+// stderr, sig, delay} | {hang} | {throws} | {err} | {emfile}), fast (the
+// preamble's timers and the doctor's delay run 20 times faster; r.limits =
+// the time limits it asked for).
 async function runPreamble(opts) {
   const saved = { ...process.env };
   for (const k of Object.keys(process.env)) delete process.env[k];
@@ -541,6 +551,34 @@ async function runPreamble(opts) {
     if (s.startsWith("/res/")) return ALL_GOOD.includes(path.basename(s)) && !missing.has(path.basename(s));
     return (opts.extraBins || []).includes(s);
   };
+  const killed = [];
+  const uncaught = [];
+  const limits = [];
+  const SPEED = opts.fast ? 20 : 1;
+  const pTimeout = (f, ms) => { limits.push(ms); return setTimeout(f, ms / SPEED); };
+  const doctorChild = (x) => {
+    if (x.emfile) {
+      // Node out of file descriptors: a child without pipes, "error" on the
+      // next tick (thrown in the process when nobody listens), no "close".
+      const on = {};
+      process.nextTick(() => { const e = Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" }); if (on.error) on.error(e); else uncaught.push(e.message); });
+      return { on(ev, cb) { on[ev] = cb; }, kill() {} };
+    }
+    const wait = (x.delay || 0) / SPEED;
+    if (x.throws) throw Object.assign(new Error("spawn failed"), { code: x.throws });
+    const out = "doc" in x ? JSON.stringify(x.doc) : x.out || "";
+    const stream = (text) => ({ on(ev, cb) { if (ev === "data" && text && !x.hang) setTimeout(() => { const b = Buffer.from(text); const h = b.length >> 1; cb(b.subarray(0, h)); cb(b.subarray(h)); }, wait); } });
+    return {
+      stdout: stream(out),
+      stderr: stream(x.stderr),
+      on(ev, cb) {
+        if (x.hang) return;
+        if (x.err) { if (ev === "error") setTimeout(() => cb(Object.assign(new Error(x.err), { code: x.err })), 1); return; }
+        if (ev === "close") setTimeout(() => cb(x.sig ? null : x.code || 0, x.sig || null), wait + 5);
+      },
+      kill(sig) { killed.push(sig); },
+    };
+  };
   const child = (code, stderr) => ({
     stderr: { on(ev, cb) { if (ev === "data" && stderr) setTimeout(() => cb(stderr), 0); } },
     on(ev, cb) { if (ev === "close") setTimeout(() => cb(code, null), 1); },
@@ -549,6 +587,7 @@ async function runPreamble(opts) {
   const cp = {
     spawn: (b, a) => {
       spawned.push(path.basename(String(b)) + " " + a.join(" "));
+      if (a[0] === "doctor") return doctorChild(opts.doctor || { code: 1 });
       return bad.has(path.basename(String(b)))
         ? child(127, "error while loading shared libraries: libpipewire-0.3.so.0: cannot open shared object file\n")
         : child(0, "");
@@ -561,6 +600,7 @@ async function runPreamble(opts) {
   let tpmSettle;
   const tpmP = new Promise((r) => (tpmSettle = r));
   const files = opts.cfg ? { "claude-desktop-extra.json": JSON.stringify({ computerUseBackgroundDisplay: opts.cfg }) } : {};
+  Object.assign(files, opts.files || {});
   const fsP = {
     constants: { X_OK: 1, R_OK: 4, W_OK: 2 },
     accessSync: (p) => {
@@ -603,7 +643,7 @@ async function runPreamble(opts) {
   };
   let error = null;
   try {
-    await new AsyncFunction("require", "process", PREAMBLE)(req, process);
+    await new AsyncFunction("require", "process", "setTimeout", opts.src || PREAMBLE)(req, process, pTimeout);
   } catch (e) {
     error = e;
   } finally {
@@ -615,6 +655,10 @@ async function runPreamble(opts) {
     error,
     diag,
     spawned,
+    killed,
+    uncaught,
+    limits,
+    wl: globalThis.__cdbCuWlroots,
     d: globalThis.__cdbCuDecision,
     ann: globalThis.__cdbCuWaylandAnnounce,
     tpmAccess: () => fsP.tpmAccess,
@@ -783,6 +827,189 @@ console.log("\n[7] __cdbCuDecide as a pure table");
   const env = { ...W };
   D({ env, mode: "regular", bins: {} });
   check("pure: input env untouched", JSON.stringify(env), JSON.stringify(W));
+}
+
+// What `wlroots-bridge doctor` prints on labwc 0.20.3 (the keys that matter).
+const LABWC = { contract: 1, bridge: "wlroots-bridge", backend: "wlroots", session_match: true, backend_reachable: true, backend_error: null, session_supported: false, compositor: "unknown", globals: { virtual_pointer: 2, virtual_keyboard: 1, screencopy: 3, foreign_toplevel_wlr: 3, foreign_toplevel_ext: 1 }, window_geometry: false, screenshot_mask: false };
+const without = (o, k) => { const c = { ...o }; delete c[k]; return c; };
+const J = JSON.stringify;
+
+console.log("\n[8] the wlroots probe (issue #400)");
+{
+  const V = globalThis.__cdbCuWlrootsVerdict || (() => ({}));
+  check("verdict exported", typeof globalThis.__cdbCuWlrootsVerdict, "function");
+  check("verdict: labwc doctor", J(V(LABWC)), J({ ok: true, why: "" }));
+  for (const [label, doc, why] of [
+    ["undefined", undefined, /no JSON object/], ["null", null, /no JSON object/], ["array", [LABWC], /no JSON object/], ["string", "x", /no JSON object/],
+    ["contract 2", { ...LABWC, contract: 2 }, /contract version/], ['contract "1"', { ...LABWC, contract: "1" }, /contract version/], ["contract missing", without(LABWC, "contract"), /contract version/],
+    ["not reachable", { ...LABWC, backend_reachable: false, backend_error: "no\ndisplay" }, /did not reach the compositor \(no display\)/], ["backend_reachable missing", without(LABWC, "backend_reachable"), /did not reach/],
+    ["session_match false", { ...LABWC, session_match: false }, /virtual pointer/], ['session_match "true"', { ...LABWC, session_match: "true" }, /virtual pointer/], ["session_match missing", without(LABWC, "session_match"), /virtual pointer/],
+    ["globals missing", without(LABWC, "globals"), /wlr-foreign-toplevel/], ["globals null", { ...LABWC, globals: null }, /wlr-foreign-toplevel/],
+    ["list-only compositor (foreign_toplevel_wlr null)", { ...LABWC, globals: { ...LABWC.globals, foreign_toplevel_wlr: null } }, /wlr-foreign-toplevel/],
+    ["foreign_toplevel_wlr true", { ...LABWC, globals: { ...LABWC.globals, foreign_toplevel_wlr: true } }, /wlr-foreign-toplevel/],
+  ]) {
+    const v = V(doc);
+    check(`verdict: ${label} -> no, with the reason`, v.ok === false && why.test(v.why), true);
+  }
+
+  const on = (v = true) => ({ "claude-desktop-extra.json": J({ computerUseWlrootsProbe: v }) });
+  const doctors = (r) => r.spawned.filter((s) => / doctor$/.test(s)).length;
+  const probeLines = (r) => r.diag.filter((l) => l.startsWith("[claude-cu] wlroots probe:"));
+  const run = async (o) => { const r = await runPreamble({ tpm: "ENOENT", doctor: { doc: LABWC }, ...o }); await r.settleTpm(); r.bin = globalThis.__cuWlrootsBridgeBin; return r; };
+
+  // Off: absent, false and every non-true value; same spawns, log and decision
+  // as without a config file.
+  const plain = await run({ host: "labwc" });
+  check("no config: fallback, not announced", J([plain.d.backend, plain.ann, doctors(plain)]), J(["fallback", false, 0]));
+  check("no config: only x11-bridge is probed", J(plain.spawned), J(["x11-bridge --version"]));
+  check("no config: the published answer", J(plain.wl), J({ v: 1, session: false, via: null, setting: false, eligible: true, lost: null, probe: null }));
+  {
+    const r = await run({ host: "labwc", missing: ["wlroots-bridge"] });
+    check("off, wlroots-bridge missing: still eligible, nothing asked", J([r.wl && r.wl.eligible, r.wl && r.wl.probe, r.spawned]), J([true, null, plain.spawned]));
+  }
+  for (const v of [false, "true", 1, {}, [true], null]) {
+    const r = await run({ host: "labwc", files: on(v) });
+    check(`switch ${J(v)}: spawns, log lines and decision as without it`, J([r.spawned, r.diag, r.d, r.wl]), J([plain.spawned, plain.diag, plain.d, plain.wl]));
+  }
+
+  // On + doctor ok.
+  for (const [label, o] of [
+    ["labwc", { host: "labwc" }],
+    ["no desktop name at all", { host: "labwc", env: { XDG_CURRENT_DESKTOP: "" } }],
+    ["the .jsonc sets it", { host: "labwc", files: { "claude-desktop-extra.jsonc": "// mine\n{ \"computerUseWlrootsProbe\": true, }", "claude-desktop-extra.json": J({ computerUseWlrootsProbe: false }) } }],
+    ["a doctor that needs 3.5 s", { host: "labwc", fast: true, doctor: { doc: LABWC, delay: 3500 } }],
+    ["a doctor that needs 5 s (the contract's longest)", { host: "labwc", fast: true, doctor: { doc: LABWC, delay: 5000 } }],
+    ["a broken .jsonc without the key is skipped", { host: "labwc", files: { ...on(), "claude-desktop-extra.jsonc": "{ oops" } }],
+  ]) {
+    const r = await run({ files: on(), ...o });
+    check(`on, ${label}: wlroots-bridge, announced`, J([r.d.backend, r.d.bin, r.ann, r.bin]), J(["wlroots-bridge", "/res/wlroots-bridge", true, "/res/wlroots-bridge"]));
+    check(`on, ${label}: doctor asked once, after --version`, r.spawned.indexOf("wlroots-bridge --version") >= 0 && r.spawned.indexOf("wlroots-bridge --version") < r.spawned.indexOf("wlroots-bridge doctor") && doctors(r) === 1, true);
+    check(`on, ${label}: the published answer`, J(r.wl), J({ v: 1, session: true, via: "probe", setting: true, eligible: true, lost: null, probe: { ok: true, why: "" } }));
+    check(`on, ${label}: frozen, probe too`, Object.isFrozen(r.wl) && Object.isFrozen(r.wl && r.wl.probe) && !!r.wl, true);
+    const pl = probeLines(r);
+    check(`on, ${label}: one start line, one verdict line`, pl.length === 2 && /asking wlroots-bridge$/.test(pl[0]) && /passed - wlroots-bridge serves this session \(compositor unknown\)$/.test(pl[1]), true);
+  }
+
+  // On + every failure: today's fallback, with the reason.
+  const swaySelf = { WLROOTS_BRIDGE_BIN: "/nonexistent" };
+  for (const [label, o, why, wantDoctors = 1] of [
+    ["spawn throws", { doctor: { throws: "EINVAL" } }, /could not be started \(EINVAL\)/],
+    ["out of file descriptors (child without pipes)", { doctor: { emfile: true } }, /could not be started \(EMFILE\)/],
+    ["spawn error event", { doctor: { err: "ENOENT" } }, /could not be started \(ENOENT\)/],
+    ["exit 1 although the JSON is good", { doctor: { doc: LABWC, code: 1, stderr: "no\n socket" } }, /failed \(exit 1: no socket\)/],
+    ["killed by a signal", { doctor: { doc: LABWC, sig: "SIGSEGV" } }, /killed by SIGSEGV/],
+    ["empty answer", { doctor: { out: "" } }, /answered no JSON$/],
+    ["bad JSON", { doctor: { out: "{\"contract\":1" } }, /answered no JSON$/],
+    ["JSON null", { doctor: { out: "null" } }, /no JSON object/],
+    ["contract 2", { doctor: { doc: { ...LABWC, contract: 2 } } }, /contract version/],
+    ["session_match false", { doctor: { doc: { ...LABWC, session_match: false } } }, /virtual pointer/],
+    ['session_match "true"', { doctor: { doc: { ...LABWC, session_match: "true" } } }, /virtual pointer/],
+    ["globals missing", { doctor: { doc: without(LABWC, "globals") } }, /wlr-foreign-toplevel/],
+    ["list-only compositor", { doctor: { doc: { ...LABWC, globals: { foreign_toplevel_wlr: null, foreign_toplevel_ext: 1 } } } }, /wlr-foreign-toplevel/],
+    ["wlroots-bridge cannot run", { bad: ["wlroots-bridge"] }, /cannot run \(/, 0],
+    ["wlroots-bridge missing", { missing: ["wlroots-bridge"] }, /wlroots-bridge not found/, 0],
+    ["WLROOTS_BRIDGE_BIN=/nonexistent (the executor would use it)", { env: swaySelf }, /WLROOTS_BRIDGE_BIN is set/, 0],
+    ["stdout over the limit", { doctor: { out: " ".repeat(300000) + J(LABWC) } }, /more than 262144 bytes/],
+    ["doctor hangs", { doctor: { hang: true }, fast: true }, /no answer within 6 s/],
+  ]) {
+    const r = await run({ host: "labwc", files: on(), ...o });
+    check(`on, ${label}: no error, fallback, not announced, no bridge global`, J([r.error, r.d && r.d.backend, r.ann, r.bin]), J([null, "fallback", false, undefined]));
+    check(`on, ${label}: ${wantDoctors} doctor spawn(s)`, doctors(r), wantDoctors);
+    const w = r.wl || {};
+    check(`on, ${label}: published no with the reason`, w.session === false && w.via === null && w.setting === true && w.eligible === true && !!w.probe && w.probe.ok === false && why.test(w.probe.why), true);
+    const pl = probeLines(r);
+    check(`on, ${label}: start line and verdict line with the reason`, pl.length === 2 && /not passed - /.test(pl[1]) && why.test(pl[1].replace(/; the fallback stays$/, "")), true);
+    if (/hangs|limit/.test(label)) check(`on, ${label}: the child is killed`, J(r.killed), J(["SIGKILL"]));
+    if (/hangs/.test(label)) check(`on, ${label}: --version keeps its 3 s, doctor gets 6 s`, J([r.limits.filter((m) => m === 3000).length, r.limits.filter((m) => m === 6000).length, r.limits.length]), J([2, 1, 3]));
+    check(`on, ${label}: nothing thrown into the process`, J(r.uncaught), "[]");
+  }
+
+  // On, but never asked: a compositor variable (stale or fake too), GNOME, KDE,
+  // X11, a background display, a forced kwin mode. Same spawns and decision as off.
+  const bg = (cfg) => ({ computerUseBackgroundDisplay: cfg });
+  for (const [label, o, cfg, via = null] of [
+    ["sway (SWAYSOCK)", { host: "sway" }, {}, "env"],
+    ["Umbriel (UMBRIEL_SOCKET)", { host: "umbriel" }, {}, "env"],
+    ["fake NIRI_SOCKET=x on labwc", { host: "labwc", env: { NIRI_SOCKET: "x" } }, {}, "env"],
+    ["HYPRLAND_INSTANCE_SIGNATURE", { host: "labwc", env: { HYPRLAND_INSTANCE_SIGNATURE: "h" } }, {}, "env"],
+    ["GNOME", { host: "gnome" }, {}],
+    ["GNOME, gnome-portal-bridge cannot run", { host: "gnome", bad: ["gnome-portal-bridge"] }, {}],
+    ["KDE", { host: "kde" }, {}],
+    ["KDE, kwin-portal-bridge cannot run", { host: "kde", bad: ["kwin-portal-bridge"] }, {}],
+    ["KDE, CLAUDE_CU_MODE=regular", { host: "kde", env: { CLAUDE_CU_MODE: "regular" } }, {}],
+    ["X11", { host: "x11" }, {}],
+    ["XDG_SESSION_TYPE=x11 with WAYLAND_DISPLAY", { host: "x11", env: { WAYLAND_DISPLAY: "wayland-0" } }, {}],
+    ["background display x11", { host: "labwc" }, bg({ enabled: true, kind: "x11", display: ":99" })],
+    ["background display wlroots", { host: "labwc" }, bg({ enabled: true, kind: "wlroots", display: "wayland-9" })],
+    ["background display invalid", { host: "labwc" }, bg({ enabled: true, kind: "nope", display: ":99" })],
+    ["CLAUDE_CU_MODE=kwin-wayland on labwc", { host: "labwc", env: { CLAUDE_CU_MODE: "kwin-wayland" } }, {}],
+  ]) {
+    const off = await run({ ...o, files: { "claude-desktop-extra.json": J(cfg) } });
+    const r = await run({ ...o, files: { "claude-desktop-extra.json": J({ ...cfg, computerUseWlrootsProbe: true }) } });
+    check(`on, ${label}: no doctor, everything as with the switch off`, J([doctors(r), r.spawned, r.diag, r.d]), J([0, off.spawned, off.diag, off.d]));
+    check(`on, ${label}: the published answer, not eligible`, J(r.wl), J({ v: 1, session: via === "env", via, setting: true, eligible: false, lost: null, probe: null }));
+    check(`off, ${label}: the published answer, not eligible`, J(off.wl), J({ v: 1, session: via === "env", via, setting: false, eligible: false, lost: null, probe: null }));
+  }
+
+  // A desktop named sway / Hyprland without its variable: never probed, the
+  // fallback with the switch on or off, and `lost` names what is missing.
+  for (const [desk, want] of [
+    ["sway", { desk: "sway", name: "SWAYSOCK" }], ["Sway:wlroots", { desk: "sway", name: "SWAYSOCK" }],
+    ["Hyprland", { desk: "Hyprland", name: "HYPRLAND_INSTANCE_SIGNATURE" }], ["foo:hyprland", { desk: "Hyprland", name: "HYPRLAND_INSTANCE_SIGNATURE" }],
+    ["Hyprland:sway", { desk: "sway", name: "SWAYSOCK" }], // both: sway is named, as in the launcher's --diagnose
+  ]) {
+    const o = { host: "labwc", env: { XDG_CURRENT_DESKTOP: desk } };
+    const off = await run(o);
+    const r = await run({ ...o, files: on() });
+    for (const [sw, x] of [["off", off], ["on", r]]) {
+      check(`lost, ${desk}, switch ${sw}: the published answer`, J(x.wl), J({ v: 1, session: false, via: null, setting: sw === "on", eligible: false, lost: want, probe: null }));
+      check(`lost, ${desk}, switch ${sw}: lost is frozen`, !!x.wl && !!x.wl.lost && Object.isFrozen(x.wl.lost), true);
+      check(`lost, ${desk}, switch ${sw}: fallback, not announced, wlroots-bridge never started`, J([x.d.backend, x.d.bin, x.ann, x.bin, x.spawned]), J(["fallback", null, false, undefined, ["x11-bridge --version"]]));
+    }
+    check(`lost, ${desk}, switch off: the same log as any session without the probe`, J(off.diag), J(plain.diag));
+    const pl = probeLines(r);
+    check(`lost, ${desk}, switch on: one more log line, naming ${want.name}`, pl.length === 1 && pl[0].includes(`named ${want.desk} and ${want.name} is not set in Claude's environment`) && J(r.diag.filter((l) => l !== pl[0])) === J(plain.diag), true);
+  }
+  for (const [label, o, eligible] of [
+    ["swaybar-demo", { host: "labwc", env: { XDG_CURRENT_DESKTOP: "swaybar-demo" } }, true],
+    ["sway with SWAYSOCK", { host: "sway" }, false],
+    ["Hyprland with its variable", { host: "labwc", env: { XDG_CURRENT_DESKTOP: "Hyprland", HYPRLAND_INSTANCE_SIGNATURE: "h" } }, false],
+    ["sway name, NIRI_SOCKET", { host: "labwc", env: { XDG_CURRENT_DESKTOP: "sway", NIRI_SOCKET: "x" } }, false],
+    ["sway:GNOME", { host: "gnome", env: { XDG_CURRENT_DESKTOP: "sway:GNOME" } }, false],
+    ["sway:KDE", { host: "kde", env: { XDG_CURRENT_DESKTOP: "sway:KDE" } }, false],
+    ["sway name on X11", { host: "x11", env: { XDG_CURRENT_DESKTOP: "sway" } }, false],
+    ["sway name, X11 with WAYLAND_DISPLAY", { host: "x11", env: { XDG_CURRENT_DESKTOP: "sway", WAYLAND_DISPLAY: "wayland-0" } }, false],
+    ["sway name, background display", { host: "labwc", env: { XDG_CURRENT_DESKTOP: "sway" }, cfg: { enabled: true, kind: "x11", display: ":99" } }, false],
+    ["sway name, forced kwin mode", { host: "labwc", env: { XDG_CURRENT_DESKTOP: "sway", CLAUDE_CU_MODE: "kwin-wayland" } }, false],
+  ]) {
+    for (const v of [false, true]) {
+      const { cfg, ...rest } = o;
+      const r = await run({ ...rest, files: { "claude-desktop-extra.json": J({ ...(cfg ? bg(cfg) : {}), computerUseWlrootsProbe: v }) } });
+      check(`not lost, ${label}, switch ${v ? "on" : "off"}: lost null, eligible ${eligible}`, J([r.wl && r.wl.lost, r.wl && r.wl.eligible, r.wl && r.wl.setting]), J([null, eligible, v]));
+    }
+  }
+
+  // File rules.
+  {
+    let r = await run({ host: "labwc", files: { ...on(), "claude-desktop-extra.jsonc": "{ \"computerUseWlrootsProbe\": false }" } });
+    check(".jsonc false beats .json true", J([doctors(r), r.wl && r.wl.setting]), J([0, false]));
+    r = await run({ host: "labwc", files: { ...on(), "claude-desktop-extra.jsonc": "{ \"computerUseWlrootsProbe\": tru" } });
+    check("a .jsonc that names the key but does not parse: off, one line says so", J([doctors(r), r.wl && r.wl.setting, probeLines(r).length]), J([0, false, 1]));
+    r = await run({ host: "labwc", files: { "claude-desktop-extra.json": "{ \"computerUseWlrootsProbe\": true" } });
+    check("a broken .json: off", J([doctors(r), r.wl && r.wl.setting]), J([0, false]));
+  }
+  // Set once; a throw leaves no yes behind.
+  {
+    const r1 = await run({ host: "labwc", files: on() });
+    const r2 = await run({ host: "labwc", keep: true });
+    check("second evaluation keeps the first answer", !!r1.wl && r2.wl === r1.wl && r2.d === r1.d, true);
+    const src = PREAMBLE.replace("_cdbSetDecision(globalThis.__cdbCuDecide({env:process.env,", "throw new Error('late boom');_cdbSetDecision(globalThis.__cdbCuDecide({env:process.env,");
+    check("(late throw injected)", src !== PREAMBLE, true);
+    const r3 = await run({ host: "labwc", files: on(), src });
+    check("a throw after the probe passed: error passed on, nothing announced, no answer left", J([r3.error && r3.error.message, r3.d && r3.d.backend, r3.ann, r3.wl]), J(["late boom", "none", false, undefined]));
+    const r4 = await run({ host: "labwc", files: on(), throwOn: "child_process" });
+    check("an early throw: no answer published", J([!!r4.error, r4.wl]), J([true, undefined]));
+  }
 }
 for (const k of GLOBALS) delete globalThis[k];
 

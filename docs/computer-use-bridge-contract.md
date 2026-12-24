@@ -43,6 +43,8 @@ Exits 0 even when the display server, compositor or session bus is unreachable. 
 
 Optional key: `stopped_by_user` (bool) - the stopped-by-user marker exists.
 
+The app also uses `wlroots-bridge`'s answer to choose the bridge. With [the switch](computer-use.md#wlroots-bridge-on-other-wayland-compositors) on, it asks `doctor` once at startup, only where all of this holds: a Wayland session whose `XDG_SESSION_TYPE` is not `x11`; none of `SWAYSOCK`, `HYPRLAND_INSTANCE_SIGNATURE`, `NIRI_SOCKET` and `UMBRIEL_SOCKET` set; not GNOME and not KDE; no background display; `CLAUDE_CU_MODE` not `kwin-wayland`; and no sway or Hyprland among the names in `XDG_CURRENT_DESKTOP`. The call has a 6 s limit, and the app takes the bridge when `contract` is 1, `backend_reachable` and `session_match` are true and `globals.foreign_toplevel_wlr` (the offered version of the wlr foreign-toplevel protocol, a number) is there. For `wlroots-bridge`, `session_match` means the compositor offers virtual pointer, virtual keyboard and screencopy. Anything else keeps the fallback. The app therefore depends on `globals.foreign_toplevel_wlr` of `wlroots-bridge`'s `doctor`, which is not part of the common keys above. `claude-desktop --diagnose` applies the same checks.
+
 ### `screens`, `windows`
 
 Shapes are frozen. `screens` returns an array of `{id, name, geometry{x,y,width,height}, scale, refresh_millihz, is_active, is_primary}`; `is_shared` is optional (absent = unknown).

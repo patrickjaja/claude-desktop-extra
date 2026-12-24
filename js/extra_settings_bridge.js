@@ -281,6 +281,15 @@
       return ipcRenderer.invoke("cdb-cu-esc:set", enabled === true);
     },
 
+    // Computer Use: wlroots-bridge on other Wayland compositors. Fixed channels,
+    // boolean only.
+    cuWlrRead: function () {
+      return ipcRenderer.invoke("cdb-cu-wlr:read");
+    },
+    cuWlrSet: function (enabled) {
+      return ipcRenderer.invoke("cdb-cu-wlr:set", enabled === true);
+    },
+
     // Computer Use: show the glow. Fixed channels, boolean only.
     cuGlowRead: function () {
       return ipcRenderer.invoke("cdb-cu-glow:read");

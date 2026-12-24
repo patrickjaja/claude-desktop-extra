@@ -28,10 +28,14 @@ function _launchDetached(args){
 }
 function _isWayland(){var st=(process.env.XDG_SESSION_TYPE||"").toLowerCase();if(st==="wayland")return true;if(st==="x11")return false;return!!process.env.WAYLAND_DISPLAY}
 var _wayland=_isWayland();
-function _isWlroots(){return!!process.env.SWAYSOCK||!!process.env.HYPRLAND_INSTANCE_SIGNATURE||!!process.env.NIRI_SOCKET||!!process.env.UMBRIEL_SOCKET}
+// The preamble (js/cu_mode_preamble.js) decides this once, before this file runs:
+// a compositor variable, or (switch computerUseWlrootsProbe) wlroots-bridge's own
+// doctor. Without that decision only the variables count, never a guess.
+function _isWlroots(){var d=globalThis.__cdbCuWlroots;if(d&&d.v===1&&Object.isFrozen(d))return d.session===!0;return!!process.env.SWAYSOCK||!!process.env.HYPRLAND_INSTANCE_SIGNATURE||!!process.env.NIRI_SOCKET||!!process.env.UMBRIEL_SOCKET}
+function _wlrootsProbed(){var d=globalThis.__cdbCuWlroots;return !!d&&d.via==="probe"&&_isWlroots()}
 function _isGnomeWayland(){return _wayland&&(process.env.XDG_CURRENT_DESKTOP||"").toLowerCase().indexOf("gnome")>=0}
 // A "covered" Wayland session is one with a bundled first-party bridge:
-// wlroots (Sway/Hyprland/Niri/Umbriel) → wlroots-bridge, GNOME → gnome-portal-bridge.
+// wlroots (Sway/Hyprland/Niri/Umbriel, or probed) → wlroots-bridge, GNOME → gnome-portal-bridge.
 // On covered sessions the third-party cascade (ydotool/grim/gnome-screenshot/
 // gdbus/hyprctl/swaymsg/jq/niri) is DELETED — the bridge is the only backend.
 // In target mode (_tgt, below) the target's kind replaces session detection:
@@ -2232,7 +2236,7 @@ async function _captureRegion(x,y,w,h,sf,displayIdx,mk){
 }
 try{_tgtSigLast=typeof globalThis.__cuTargetSigSync==="function"?globalThis.__cuTargetSigSync():null}catch(se){}
 _tgtLatch("startup");
-if(_wayland){globalThis.__cdbDiag("[claude-cu] Wayland session detected"+(_isWlrootsCovered()?" (wlroots — wlroots-bridge backend)":_isGnomeCovered()?" (GNOME — gnome-portal-bridge backend)":" (exotic — ydotool/x11-bridge fallback)"))}
+if(_wayland){globalThis.__cdbDiag("[claude-cu] Wayland session detected"+(_isWlrootsCovered()?" (wlroots — wlroots-bridge backend)":_isGnomeCovered()?" (GNOME — gnome-portal-bridge backend)":" (exotic — ydotool/x11-bridge fallback)")+(!_tgt&&_wlrootsProbed()?" - chosen by the wlroots probe, no compositor variable is set":""))}
 (function(){
   var _de=_desktopId();var _wlr=_wayland?_isWlroots():false;
   var _isGnome=_de.indexOf("gnome")>=0;var _isKde=_de.indexOf("kde")>=0;

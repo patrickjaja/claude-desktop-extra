@@ -702,14 +702,14 @@ section("[E] Extra settings: trayIconAlwaysWhite read / write / lock");
   check("page: the cowork and cu entries are labelled Cowork (Linux) and Computer Use and not carried on Windows",
     /\{ kind: "cowork", label: "Cowork \(Linux\)", icon: ICON_COWORK, tooltip: "Cowork on Linux" \},\s*\{ kind: "cu", label: "Computer Use", icon: ICON_CU, tooltip: "Computer Use on Linux" \}/.test(page) && /var WINDOWS_NAV = \{ models: true \};/.test(page) &&
     /cowork: renderCowork,\s*cu: renderCu,/.test(page), true);
-  check("page: CU_ROWS is Code sessions, ask before control, Escape stops Computer Use, background display, read app controls, the glow, then the drawn cursor",
-    /var CU_ROWS = \[\s*renderCuCodeSessionsRow,\s*renderCuAskRow,\s*renderCuEscapeAbortCuRow,\s*renderCuBackgroundRow,\s*renderCuAxRow,\s*renderCuGlowRow,\s*renderCuDrawnCursorRow\s*\];/.test(page), true);
+  check("page: CU_ROWS is Code sessions, ask before control, Escape stops Computer Use, background display, wlroots-bridge, read app controls, the glow, then the drawn cursor",
+    /var CU_ROWS = \[\s*renderCuCodeSessionsRow,\s*renderCuAskRow,\s*renderCuEscapeAbortCuRow,\s*renderCuBackgroundRow,\s*renderCuWlrootsRow,\s*renderCuAxRow,\s*renderCuGlowRow,\s*renderCuDrawnCursorRow\s*\];/.test(page), true);
   check("page: no Computer Use row left in FEATURE_GROUPS",
     /var FEATURE_GROUPS = [\s\S]*?renderCu(Status|Background|Ax)/.test(page) || /function renderCuStatusRow\b/.test(page), false);
-  const cuOptionFns = ["renderCuBackgroundRow", "renderCuAskRow", "renderCuAxRow", "renderCuGlowRow"]
+  const cuOptionFns = ["renderCuBackgroundRow", "renderCuWlrootsRow", "renderCuAskRow", "renderCuAxRow", "renderCuGlowRow"]
     .map((fn) => new RegExp("function " + fn + "\\([\\s\\S]*?\\n {2}\\}\\n").exec(page));
-  check("page: the four switches share the one Options heading",
-    (page.match(/section: "Options"/g) || []).length === 4 &&
+  check("page: the five switches share the one Options heading",
+    (page.match(/section: "Options"/g) || []).length === 5 &&
     cuOptionFns.every((m) => !!m && /section: "Options"/.test(m[0]) && /sharedSection: true/.test(m[0])) &&
     !/section: "Computer Use"/.test(page), true);
   const cuPage = /function renderCu\(panel(?:, target)?\) \{[\s\S]*?\n {2}\}\n/.exec(page);

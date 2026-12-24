@@ -6,6 +6,7 @@
 |--------------------------------------------------------------|-----------------|---------------------|
 | X11 / XWayland (any DE) | [`x11-bridge`](https://github.com/patrickjaja/x11-bridge) | *none* |
 | Wayland - Sway / Hyprland / Niri / Umbriel | [`wlroots-bridge`](https://github.com/patrickjaja/wlroots-bridge) | *none* |
+| Wayland - other compositors with the wlroots protocols (measured on labwc, Owlbox), [switch](computer-use.md#wlroots-bridge-on-other-wayland-compositors) on | [`wlroots-bridge`](https://github.com/patrickjaja/wlroots-bridge) | *none* |
 | Wayland - GNOME (PipeWire >= 1.0.5: Ubuntu 24.04+, Fedora 40+, Debian 13+) | [`gnome-portal-bridge`](https://github.com/patrickjaja/gnome-bridge) | *none* |
 | Wayland - KDE Plasma 6.6+ | [`kwin-portal-bridge`](https://github.com/patrickjaja/kwin-portal-bridge) | *none* |
 | Wayland - KDE Plasma before 6.6, or a `kwin-portal-bridge` that cannot run | - (fallback) | `spectacle` (+ `imagemagick`); input via `ydotool` v1.0+ or x11-bridge over XWayland |
@@ -14,7 +15,7 @@
 **How each bridge works:**
 
 - **`x11-bridge`** (X11 / XWayland): XTest input, GetImage screenshots, EWMH window activation. Fully static Rust binary - no glibc floor, runs on every distro including NixOS. Replaced the old `xdotool` / `scrot` / `imagemagick` / `wmctrl` X11 cascade.
-- **`wlroots-bridge`** (Sway / Hyprland / Niri / Umbriel): native Wayland protocols - virtual-pointer + virtual-keyboard for input, wlr-screencopy for screenshots, foreign-toplevel for window listing/activation. Fully static, no daemon, no permission dialogs. Replaced `ydotool` + `grim` + `hyprctl`/`swaymsg`+`jq`/`niri`.
+- **`wlroots-bridge`** (Sway / Hyprland / Niri / Umbriel, others through the [switch](computer-use.md#wlroots-bridge-on-other-wayland-compositors)): native Wayland protocols - virtual-pointer + virtual-keyboard for input, wlr-screencopy for screenshots, foreign-toplevel for window listing/activation. Fully static, no daemon, no permission dialogs. Replaced `ydotool` + `grim` + `hyprctl`/`swaymsg`+`jq`/`niri`.
 - **`gnome-portal-bridge`** (GNOME Wayland): XDG RemoteDesktop + ScreenCast portal with PipeWire capture. Shows **one system consent dialog** ("Remote Desktop": keep "Remember This Selection" on and turn on "Allow Remote Interaction") the first time; on **GNOME 46+** the grant is persisted via restore token (`~/.local/state/gnome-portal-bridge/`) and never asked again. `gnome-portal-bridge doctor` reports `restore_token_present`, and `screens` must list connector names (`eDP-1`); a `stream-<n>` id means monitor enumeration fell back to the portal. Replaced `ydotool` + the `gnome-screenshot` / `gdbus` / python-GStreamer portal cascade. **Runtime floor: PipeWire >= 1.0.5 and glibc 2.39** (Ubuntu 24.04+, Fedora 40+, Debian 13+) - the pipewire client library it links calls APIs that older distros lack, so on Ubuntu 22.04, Debian 12, and RHEL 9 GNOME Wayland the bundled bridge does not load (use X11/XWayland there, or set `GNOME_PORTAL_BRIDGE_BIN` to a locally built binary). Set flat mouse accel for accurate clicks: `gsettings set org.gnome.desktop.peripherals.mouse accel-profile flat`.
 - **`kwin-portal-bridge`** (KDE Plasma 6.6+): XDG portals + KWin scripting - input, screenshots, clipboard, window control. One consent prompt per session. Pre-6.6 KDE falls back to `spectacle` (+ `imagemagick` for cropping) and `ydotool`/x11-bridge-over-XWayland.
 
@@ -54,7 +55,7 @@ capture cannot work until it succeeds - the bridge is not reaching Mutter.
 <a id="ydotool-setup"></a>
 ## ydotool (exotic Wayland compositors only)
 
-`ydotool` is only needed on Wayland compositors that are **not** wlroots-based, GNOME, or KDE (e.g. COSMIC, Enlightenment). Those sessions fall back to `ydotool` v1.0+ with a running `ydotoold` daemon:
+`ydotool` is only needed on Wayland sessions that no bundled bridge serves (e.g. COSMIC, Enlightenment). A compositor that offers the wlroots protocols, such as labwc, can use `wlroots-bridge` instead through [a switch](computer-use.md#wlroots-bridge-on-other-wayland-compositors). Sessions on the fallback fall back to `ydotool` v1.0+ with a running `ydotoold` daemon:
 
 ```bash
 sudo pacman -S ydotool && sudo systemctl enable --now ydotool   # Arch

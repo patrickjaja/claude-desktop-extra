@@ -351,6 +351,8 @@ const ROWS = {
   "gnome-intro": { label: "GNOME Wayland, Introspect allowed", env: { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "GNOME", WAYLAND_DISPLAY: "wayland-0" }, bin: ["__cuGnomeBridgeBin", "/res/gnome-portal-bridge"], doctor: { contract: 1, introspect_available: true }, intro: true, geo: false, front: true, hit: false },
   niri: { label: "niri (wlroots-bridge, no window geometry)", env: { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "niri", WAYLAND_DISPLAY: "wayland-1", NIRI_SOCKET: "/run/niri.sock" }, bin: ["__cuWlrootsBridgeBin", "/res/wlroots-bridge"], doctor: { contract: 1, window_geometry: false, backend_reachable: true, compositor: "niri" }, geo: false, front: true, hit: false },
   sway: { label: "sway (wlroots-bridge with window geometry)", env: { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "sway", WAYLAND_DISPLAY: "wayland-1", SWAYSOCK: "/run/sway.sock" }, bin: ["__cuWlrootsBridgeBin", "/res/wlroots-bridge"], doctor: { contract: 1, window_geometry: true, backend_reachable: true, compositor: "sway" }, geo: true, front: true, hit: true },
+  // Chosen by the wlroots probe (issue #400): no compositor variable is set.
+  labwc: { label: "labwc (wlroots probe, no window geometry)", env: { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "labwc:wlroots", WAYLAND_DISPLAY: "wayland-0" }, bin: ["__cuWlrootsBridgeBin", "/res/wlroots-bridge"], doctor: { contract: 1, window_geometry: false, backend_reachable: true, compositor: "unknown" }, wl: { session: true, via: "probe" }, geo: false, front: true, hit: false },
   "x11-nobridge": { label: "X11 without x11-bridge (fallback tools)", env: { XDG_SESSION_TYPE: "x11", XDG_CURRENT_DESKTOP: "XFCE", DISPLAY: ":0" }, bin: null, doctor: null, geo: false, front: false, hit: false, x11: true, noBridge: true },
   x11: { label: "X11 (x11-bridge)", env: { XDG_SESSION_TYPE: "x11", XDG_CURRENT_DESKTOP: "XFCE", DISPLAY: ":0" }, bin: ["__cuX11BridgeBin", "/res/x11-bridge"], doctor: { contract: 1, capabilities: { screenshot_mask: false } }, geo: true, front: true, hit: true, x11: true },
 };
@@ -455,6 +457,9 @@ function loadRow(rowKey, s, src = {}) {
   globalThis.__cdbDiag = (m) => rig.diag.push(String(m));
   globalThis.__cuKwinMode = false;
   if (row.bin) globalThis[row.bin[0]] = row.bin[1];
+  Object.assign(process.env, s.env || {});
+  const wl = "wl" in s ? s.wl : row.wl;
+  if (wl) globalThis.__cdbCuWlroots = wl.raw ? wl.raw : Object.freeze({ v: 1, setting: true, probe: null, ...wl });
   if (rig.guard) globalThis.__cdbCuMarkInput = rig.guard.mark;
   // Upstream installs its dialog counter on Wayland sessions only (17f).
   if (!row.x11) globalThis.__cdbCuDialogOpen = () => !!s.dialog;
@@ -466,6 +471,7 @@ function loadRow(rowKey, s, src = {}) {
   rig.row = row;
   const record = (name) => async (...a) => { rig.delivered.push([name, ...a]); };
   if (!s.real) for (const m of ["click", "moveMouse", "type", "key", "holdKey", "scroll", "drag", "mouseDown", "mouseUp", "typePaced"]) rig.ex[m] = record(m);
+  rig.loadDiag = rig.diag.slice();
   rig.calls.length = 0;
   return rig;
 }
@@ -803,6 +809,56 @@ if (bundle && disp && disp.fn) {
     const rig = loadRow("niri", { front: "calc", under: "calc", doctor: { contract: 1, window_geometry: false, backend_reachable: true, compositor: "niri" } });
     await rig.ex.capabilitiesAsync(); await settle();
     ok(rig.ex.capabilities.hitTest === "none", "niri (reachable, compositor niri): the negative is certain - no hit test");
+  }
+  {
+    console.log("\n[M5] the wlroots probe (issue #400): the executor follows the preamble's answer");
+    const has = (rig, s) => rig.loadDiag.some((l) => l.includes(s));
+    const state = (rig) => J([rig.ex.capabilitiesNow().backend, has(rig, "(wlroots — wlroots-bridge backend)"), has(rig, " wlroots=true "), has(rig, "input-backend=wlroots-bridge"), has(rig, "chosen by the wlroots probe")]);
+    const NO = [false, false, false, false];
+    let rig = loadRow("labwc", {});
+    ok(state(rig) === J(["wlroots-bridge", true, true, true, true]), "probed session: wlroots-bridge, and the startup lines say so and why", state(rig));
+    for (const [label, wl] of [
+      ["no answer published (cold / the preamble threw)", null],
+      ["answer no", { session: false, via: null }],
+      ["not frozen", { raw: { v: 1, session: true, via: "probe" } }],
+      ["another version", { raw: Object.freeze({ v: 2, session: true, via: "probe" }) }],
+      ["session not strictly true", { session: 1, via: "probe" }],
+    ]) {
+      rig = loadRow("labwc", { wl });
+      const st = JSON.parse(state(rig));
+      ok(st[0] !== "wlroots-bridge" && J(st.slice(1)) === J(NO) && has(rig, "Wayland session detected (exotic — ydotool/x11-bridge fallback)"), `no variable, ${label}: not a wlroots session`, J(st));
+    }
+    rig = loadRow("sway", { wl: null });
+    ok(state(rig) === J(["wlroots-bridge", true, true, true, false]), "SWAYSOCK, no answer published: the variable decides, as before", state(rig));
+    const envLines = J(rig.loadDiag);
+    rig = loadRow("sway", { wl: { session: true, via: "env" } });
+    ok(J(rig.loadDiag) === envLines, "SWAYSOCK, via env: the startup lines are byte-identical", J(rig.loadDiag));
+    rig = loadRow("sway", { wl: { session: false, via: null } });
+    ok(rig.ex.capabilitiesNow().backend !== "wlroots-bridge", "a published no wins over the variable test (one decision)", rig.ex.capabilitiesNow().backend);
+
+    const shot = async (s) => {
+      const r = loadRow("labwc", { front: "calc", under: "calc", portal: true, ...s });
+      let e = null;
+      try { await r.ex.screenshot({ displayId: 1, allowedBundleIds: [CALC] }); } catch (err) { e = err; }
+      return { r, e, zooms: r.calls.filter((c) => / zoom /.test(c)).length };
+    };
+    // sway / Hyprland without its variable is never probed (the preamble's
+    // published no carries `lost`): the executor does what it does without the
+    // probe - same startup lines, same capture answer, no wlroots-bridge.
+    for (const [desk, name] of [["sway", "SWAYSOCK"], ["Hyprland", "HYPRLAND_INSTANCE_SIGNATURE"]]) {
+      const env = { XDG_CURRENT_DESKTOP: desk };
+      const base = await shot({ env, wl: null });
+      const r = await shot({ env, wl: { session: false, via: null, eligible: false, lost: Object.freeze({ desk, name }) } });
+      const view = (x) => J([x.r.loadDiag, x.e && x.e.message, x.zooms, x.r.ex.capabilities.hitTest, x.r.calls.filter((c) => /^wlroots-bridge/.test(c))]);
+      ok(view(r) === view(base) && r.zooms === 0 && has(r.r, "(exotic — ydotool/x11-bridge fallback)"), `${desk} without ${name}: the fallback, exactly as without a published answer`, view(r));
+    }
+    for (const desk of ["labwc:wlroots", "Owlbox", "", "swaybar-demo"]) {
+      const { r, e, zooms } = await shot({ env: { XDG_CURRENT_DESKTOP: desk } });
+      ok(!e && zooms > 0 && r.ex.capabilities.hitTest === "none", `probe + XDG_CURRENT_DESKTOP=${desk || "(empty)"}: a certain no - captured unfiltered, as on niri`, e ? e.message.slice(0, 160) : J([zooms, r.ex.capabilities.hitTest]));
+    }
+    const nn = loadRow("niri", { front: "calc", under: "calc", env: { XDG_CURRENT_DESKTOP: "sway" }, wl: { session: true, via: "env" } });
+    await nn.ex.capabilitiesAsync(); await settle();
+    ok(nn.ex.capabilities.hitTest === "none", "a (fake) NIRI_SOCKET on a desktop named sway: as before, a certain no");
   }
   {
     // Geometry true, then an inconclusive (or even a certain) false: sticky.

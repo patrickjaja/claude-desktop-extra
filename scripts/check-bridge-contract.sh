@@ -30,7 +30,9 @@
 # null), present even without a compositor, and the per-kept-window
 # `coveredBy` field of its masked zoom report (a string compiled into the
 # binary). The values need a live compositor; the keys and the report field
-# do not. `--wlroots-caps <file>` runs only this check;
+# do not. The same check pins `foreign_toplevel_wlr` in the binary, the doctor
+# `globals` field the app's bridge choice reads (issue #400).
+# `--wlroots-caps <file>` runs only this check;
 # build-patched-tarball.sh calls it on the bundled wlroots-bridge. A binary
 # that cannot run here is checked by the field names compiled into it.
 #
@@ -304,13 +306,19 @@ check_wl_caps() {
         else
             fail "wlroots-bridge: masked zoom report" "the binary has no coveredBy (older wlroots-bridge: no per-window shown / reason / coveredBy)"
         fi
+        # The app picks this bridge by it (issue #400); null without a compositor.
+        if grep -aq foreign_toplevel_wlr "$bin"; then
+            pass "wlroots-bridge: doctor globals.foreign_toplevel_wlr"
+        else
+            fail "wlroots-bridge: doctor globals" "the binary has no foreign_toplevel_wlr (sessions found by asking the bridge would all stay on the fallback)"
+        fi
     elif [[ "$RC" == 126 || "$RC" == 127 ]] || ! "$bin" --version >/dev/null 2>&1; then
         # Not runnable here (foreign architecture): the serde field names are
         # string literals in the static binary.
-        if grep -aq screenshot_mask_mode "$bin" && grep -aq screenshot_mask_protocol "$bin" && grep -aq coveredBy "$bin"; then
-            pass "wlroots-bridge: screenshot_mask_mode, screenshot_mask_protocol and coveredBy present in the binary (not runnable on this host)"
+        if grep -aq screenshot_mask_mode "$bin" && grep -aq screenshot_mask_protocol "$bin" && grep -aq coveredBy "$bin" && grep -aq foreign_toplevel_wlr "$bin"; then
+            pass "wlroots-bridge: screenshot_mask_mode, screenshot_mask_protocol, coveredBy and foreign_toplevel_wlr present in the binary (not runnable on this host)"
         else
-            fail "wlroots-bridge: mask report" "the binary has no screenshot_mask_mode / screenshot_mask_protocol / coveredBy (older wlroots-bridge; not runnable on this host)"
+            fail "wlroots-bridge: mask report" "the binary has no screenshot_mask_mode / screenshot_mask_protocol / coveredBy / foreign_toplevel_wlr (older wlroots-bridge; not runnable on this host)"
         fi
     else
         fail "wlroots-bridge: doctor mask mode" "doctor exited $RC: ${ERR:0:120}"

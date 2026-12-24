@@ -2574,6 +2574,83 @@ _diag_escape() {
     return 0
 }
 
+# --diagnose: the app's choice of wlroots-bridge on a Wayland session that names
+# no wlroots compositor (issue #400), for the userData dir $1, the doctor output
+# $2 and its exit status $3. The settings are read as js/cu_mode_preamble.js
+# reads them (a key in the .jsonc wins; a .jsonc that does not parse but names
+# the key turns the probe off / counts as a background display), and the checks
+# are its __cdbCuWlrootsVerdict. Prints "<background display 0|1> <setting 0|1>
+# <ok, or the first failed check>". Read-only.
+_diag_wlroots_probe() {
+    python3 -I - "$1/claude-desktop-extra.jsonc" "$1/claude-desktop-extra.json" "$2" "$3" 2>/dev/null <<'PY'
+import json, re, sys
+
+jsonc, js, doc, rc = sys.argv[1:5]
+
+
+# The app's JSON.parse refuses NaN and Infinity; python's json takes them.
+def parse(text):
+    def refuse(name):
+        raise ValueError(name)
+
+    return json.loads(text, parse_constant=refuse)
+
+
+# The object, None (absent or unusable), or the text of a file that does not parse.
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    try:
+        text = re.sub(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*[\s\S]*?\*/', lambda m: m.group(1) or "", raw)
+        text = re.sub(r",(\s*[}\]])", r"\1", text)
+        data = parse(text) if text.strip() else {}
+    except ValueError:
+        return raw
+    return data if isinstance(data, dict) else raw
+
+
+# (value, named in a .jsonc that does not parse)
+def setting(key):
+    own = read(jsonc)
+    if isinstance(own, str) and key in own:
+        return None, True
+    if not (isinstance(own, dict) and key in own):
+        own = read(js)
+    return (own.get(key) if isinstance(own, dict) else None), False
+
+
+def verdict():
+    if rc in ("124", "137"):
+        return "doctor did not answer within 6 s"
+    if rc != "0":
+        return "doctor failed (exit %s)" % rc
+    try:
+        data = parse(doc)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return "doctor printed no JSON object"
+    if type(data.get("contract")) not in (int, float) or data["contract"] != 1:
+        return "contract is not 1"
+    if data.get("backend_reachable") is not True:
+        return "the bridge cannot reach the compositor (backend_reachable is not true)"
+    if data.get("session_match") is not True:
+        return "the compositor lacks a protocol the bridge needs (session_match is not true)"
+    found = data.get("globals")
+    if not isinstance(found, dict) or type(found.get("foreign_toplevel_wlr")) not in (int, float):
+        return "the compositor has no wlr foreign-toplevel management (globals.foreign_toplevel_wlr is not a number)"
+    return "ok"
+
+
+display, broken = setting("computerUseBackgroundDisplay")
+target = broken or (isinstance(display, dict) and display.get("enabled") is True)
+print(int(target), int(setting("computerUseWlrootsProbe")[0] is True), verdict())
+PY
+}
+
 # --diagnose: the contract view of every bridge - doctor's required keys, then
 # `screens` when the bridge says it serves this session. Bridges below
 # contract 1 get the checks this launcher made before the contract.
@@ -2590,7 +2667,12 @@ _diag_bridges() {
             echo '  skipped: the bridge cannot run (see "runs" above)'
             continue
         fi
-        doc="$(_cu_bridge_doctor "$bin")"
+        # The bridge choice above may have asked wlroots-bridge already.
+        if [[ "$name" == wlroots-bridge && -n "${_diag_wlr_doc+x}" ]]; then
+            doc="$_diag_wlr_doc"
+        else
+            doc="$(_cu_bridge_doctor "$bin")"
+        fi
         contract="$(_cu_bridge_contract "$doc")"
         if (( contract >= 1 )); then
             line=''
@@ -3428,13 +3510,69 @@ _diagnose() {
     local _cu_desk _cu_wl='' _cu_bin _cu_env _cu_use _cu_run
     _cu_desk="$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
     [[ "${XDG_SESSION_TYPE:-}" == 'wayland' || -n "${WAYLAND_DISPLAY:-}" ]] && _cu_wl=1
+    # Issue #400: with computerUseWlrootsProbe on, js/cu_mode_preamble.js asks
+    # wlroots-bridge's doctor on a Wayland session that names no wlroots
+    # compositor. Mirrors its _wlrEligible; a background display is read below.
+    local _cu_probed='' _cu_note='' _cu_st
+    _cu_st="$(printf %s "${XDG_SESSION_TYPE:-}" | tr '[:upper:]' '[:lower:]')"
+    unset _diag_wlr_doc
+    if [[ ( -n "$_cu_wl" || "$_cu_st" == wayland ) && "$_cu_st" != x11 && "$_cu_desk" != *gnome* && "$_cu_desk" != *kde* \
+          && "${CLAUDE_CU_MODE:-}" != kwin-wayland \
+          && -z "${SWAYSOCK:-}${HYPRLAND_INSTANCE_SIGNATURE:-}${NIRI_SOCKET:-}${UMBRIEL_SOCKET:-}" ]]; then
+        local _cu_bg='' _cu_lost='' _cu_var='' _cu_ud="$config_dir"
+        # The userData dir the app writes to, as for the Escape switch below.
+        [[ -f "${config_dir}-3p/logs/main.log" && ( ! -f "$config_dir/logs/main.log" || "${config_dir}-3p/logs/main.log" -nt "$config_dir/logs/main.log" ) ]] \
+            && _cu_ud="${config_dir}-3p"
+        # A desktop named sway or Hyprland without its variable is never probed.
+        # The app trims each ':' part before comparing.
+        case "$(printf %s ":$_cu_desk:" | sed 's/[[:space:]]*:[[:space:]]*/:/g')" in
+            *:sway:*)     _cu_lost=sway _cu_var=SWAYSOCK ;;
+            *:hyprland:*) _cu_lost=Hyprland _cu_var=HYPRLAND_INSTANCE_SIGNATURE ;;
+        esac
+        if [[ -n "$_cu_lost" ]]; then
+            read -r _cu_bg _ <<<"$(_diag_wlroots_probe "$_cu_ud" '' '' || true)" || true
+            [[ "$_cu_bg" == 1 ]] \
+                || _cu_note="  the desktop is named $_cu_lost but $_cu_var is not set in this environment: on $_cu_lost, start Claude Desktop from inside the session; on another compositor the desktop has to carry its own name for the switch computerUseWlrootsProbe to apply"
+        elif ! command -v python3 >/dev/null 2>&1; then
+            _cu_note='  computerUseWlrootsProbe = unknown (python3 is needed to read claude-desktop-extra.json)'
+        else
+            local _cu_wlr _cu_why='' _cu_rc=0 _cu_on='' _cu_res_why=''
+            _cu_wlr="$(_cu_bridge_path wlroots-bridge WLROOTS_BRIDGE_BIN)"
+            # An override that did not resolve to itself is a no for the app,
+            # which never asks the bundled bridge in its place.
+            if [[ -n "${WLROOTS_BRIDGE_BIN:-}" && "$_cu_wlr" != "$WLROOTS_BRIDGE_BIN" ]]; then
+                _cu_why='WLROOTS_BRIDGE_BIN is set to a file that cannot be executed'
+            elif [[ -z "$_cu_wlr" || ! -x "$_cu_wlr" ]]; then
+                _cu_why='wlroots-bridge is missing'
+            elif [[ "$(_diag_bridge_runs "$_cu_wlr" WLROOTS_BRIDGE_BIN)" != ok* ]]; then
+                _cu_why="wlroots-bridge cannot run${WLROOTS_BRIDGE_BIN:+ (WLROOTS_BRIDGE_BIN=$WLROOTS_BRIDGE_BIN)}"
+            else
+                local _diag_wlr_doc
+                _diag_wlr_doc="$(timeout -k 1 6 "$_cu_wlr" doctor 2>/dev/null </dev/null)" || _cu_rc=$?
+            fi
+            read -r _cu_bg _cu_on _cu_res_why <<<"$(_diag_wlroots_probe "$_cu_ud" "${_diag_wlr_doc:-}" "$_cu_rc" || true)" || true
+            # No answer in time: the doctor section below asks again, with its own limit.
+            [[ "$_cu_rc" != 124 && "$_cu_rc" != 137 ]] || unset _diag_wlr_doc
+            _cu_why="${_cu_why:-$_cu_res_why}"
+            if [[ -z "$_cu_bg" ]]; then
+                _cu_note='  computerUseWlrootsProbe = unknown (the settings files could not be read)'
+            elif [[ "$_cu_bg" == 0 && "$_cu_on" == 1 && "$_cu_why" == ok ]]; then
+                _cu_probed=1
+            elif [[ "$_cu_bg" == 0 && "$_cu_on" == 1 ]]; then
+                _cu_note="  computerUseWlrootsProbe is on, but wlroots-bridge is not used: $_cu_why"
+            elif [[ "$_cu_bg" == 0 && "$_cu_why" == ok ]]; then
+                _cu_note='  wlroots-bridge can serve this session: switch it on in Settings -> Extra -> Computer Use (computerUseWlrootsProbe)'
+            fi
+        fi
+    fi
     for _cu_b in "${_cu_all[@]}"; do
         _cu_env="$(_cu_bridge_env "$_cu_b")"; _cu_use=''
         case "$_cu_b" in
             x11-bridge)          _cu_env=X11_BRIDGE_BIN
                                  _cu_use=''; [[ -n "$_cu_wl" || -n "${DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == x11 ]] && _cu_use=1 ;;
             wlroots-bridge)      _cu_env=WLROOTS_BRIDGE_BIN
-                                 _cu_use=''; [[ -n "$_cu_wl" && ( -n "${SWAYSOCK:-}" || -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -n "${NIRI_SOCKET:-}" || -n "${UMBRIEL_SOCKET:-}" ) ]] && _cu_use=1 ;;
+                                 _cu_use=''; [[ -n "$_cu_wl" && ( -n "${SWAYSOCK:-}" || -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -n "${NIRI_SOCKET:-}" || -n "${UMBRIEL_SOCKET:-}" ) ]] && _cu_use=1
+                                 [[ -n "$_cu_probed" ]] && _cu_use=1 ;;
             gnome-portal-bridge) _cu_env=GNOME_PORTAL_BRIDGE_BIN
                                  _cu_use=''; [[ -n "$_cu_wl" && "$_cu_desk" == *gnome* ]] && _cu_use=1 ;;
             kwin-portal-bridge)  _cu_env=KWIN_PORTAL_BRIDGE_BIN
@@ -3445,6 +3583,7 @@ _diagnose() {
         if [[ ! -x "$_cu_bin" ]]; then
             echo "$_cu_b runs = MISSING ($_cu_bin)"
             [[ -n "$_cu_use" ]] && _diag_problems+=("$_cu_b missing at $_cu_bin: Computer Use cannot use it on this session - reinstall the package")
+            [[ "$_cu_b" == wlroots-bridge && -n "$_cu_note" ]] && echo "$_cu_note"
             continue
         fi
         _cu_run="$(_diag_bridge_runs "$_cu_bin" "$_cu_env")"
@@ -3454,6 +3593,7 @@ _diagnose() {
             echo "$_cu_b runs = CANNOT RUN - ${_cu_run#FAIL }${_cu_use:+ (used on this session)}"
             [[ -n "$_cu_use" ]] && _diag_problems+=("$_cu_b at $_cu_bin cannot run: ${_cu_run#FAIL }")
         fi
+        [[ "$_cu_b" == wlroots-bridge && -n "$_cu_note" ]] && echo "$_cu_note"
     done
     if [[ "$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')" == *kde* ]] \
         && [[ "${XDG_SESSION_TYPE:-}" == 'wayland' || -n "${WAYLAND_DISPLAY:-}" ]]; then

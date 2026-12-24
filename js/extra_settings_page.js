@@ -1309,7 +1309,9 @@
       // the .jsonc leaves the key alone.
       if (res.lockedByJsonc) {
         toggle.title = "Edit " + spec.lockFile + " to change this";
-        setLinkedText(stateLine, describe() + " - set in " + spec.lockFile, spec.links);
+        // spec.lockedText(res): a row's own words for why it is locked.
+        var own = typeof spec.lockedText === "function" ? spec.lockedText(res) : null;
+        setLinkedText(stateLine, own || describe() + " - set in " + spec.lockFile, spec.links);
         return;
       }
 
@@ -1321,6 +1323,9 @@
         toggle.disabled = true;
         api[spec.write](spec.writeArg(next)).then(function (r) {
           toggle.disabled = false;
+          // spec.settled(): after every write, refused and failed ones too, for
+          // a row whose value something else on the page reports.
+          if (typeof spec.settled === "function") spec.settled();
           if (failed(r)) { toast(spec.errorPrefix + reason(r), true); return; }
           toggle.setAttribute("aria-checked", next ? "true" : "false");
           setLinkedText(stateLine, describe(), spec.links);
@@ -1330,6 +1335,7 @@
           toast(spec.toast(next, r));
         }, function (err) {
           toggle.disabled = false;
+          if (typeof spec.settled === "function") spec.settled();
           toast(spec.errorPrefix + (err && err.message ? err.message : String(err)), true);
         });
       });
@@ -1611,6 +1617,79 @@
     return row;
   }
 
+  // --- Computer Use: wlroots-bridge on other Wayland compositors (#400) ----
+  // Off by default. Main side: cdb-cu-wlr:* in js/extra_settings_main.js;
+  // js/cu_mode_preamble.js reads the key once at app start, so a change takes
+  // effect after a restart. Where the switch can never apply (eligible false)
+  // the row stays usable, so the stored value survives, and says so.
+  function cuWlrRestartOwed(on, res) {
+    return !!res && res.eligible === true && typeof res.setting === "boolean" && on !== res.setting;
+  }
+  function renderCuWlrootsRow(host, panel, ctx) {
+    var lastRes = null;
+    var sess = el("div", "cdbx-note cdbx-hide");
+    sess.setAttribute("data-cdbx-wlr-session", "1");
+    var row = renderToggleRow(host, {
+      section: "Options",
+      // Under the Options heading renderCu draws.
+      sharedSection: true,
+      title: "Use wlroots-bridge on other Wayland compositors",
+      note: "For Wayland compositors other than sway, Hyprland, niri and Umbriel that offer the wlroots protocols " +
+        "(for example labwc). When the app starts, it asks wlroots-bridge whether it can serve this session and uses " +
+        "it if so. Otherwise Computer Use keeps its fallback (XWayland or ydotool). Not used on GNOME or KDE. " +
+        "Takes effect after a restart.",
+      keywords: "labwc owlbox river wayfire wlroots bridge wayland compositor xwayland fallback probe computeruse",
+      ariaLabel: "use wlroots-bridge on other Wayland compositors",
+      read: "cuWlrRead",
+      write: "cuWlrSet",
+      lockFile: "claude-desktop-extra.jsonc",
+      // The downstream Windows build carries this page; its main side answers
+      // "Linux only" and the row must not appear there.
+      hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
+      isOn: function (res) {
+        lastRes = res;
+        if (res.eligible === false) {
+          var lost = res.lost;
+          sess.textContent = "On this session" + (res.session ? " (" + res.session + ")" : "") + " this switch has no " +
+            "effect: " + (lost
+              ? "the desktop is named " + lost.desk + ", but " + lost.name + " is not set in Claude's environment. Start " +
+                "Claude from inside the " + lost.desk + " session; on another compositor, the desktop has to carry its " +
+                "own name. Your choice is kept."
+              : "it is only for Wayland sessions other than GNOME and KDE where none of sway, Hyprland, niri or " +
+                "Umbriel was recognised and no background display is set. Your choice is kept.");
+          sess.classList.remove("cdbx-hide");
+        }
+        return res.enabled === true;
+      },
+      restartOwed: cuWlrRestartOwed,
+      // "This desktop" speaks about this switch: read the status again.
+      settled: function () { if (ctx && ctx.reread) ctx.reread(); },
+      // A .jsonc that does not parse locks the row without having set anything.
+      lockedText: function (res) { return res.broken ? "off - " + res.broken : null; },
+      describe: function (on, res) {
+        // Where the switch has no effect (the note above says why), never a promise.
+        var used = res && res.eligible === false ? "not used on this session" : "wlroots-bridge is used where it can serve the session";
+        return (on ? "on - " + used : "off - no other compositor is asked") +
+          (cuWlrRestartOwed(on, res) ? " - after a restart" : "");
+      },
+      writeArg: function (next) { return next; },
+      toast: function (next) {
+        return cuWlrRestartOwed(next, lastRes) ? "Saved - restart the app for it to take effect" : "Saved";
+      },
+      errorPrefix: "Could not change the setting: "
+    });
+    if (!row) return;
+    var main = row.host.querySelector(".cdbx-row-main");
+    var state = main.querySelector(".cdbx-state");
+    var limits = el("div", "cdbx-note", "What such a session does not get: screenshots are not filtered by app, " +
+      "clicks are not checked against the window under them, and there is no Escape stop key. Cloud Cowork and " +
+      "Dispatch are offered the computer tools on this session too.");
+    limits.setAttribute("data-cdbx-wlr-limits", "1");
+    main.insertBefore(limits, state);
+    main.insertBefore(sess, state);
+    return row;
+  }
+
   // --- Cowork (Linux) and Computer Use (two Extra entries) ------------------
   // Cowork and Computer Use are upstream features everyone expects to work, so
   // they have their own pages rather than rows among the community add-ons.
@@ -1656,6 +1735,7 @@
     renderCuAskRow,
     renderCuEscapeAbortCuRow,
     renderCuBackgroundRow,
+    renderCuWlrootsRow,
     renderCuAxRow,
     renderCuGlowRow,
     renderCuDrawnCursorRow
@@ -1883,6 +1963,8 @@
     // failure: the last Enable/Disable that did not change anything,
     // {on: "tpm" | "kvm", r}, shown under that row until the next Re-check.
     var slowTimer = null;
+    // Only the newest read draws: an older one may answer after it.
+    var reads = 0;
     function stopSlowTimer() { if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; } }
     function clearAll() { all.forEach(clear); }
     function load(failure) {
@@ -1902,7 +1984,9 @@
         waitText.textContent = "Checking this desktop... This can take up to 8 seconds.";
       }, 2000);
       recheck.disabled = true;
+      var mine = ++reads;
       api.cuStatusRead().then(function (st) {
+        if (mine !== reads) return;
         stopSlowTimer();
         recheck.disabled = false;
         clearAll();
@@ -1913,6 +1997,7 @@
         draw(st, failure);
         if (typeof onState === "function") onState(st);
       }, function (err) {
+        if (mine !== reads) return;
         stopSlowTimer();
         recheck.disabled = false;
         clearAll();
@@ -2119,8 +2204,12 @@
       }
     }
 
-    recheck.addEventListener("click", function () { if (!running) load(null); });
+    // Re-check, also for a switch whose change the status reports (the caller
+    // gets it); while an action runs, its own end reads again.
+    function reread() { if (!running) load(null); }
+    recheck.addEventListener("click", reread);
     load(null);
+    return reread;
   }
 
   // "How Cowork chooses where a task runs": a closed help block at the top of
@@ -2272,6 +2361,8 @@
     // for the drawn-cursor row, which needs the glow.
     var ctx = {
       status: null,
+      // Reads the status again, where the status block is there.
+      reread: null,
       watchers: [],
       watch: function (fn) { ctx.watchers.push(fn); if (ctx.status) fn(ctx.status); },
       glowOn: null,
@@ -2290,7 +2381,7 @@
       { text: "Settings > Extra > Cowork (Linux) > Cloud Cowork", kind: "cowork", section: "cloud" });
     if (apiOk) {
       cusDiagnoseNote(status);
-      renderCuStatusBlock(panel, hosts, recheck, function (st) {
+      ctx.reread = renderCuStatusBlock(panel, hosts, recheck, function (st) {
         ctx.status = st;
         ctx.watchers.forEach(function (fn) { fn(st); });
       });
@@ -6032,7 +6123,7 @@
       title: "Show the glow while Claude uses the computer",
       note: "A thin orange rim at the screen edge shows that Claude is using the computer; with Anthropic's drawn " +
         "cursor it also shows Claude's own arrow. X11 with a compositing manager shows Anthropic's glow; sway, " +
-        "Hyprland, niri, Umbriel, KDE Plasma and GNOME (Wayland) show it when the bundled bridge can draw it. A " +
+        "Hyprland, niri, Umbriel, other compositors served by wlroots-bridge, KDE Plasma and GNOME (Wayland) show it when the bundled bridge can draw it. A " +
         "KDE bridge without the glow overlay keeps drawing its own glow. Off: no glow, rim or drawn cursor; Computer Use itself " +
         "works the same. Applies from the next Computer Use task.",
       ariaLabel: "show the glow while Claude uses the computer",
@@ -6090,7 +6181,7 @@
       "glow also shows an arrow: the arrow glides to each click target before the real pointer follows - about " +
       "half a second per click - or jumps there at once when nobody is at the computer (no input of yours for 5 " +
       "minutes, or the screen locked). It shows wherever the glow is shown: X11 with a compositing manager, and sway, " +
-      "Hyprland, niri, Umbriel, KDE Plasma and GNOME (Wayland) when the bundled bridge draws the glow. It has none " +
+      "Hyprland, niri, Umbriel, other compositors served by wlroots-bridge, KDE Plasma and GNOME (Wayland) when the bundled bridge draws the glow. It has none " +
       "on a background display, on X11 without a compositing manager, or with the glow switched off."));
     main.appendChild(el("div", "cdbx-note",
       "Saved at once. Overrides are re-read on every flag load (startup, about hourly, account changes), but most " +
@@ -8148,6 +8239,8 @@
       keywords: "permission prompt approve app computer use" },
     { kind: "cu", title: "Computer Use on a background display", rowTitle: "Computer Use on a background display",
       keywords: "xvfb xephyr headless sway second display background experimental" },
+    { kind: "cu", title: "Use wlroots-bridge on other Wayland compositors", rowTitle: "Use wlroots-bridge on other Wayland compositors",
+      keywords: "labwc owlbox river wayfire wlroots bridge wayland compositor xwayland fallback" },
     { kind: "cu", title: "Computer Use: read app controls (accessibility)", rowTitle: "Computer Use: read app controls (accessibility)",
       keywords: "at-spi a11y accessibility tree screen reader controls" },
     { kind: "cu", title: "Show the glow while Claude uses the computer", rowTitle: "Show the glow while Claude uses the computer",

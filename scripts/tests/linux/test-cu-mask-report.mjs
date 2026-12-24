@@ -812,7 +812,8 @@ console.log("\n[C] the bridge contract check fails on a wlroots-bridge without t
     const checker = path.join(repo, "scripts", "check-bridge-contract.sh");
     const d = scratchDir("contract");
     // A doctor as wlroots-bridge prints it without a compositor; extra = the
-    // #329 keys; report = a string the binary carries for its zoom report.
+    // #329 keys; report = field names the binary carries: coveredBy (zoom
+    // report), foreign_toplevel_wlr (doctor globals, the bridge choice, #400).
     const stub = (dir, extra, report) => {
       mkdirSync(dir, { recursive: true });
       const f = path.join(dir, "wlroots-bridge");
@@ -832,17 +833,20 @@ esac
       return f;
     };
     const runC = (...a) => spawnSync("bash", [checker, ...a], { encoding: "utf8", timeout: 60000, env: ORIG_ENV });
-    const cur = stub(path.join(d, "cur"), ',"screenshot_mask_mode":null,"screenshot_mask_protocol":null', "coveredBy");
+    const cur = stub(path.join(d, "cur"), ',"screenshot_mask_mode":null,"screenshot_mask_protocol":null', "coveredBy foreign_toplevel_wlr");
     const old = stub(path.join(d, "old"), "", "kept");
     const half = stub(path.join(d, "half"), ',"screenshot_mask_mode":null,"screenshot_mask_protocol":null', "kept");
-    const bad = stub(path.join(d, "bad"), ',"screenshot_mask_mode":"window","screenshot_mask_protocol":null', "coveredBy");
-    const topNoProto = stub(path.join(d, "tnp"), ',"screenshot_mask_mode":"toplevel","screenshot_mask_protocol":null', "coveredBy");
+    const bad = stub(path.join(d, "bad"), ',"screenshot_mask_mode":"window","screenshot_mask_protocol":null', "coveredBy foreign_toplevel_wlr");
+    const topNoProto = stub(path.join(d, "tnp"), ',"screenshot_mask_mode":"toplevel","screenshot_mask_protocol":null', "coveredBy foreign_toplevel_wlr");
     let r = runC("--wlroots-caps", cur);
-    ok(r.status === 0 && /2 passed, 0 failed/.test(r.stdout), "--wlroots-caps on a current wlroots-bridge (keys null without a compositor): exit 0", r.stdout);
+    ok(r.status === 0 && /3 passed, 0 failed/.test(r.stdout), "--wlroots-caps on a current wlroots-bridge (keys null without a compositor): exit 0", r.stdout);
     r = runC("--wlroots-caps", old);
     ok(r.status === 1 && /^FAIL wlroots-bridge: doctor mask mode - screenshot_mask_mode is missing/m.test(r.stdout) && /^FAIL wlroots-bridge: masked zoom report - the binary has no coveredBy/m.test(r.stdout), "--wlroots-caps on an older wlroots-bridge: exit 1, both named", r.stdout);
     r = runC("--wlroots-caps", half);
     ok(r.status === 1 && /no coveredBy/.test(r.stdout), "doctor keys without the per-window report: exit 1", r.stdout);
+    const noWlr = stub(path.join(d, "nowlr"), ',"screenshot_mask_mode":null,"screenshot_mask_protocol":null', "coveredBy");
+    r = runC("--wlroots-caps", noWlr);
+    ok(r.status === 1 && /^FAIL wlroots-bridge: doctor globals - the binary has no foreign_toplevel_wlr/m.test(r.stdout) && /2 passed, 1 failed/.test(r.stdout), "complete but for foreign_toplevel_wlr: exit 1, only that field named", r.stdout);
     r = runC("--wlroots-caps", bad);
     ok(r.status === 1 && /screenshot_mask_mode must be "toplevel", "output" or null/.test(r.stdout), "an unknown mask mode: exit 1", r.stdout);
     r = runC("--wlroots-caps", topNoProto);

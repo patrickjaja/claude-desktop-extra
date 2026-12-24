@@ -202,6 +202,8 @@ function makeRig(host, files = {}, opts = {}) {
   delete globalThis.__cuX11BridgeBin; delete globalThis.__cuWlrootsBridgeBin; delete globalThis.__cuGnomeBridgeBin;
   delete globalThis.__cuTargetRead; delete globalThis.__cuTargetIdentity; delete globalThis.__cuTgtJsoncDiag; delete globalThis.__cuTargetSig; delete globalThis.__cuTargetSigSync; globalThis.__cuBridgeFail = {};
   globalThis.__cuKwinMode = false;
+  // Section 6 runs the real preamble, whose answer is set once per process.
+  delete globalThis.__cdbCuWlroots;
   // What the preamble resolves on each host (x11-bridge on every session).
   globalThis.__cuX11BridgeBin = "/res/x11-bridge";
   if (host === "wlroots") globalThis.__cuWlrootsBridgeBin = "/res/wlroots-bridge";

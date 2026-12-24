@@ -685,6 +685,56 @@
     };
   }
 
+  // --- Computer Use: wlroots-bridge on other Wayland compositors (#400) ----
+  // Key computerUseWlrootsProbe, opt-in. js/cu_mode_preamble.js reads it once
+  // at app start and publishes its answer as globalThis.__cdbCuWlroots; this
+  // file only stores the switch and says what that answer was.
+  var __cdbEx_CUWLR_KEY = "computerUseWlrootsProbe";
+  var __cdbEx_CUWLR_TITLE = "Use wlroots-bridge on other Wayland compositors";
+  // The startup probe's doctor limit (DOCTOR_TIMEOUT_MS in the preamble): the
+  // status hint must not promise what the next start would give up on.
+  var __cdbEx_CUWLR_DOCTOR_MS = 6000;
+  // _cfgStrip / _cfgRead of the preamble, unchanged: this key is read here the
+  // way the app reads it at start, BOM and open comment included (the other
+  // keys' __cdbEx_strip differs there). scripts/tests/core/
+  // test-extra-settings-bridge.mjs runs both readers over the same files.
+  function __cdbEx_cuWlrStrip(s) {
+    return String(s).replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, q) { return q ? q : ""; })
+      .replace(/,(\s*[}\]])/g, "$1");
+  }
+  // -> the object, null (absent), or {__err, raw} (there but not usable).
+  function __cdbEx_cuWlrRead(file) {
+    var raw;
+    try {
+      raw = String(_fs.readFileSync(file, "utf8"));
+      var t = __cdbEx_cuWlrStrip(raw), v = t.trim() ? JSON.parse(t) : {};
+      return v && typeof v === "object" && !Array.isArray(v) ? v : { __err: "not a JSON object", raw: raw };
+    } catch (e) {
+      return e && e.code === "ENOENT" ? null : { __err: (e && (e.code || e.message)) || String(e), raw: raw };
+    }
+  }
+  // _wlrootsProbeSetting of the preamble, plus who decides: a .jsonc that names
+  // the key wins (only true is on); one that names it but does not parse leaves
+  // it off (`broken` = why). Both lock the row.
+  function __cdbEx_cuWlrPref() {
+    var p = __cdbEx_paths(), K = __cdbEx_CUWLR_KEY, c = __cdbEx_cuWlrRead(p.jsonc);
+    if (c && c.__err) {
+      if (typeof c.raw === "string" && c.raw.indexOf(K) >= 0) return { value: false, locked: true, broken: String(c.__err) };
+      c = null;
+    }
+    var inJsonc = !!c && Object.prototype.hasOwnProperty.call(c, K);
+    var o = inJsonc ? c : __cdbEx_cuWlrRead(p.json);
+    return { value: !!o && !o.__err && o[K] === true, locked: inJsonc, broken: null };
+  }
+  function __cdbEx_cuWlrBroken(why) {
+    return "claude-desktop-extra.jsonc cannot be parsed (" + why + ") - the switch is off until it is fixed";
+  }
+  // The preamble's answer for this run, or null (none, or another shape).
+  function __cdbEx_cuWlrRun() {
+    var w = globalThis.__cdbCuWlroots;
+    return w && typeof w === "object" && w.v === 1 && typeof w.setting === "boolean" ? w : null;
+  }
+
   // An id may only be written if the catalog knows it (or we force it on Linux
   // ourselves) - remote code cannot invent flag ids to persist.
   function __cdbEx_knownId(id) {
@@ -3894,9 +3944,85 @@
     return null;
   }
 
+  // The preamble's `lost`: the desktop is named sway or Hyprland, its variable
+  // is not set. Only these two pairs; anything else is null.
+  var __cdbEx_CUWLR_LOST = { sway: "SWAYSOCK", Hyprland: "HYPRLAND_INSTANCE_SIGNATURE" };
+  function __cdbEx_cuWlrLost(w) {
+    var l = w && w.lost;
+    return l && typeof l === "object" && Object.prototype.hasOwnProperty.call(__cdbEx_CUWLR_LOST, l.desk) &&
+      __cdbEx_CUWLR_LOST[l.desk] === l.name ? { desk: String(l.desk), name: String(l.name) } : null;
+  }
+  // The hint's doctor, once per app run: the session cannot change while the app
+  // runs, and every status read waits for it. Pass, fail, error and timeout are
+  // all remembered. Re-check is an ordinary read on this side, so it does not ask
+  // again either. A full exec queue never ran it, so that one is not kept.
+  var __cdbEx_cuWlrHintP = null;
+  function __cdbEx_cuWlrHintDoctor(bin) {
+    if (__cdbEx_cuWlrHintP) return __cdbEx_cuWlrHintP;
+    var p = __cdbEx_cubgExec(bin, ["doctor"], process.env, 1024 * 1024, __cdbEx_CUWLR_DOCTOR_MS).then(function (r) {
+      if (r.busy) __cdbEx_cuWlrHintP = null;
+      return r;
+    });
+    __cdbEx_cuWlrHintP = p;
+    return p;
+  }
+
+  // What the wlroots switch (#400) adds to the desktop row: "" or one or two
+  // sentences. Without the preamble's answer and verdict function: "". `doctor`
+  // runs only for a session on the fallback that the switch would probe, once.
+  function __cdbEx_cusWlroots(d, fact) {
+    var w = __cdbEx_cuWlrRun(), verdict = globalThis.__cdbCuWlrootsVerdict;
+    if (!w || !d || typeof verdict !== "function") return Promise.resolve("");
+    var name = "\"" + __cdbEx_CUWLR_TITLE + "\"";
+    var pref = __cdbEx_cuWlrPref();
+    var pending = w.eligible === true && pref.value !== w.setting;
+    var text = "", lost = __cdbEx_cuWlrLost(w);
+    if (lost) {
+      // Never probed and no hint: say what is missing, switch on or off.
+      return Promise.resolve("This desktop is named " + lost.desk + ", but " + lost.name + " is not set in Claude's environment: on " +
+        lost.desk + ", start Claude from inside the session; on another compositor the desktop has to carry its own name for the switch " +
+        name + " to apply");
+    }
+    if (pending) {
+      // Only this: what the last start found no longer matches the switch.
+      text = "The switch " + name + " is now " + (pref.value ? "on" : "off") + " - restart Claude to apply it";
+    } else if (w.via === "probe" && d.backend === "wlroots-bridge") {
+      text = "chosen by the switch " + name;
+    } else if (w.setting === true && w.probe && w.probe.ok === false) {
+      // A bridge that cannot run is already the row's own fact: say it once.
+      var why = String(w.probe.why), cannot = "wlroots-bridge cannot run";
+      text = "The switch " + name + " is on, but wlroots-bridge is not used" +
+        (why.indexOf(cannot) === 0 && String(fact).indexOf(cannot) === 0 ? "" : ": " + why);
+    }
+    var onFallback = !d.target && (d.backend === "fallback" || d.backend === "none");
+    if (pending || w.setting !== false || w.eligible !== true || !onFallback) return Promise.resolve(text);
+    return __cdbEx_cubgBridge("wlroots").then(function (b) {
+      // A WLROOTS_BRIDGE_BIN that cannot run makes the startup probe say no.
+      var ov = process.env.WLROOTS_BRIDGE_BIN;
+      if (!b.path || (ov && ov !== b.path)) return text;
+      return __cdbEx_cuWlrHintDoctor(b.path).then(function (r) {
+        if (!r.ok) return text;
+        var v = verdict(JSON.parse(r.stdout));
+        if (!v || v.ok !== true) return text;
+        return "wlroots-bridge can serve this session: " + (pref.broken ? __cdbEx_cuWlrBroken(pref.broken) : pref.locked
+          ? "set " + __cdbEx_CUWLR_KEY + " to true in claude-desktop-extra.jsonc (it turns on " + name + ")"
+          : "switch on " + name + " under Options") + (pref.broken ? "" : ", then restart Claude");
+      });
+    }).then(null, function () { return text; });
+  }
+
+  function __cdbEx_cusDesktop() {
+    return __cdbEx_cusDesktopBase().then(function (res) {
+      return Promise.resolve().then(function () { return __cdbEx_cusWlroots(__cdbEx_cusDecision(), res.row.fact); }).then(function (t) {
+        if (t) res.row.fact += (t.indexOf("chosen by") === 0 ? " - " : ". ") + t;
+        return res;
+      }).then(null, function () { return res; });
+    });
+  }
+
   // The desktop row: the decision, then the bridge's doctor.
   // Answers {row, doctor} - doctor is the parsed contract-1 doctor or null.
-  function __cdbEx_cusDesktop() {
+  function __cdbEx_cusDesktopBase() {
     var d = __cdbEx_cusDecision();
     if (!d) return Promise.resolve({ row: __cdbEx_cusRow("unknown", "Computer Use reported no backend decision in this run", "desktop"), doctor: null });
     var t = d.target;
@@ -5114,6 +5240,35 @@
       return { ok: true, enabled: enabled, path: res.path };
     },
 
+    // Computer Use: wlroots-bridge on other Wayland compositors. Pref and reader
+    // above. `setting` / `eligible` are the preamble's answer for this run (null
+    // without one); on is the key set to true, off the absence of the key.
+    "cdb-cu-wlr:read": function () {
+      var s = __cdbEx_cuWlrPref(), w = __cdbEx_cuWlrRun(), d = __cdbEx_cusDecision();
+      return { ok: true, enabled: s.value, lockedByJsonc: s.locked ? true : null,
+        setting: w ? w.setting : null, eligible: w ? w.eligible === true : null,
+        session: d ? __cdbEx_cusSession(d) : "", lost: __cdbEx_cuWlrLost(w), broken: s.broken ? __cdbEx_cuWlrBroken(s.broken) : null };
+    },
+
+    "cdb-cu-wlr:set": function (enabled) {
+      if (typeof enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+      var s = __cdbEx_cuWlrPref();
+      if (s.locked) {
+        return { ok: false, lockedByJsonc: true, error: s.broken ? __cdbEx_cuWlrBroken(s.broken)
+          : __cdbEx_CUWLR_KEY + " is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (enabled) cfg[__cdbEx_CUWLR_KEY] = true;
+        else delete cfg[__cdbEx_CUWLR_KEY];
+        return enabled;
+      });
+      if (!res.ok) return res;
+      // The page reads the status right after this: a read still in flight
+      // answers for the old value and must not be shared with that one.
+      __cdbEx_cusReadP = null;
+      return { ok: true, enabled: enabled, path: res.path };
+    },
+
     // Computer Use: the glow. Pref and reader above. On is the absence of the
     // key, off an explicit false.
     "cdb-cu-glow:read": function () {
@@ -5744,6 +5899,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Computer Use app approval is Linux only" }; };
       } else if (ch.indexOf("cdb-cu-esc:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "Escape stops Computer Use is Linux only" }; };
+      } else if (ch.indexOf("cdb-cu-wlr:") === 0) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "the wlroots-bridge switch is Linux only" }; };
       } else if (ch.indexOf("cdb-cu-glow:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "the Computer Use glow switch is Linux only" }; };
       } else if (ch.indexOf("cdb-cu-ax:") === 0) {

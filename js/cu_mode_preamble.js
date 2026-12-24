@@ -55,6 +55,23 @@ globalThis.__cdbCuDecide=function(i){
   var ann=wayland&&!!bin&&(backend!=="x11-bridge"||!!(tg&&tg.kind));
   return Object.freeze({v:1,mode:i.mode==="kwin-wayland"?"kwin-wayland":"regular",wayland:wayland,backend:backend,bin:bin||null,override:ov,target:tg?Object.freeze(tg):null,announceWayland:ann});
 };
+// ── wlroots-bridge without a compositor variable (issue #400) ───────────────
+// Can wlroots-bridge drive this session? doc = its `doctor` answer. Pure; used
+// by the probe below and by Settings -> Extra. Every check must hold, anything
+// missing or of another type is a no. session_match = virtual pointer, virtual
+// keyboard and screencopy are offered. foreign_toplevel_wlr (a version number,
+// null when not offered) is what says which app is in front; a compositor with
+// the list-only ext-foreign-toplevel-list cannot, and input would then reach
+// apps the user did not approve.
+globalThis.__cdbCuWlrootsVerdict=function(doc){
+  function no(w){return{ok:!1,why:w}}
+  if(!doc||typeof doc!=="object"||Array.isArray(doc))return no("wlroots-bridge doctor answered no JSON object");
+  if(doc.contract!==1)return no("wlroots-bridge doctor speaks another contract version than 1");
+  if(doc.backend_reachable!==!0)return no("wlroots-bridge did not reach the compositor"+(typeof doc.backend_error==="string"&&doc.backend_error?" ("+doc.backend_error.replace(/\s+/g," ").slice(0,200)+")":""));
+  if(doc.session_match!==!0)return no("the compositor does not offer virtual pointer, virtual keyboard and screencopy together");
+  if(!doc.globals||typeof doc.globals!=="object"||typeof doc.globals.foreign_toplevel_wlr!=="number")return no("the compositor does not offer wlr-foreign-toplevel-management, so the app in front cannot be checked");
+  return{ok:!0,why:""};
+};
 // Set once per process, never re-assigned; on a Wayland session one log line
 // says whether the computer tools are announced.
 function _cdbSetDecision(d){
@@ -167,6 +184,73 @@ try{
       globalThis.__cdbDiag("[claude-cu] "+name+" at "+bin+" cannot run ("+x.cause+")"+(x.hint?" - "+x.hint:"")+"; "+consequence);
       return "";
     });
+  }
+  // ── wlroots probe (issue #400) ─────────────────────────────────────────────
+  // `doctor` once, async, killed after DOCTOR_TIMEOUT_MS or when it prints more
+  // than DOCTOR_MAX_BYTES. Resolves to {doc} or {why}, never rejects. The limit
+  // is above the 5 s a doctor may take (docs/computer-use-bridge-contract.md):
+  // one that waits for a slow session bus at login still answers.
+  var DOCTOR_TIMEOUT_MS=6000,DOCTOR_MAX_BYTES=262144;
+  function _doctor(bin){
+    return new Promise(function(resolve){
+      var done=!1,out=[],size=0,err="",child,timer;
+      function fin(r){if(done)return;done=!0;clearTimeout(timer);resolve(r)}
+      function stop(why){if(done)return;try{child.kill("SIGKILL")}catch(e){}fin({why:why})}
+      try{child=_cp.spawn(bin,["doctor"],{stdio:["ignore","pipe","pipe"]})}catch(e){fin({why:"wlroots-bridge doctor could not be started ("+(e&&(e.code||e.message)||e)+")"});return}
+      timer=setTimeout(function(){stop("wlroots-bridge doctor gave no answer within "+DOCTOR_TIMEOUT_MS/1000+" s")},DOCTOR_TIMEOUT_MS);
+      // Out of file descriptors: Node returns a child without pipes and emits
+      // "error" later, so that listener comes first and the pipes are optional.
+      child.on("error",function(e){fin({why:"wlroots-bridge doctor could not be started ("+(e&&(e.code||e.message)||e)+")"})});
+      if(child.stdout)child.stdout.on("data",function(d){if(done)return;d=Buffer.from(d);size+=d.length;if(size>DOCTOR_MAX_BYTES)stop("wlroots-bridge doctor printed more than "+DOCTOR_MAX_BYTES+" bytes");else out.push(d)});
+      if(child.stderr)child.stderr.on("data",function(d){if(err.length<4096)err+=d});
+      child.on("close",function(code,sig){
+        if(done)return;
+        if(code!==0){var l=err.replace(/\s+/g," ").trim().slice(0,200);fin({why:"wlroots-bridge doctor failed ("+(sig?"killed by "+sig:"exit "+code)+(l?": "+l:"")+")"});return}
+        var doc;try{doc=JSON.parse(Buffer.concat(out).toString("utf8"))}catch(e){fin({why:"wlroots-bridge doctor answered no JSON"});return}
+        fin({doc:doc});
+      });
+    });
+  }
+  // binP: the --version probe. -> Promise of the frozen {ok, why}, never
+  // rejects. A WLROOTS_BRIDGE_BIN that did not resolve to itself is a no: the
+  // executor would use that path, not the bundled bridge asked here.
+  function _wlrootsProbe(binP){
+    globalThis.__cdbDiag("[claude-cu] wlroots probe: computerUseWlrootsProbe is on and no compositor variable is set - asking wlroots-bridge");
+    var comp="";
+    return binP.then(function(bin){
+      var f=_bridgeFail["wlroots-bridge"],ov=process.env.WLROOTS_BRIDGE_BIN;
+      if(!bin)return{ok:!1,why:f?"wlroots-bridge cannot run ("+f.cause+")":"wlroots-bridge not found"};
+      if(ov&&ov!==bin)return{ok:!1,why:"WLROOTS_BRIDGE_BIN is set to a file that cannot be executed"};
+      return _doctor(bin).then(function(r){
+        if(r.why)return{ok:!1,why:r.why};
+        var v=globalThis.__cdbCuWlrootsVerdict(r.doc);
+        if(v.ok===!0&&typeof r.doc.compositor==="string")comp=r.doc.compositor.replace(/\s+/g," ").slice(0,60);
+        return v;
+      });
+    }).then(function(v){return Object.freeze({ok:v.ok===!0,why:String(v.why||"")})},function(e){return Object.freeze({ok:!1,why:"the probe failed ("+(e&&e.message||e)+")"})}).then(function(p){
+      globalThis.__cdbDiag("[claude-cu] wlroots probe: "+(p.ok?"passed - wlroots-bridge serves this session (compositor "+(comp||"unknown")+")":"not passed - "+p.why+"; the fallback stays"));
+      return p;
+    });
+  }
+  // The setting. _cfgStrip / _cfgRead are strip / rd of __cuTargetRead below,
+  // which stays self-contained (two harnesses run it spliced out of this file).
+  function _cfgStrip(s){return String(s).replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,function(m,q){return q?q:""}).replace(/,(\s*[}\]])/g,"$1")}
+  // -> the object, null (absent), or {__err, raw} (there but not usable; raw =
+  // its text when it could be read, else undefined). No userData (no
+  // Electron app yet) = no file.
+  function _cfgRead(n){var p,raw;try{try{(globalThis.__cdbCfgMigrate||function(){})()}catch(me){}p=_rp.join(require("electron").app.getPath("userData"),n)}catch(pe){return null}try{raw=String(_rfs.readFileSync(p,"utf8"));var t=_cfgStrip(raw),v=t.trim()?JSON.parse(t):{};return v&&typeof v==="object"&&!Array.isArray(v)?v:{__err:"not a JSON object",raw:raw}}catch(e){return e&&e.code==="ENOENT"?null:{__err:e&&(e.code||e.message)||String(e),raw:raw}}}
+  // Settings -> Extra -> Computer Use, key computerUseWlrootsProbe: only a
+  // strict true is on. The same file rules as the background display below: the
+  // .jsonc wins, one that names the key but does not parse leaves it off, and
+  // a broken one without the key is skipped (__cuTargetRead logs that).
+  function _wlrootsProbeSetting(){
+    var K="computerUseWlrootsProbe",c=_cfgRead("claude-desktop-extra.jsonc");
+    if(c&&c.__err){
+      if(typeof c.raw==="string"&&c.raw.indexOf(K)>=0){globalThis.__cdbDiag("[claude-cu] wlroots probe: claude-desktop-extra.jsonc names "+K+" but does not parse ("+c.__err+") - the switch counts as off");return !1}
+      c=null;
+    }
+    var o=c&&Object.prototype.hasOwnProperty.call(c,K)?c:_cfgRead("claude-desktop-extra.json");
+    return !!o&&!o.__err&&o[K]===!0;
   }
   // ── background display (issue #300) ────────────────────────────────────────
   // Settings -> Extra -> Computer Use -> "Computer Use on a background display":
@@ -285,8 +369,26 @@ try{
   var _sessType=(process.env.XDG_SESSION_TYPE||"").toLowerCase();
   var _sessionCouldNeedX11=_sessType==="x11"||_sessType==="wayland"||!!process.env.WAYLAND_DISPLAY||!!process.env.DISPLAY;
   var _wlSess=_sessType==="wayland"||!!process.env.WAYLAND_DISPLAY;
-  var _isWlroots=_wlSess&&(!!process.env.SWAYSOCK||!!process.env.HYPRLAND_INSTANCE_SIGNATURE||!!process.env.NIRI_SOCKET||!!process.env.UMBRIEL_SOCKET);
+  var _wlrEnv=_wlSess&&(!!process.env.SWAYSOCK||!!process.env.HYPRLAND_INSTANCE_SIGNATURE||!!process.env.NIRI_SOCKET||!!process.env.UMBRIEL_SOCKET);
   var _isGnome=_wlSess&&_curDesk.indexOf("gnome")>=0;
+  // A Wayland compositor that sets none of the four variables can still offer
+  // what wlroots-bridge needs (labwc, Owlbox, issue #400). With the switch on
+  // the bridge itself is asked; with it off nothing here is spawned. Never on
+  // X11 (the executor's rule: XDG_SESSION_TYPE=x11 wins over WAYLAND_DISPLAY),
+  // GNOME, KDE (any version), with a background display, or in a forced kwin mode.
+  var _probeOn=!1;try{_probeOn=_wlrootsProbeSetting()}catch(pse){}
+  // A desktop that names itself sway or Hyprland without its variable is not
+  // asked either: the bridge could not reach the compositor's IPC for window
+  // positions there, so nothing could be masked or hit-tested. It keeps the
+  // fallback; _wlrLost says which variable is missing (_curDesk is lowercase).
+  // _wlrEligible: the probe applies here, whatever the switch says. Both are for
+  // the status row in Settings -> Extra too.
+  var _wlrOpen=_wlSess&&_sessType!=="x11"&&!_wlrEnv&&!_isGnome&&_curDesk.indexOf("kde")<0&&!_cuTgt&&envMode!=="kwin-wayland";
+  var _deskParts=_curDesk.split(":").map(function(s){return s.trim()});
+  var _wlrLost=!_wlrOpen?null:_deskParts.indexOf("sway")>=0?Object.freeze({desk:"sway",name:"SWAYSOCK"}):_deskParts.indexOf("hyprland")>=0?Object.freeze({desk:"Hyprland",name:"HYPRLAND_INSTANCE_SIGNATURE"}):null;
+  var _wlrEligible=_wlrOpen&&!_wlrLost;
+  if(_wlrLost&&_probeOn)globalThis.__cdbDiag("[claude-cu] wlroots probe: computerUseWlrootsProbe is on but does not apply: the desktop is named "+_wlrLost.desk+" and "+_wlrLost.name+" is not set in Claude's environment - start Claude from inside the session");
+  var _wlrAsk=_probeOn&&_wlrEligible;
   var _none=Promise.resolve("");
   var _kwinVerP=_none,_kwinP=_none;
   // Asked with a background display too: Quick write types on the user's own desktop.
@@ -303,9 +405,20 @@ try{
   // lands in __cuBridgeFail, which the executor's target resolver honours.
   var _tgtKind=_cuTgt&&!_cuTgt.invalid?_cuTgt.kind:"";
   var _x11P=_sessionCouldNeedX11||_tgtKind==="x11"?_runnable("x11-bridge","X11_BRIDGE_BIN","X11 input/screenshot + XWayland fallback unavailable"):_none;
-  var _wlrP=_isWlroots||_tgtKind==="wlroots"?_runnable("wlroots-bridge","WLROOTS_BRIDGE_BIN","wlroots-Wayland CU input/screenshot unavailable"):_none;
+  var _wlrP=_wlrEnv||_tgtKind==="wlroots"||_wlrAsk?_runnable("wlroots-bridge","WLROOTS_BRIDGE_BIN","wlroots-Wayland CU input/screenshot unavailable"):_none;
   var _gnP=_isGnome?_runnable("gnome-portal-bridge","GNOME_PORTAL_BRIDGE_BIN","GNOME-Wayland CU input/screenshot unavailable"):_none;
+  var _askP=_wlrAsk?_wlrootsProbe(_wlrP):null;
   var _res=await Promise.all([_kwinVerP,_kwinP,_x11P,_wlrP,_gnP]);
+  var _ask=_askP?await _askP:null;
+  // The one answer to "is this a wlroots-bridge session" (the executor's
+  // _isWlroots reads it). via: "env" = a compositor variable, "probe" = the
+  // bridge's doctor; eligible: the probe applies to this session, whatever the
+  // switch says; lost: {desk, name} of a sway / Hyprland variable that is not
+  // set, else null; probe: {ok, why}, null when it was not asked. Set once.
+  if(globalThis.__cdbCuWlroots===void 0){
+    globalThis.__cdbCuWlroots = Object.freeze({v:1,session:_wlrEnv||!!_ask&&_ask.ok===!0,via:_wlrEnv?"env":_ask&&_ask.ok===!0?"probe":null,setting:_probeOn,eligible:_wlrEligible,lost:_wlrLost,probe:_ask});
+  }
+  var _isWlroots=globalThis.__cdbCuWlroots.session===!0;
   var _m=_res[0].match(/(\d+)\.(\d+)(?:\.(\d+))?/);
   if(_m){_kwinVer=_m[0];var _maj=parseInt(_m[1],10),_min=parseInt(_m[2],10);_kwinOk=_maj>6||(_maj===6&&_min>=6)}
   globalThis.__cdbKwin66=_kwinOk; // for js/quick_write_wayland.js, whatever Computer Use uses
@@ -319,7 +432,8 @@ try{
   globalThis.__cuKwinMode=_mode==="kwin-wayland";
   // x11-bridge serves the regular (non-kwin-wayland) executor: X11 sessions,
   // and the XWayland input/screenshot backend on Wayland sessions where ydotool
-  // is unavailable. wlroots-bridge (Sway/Hyprland/Niri/Umbriel) and gnome-portal-bridge
+  // is unavailable. wlroots-bridge (Sway/Hyprland/Niri/Umbriel, or a compositor
+  // the wlroots probe passed) and gnome-portal-bridge
   // (GNOME Wayland) are the first-party backends for those session types.
   // Skipped in kwin-wayland mode (that path uses kwin-portal-bridge). A bridge
   // that is present but cannot run was already logged by _runnable.
@@ -352,6 +466,8 @@ try{
 }catch(_cdbE){
   // The decision 4g reads must exist even when the preamble fails: nothing is
   // announced on Wayland. The error still reaches upstream's ready handler.
+  // Without a decision a probe's yes must not stand either.
+  if(globalThis.__cdbCuDecision===void 0)try{delete globalThis.__cdbCuWlroots}catch(_cdbE3){}
   try{var _cst=process.env.XDG_SESSION_TYPE;_cdbSetDecision(Object.freeze({v:1,mode:globalThis.__cuKwinMode===!0?"kwin-wayland":"regular",wayland:_cst?_cst==="wayland":!!process.env.WAYLAND_DISPLAY,backend:"none",bin:null,override:null,target:null,announceWayland:!1}))}catch(_cdbE2){}
   throw _cdbE;
 }

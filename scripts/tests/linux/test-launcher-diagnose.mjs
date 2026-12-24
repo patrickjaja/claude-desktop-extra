@@ -1659,6 +1659,224 @@ safe("QW", () => {
   check("qw COSMIC", r.out.includes("desktop = COSMIC\nprovider = nobody\n") && r.out.includes("not available: this package has no Quick write backend for this desktop\n"), true);
 });
 
+// ---------------------------------------------------------------- D17
+// Issue #400: on a Wayland session that names no wlroots compositor the app can
+// ask wlroots-bridge's doctor (setting computerUseWlrootsProbe, default off).
+// --diagnose must mark the same bridge, and exactly one.
+console.log("D17: --diagnose marks the bridge the app uses on a labwc-like session");
+safe("D17", () => {
+  const root = join(scratch, "d17");
+  const GOOD = { contract: 1, bridge: "wlroots-bridge", backend: "wlroots", session_match: true, backend_reachable: true,
+    backend_error: null, session_supported: false, globals: { foreign_toplevel_wlr: 3, foreign_toplevel_ext: 1 } };
+  let n = 0;
+  // o: doctor (object, or a string printed as is), exit, settings (.json
+  // object) or json (text), jsonc (text), env, wlroots (script override),
+  // noWlroots (the bundled bridge is absent).
+  const run = (o = {}) => {
+    const dir = join(root, String(++n));
+    const home = join(dir, "home");
+    const conf = join(home, ".config", "Claude");
+    mkdirSync(conf, { recursive: true });
+    if (o.settings) writeFileSync(join(conf, "claude-desktop-extra.json"), JSON.stringify(o.settings));
+    if (o.jsonc) writeFileSync(join(conf, "claude-desktop-extra.jsonc"), o.jsonc);
+    if (o.json) writeFileSync(join(conf, "claude-desktop-extra.json"), o.json);
+    const calls = join(dir, "calls");
+    const doc = typeof o.doctor === "string" ? o.doctor : JSON.stringify(o.doctor || GOOD, null, 2);
+    const electron = fakeTree(join(dir, "tree"), {
+      "x11-bridge": "#!/bin/sh\necho 'x11-bridge 0.1.0'\n",
+      "wlroots-bridge": o.wlroots || `#!/bin/sh\ncase "$1" in --version) echo 'wlroots-bridge 0.1.0';; doctor) echo doctor >> ${calls}; cat <<'JSON'\n${doc}\nJSON\nexit ${o.exit || 0};; *) exit 2;; esac\n`,
+    });
+    if (o.noWlroots) rmSync(join(dir, "tree", "resources", "wlroots-bridge"));
+    const r = spawnSync(BASH, [o.launcher || launcherPath, "--diagnose"], {
+      env: { PATH: o.path || "/usr/bin:/bin", HOME: home, CLAUDE_ELECTRON: electron, XDG_RUNTIME_DIR: join(dir, "run"),
+             XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-9", XDG_CURRENT_DESKTOP: "labwc:wlroots", ...(o.env || {}) },
+      encoding: "utf8", timeout: 90000 });
+    const out = r.stdout || "";
+    const used = out.split("\n").filter((l) => / runs = .*\(used on this session\)$/.test(l)).map((l) => l.split(" ")[0]).join(",");
+    const notes = out.split("\n").filter((l) => /computerUseWlrootsProbe/.test(l));
+    const doctors = existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").length : 0;
+    const runs = out.split("\n").filter((l) => / runs = /.test(l)).map((l) => l.replace(/\(\/[^)]*\/resources\//, "(<res>/"));
+    const said = out.split("\n").filter((l) => /computerUseWlrootsProbe|can serve this session/.test(l)).length;
+    return { status: r.status, out, used, notes, doctors, runs, said };
+  };
+  const HINT = "  wlroots-bridge can serve this session: switch it on in Settings -> Extra -> Computer Use (computerUseWlrootsProbe)";
+  const ON = { computerUseWlrootsProbe: true };
+  let r = run();
+  check("setting off: exit 0, x11-bridge is the session's bridge", `${r.status} ${r.used}`, "0 x11-bridge");
+  check("setting off, doctor would pass: one hint line", r.notes.join("\n"), HINT);
+  check("setting off: the hint follows the wlroots-bridge line",
+    r.out.includes(`\nwlroots-bridge runs = ok wlroots-bridge 0.1.0\n${HINT}\n`), true);
+  const offDoctors = r.doctors;
+  check("setting off: doctor is asked once", offDoctors, 1);
+  r = run({ settings: ON });
+  check("setting on, passing doctor: wlroots-bridge is marked too", r.used, "x11-bridge,wlroots-bridge");
+  check("setting on, passing doctor: no note", r.notes.length, 0);
+  check("setting on: doctor is asked once", r.doctors, 1);
+  check("setting on: the doctor section still reports it", /\[wlroots-bridge\] .*\n {2}doctor: contract=1 /.test(r.out), true);
+  r = run({ jsonc: '{\n  // mine\n  "computerUseWlrootsProbe": true,\n}\n' });
+  check("setting on in the .jsonc (comment, trailing comma)", r.used, "x11-bridge,wlroots-bridge");
+  r = run({ settings: ON, jsonc: '{ "computerUseWlrootsProbe": false }' });
+  check(".jsonc false wins over .json true", r.used, "x11-bridge");
+  r = run({ settings: { computerUseWlrootsProbe: "true" } });
+  check('setting "true" (a string) is off', `${r.used} ${r.notes.join("\n")}`, `x11-bridge ${HINT}`);
+  r = run({ settings: ON, jsonc: '{ "computerUseWlrootsProbe": "true" }' });
+  check("a non-boolean in the .jsonc wins and is off", r.used, "x11-bridge");
+
+  const bad = (label, o, why) => {
+    const x = run({ settings: ON, ...o });
+    check(`setting on, ${label}: fallback marked`, x.used, "x11-bridge");
+    check(`setting on, ${label}: the failed check is named`, x.notes.length === 1 && why.test(x.notes[0]), true);
+    const off = run(o);
+    check(`setting off, ${label}: no hint`, `${off.status} ${off.notes.length} ${off.used}`, "0 0 x11-bridge");
+  };
+  bad("session_match false", { doctor: { ...GOOD, session_match: false } }, /is not used: .*session_match is not true/);
+  bad("backend_reachable false", { doctor: { ...GOOD, backend_reachable: false } }, /backend_reachable is not true/);
+  bad("foreign_toplevel_wlr null", { doctor: { ...GOOD, globals: { foreign_toplevel_wlr: null, foreign_toplevel_ext: 1 } } }, /foreign_toplevel_wlr is not a number/);
+  bad("contract 2", { doctor: { ...GOOD, contract: 2 } }, /contract is not 1/);
+  bad("doctor exits non-zero", { exit: 1 }, /doctor failed \(exit 1\)/);
+  bad("doctor prints garbage", { doctor: '{"contract":1, truncated' }, /doctor printed no JSON object/);
+  bad("wlroots-bridge cannot run", { wlroots: "#!/bin/sh\nexit 1\n" }, /is not used: wlroots-bridge cannot run/);
+
+  for (const desk of ["GNOME", "KDE"]) {
+    const env = { XDG_CURRENT_DESKTOP: desk };
+    const off = run({ env }), on = run({ env, settings: ON });
+    check(`${desk}: the setting changes no mark and adds no note`,
+      `${on.used === off.used} ${off.notes.length + on.notes.length} ${/(^|,)wlroots-bridge/.test(on.used)}`, "true 0 false");
+  }
+  for (const v of ["SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NIRI_SOCKET", "UMBRIEL_SOCKET"]) {
+    r = run({ env: { [v]: "/x" }, settings: ON });
+    check(`${v}: marks as before, no note`, `${r.used} ${r.notes.length}`, "x11-bridge,wlroots-bridge 0");
+  }
+  // Sessions the probe never touches: nothing is said about it, and the `runs =`
+  // lines are the ones the release before the probe (v19.56994.1-3) prints.
+  const USED = " (used on this session)";
+  const released = (wlrootsUsed) => [
+    `x11-bridge runs = ok x11-bridge 0.1.0${USED}`,
+    `wlroots-bridge runs = ok wlroots-bridge 0.1.0${wlrootsUsed ? USED : ""}`,
+    "gnome-portal-bridge runs = MISSING (<res>/gnome-portal-bridge)",
+    "kwin-portal-bridge runs = MISSING (<res>/kwin-portal-bridge)",
+  ].join("\n");
+  const X11 = { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" };
+  for (const [label, env, wlrootsUsed] of [
+    ["sway", { XDG_CURRENT_DESKTOP: "sway", SWAYSOCK: "/x" }, true],
+    ["GNOME", { XDG_CURRENT_DESKTOP: "GNOME" }, false],
+    ["KDE", { XDG_CURRENT_DESKTOP: "KDE" }, false],
+    ["niri", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, true],
+    ["x11 type with WAYLAND_DISPLAY", X11, false],
+    ["x11 type with WAYLAND_DISPLAY and SWAYSOCK", { ...X11, SWAYSOCK: "/x" }, true],
+    ["x11 type with WAYLAND_DISPLAY on GNOME", { ...X11, XDG_CURRENT_DESKTOP: "GNOME" }, false],
+    ["CLAUDE_CU_MODE=kwin-wayland on labwc", { CLAUDE_CU_MODE: "kwin-wayland" }, false],
+  ]) {
+    for (const [state, settings] of [["off", undefined], ["on", ON]]) {
+      const x = run({ env, settings });
+      check(`${label}, switch ${state}: nothing said about the probe`, `${x.status} ${x.said}`, "0 0");
+      check(`${label}, switch ${state}: the released runs = lines`, x.runs.join("\n"), released(wlrootsUsed));
+    }
+  }
+  // A desktop named sway or Hyprland without its variable: said, never probed.
+  const lost = (desk, name) => `  the desktop is named ${desk} but ${name} is not set in this environment: on ${desk}, start Claude Desktop from inside the session; on another compositor the desktop has to carry its own name for the switch computerUseWlrootsProbe to apply`;
+  for (const [current, desk, name] of [["sway:wlroots", "sway", "SWAYSOCK"], ["Hyprland", "Hyprland", "HYPRLAND_INSTANCE_SIGNATURE"],
+                                       ["hyprland", "Hyprland", "HYPRLAND_INSTANCE_SIGNATURE"]]) {
+    const env = { XDG_CURRENT_DESKTOP: current };
+    for (const [state, settings] of [["off", undefined], ["on", ON]]) {
+      const x = run({ env, settings });
+      check(`${current} without ${name}, switch ${state}: the one line`, x.notes.join("\n"), lost(desk, name));
+      check(`${current} without ${name}, switch ${state}: no probe mark, no hint`,
+        `${x.used} ${x.out.includes("can serve this session")}`, "x11-bridge false");
+    }
+    r = run({ env: { ...env, [name]: "/x" }, settings: ON });
+    check(`${current} with ${name}: no line, wlroots-bridge marked`, `${r.said} ${r.used}`, "0 x11-bridge,wlroots-bridge");
+  }
+  // The app trims each part of the desktop name.
+  for (const [current, desk, name] of [[" sway", "sway", "SWAYSOCK"], ["sway ", "sway", "SWAYSOCK"], ["\tsway", "sway", "SWAYSOCK"],
+                                       ["foo: Hyprland", "Hyprland", "HYPRLAND_INSTANCE_SIGNATURE"]]) {
+    for (const [state, settings] of [["off", undefined], ["on", ON]]) {
+      const x = run({ env: { XDG_CURRENT_DESKTOP: current }, settings });
+      check(`${JSON.stringify(current)}, switch ${state}: the line, no mark, no hint`,
+        `${x.notes.join("\n") === lost(desk, name)} ${x.used} ${x.out.includes("can serve this session")}`, "true x11-bridge false");
+    }
+  }
+  // The session type's case is the app's to ignore.
+  const typeOnly = { XDG_SESSION_TYPE: "Wayland", WAYLAND_DISPLAY: "" };
+  r = run({ env: typeOnly, settings: ON });
+  check('XDG_SESSION_TYPE="Wayland" without WAYLAND_DISPLAY: probed', /(^|,)wlroots-bridge/.test(r.used), true);
+  r = run({ env: { ...typeOnly, XDG_CURRENT_DESKTOP: "sway" } });
+  check('XDG_SESSION_TYPE="Wayland" without WAYLAND_DISPLAY, sway-named: the line', r.notes.join("\n"), lost("sway", "SWAYSOCK"));
+  // "X11" with WAYLAND_DISPLAY is not an explicit x11 to the launcher: it hands
+  // the app XDG_SESSION_TYPE=wayland, so the report answers for that.
+  r = run({ env: { XDG_SESSION_TYPE: "X11" }, settings: ON });
+  check('XDG_SESSION_TYPE="X11" with WAYLAND_DISPLAY: passed to the app as wayland, probed',
+    `${r.out.includes("XDG_SESSION_TYPE = wayland (as passed to the app; raw from the session: X11)")} ${/(^|,)wlroots-bridge/.test(r.used)}`, "true true");
+  r = run({ env: { XDG_CURRENT_DESKTOP: "swaybar-demo" }, settings: ON });
+  check("swaybar-demo is not sway: probed as any other desktop", `${r.said} ${r.used}`, "0 x11-bridge,wlroots-bridge");
+  r = run({ env: { XDG_CURRENT_DESKTOP: "sway" }, settings: { computerUseBackgroundDisplay: { enabled: true, kind: "x11", display: ":99" } } });
+  check("sway-named with a background display: no line", r.said, 0);
+  // The app's JSON.parse refuses NaN and Infinity, in the settings and in doctor.
+  r = run({ json: '{ "computerUseWlrootsProbe": true, "x": NaN }' });
+  check("NaN in the .json: the file counts for nothing", r.used, "x11-bridge");
+  r = run({ json: '{ "computerUseWlrootsProbe": true, "x": -Infinity }' });
+  check("-Infinity in the .json: the file counts for nothing", r.used, "x11-bridge");
+  r = run({ settings: ON, jsonc: '{ "computerUseWlrootsProbe": true, "x": Infinity }' });
+  check("Infinity in a .jsonc that names the key: off", r.used, "x11-bridge");
+  r = run({ settings: ON, jsonc: '{ "computerUseWlrootsProbe": true, "x": NaN }' });
+  check("NaN in a .jsonc that names the key: off", r.used, "x11-bridge");
+  for (const word of ["NaN", "Infinity"]) {
+    r = run({ settings: ON, doctor: JSON.stringify(GOOD).replace(/}$/, `,"x":${word}}`) });
+    check(`${word} in the doctor JSON: not used, said`, `${r.used} ${/doctor printed no JSON object$/.test(r.notes.join("\n"))}`, "x11-bridge true");
+  }
+  // No bundled bridge at all.
+  r = run({ noWlroots: true, settings: ON });
+  check("bundled bridge missing, switch on: said", r.notes.join("\n"),
+    "  computerUseWlrootsProbe is on, but wlroots-bridge is not used: wlroots-bridge is missing");
+  r = run({ noWlroots: true });
+  check("bundled bridge missing, switch off: nothing said", `${r.status} ${r.said}`, "0 0");
+  // An override that does not resolve or run: the app never asks the bundled bridge instead.
+  const broken = join(root, "broken-bridge");
+  writeExe(broken, "#!/bin/sh\nexit 1\n");
+  for (const [label, bin, why] of [["missing", join(root, "nope"), /is not used: WLROOTS_BRIDGE_BIN is set to a file that cannot be executed$/],
+                                   ["cannot run", broken, /is not used: wlroots-bridge cannot run \(WLROOTS_BRIDGE_BIN=.*broken-bridge\)$/]]) {
+    const env = { WLROOTS_BRIDGE_BIN: bin };
+    const on = run({ env, settings: ON }), off = run({ env });
+    check(`override ${label}, switch on: no mark, the override is named`,
+      `${/(^|,)wlroots-bridge/.test(on.used)} ${on.notes.length === 1 && why.test(on.notes[0])}`, "false true");
+    check(`override ${label}, switch off: no hint`, off.notes.length, 0);
+  }
+  // Without a python3 that works the switch cannot be read.
+  const bins = (name, python) => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    for (const d of ["/usr/bin", "/bin"]) {
+      for (const t of readdirSync(d)) {
+        if (/^python/.test(t)) continue;
+        try { symlinkSync(join(d, t), join(dir, t)); } catch (e) { if (e.code !== "EEXIST") throw e; }
+      }
+    }
+    if (python) writeExe(join(dir, "python3"), python);
+    return dir;
+  };
+  // The launcher adds /usr/bin to any PATH, so "missing" takes a copy that does not.
+  const bare = join(root, "launcher-bare-path.sh");
+  const addsDirs = /^for _d in \/usr\/local\/bin \/usr\/bin [^\n]*; do$/m;
+  check("the launcher line that adds the system folders is where expected", addsDirs.test(launcherSrc), true);
+  writeFileSync(bare, launcherSrc.replace(addsDirs, "for _d in; do"));
+  for (const [label, path, launcher, why] of [["missing", bins("nopython", ""), bare, "python3 is needed to read claude-desktop-extra.json"],
+                                              ["failing", bins("badpython", "#!/bin/sh\nexit 1\n"), launcherPath, "the settings files could not be read"]]) {
+    r = run({ path, launcher, settings: ON });
+    check(`python3 ${label}: said as unknown, nothing claimed`, `${r.used} | ${r.notes.join("\n")}`,
+      `x11-bridge |   computerUseWlrootsProbe = unknown (${why})`);
+  }
+  // The contract lets doctor take 5 s; the probe waits 6.
+  r = run({ settings: ON, wlroots: `#!/bin/sh\ncase "$1" in --version) echo 'wlroots-bridge 0.1.0';; doctor) sleep 4; echo '${JSON.stringify(GOOD)}';; *) exit 2;; esac\n` });
+  check("doctor answering after 4 s still counts", r.used, "x11-bridge,wlroots-bridge");
+  const target = { computerUseBackgroundDisplay: { enabled: true, kind: "x11", display: ":99" } };
+  r = run({ settings: { ...ON, ...target } });
+  check("background display: no probe, no note", `${r.used} ${r.notes.length}`, "x11-bridge 0");
+  r = run({ env: { NIRI_SOCKET: "/x" }, settings: target });
+  check("background display on a niri session: marks as before", r.used, "x11-bridge,wlroots-bridge");
+  r = run({ env: { XDG_SESSION_TYPE: "x11", WAYLAND_DISPLAY: "", DISPLAY: ":0" }, settings: ON });
+  check("X11 session: x11-bridge only, no probe", `${r.used} ${r.notes.length}`, "x11-bridge 0");
+});
+
 rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${failures.length} failed`);
 if (failures.length) {

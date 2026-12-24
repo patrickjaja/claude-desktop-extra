@@ -4,6 +4,13 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-24
 
+### Computer Use on other compositors with the wlroots protocols (#400)
+
+- **New switch, off by default:** Settings -> Extra -> Computer Use -> Options -> **Use wlroots-bridge on other Wayland compositors**, for Wayland compositors other than sway, Hyprland, niri and Umbriel that offer the wlroots protocols (measured on labwc and Owlbox). Claude can then type and click in native Wayland apps, take screenshots and list and activate windows there. Restart to apply; not used on GNOME or KDE ([details](docs/computer-use.md#wlroots-bridge-on-other-wayland-compositors)).
+- **What such a session does not get,** as on niri and Umbriel: screenshots are not filtered by app, clicks are not checked against the window under them, and there is no Escape stop key (a custom Stop shortcut works). Cloud Cowork and Dispatch are offered the computer tools there too.
+- **With the switch off** nothing changes. Where `wlroots-bridge` could serve the session, Settings -> Extra -> Computer Use and `claude-desktop --diagnose` say so and name the switch. On a desktop named sway or Hyprland whose variable did not reach the app, the same two places say so.
+- **24-bit screenshots in `wlroots-bridge`:** screenshots and zoom work where the compositor offers only a `BGR888` / `RGB888` screencopy format, as wlroots does with the GLES2 renderer on NVIDIA's driver (patrickjaja/wlroots-bridge#4). Checked by unit tests, not on NVIDIA hardware.
+
 ### Quick write: choose between Anthropic's version and this package's (#394)
 
 - **A choice where both versions exist** (KDE Plasma 6.6+, GNOME 48 to 50): Settings -> Desktop app -> Quick write -> rainbow Extra button -> "Who provides Quick write on this desktop". Saved per desktop, applied by a restart. Without a choice nothing changes: this package's version on KDE Plasma, Anthropic's on GNOME ([details](docs/quick-write.md#choosing-the-version)). `claude-desktop --diagnose` says who provides it and who chose.
