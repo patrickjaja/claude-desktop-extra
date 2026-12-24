@@ -20,6 +20,7 @@ Args: `$ARGUMENTS` (`force` / `no-force` override the auto-decision; empty = dec
 ## Versioning semantics (format: `{upstream}-{pkgrel}`)
 - **New upstream version** (`.upstream-version` was bumped by `/update`): pkgrel resets to **1** automatically. This is the plain non-force run.
 - **Re-release at the same upstream version**: pkgrel auto-increments (CI counts existing releases). This needs `force_rebuild=true`. It does not matter whether the change was a patch (new patched payload) or packaging-only (launcher, .desktop, packaging scripts) - **both simply bump pkgrel**; the *kind* of change belongs in the CHANGELOG entry and the release notes, not in the version.
+- **A plain non-force run for a version that is already released is refused** by CI (`check-version`, step "Refuse to overwrite an existing release"): it would rebuild pkgrel 1 over the existing release and move every channel back to it. So `no-force` only works for a version that has no release yet.
 - pkgrel is never chosen by hand. CI computes it (counts existing releases) and, after publishing, stamps it into `packaging/nix/package.nix` alongside `version` and the tarball `hash` - Nix consumers fetch from the release's own immutable tag (`v<upstream>` for pkgrel 1, `v<upstream>-<pkgrel>` otherwise; assets are never overwritten, issue #214). The pkgrel/hash literals in package.nix are CI-managed; never edit them manually.
 
 ## Steps

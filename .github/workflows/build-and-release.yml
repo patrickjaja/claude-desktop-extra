@@ -97,6 +97,7 @@ jobs:
       make_latest: ${{ steps.pkgrel.outputs.make_latest || steps.pr-defaults.outputs.make_latest }}
       changelog: ${{ steps.git_changelog.outputs.content }}
       should_build: ${{ steps.decide.outputs.should_build }}
+      overwrite_refused: ${{ steps.overwrite-guard.outcome == 'failure' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -192,6 +193,24 @@ jobs:
           else
             echo "needs_update=false" >> $GITHUB_OUTPUT
             echo "Version unchanged"
+          fi
+
+      # A manual run for an already released version needs force_rebuild, which
+      # publishes the next package release. Without it the run would rebuild
+      # package release 1, overwrite that release and move every channel back to it.
+      - name: Refuse to overwrite an existing release
+        id: overwrite-guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NEEDS_UPDATE: ${{ steps.check.outputs.needs_update }}
+          FORCE: ${{ github.event.inputs.force_rebuild }}
+          AUTO_PR: ${{ github.event.inputs.auto_pr }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$NEEDS_UPDATE" != "true" ] && \
+             [ "$FORCE" != "true" ] && [ "$AUTO_PR" != "true" ]; then
+            echo "::error::v${VERSION} is already released and force_rebuild is off. This run would rebuild it as package release 1 and overwrite the existing release. Start it with force_rebuild=true to publish a new package release."
+            exit 1
           fi
 
       - name: Determine package release number
@@ -3359,7 +3378,9 @@ jobs:
 
   notify-version-issue-failure:
     needs: [check-version, build-tarball, build-aarch64-tarball, lint-scripts, package-appimage, package-deb, package-rpm, test-nix, generate-pkgbuild, test-pkgbuild, release, deploy-rpm-repo, deploy-pages, verify-install-channels]
-    if: failure() && github.event_name == 'workflow_dispatch' && github.event.inputs.auto_pr != 'true'
+    # Not for a run refused by the overwrite guard: that version is already
+    # released, so there is nothing to report or to fix with /update.
+    if: failure() && github.event_name == 'workflow_dispatch' && github.event.inputs.auto_pr != 'true' && needs.check-version.outputs.overwrite_refused != 'true'
     runs-on: ubuntu-latest
     permissions:
       issues: write
