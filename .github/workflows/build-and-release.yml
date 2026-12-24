@@ -50,7 +50,8 @@ concurrency:
 #         │                  ├── package-rpm      (matrix: x86_64, aarch64)
 #         │                  ├── test-nix
 #         │                  └── generate-pkgbuild ──► test-pkgbuild (matrix: x86_64, aarch64;
-#         │                          │                                makepkg + namcap, uploads
+#         │                          │                                makepkg + namcap + depends
+#         │                          │                                owner check, uploads
 #         │                          │                                the real .pkg.tar.zst)
 #         │                  release (needs all above — workflow_dispatch, NOT auto_pr)
 #         │                          │
@@ -347,6 +348,12 @@ jobs:
 
       - name: Offline test of the auto-update publish script
         run: bash scripts/tests/ci/test-auto-update-publish.sh
+
+      - name: Offline test of the Arch depends check
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libarchive-tools  # bsdtar
+          bash scripts/tests/ci/test-check-arch-depends.sh
 
       - name: Validate .desktop files
         run: |
@@ -1968,7 +1975,8 @@ jobs:
   # Since we ship our own signed pacman repository on the release assets
   # instead of the AUR, the package this job builds IS the shipped
   # artifact - so it is uploaded, and every existing gate (namcap,
-  # pacman -U, xvfb launch) still has to pass before it can be released.
+  # scripts/check-arch-depends.sh, pacman -U, xvfb launch) still has to pass
+  # before it can be released.
   #
   # Why a matrix over the existing job rather than a separate second job:
   # the PKGBUILD compiles NOTHING (it only extracts the prebuilt tarball
@@ -2084,6 +2092,7 @@ jobs:
             --tmpfs /tmp/cross-device:exec,size=2g \
             -e TARGET_ARCH \
             -v /tmp/pkgbuild-test:/input:ro \
+            -v "$(pwd)/scripts:/s:ro" \
             -v "$(pwd)/dist:/output" \
             archlinux:base-devel \
             bash -c '
@@ -2173,6 +2182,18 @@ jobs:
               fi
               echo "namcap passed (no dependency errors)"
 
+              echo ""
+              echo "=== Every linked library has its owner in depends ==="
+              # namcap accepts a library that is only reachable through another
+              # package, so it stays silent when Arch splits or renames one
+              # (gcc-libs, #402). The packages from depends are installed here
+              # (makepkg -s), for aarch64 as their x86_64 builds with the same
+              # package names and sonames.
+              if ! bash /s/check-arch-depends.sh "$PKG"; then
+                echo "::error::check-arch-depends.sh failed for the $TARGET_ARCH package (reason above)"
+                exit 1
+              fi
+
               # ── Install + launch smoke test (x86_64 only) ────────────────
               # This is the real pre-release gate: does the package actually
               # install and start on a clean Arch system? pacman -U resolves the
@@ -2185,13 +2206,13 @@ jobs:
               # Neither step is possible for the aarch64 package inside this
               # amd64 container (pacman refuses a foreign-arch package and the
               # arm64 Electron binary cannot execute), so they are skipped for
-              # that leg only - makepkg + namcap + the architecture assertions
-              # above remain its gate.
+              # that leg only - makepkg + namcap + the depends check + the
+              # architecture assertions above remain its gate.
               if [ "$TARGET_ARCH" != "x86_64" ]; then
                 echo ""
                 echo "=== Skipping pacman -U + xvfb launch smoke test ($TARGET_ARCH) ==="
                 echo "Cannot install or execute an $TARGET_ARCH package in an amd64 container."
-                echo "makepkg + namcap + the .PKGINFO/ELF assertions above are the $TARGET_ARCH gate."
+                echo "makepkg + namcap + the depends check + the .PKGINFO/ELF assertions above are the $TARGET_ARCH gate."
               else
                 echo ""
                 echo "=== Installing built package (resolves depends() via pacman) ==="

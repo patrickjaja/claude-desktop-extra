@@ -8,7 +8,7 @@
 
 ## Dependencies
 
-`depends` is grounded in `objdump -p | grep NEEDED` of every ELF the package ships (the bundled Electron's main binary, `chrome_crashpad_handler`, the bundled virtiofsd, node-pty's `pty.node`) plus the official `.deb`'s control Depends.
+`depends` is grounded in `objdump -p | grep NEEDED` of every ELF the package ships (the bundled Electron's main binary, `chrome_crashpad_handler`, the bundled virtiofsd, node-pty's `pty.node`) plus the official `.deb`'s control Depends. `scripts/check-arch-depends.sh <package>` enforces the linked part in CI and locally: the package that owns each linked library must be named in `depends` itself, not only reachable through another package.
 
 - `libcap-ng` and `libseccomp`: linked by the bundled virtiofsd the official `.deb` ships at `resources/virtiofsd` (the package ships it at the same upstream position).
 - `libsecret`: dlopened by Chromium's os_crypt for keyring credential storage. It is not in NEEDED but it is required; upstream declares `libsecret-1-0`.
