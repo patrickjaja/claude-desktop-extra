@@ -108,7 +108,8 @@ for i in "${!SUITES[@]}"; do
         # headless browser, which can hang in an environment the author never saw)
         # must fail THIS suite, not stall the whole job: without this a single stuck
         # harness burned a 6h GitHub workflow timeout instead of reporting a failure.
-        # Generous on purpose - the slowest suite here runs well under a minute.
+        # Generous on purpose: linux/test-quick-write-adapter.mjs, a long one, takes about
+        # 50 s alone and about 70 s on two busy cores.
         out=$(timeout --kill-after=30s "${FEATURE_TEST_TIMEOUT:-600}" node "$suite" 2>&1) && rc=0 || rc=$?
         printf '%s\n' "$out" > "$WORK_DIR/$i.out"
         printf '%s\n' "$rc" > "$WORK_DIR/$i.rc"
