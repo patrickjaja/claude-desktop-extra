@@ -1,0 +1,78 @@
+name: Verify install channels
+
+# The one definition of the install test: install the PUBLISHED packages the
+# way a user does, with the README's own commands, in fresh containers.
+# Called by build-and-release.yml (after every release) and by
+# weekly-install-test.yml (once a week, against the latest release).
+#
+# Keep this file to jobs that always run and only read. In a called workflow
+#   - a job that asks for more than the caller grants stops the caller's whole
+#     run from starting, even when its `if:` is false;
+#   - a skipped job makes the caller's later jobs (close-version-issue) skip.
+# Anything only one caller needs belongs in that caller.
+#
+# scripts/verify-install-channel.sh reads the commands from README.md, so the
+# docs and the check cannot drift. The package jobs install the files they just
+# built and cannot see channel breakage: a flake without flake.lock builds from
+# a checkout while `nix run github:...` fails for users (#278).
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version the channels must deliver (e.g. 19.56994.1)'
+        required: true
+        type: string
+      pkgrel:
+        description: 'Package release the channels must deliver (e.g. 4)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { channel: apt,    image: "ubuntu:22.04" }
+          - { channel: apt,    image: "ubuntu:24.04" }
+          - { channel: apt,    image: "debian:12" }
+          - { channel: dnf,    image: "fedora:latest" }
+          - { channel: dnf,    image: "rockylinux:9" }
+          - { channel: pacman, image: "archlinux:latest" }
+          - { channel: aur,    image: "archlinux:latest" }
+          - { channel: nix,    image: "nixos/nix:latest" }
+    # weekly-install-test.sh finds the failed rows by this name.
+    name: verify-install-channels (${{ matrix.channel }}, ${{ matrix.image }})
+    steps:
+      - name: Checkout repository (latest master, README as published)
+        uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - name: Use public DNS when the runner cannot resolve Ubuntu's mirrors
+        run: bash scripts/ci-dns-fallback.sh
+
+      # Retries cover Pages/CDN propagation after deploy-pages.
+      - name: Install from the published ${{ matrix.channel }} channel
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ inputs.version }}
+          PKGREL: ${{ inputs.pkgrel }}
+        run: |
+          for i in 1 2 3 4 5; do
+            if docker run --rm \
+                -v "$PWD/scripts:/s:ro" -v "$PWD/README.md:/README.md:ro" \
+                "$IMAGE" bash /s/verify-install-channel.sh "$CHANNEL" "$VERSION" "$PKGREL" /README.md; then
+              exit 0
+            fi
+            [ "$i" = 5 ] && break
+            echo "Attempt $i/5 failed (Pages/CDN may still be propagating), retrying in 120s..."
+            sleep 120
+          done
+          echo "::error::$CHANNEL on $IMAGE did not install ${VERSION}-${PKGREL} with the README command"
+          exit 1

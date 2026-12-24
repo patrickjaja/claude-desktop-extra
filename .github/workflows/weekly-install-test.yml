@@ -1,0 +1,86 @@
+name: Weekly install test
+
+# A distro can break a published package between two of our releases (#402:
+# Arch drops a package ours depends on). Once a week, run the install test the
+# release runs against the latest published release. A failure opens one issue
+# (or comments on the open one); the next green run closes it.
+on:
+  schedule:
+    - cron: '17 5 * * 1'   # Monday 05:17 UTC
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to test, e.g. 19.56994.1 (empty = latest release; set pkgrel too)'
+        required: false
+        type: string
+        default: ''
+      pkgrel:
+        description: 'Package release to test, e.g. 4 (set together with version)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Own group: never cancels or holds up a release run.
+concurrency:
+  group: weekly-install-test
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      pkgrel: ${{ steps.resolve.outputs.pkgrel }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Resolve the release to test
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          PKGREL: ${{ inputs.pkgrel }}
+        run: |
+          OUT=$(bash .github/scripts/weekly-install-test.sh resolve)
+          echo "$OUT"
+          echo "$OUT" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: resolve
+    uses: ./.github/workflows/verify-install-channels.yml
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      pkgrel: ${{ needs.resolve.outputs.pkgrel }}
+
+  report:
+    needs: [resolve, verify]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read    # sparse checkout of .github/scripts
+      actions: read     # which rows of this run failed
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          PKGREL: ${{ needs.resolve.outputs.pkgrel }}
+          RESOLVE_RESULT: ${{ needs.resolve.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+        run: bash .github/scripts/weekly-install-test.sh report
