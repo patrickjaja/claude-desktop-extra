@@ -13,7 +13,7 @@
 # One sub-patch:
 #   A  js/cowork_device_icon_web_main.js, with js/cowork_device_icon_web_page.js
 #      embedded as a string, injected after the bundle's "use strict"; (the
-#      panel tabs injection point; at the head if the prologue is gone).
+#      GitHub alerts injection point; at the head if the prologue is gone).
 #      Main runs the page script in claude.ai / claude.com pages on dom-ready.
 #
 # The page's anchors are remote claude.ai code that no build can see; they are
@@ -53,7 +53,7 @@ proc apply*(input: string): string =
   let code = injection()
   if MARKER in input:
     # Positive end state: our exact, current injection, once. Later prefix
-    # injections (panel tabs, ...) may sit between it and the prologue.
+    # injections (GitHub alerts, ...) may sit between it and the prologue.
     if input.count(MARKER) != 1 or input.count(code) != 1:
       raise newException(ValueError, "injection stale or duplicated")
     echo "  [OK] Cowork device icon: injection already present (idempotent)"

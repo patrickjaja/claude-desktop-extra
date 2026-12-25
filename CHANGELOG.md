@@ -2,6 +2,13 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-25
+
+### The "Panel tabs" switch is gone
+
+- **Anthropic now serves its tabbed side panel on Linux.** The switch forced that view on while a server gate kept it off. On the account we checked, claude.ai has turned it on by itself at every start since 2026-12-04, so `add_feature_panel_tabs`, `add_feature_panel_tabs_bridge` and their Community Features row are removed; a leftover `panelTabs` key in `claude-desktop-extra.json(c)` is ignored.
+- **The view is still behind Anthropic's gate.** An account that does not have it yet, or a 3P setup, shows the split layout. The theme colours for the tabbed panel stay.
+
 ## 2026-12-24
 
 ### Computer Use on other compositors with the wlroots protocols (#400)

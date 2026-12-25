@@ -174,7 +174,7 @@
   // ---- the Extra settings switch -------------------------------------------
   //
   // OUR channels, invoked from the Extra settings page through window.cdbExtra,
-  // the same cross-patch arrangement the diff-views and panel-tabs switches use.
+  // the same cross-patch arrangement the diff-views and files-quick-open switches use.
   // The upstream check runs once at startup, so both handlers report; only the
   // on-disk value changes without a restart.
   // The IPC sender validator is shared: js/sender_guard.js (issue #318). Looked up

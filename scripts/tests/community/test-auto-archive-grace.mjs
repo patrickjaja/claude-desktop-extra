@@ -584,7 +584,7 @@ function checkWeb(text) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdb-grace-web-")), file = path.join(dir, "index.js");
   try {
     fs.writeFileSync(file, first.out); execFileSync(process.execPath, ["--check", file]);
-    // A later prefix injection (panel tabs) lands between ours and the prologue.
+    // A later prefix injection (GitHub alerts) lands between ours and the prologue.
     fs.writeFileSync(file, first.out.replace('"use strict";', '"use strict";/*other*/;'));
     const again = spawnSync(webBinary, [file], { encoding: "utf8" });
     assert.equal(again.status, 0, again.stdout + again.stderr); assert.match(again.stdout, /already present/);
