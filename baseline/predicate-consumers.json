@@ -345,7 +345,7 @@
       "anchor": "claude-artifact-picture",
       "consumers": 1,
       "verdict": "upstream-ok",
-      "reason": "New in v20.3155.1: for a self-hosted session host's GET of an artifact that carries the header claude-artifact-picture, the app draws a JPEG of the artifact (coverOfArtifact, the Design/Slides cover capture) and answers with it; under native Wayland it passes the host's own response on instead (`if(!o||!a()||w4())return e`). Same hidden-window capture upstream already refuses with {reason:'native_wayland'}: under Ozone Wayland an unmapped surface gets no frame callbacks, so no picture would come. XWayland (--ozone-platform=x11) and X11 keep drawing. User-visible effect: no drawn artifact pictures for self-hosted sessions on native Wayland; nothing of ours provides them. Not live-verified."
+      "reason": "New in v20.3155.1: for a self-hosted session host's GET of an artifact that carries the header claude-artifact-picture, the app draws a JPEG of the artifact (coverOfArtifact, from the look-at-artifact module) and answers with it; under native Wayland it passes the host's own response on instead (`if(!o||!a()||w4())return e`). It shares the hidden-window capture engine with the Design/Slides cover capture, which is the one upstream refuses with {reason:'native_wayland'}: under Ozone Wayland an unmapped surface gets no frame callbacks, so no picture would come. XWayland (--ozone-platform=x11) and X11 keep drawing. User-visible effect: no drawn artifact pictures for self-hosted sessions on native Wayland; nothing of ours provides them. Not live-verified."
     },
     {
       "predicate": "isWaylandSession",

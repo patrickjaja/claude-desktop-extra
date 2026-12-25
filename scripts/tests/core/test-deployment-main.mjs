@@ -437,6 +437,12 @@ section("[8] values are coerced and validated, or refused with a reason");
   ok(s("coworkEgressAllowedHosts", '{"host":"a.example","surfaces":"code"}').ok === false, "and surfaces that are not a list");
   ok(s("coworkEgressAllowedHosts", '{"host":"a.example","port":1}').ok === false, "and an unknown field");
   ok(s("coworkEgressAllowedHosts", '{"host":"a.example"').ok === false, "and a broken JSON line");
+  // Upstream silently drops an object with neither list, or with an empty one.
+  ok(s("coworkEgressAllowedHosts", '{"host":"a.example"}').ok === false, "and an object with neither surfaces nor tools");
+  ok(s("coworkEgressAllowedHosts", '{"host":"a.example","tools":[]}').ok === false, "and an empty tools list");
+  ok(s("coworkEgressAllowedHosts", '{"host":"a.example","surfaces":[]}').ok === false, "and an empty surfaces list");
+  ok(s("coworkEgressAllowedHosts", '{"host":"a.example","surfaces":["claude"],"tools":["WebFetch"]}').ok === true,
+     "an object with both lists filled is accepted");
   {
     const e = p.call("cdb-deploy:read").keys.find((k) => k.key === "coworkEgressAllowedHosts");
     ok(!!e && e.objKey === "host" && e.objFields.tools.join(",") === "WebFetch" && e.objFields.surfaces.join(",") === "claude,code",

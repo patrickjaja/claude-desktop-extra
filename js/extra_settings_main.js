@@ -2000,6 +2000,15 @@
                 if (!Array.isArray(fv) || !fv.every(function (x) { return allowed.indexOf(x) >= 0; })) {
                   return { error: entry.key + ": line " + (i + 1) + ": \"" + fk + "\" must be a list of " + allowed.join(", ") };
                 }
+                // Upstream silently drops an entry with an empty list.
+                if (!fv.length) {
+                  return { error: entry.key + ": line " + (i + 1) + ": \"" + fk + "\" needs at least one of " + allowed.join(", ") };
+                }
+              }
+              // ... and an object with none of these lists.
+              var fields = Object.keys(entry.objFields);
+              if (!fields.some(function (f) { return Object.prototype.hasOwnProperty.call(list[i], f); })) {
+                return { error: entry.key + ": line " + (i + 1) + " needs \"" + fields.join("\" or \"") + "\"" };
               }
             }
             continue;
