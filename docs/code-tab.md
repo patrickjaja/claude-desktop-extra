@@ -15,9 +15,8 @@ A switch in Settings → Extra → **Community** makes the Code tab work more li
 
 It searches Anthropic's own file index, the one behind the Files panel's filter, so results match what the panel shows.
 
-
 ## When something breaks
 
-The Code tab is remote claude.ai code that changes without a desktop release. If an update moves something these features depend on, they step aside and leave the stock layout, then log a `[cdb-qopen]` warning in `claude.ai-web.log`. Please [open an issue](https://github.com/patrickjaja/claude-desktop-extra/issues) with that line.
+The Code tab is remote claude.ai code that changes without a desktop release. If an update moves something quick open depends on, it steps aside and leaves the stock layout, then logs a `[cdb-qopen]` warning in `claude.ai-web.log`. Please [open an issue](https://github.com/patrickjaja/claude-desktop-extra/issues) with that line.
 
 Patch details: [`patches/community/`](patches.md#community-features).

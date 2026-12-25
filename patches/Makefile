@@ -98,7 +98,6 @@ linux/fix_popout_menus_wayland: \
   ../js/popout_frames_main.js \
   ../js/popout_frames_page.js
 
-
 # No window controls: the patch embeds the synchronous pref reader AND the IPC
 # half via staticRead, so a change to either has to rebuild the binary.
 community/add_feature_window_controls: \

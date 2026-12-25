@@ -18,7 +18,7 @@ Each row below says what a patch does and why you would want it. The mechanism -
 
 ## Community features
 
-**29 patches**, each with a switch in Settings -> **Extra** -> **Community Features** (the two Auto-fix notice patches share one). They reshape first-party surfaces, so they are asked for rather than assumed: turning one off is a full retreat to upstream's own behavior. Off by default, except the theme picker.
+**27 patches**, each with a switch in Settings -> **Extra** -> **Community Features** (the two Auto-fix notice patches share one). They reshape first-party surfaces, so they are asked for rather than assumed: turning one off is a full retreat to upstream's own behavior. Off by default, except the theme picker.
 
 The **Computer Use** page (Settings -> Extra -> Computer Use) holds one **Experimental** switch that has no patch of its own: [Computer Use on a background display](computer-use.md#computer-use-on-a-background-display-experimental), drawn by the Extra settings page and read by the Computer Use executor.
 
@@ -75,7 +75,7 @@ Files quick open depends on DOM anchors in remote claude.ai code; they are inven
 
 ## Linux compatibility
 
-**37 patches**, always on; the only setting is the tray icon's "Always use the white tray icon" switch in Settings -> Extra -> Community. Upstream ships the same JS bundle to every platform; these open `darwin`/`win32`-only gates for Linux, or fix behavior that only misfires in a Linux desktop environment. Each one is either a feature you would otherwise not have at all, or a bug you would otherwise hit.
+**40 patches**, always on; the only setting is the tray icon's "Always use the white tray icon" switch in Settings -> Extra -> Community. Upstream ships the same JS bundle to every platform; these open `darwin`/`win32`-only gates for Linux, or fix behavior that only misfires in a Linux desktop environment. Each one is either a feature you would otherwise not have at all, or a bug you would otherwise hit.
 
 | Patch | What it does & why it exists |
 |-------|------------------------------|

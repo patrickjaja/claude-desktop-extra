@@ -6,8 +6,10 @@ The Code tab's side panel is Anthropic's own tabbed view. Its code theme paints 
 `patches/core/add_feature_custom_themes.nim` overrides the variables below. In 1P mode these anchors are remote
 claude.ai code; in 3P mode they come from the local `resources/ion-dist.asar`.
 
-Anthropic serves the tabbed view through the GrowthBook gate `__gb__2285377532`. Our Panel tabs patch, which forced
-it on, was removed on 2026-12-25. Without the gate the panel uses the split layout and the anchors below are absent.
+In v20.3155.1 the tabbed view is on when the GrowthBook gate `__gb__2285377532` has the value `"panel"`, or when the
+gate `__gb__2600988859` is on and the browser has `Element.prototype.moveBefore`. In 3P mode the desktop main process
+serves `2600988859` as always true (`2600988859:{rule:"always",value:!0,remote:{fetchedAs:"1988008308"}}`), so 3P runs
+the tabbed panel without a patch of ours. In the split layout the anchors below are absent.
 
 | Anchor | What we rely on |
 |---|---|

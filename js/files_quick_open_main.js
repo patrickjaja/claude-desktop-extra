@@ -57,7 +57,7 @@
   function userDir() {
     try { return _app.getPath("userData"); } catch (e) { return null; }
   }
-  // Same as every other config consumer (js/panel_tabs_main.js, extra_settings_main.js,
+  // Same as every other config consumer (extra_settings_main.js,
   // growthbook_overrides.js): the one-time
   // claude-desktop-bin.* -> claude-desktop-extra.* rename migration is installed by
   // the custom-themes patch and same-anchor prefix injections stack in reverse, so
@@ -71,7 +71,7 @@
   }
 
   // Comment/trailing-comma stripper for the .jsonc/.json config files, shared
-  // in spirit with the panel-tabs pref reader (js/panel_tabs_main.js). A naive
+  // in spirit with the pref reader in js/window_controls_pref.js. A naive
   // "strip from // to end of line unless preceded by :" heuristic corrupts any
   // string VALUE that happens to contain "//" without a preceding colon (a
   // path fragment, not just a URL) - e.g. {"note":"see a//b for details"}

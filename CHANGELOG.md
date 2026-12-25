@@ -22,6 +22,16 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **Window transparency:** resize requests for the main window are no longer held back during the first 4 seconds after start.
 - **A window that opens without keyboard focus** and was saved maximized or fullscreen shows at its normal size for about 2 seconds, until Anthropic's code restores the saved state; before, such a window stayed small.
 
+### Diff view modes switch removed: the Code tab shows Anthropic's own diff panel (thanks @dels07, #406)
+
+- **The Diff view modes switch is gone.** Anthropic's diff panel has "Uncommitted changes", "All changes" against a base you pick under "Compare against", "Pushed changes", single commits, and expand/collapse all files. It has no "Latest turn" view and does not detect the base branch by itself, both of which the switch added.
+- A leftover `diffViewModes` key in `claude-desktop-extra.json(c)` is ignored.
+
+### Panel tabs switch removed: Anthropic switches its tabbed side panel on itself (thanks @dels07, #407)
+
+- **The Panel tabs switch is gone.** The Code tab's tabbed side panel no longer needs it: Anthropic switches it on per account on claude.ai, and in 3P mode the app always shows it. An account Anthropic has not switched on yet shows the split layout.
+- A leftover `panelTabs` key in `claude-desktop-extra.json(c)` is ignored.
+
 ## 2026-12-24
 
 ### Computer Use on other compositors with the wlroots protocols (#400)
