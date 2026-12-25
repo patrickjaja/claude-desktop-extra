@@ -20,7 +20,7 @@
  * which the router's browser history listens to.
  *
  * Every anchor is remote claude.ai code; see baseline/SIDEBAR_SESSIONS_ANCHORS.md.
- * Misses are logged once per page as "[cdb-sidebar-sessions] <key>: ..." in
+ * Misses that last are logged once per page as "[cdb-sidebar-sessions] <key>: ..." in
  * claude.ai-web.log and, through the Extra bridge when present, claude-patches.log.
  *
  * ES5 only, ASCII only.
@@ -41,9 +41,9 @@
     // The row to insert after; then the row to insert before; then after.
     after: { nav: "search", action: "search", labels: ["Search"] },
     before: { nav: "more", labels: ["More"] },
-    lastResort: { nav: "new", labels: ["New"] },
+    lastResort: { nav: "new", action: "new", labels: ["New"] },
     // Rows whose markup the new row is cloned from, in order of preference:
-    // plain navigation rows first, Search (has a <kbd>) and New last.
+    // plain navigation rows first, Search and New (they carry a shortcut hint) last.
     model: ["Artifacts", "Plugins", "Scheduled", "Customize", "Projects", "On-call", "Search", "New"],
     editGroup: '[role="group"][aria-label="Choose which items appear in your sidebar."]',
     editDialogTitle: "Edit sidebar",
@@ -58,6 +58,7 @@
   var MORE_ATTR = "data-cdb-sessions-more-item";
   var ACTIVE_CLASS = "cdb-sessions-row-active";
   var INTERACTIVE = "a,button,[role=button],[role=link]";
+  var NOT_LABEL = '[data-cds="Badge"],[data-cds="Shortcut"]';
   var MODEL_STATE = ["id", "aria-current", "aria-pressed", "aria-selected", "data-state", "data-active",
     "data-nav-item", "data-selected", "data-row-lit", "data-highlighted", "aria-describedby", "aria-disabled", "data-disabled",
     "aria-expanded", "aria-haspopup", "aria-keyshortcuts", "aria-label", "title", "disabled"];
@@ -69,7 +70,7 @@
   var SVGNS = "http://www.w3.org/2000/svg";
   var MISSES_BEFORE_WARN = 30;
 
-  var removed = false, warned = {}, misses = 0, scanTimer = 0, observer = null;
+  var removed = false, warned = {}, misses = 0, searchMisses = 0, scanTimer = 0, observer = null;
   var sidebarPinned = OPTS.pinned !== false;
   var stats = { inserted: 0, moved: 0, router: 0, history: 0 };
 
@@ -87,13 +88,16 @@
   function norm(s) {
     return String(s || "").normalize("NFKC").replace(/[\p{Co}\p{Cf}\p{Cc}]/gu, "").replace(/\s+/g, " ").trim();
   }
+  // The text of a row without its shortcut hint, badge and nested controls. The
+  // hint is a [data-cds="Shortcut"] box whose "+" sits between the <kbd> caps, so
+  // leaving out the caps alone would read "Search+".
   function ownLabel(node) {
     var out = "";
     for (var i = 0; i < node.childNodes.length; i++) {
       var c = node.childNodes[i];
       if (c.nodeType === 3) out += c.nodeValue;
       else if (c.nodeType === 1 && c.tagName !== "KBD" && !c.matches(INTERACTIVE) &&
-        c.getAttribute("data-cds") !== "Badge") out += ownLabel(c);
+        !c.matches(NOT_LABEL)) out += ownLabel(c);
     }
     return out;
   }
@@ -212,17 +216,17 @@
     }
     return byLabel(all, a.labels);
   }
-  // Answers { node, before } (the wrapper to insert next to) and the model row.
+  // Answers { node, before } (the wrapper to insert next to), whether that is the
+  // Search row, and the model row.
   function placement() {
     var all = rows();
     if (!all.length) return null;
-    var ref = byAnchor(all, ANCHORS.after), before = false;
+    var ref = byAnchor(all, ANCHORS.after), before = false, search = !!ref;
     if (!ref) { ref = byAnchor(all, ANCHORS.before); before = !!ref; }
     if (!ref) ref = byAnchor(all, ANCHORS.lastResort);
     if (!ref) return { miss: "anchor:row-text" };
-    if (before || norm(ownLabel(ref)) !== "Search") warn("anchor:search", "no Search row; the Sessions row is placed " + (before ? "before More" : "after New"));
     var model = byLabel(all, ANCHORS.model) || ref;
-    return { node: rowWrapper(ref, all), before: before, model: rowWrapper(model, all) };
+    return { node: rowWrapper(ref, all), before: before, search: search, model: rowWrapper(model, all) };
   }
 
   // --- building our row --------------------------------------------------------
@@ -363,7 +367,7 @@
     row.setAttribute(ATTR, "1");
     var target = targetOf(row);
     row.querySelectorAll(INTERACTIVE).forEach(function (n) { if (n !== target && !n.contains(target)) n.remove(); });
-    row.querySelectorAll('kbd,[data-cds="Badge"],[data-row-controls],[data-row-decoration]').forEach(function (n) { n.remove(); });
+    row.querySelectorAll('kbd,' + NOT_LABEL + ',[data-row-controls],[data-row-decoration]').forEach(function (n) { n.remove(); });
     stripAttrs(row, MODEL_STATE);
     if (target.matches("a")) {
       target.removeAttribute("href");
@@ -720,7 +724,7 @@
   function syncSidebar() {
     if (!sidebarPinned || isInlineEditOpen()) {
       removeAll(ATTR);
-      misses = 0;
+      misses = searchMisses = 0;
       return;
     }
     var where = placement();
@@ -728,9 +732,15 @@
       if (++misses === MISSES_BEFORE_WARN) {
         warn(where ? where.miss : "anchor:rows", where ? "no sidebar row is labelled Search, More or New" : "the sidebar has no labelled rows");
       }
+      searchMisses = 0;
       return;
     }
     misses = 0;
+    // Counted like the misses above: a sidebar that is still rendering is no miss.
+    if (where.search) searchMisses = 0;
+    else if (++searchMisses === MISSES_BEFORE_WARN) {
+      warn("anchor:search", "no Search row; the Sessions row is placed " + (where.before ? "before More" : "after New"));
+    }
     var row = ours();
     if (!row) {
       row = build(where.model);
@@ -750,7 +760,7 @@
       removeAll(EDIT_ATTR);
       removeAll(INLINE_EDIT_ATTR);
       removeAll(MORE_ATTR);
-      misses = 0;
+      misses = searchMisses = 0;
       return;
     }
     syncSidebar();

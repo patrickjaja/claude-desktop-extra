@@ -10,6 +10,8 @@ The patch's only build-time anchor is the bundle's `"use strict";` prologue (fal
 
 **Local SPA re-checked on v20.3155.1 (2026-12-25), not live:** all asset hashes changed, both recipes below give the same result as on v19.56994.1 (`"/epitaxy/sessions"` 2 hits, `path:"sessions",component:Qe("EpitaxySessionsRoute")` 1 hit, `path:"recents",component:Nl(CxJ,"RecentsRoute",dt("recentsRouteFallback")` 1 hit); `"/code/sessions"` 2, `data-nav-item` 8 in 2 files, `data-code-list` 2, `frameMode` 14, `__TSR_index` 29 and the sidebar registry id `epitaxy-apps` 6 are as before (`"/recents"` 9 -> 8 occurrences, still in 6 files). Only an indication for the claude.ai page; the router fiber walk and the 1P row labels need a signed-in claude.ai page. `test-sidebar-sessions.mjs`: 83 passed.
 
+**1P sidebar rows measured live on v20.3155.1 (2026-12-25), signed in, Code and Chat tab:** see "Sidebar DOM (1P)". The Sessions row sits right after Search on both tabs, and no `anchor:search` line is logged.
+
 ## Route
 
 | Anchor | v18.35363.2 evidence | Used as |
@@ -40,12 +42,21 @@ Console check on the Code tab (DevTools on the claude.ai view):
 From [JIRA_TRACKER_ANCHORS.md](JIRA_TRACKER_ANCHORS.md) "1P sidebar DOM", same rules:
 
 - Root `[data-testid="sidebar"]`; Code-tab gate via the `frameMode` fiber prop (`"code"`), then `aside[data-code-list]`, then the route `/epitaxy|/code` excluding `/code/artifact`.
-- Rows are text-only `button`s (`w-full shrink-0`), matched by their own label (excluding `<kbd>`, `[data-cds="Badge"]` and nested controls). Icon-only control buttons do not count as rows. `data-nav-item="<id>"` is tried first (`search`, `more`, `new`); in v18.35363.2's SPA rows carry `data-nav-item`, but the 1P ids for Search and New are unverified, so the label match is what the 1P app relies on.
-- Placement: after `Search`; else before `More` (`[data-nav-item="more"]`); else after `New`. The row box is the largest ancestor holding only that row (`div.group.hit-row` in 1P).
+- Code tab rows are `ul[data-look="hub"] > li.sb-row.hit-row[data-row] > button.sb-row-main[data-row-main-button]`; the label is in `[data-row-label] .cds-fade-words`, the icon in `.df-leading-slot > [data-cds="Icon"]` after it. Chat tab rows: Search is the `button.sb-row[data-row]` itself, New is `a.sb-row[data-row][href="/new"]`, the others are `div.sb-row[data-row][data-nav-item] > a`.
+- Attributes: Search has `data-action="search"` on both tabs. New has `data-action="new"` on the Chat tab and none on the Code tab (label only). More (Code tab) has `data-nav-item="more"` and `aria-label="More navigation items"`. Other Code tab ids: `epitaxy-projects`, `scheduled`, `customize` (labelled Plugins); Chat tab: `projects`, `tidal`, `cowork-artifacts`.
+- Search and New carry a shortcut hint in the DOM at all times (only its opacity changes on hover): `<span data-cds="Shortcut"><kbd>Ctrl</kbd><span>+</span><kbd>K</kbd></span>`. The own label of a row leaves out the whole `[data-cds="Shortcut"]` box, `<kbd>`, `[data-cds="Badge"]` and nested controls; without the first of these it reads `Search+`.
+- Anchors are tried by attribute first (`data-nav-item`, then `data-action`), then by own label. `anchor:search` is logged only when 30 scans in a row found no Search row either way. Icon-only control buttons do not count as rows. The class pair `w-full shrink-0` (`ANCHORS.rowClass`, a tie-break between rows with the same label) is not on the rows measured here.
+- Placement: after `Search`; else before `More` (`[data-nav-item="more"]`); else after `New`. The row box is the largest ancestor holding only that row (on the Code tab a `ul[role="none"][data-look="hub"]` with that one `li`, on the Chat tab the row itself or its `div[data-row]`).
 - Model row (what is cloned): the first of `Artifacts`, `Plugins`, `Scheduled`, `Customize`, `Projects`, `On-call`, `Search`, `New`.
 - Active look: `aria-current="page"`, `data-selected="focused"` and the class `cdb-sessions-row-active`, painted by `js/sidebar_sessions.css` with `--df-selected` (fallbacks `--cds-fill-ghost-selected`, `--cds-fill-ghost-hover`).
 
-English labels only; a localized UI misses Search/More/New unless `data-nav-item` matches.
+Console check on either tab (the first line must be the Search row, the second `Search+`, the third `true`: the Sessions row follows it, with the switch on):
+
+```js
+(function(){var s=document.querySelector('[data-testid="sidebar"] [data-action="search"]'),c=s.cloneNode(true),o=document.querySelector('[data-cdb-sessions-row]');c.querySelectorAll('kbd,[data-cds="Icon"]').forEach(e=>e.remove());return [s.outerHTML.slice(0,120),c.textContent.trim(),!!o&&o.previousElementSibling.contains(s)].join("\n")})()
+```
+
+English labels only; a localized UI finds Search and More by their attributes, and New only on the Chat tab.
 
 ## Warning keys
 

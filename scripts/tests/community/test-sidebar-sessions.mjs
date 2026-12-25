@@ -221,6 +221,13 @@ var PAGE = ${JSON.stringify(pageJs)};
 function run(enabled) { (0, eval)("var __CDB_SIDEBAR_SESSIONS_OPTS=" + JSON.stringify({ enabled: enabled }) + ";\\n" + PAGE); }
 function rowEl() { return document.querySelectorAll("[data-cdb-sessions-row]"); }
 function later(fn) { setTimeout(fn, 300); }
+function searchWarned() { return warns.some(function (w) { return w.indexOf("[cdb-sidebar-sessions] anchor:search") === 0; }); }
+// n scans of the page script, one per DOM change.
+function sweeps(n, fn) {
+  if (!n) { fn(); return; }
+  document.getElementById("nav").appendChild(document.createElement("i"));
+  setTimeout(function () { sweeps(n - 1, fn); }, 110);
+}
 
 run(true);
 later(function step1() {
@@ -302,7 +309,14 @@ function step8() {
   later(function () {
     var r = rowEl()[0];
     ok(r && r.nextElementSibling && r.nextElementSibling.id === "w-more", "D8: without Search the row goes before More");
-    ok(warns.some(function (w) { return w.indexOf("[cdb-sidebar-sessions] anchor:search") === 0; }), "D8: the missing Search anchor is logged");
+    ok(!searchWarned(), "D8: a Search row missing for a moment is not logged");
+    sweeps(32, function () {
+      ok(searchWarned(), "D8: a Search row that stays missing is logged");
+      step8b();
+    });
+  });
+}
+function step8b() {
 
     // Edit sidebar & More menu: unchecking hides the sidebar row and adds a More menu item.
     var editRow = document.querySelector("[data-cdb-sessions-edit-row]");
@@ -324,7 +338,6 @@ function step8() {
     ok(rowEl().length === 0 && !document.querySelector("[data-cdb-sessions-edit-row]") && !document.querySelector("[data-cdb-sessions-more-item]") && !window.__cdbSidebarSessions, "D9: enabled:false removes the row, edit row, more item, and the instance");
     document.getElementById("nav").appendChild(document.createElement("i"));
     later(step10);
-  });
 }
 function step10() {
   ok(rowEl().length === 0, "D9: nothing comes back after teardown");
@@ -424,8 +437,59 @@ function step12() {
       '<div data-row class="hit-row"><span class="df-leading-slot"><span data-cds="Icon">&#xE017;</span></span><a href="/artifacts"><span>Artifacts</span></a></div>';
     later(function () {
       ok(rowEl().length === 1 && !document.querySelector('[data-cdb-sessions-inline-edit]'), "D12: closing inline Edit sidebar restores normal Sessions row");
-      console.warn = origWarn;
-      document.getElementById("out").textContent = lines.join("\\n");
+      step13();
+    });
+  });
+}
+// The rows as measured on claude.ai (v20.3155.1, 2026-12-25): the shortcut hint is
+// a data-cds="Shortcut" box with a "+" between two <kbd> caps. Code tab rows are
+// ul > li > button, with Search alone in its ul, Chat tab rows are the button or link itself.
+var HINT = '<span class="flex shrink-0 items-center grow"><span aria-hidden="true" data-cds="Shortcut" data-variant="text"><kbd>Ctrl</kbd><span>+</span><kbd>K</kbd></span></span>';
+var ICON = '<span data-cds="Icon" aria-hidden="true">&#xE017;</span>';
+function codeRow(id, attrs, label, hint) {
+  return '<ul role="none" data-look="hub" id="' + id + '"><li class="sb-row group hit-row" data-row=""><button type="button" data-row-nav="" data-row-main-button="" ' + attrs + ' class="sb-row-main hit-row-main">' +
+    '<span class="sb-row-title"><span data-row-label=""><span data-cds="OverflowTooltip"><span class="cds-fade-words">' + label + '</span></span>' + hint + '</span>' +
+    '<span class="df-leading-slot order-first">' + ICON + '</span></span></button></li></ul>';
+}
+function chatRow(id, tag, attrs, label) {
+  return '<' + tag + ' id="' + id + '" ' + attrs + ' class="sb-row group" data-row="" data-row-nav="" data-row-main-button="">' + ICON + '<span>' + label + '</span><i class="contents">' + HINT + '</i></' + tag + '>';
+}
+function fresh(mode, path, html) {
+  run(false);
+  warns.length = 0;
+  sideFiber.memoizedProps.frameMode = mode;
+  document.documentElement.setAttribute("data-cdb-test-path", path);
+  document.getElementById("nav").innerHTML = html;
+  run(true);
+}
+function step13() {
+  fresh("code", "/epitaxy", codeRow("w-new", 'aria-keyshortcuts="Control+n"', "New", HINT) + codeRow("w-search", 'data-action="search" aria-keyshortcuts="Control+k"', "Search", HINT) +
+    codeRow("w-projects", 'data-nav-item="epitaxy-projects"', "Projects", "") + codeRow("w-more", 'data-nav-item="more" aria-label="More navigation items"', "More", ""));
+  sweeps(32, function () {
+    var r = rowEl()[0];
+    ok(rowEl().length === 1 && r.previousElementSibling.id === "w-search", "D13: Code tab, measured rows: the row sits right after Search");
+    ok(!searchWarned(), "D13: Code tab, measured rows: a Search row with a shortcut hint is not logged as missing");
+    fresh("chat", "/new", chatRow("w-new", "a", 'href="/new" data-action="new" aria-keyshortcuts="Control+n"', "New") + chatRow("w-search", "button", 'data-action="search" aria-keyshortcuts="Control+k"', "Search") +
+      '<div id="w-projects" class="sb-row group" data-row="" data-nav-item="projects">' + ICON + '<a href="/projects"><span>Projects</span></a></div>');
+    // As many scans as a warning needs, or this check could pass by being early.
+    sweeps(32, function () {
+      ok(rowEl().length === 1 && rowEl()[0].previousElementSibling.id === "w-search", "D13: Chat tab, measured rows: the row sits right after Search");
+      ok(!searchWarned(), "D13: Chat tab, measured rows: no anchor:search line");
+      // Only New and Search to copy from, and no data-action: found by label alone.
+      fresh("code", "/epitaxy", codeRow("w-new", "", "New", HINT) + codeRow("w-search", "", "Search", HINT));
+      later(function () {
+        var r3 = rowEl()[0];
+        ok(!!r3 && r3.previousElementSibling.id === "w-search", "D13: a Search row with a shortcut hint is found by its label");
+        ok(!!r3 && r3.textContent.trim() === "Sessions" && !r3.querySelector('kbd,[data-cds="Shortcut"]'), "D13: a row copied from Search carries no shortcut hint");
+        // No Search, no More, and a New row that only its data-action names.
+        fresh("chat", "/new", chatRow("w-new", "a", 'href="/new" data-action="new"', "Start") +
+          '<div id="w-projects" class="sb-row group" data-row="" data-nav-item="projects">' + ICON + '<a href="/projects"><span>Projects</span></a></div>');
+        later(function () {
+          ok(rowEl().length === 1 && rowEl()[0].previousElementSibling.id === "w-new", "D13: without Search and More, New is found by its data-action and the row goes after it");
+          console.warn = origWarn;
+          document.getElementById("out").textContent = lines.join("\\n");
+        });
+      });
     });
   });
 }
@@ -433,7 +497,8 @@ function step12() {
 </body>
 </html>`;
     writeFileSync(htmlPath, html, "utf8");
-    const dom = dumpDom(chromium, htmlPath);
+    // The steps that repeat a scan until it counts as settled need more than the default 5 s.
+    const dom = dumpDom(chromium, htmlPath, ["--virtual-time-budget=20000"]);
     const probeLines = readProbe(dom, "out");
     if (!probeLines || !probeLines.length || (probeLines.length === 1 && probeLines[0] === "")) {
       ok(false, "Chromium DOM suite wrote results into #out");

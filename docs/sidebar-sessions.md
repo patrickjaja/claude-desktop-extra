@@ -26,7 +26,7 @@ Patch: [`add_feature_sidebar_sessions.nim`](../patches/community/add_feature_sid
 [`js/sidebar_sessions_main.js`](../js/sidebar_sessions_main.js) runs [`js/sidebar_sessions_page.js`](../js/sidebar_sessions_page.js) in every claude.ai / claude.com and 3P `app://localhost` page on `dom-ready` (skipping `/setup-desktop-3p`), and inserts [`js/sidebar_sessions.css`](../js/sidebar_sessions.css) for the active state. The page script:
 
 1. checks for the Code tab (the sidebar's React `frameMode` prop, then the route),
-2. finds Search, More or New by label (or `data-nav-item`), clones an upstream row and strips its state attributes, shortcut, badge and nested buttons,
+2. finds Search, More or New by `data-nav-item` or `data-action`, else by label, clones an upstream row and strips its state attributes, shortcut, badge and nested buttons,
 3. navigates through the app's TanStack router, found by walking the React fiber tree up from `[data-testid="sidebar"]`; if no router is found it falls back to `history.pushState` plus a `popstate` event,
 4. keeps the row in place with a MutationObserver, because React re-renders the sidebar.
 
@@ -34,7 +34,7 @@ The sidebar is remote claude.ai code, so no build can check these anchors. A mis
 
 | Key | Meaning |
 |---|---|
-| `anchor:search` | No Search row; the row was placed before More or after New |
+| `anchor:search` | No Search row in 30 scans in a row; the row was placed before More or after New |
 | `anchor:row-text` | None of Search, More or New was found; no row |
 | `anchor:rows` | The sidebar has no labelled rows; no row |
 | `anchor:router` | The router was not found; the row used the `pushState` fallback |
