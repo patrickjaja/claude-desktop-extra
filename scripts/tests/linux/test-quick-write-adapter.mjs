@@ -50,6 +50,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import net from "node:net";
 import util from "node:util";
+import { serialize } from "node:v8";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, "..", "..", "..");
@@ -150,6 +151,7 @@ function spawnFor(w) {
     const at = a[1].indexOf("quick-write-end");
     if (at > 0) w.reap = Number(a[1][at + 1]); // the shell that kills after the app's end: its rounds of 0.2 s
     const p = cp.spawn(...a);
+    if (at < 0 && p.stdio[3]) w.pipes.set(p.pid, p.stdio[3]); // the app's end of a bar's socket, for h.sync
     if (at < 0) [p, p.stdout, p.stderr, p.stdio[3]].forEach((e) => e && second(e));
     if (at < 0 && p.stdin) { // how many requests the app has written to this process, for w.sync
       const write = p.stdin.write;
@@ -176,7 +178,7 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
     env = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "ubuntu:GNOME", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":9", XDG_RUNTIME_DIR: barDir(), QW_HOST_SOCK: join(scratch, "h" + ++sockets), QW_HOST_JS: bar.js || HOST_JS, QW_HOST: JSON.stringify(bar.host || {}), ...env };
     globals = { __cuWlrootsBridgeBin: undefined, __cuGnomeBridgeBin: BRIDGE, ...globals };
   }
-  const w = { prefs: [], shell: 0, log: [], reqs: [], kids: [], field: "", events: [], real: [], app: {}, eof: 0, written: new Map() };
+  const w = { prefs: [], shell: 0, log: [], reqs: [], kids: [], field: "", events: [], real: [], app: {}, eof: 0, written: new Map(), pipes: new Map() };
   const path = join(scratch, "s" + ++sockets);
   w.server = net.createServer((s) => {
     // send() resolves once the helper did it, so all it reported before is in.
@@ -211,9 +213,23 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
     w.hostServer = net.createServer((s) => {
       const h = { acts: [], closed: false, js: (t) => s.write(t + "\n"), did: (...a) => h.acts.some((x) => a.every((v, i) => util.isDeepStrictEqual(x[i], v))), when: (...a) => until(() => h.did(...a)), s };
       w.hosts.push(h); w.host = h;
+      // The bar hears the app on one socket and this harness on another, and answers each on
+      // its own: no order between them. So a mark (it did what this harness sent), a ping
+      // behind all the app has sent (it did that too, and the app has its answers), and a
+      // mark again (all it told of that is in). True when it answered all three.
+      let mark = 0, heard = "";
+      const marked = () => { const n = ++sockets; h.js('T.tell("mark",' + n + ")"); return until(() => h.closed || mark === n, 20000); };
+      h.sync = async () => {
+        const pipe = w.pipes.get(h.info.pid), pongs = () => heard.split("pong").length, ping = serialize({ t: "ping" }), size = Buffer.alloc(4);
+        if (!h.listens) { h.listens = true; pipe.on("data", (d) => { heard += d.toString("latin1"); }); }
+        await marked(); const n = pongs();
+        size.writeUInt32LE(ping.length); pipe.write(Buffer.concat([size, ping]));
+        await until(() => h.closed || pongs() > n, 20000);
+        return (await marked()) && !h.closed && pongs() > n;
+      };
       let buf = "";
       s.setEncoding("utf8"); s.on("error", () => {}); s.on("close", () => { h.closed = true; });
-      s.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) { const a = JSON.parse(buf.slice(0, i)); if (a[0] === "start") h.info = a[1]; h.acts.push(a); } });
+      s.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) { const a = JSON.parse(buf.slice(0, i)); if (a[0] === "mark") { mark = a[1]; continue; } if (a[0] === "start") h.info = a[1]; h.acts.push(a); } });
     });
     await new Promise((r) => w.hostServer.listen(env.QW_HOST_SOCK, r));
   }
@@ -1823,7 +1839,8 @@ async function gnomeHost() {
     eq("... this very binary on X11, away from the Wayland display", [i.argv.includes("--ozone-platform=x11"), i.env.wayland, i.env.display, i.env.gdk, i.argv.some((a) => /asar/.test(a))], [true, undefined, ":9", "x11", false]);
     eq("... with a private directory", [hudDirs().length, i.argv.includes("--user-data-dir=" + join(barDir(), hudDirs()[0]))], [1, true]);
     eq("... our sandbox and drawing switches, no other", i.argv.filter((a) => /sandbox|angle|debug/.test(a)), ["--no-sandbox", "--use-angle=gl"]);
-    ok(w.host.did("menu", null) && w.host.did("scheme", "claude-ui-generated") && !w.host.did("new", "passive"), "... no menu, upstream's page scheme, no window yet");
+    // Nobody has asked for a window yet: bar(w) below does.
+    ok(await w.host.sync() && w.host.did("menu", null) && w.host.did("scheme", "claude-ui-generated") && !w.host.did("new", "passive"), "... no menu, upstream's page scheme, no window yet");
     ok(await until(() => w.qw.status().bound.length === 2), "keys bound");
     eq("the keys picked in GNOME, for the settings page", w.qw.status().chosen, { dictate: { key: "F8", hold: true }, card: { key: "Ctrl+Alt+Q", hold: false } });
     const b = bar(w), win = b.win, wc = win.webContents, h = w.host, id = Number(win.getNativeWindowHandle().readBigInt64LE(0));
@@ -2004,9 +2021,9 @@ async function gnomeHost() {
     eq("what upstream wants taken changes while it is open", seen(), ["ctrl-return down", "ctrl-return up", "pagedown down", "pagedown up"]);
     // The user clicks the app: the card stays, and does not take the keyboard again.
     let mark = passive(h).length;
-    h.js("T.typing.f = false; T.typing.emit('blur')"); await sleep(30); w.a.sableOtterSwallow(["escape", "return", "ctrl-return", "tab", "page"]); await sleep(60);
+    h.js("T.typing.f = false; T.typing.emit('blur')"); await h.sync(); w.a.sableOtterSwallow(["escape", "return", "ctrl-return", "tab", "page"]); await h.sync();
     eq("the user goes back to the app: the card stays and does not take the keyboard again", [passive(h).slice(mark), h.acts.filter((a) => a[1] === "names").at(-1)[2]], [[], false]);
-    w.a.sableOtterSwallow(["escape", "tab"]); await until(() => passive(h).length > mark);
+    w.a.sableOtterSwallow(["escape", "tab"]); await until(() => passive(h).length > mark + 1);
     eq("Enter not wanted any more: the keyboard goes back, the card stays", passive(h).slice(mark), ["passive showInactive", "typing hide"]);
     ok(await until(() => h.acts.filter((a) => a[1] === "deaf").at(-1)[2] === false), "... the page hears its keys again");
     w.a.sableOtterSwallow(["escape", "return", "tab"]); await until(() => passive(h).at(-1) === "typing focus"); mark = passive(h).length;
