@@ -125,7 +125,9 @@ const sender = { sender: { getURL: () => "https://claude.ai/x", isDestroyed: () 
 
   const mainView = fakeWc("https://claude.ai/new");
   const mainWin = win(fakeWc("claude-ui://bundle/main_window/index.html") /* v19.39161.1 shape; file:// below */, view(null, [view(mainView)]));
+  const origSetSize = mainWin.setSize;
   t.events["browser-window-created"](null, mainWin);
+  ok(mainWin.setSize === origSetSize, "main window keeps its own setSize (nothing blocks resizes at start)");
   const popWc = fakeWc("https://claude.ai/chat/1");
   const popWin = win(popWc, view(popWc));
   const codeWc = fakeWc("https://claude.ai/code");

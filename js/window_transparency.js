@@ -265,19 +265,6 @@
       pendingMain = false;
       mainWin = win;
       guardPaint(win);
-      // patches/linux/fix_window_bounds.nim "jiggles" the window on
-      // ready-to-show: setSize(w+1,h+1), then 50 ms later setSize(w,h) with the
-      // size captured BEFORE the jiggle. On a tiling compositor the window has
-      // been placed into its tile by then (1810x1020 inside the bar/gap
-      // reservation), so that second call forces it back to the pre-tile size
-      // (1920x1080). On a transparent window Chromium keeps rendering at that
-      // size while the compositor shows the tile, so the bottom and right edges
-      // are cut off - the page looks fine for a few frames, then cropped, until
-      // the compositor sends another size. Drop setSize for the first seconds;
-      // the initial size comes from the constructor options, not from here.
-      var realSetSize = win.setSize;
-      win.setSize = function () {};
-      setTimeout(function () { try { win.setSize = realSetSize; } catch (e) {} }, 4000);
     } catch (e) { log("window hook failed: " + ((e && e.message) || e)); }
   });
 

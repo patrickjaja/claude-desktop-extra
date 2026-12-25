@@ -1,6 +1,10 @@
 # @patch-target: app.asar.contents/.vite/build/index.js
 # @patch-type: nim
-# Fix BrowserWindow child view bounds, ready-to-show jiggle, and Quick Entry blur.
+# Fix BrowserWindow child view bounds and Quick Entry blur. The content is
+# re-fitted on ready-to-show and on window state changes; the window itself is
+# never resized, so the size the desktop gives it stands. The root view's
+# `bounds-changed` covers content size changes that come without a window
+# `resize` event: it re-fits a first child left at the previous content size.
 # Two patches: bounds fix IIFE injection and Quick Entry blur before hide.
 #
 # Uses the `regex` package (pure Nim) like the other patches: std/nre dlopens
@@ -15,22 +19,35 @@ import regex
 
 const BOUNDS_FIX_JS =
   "(function(__wb_w){" & "if(process.platform!==\"linux\")return;" &
-  "var __wb_fcb=function(){" & "if(__wb_w.isDestroyed())return;" &
-  "var __wb_cv=__wb_w.contentView;" &
+  "var __wb_pb=__wb_w.getContentSize(),__wb_bl=false;" & "var __wb_fcb=function(){" &
+  "if(__wb_w.isDestroyed())return;" & "var __wb_cv=__wb_w.contentView;" &
   "if(!__wb_cv||!__wb_cv.children||!__wb_cv.children.length)return;" &
   "var __wb_cs=__wb_w.getContentSize(),__wb_cw=__wb_cs[0],__wb_ch=__wb_cs[1];" &
   "if(__wb_cw<=0||__wb_ch<=0)return;" & "var __wb_cb=__wb_cv.children[0].getBounds();" &
-  "if(__wb_cb.width!==__wb_cw||__wb_cb.height!==__wb_ch)" &
-  "__wb_cv.children[0].setBounds({x:0,y:0,width:__wb_cw,height:__wb_ch})" & "};" &
+  "if(__wb_cb.x===0&&__wb_cb.y===0&&(__wb_cb.width!==__wb_cw||__wb_cb.height!==__wb_ch))" &
+  "__wb_cv.children[0].setBounds({x:0,y:0,width:__wb_cw,height:__wb_ch});" &
+  "__wb_pb=[__wb_cw,__wb_ch]" & "};" &
   "var __wb_fasc=function(){__wb_fcb();setTimeout(__wb_fcb,16);setTimeout(__wb_fcb,150)};" &
   "[\"maximize\",\"unmaximize\",\"enter-full-screen\",\"leave-full-screen\"]" &
   ".forEach(function(__wb_ev){__wb_w.on(__wb_ev,__wb_fasc)});" & "var __wb_lsz=[0,0];" &
   "__wb_w.on(\"moved\",function(){" & "if(__wb_w.isDestroyed())return;" &
   "var __wb_s=__wb_w.getSize();" & "if(__wb_s[0]!==__wb_lsz[0]||__wb_s[1]!==__wb_lsz[1])" &
-  "{__wb_lsz=__wb_s;__wb_fasc()}" & "});" & "__wb_w.once(\"ready-to-show\",function(){" &
-  "var __wb_s=__wb_w.getSize();" & "__wb_w.setSize(__wb_s[0]+1,__wb_s[1]+1);" &
-  "setTimeout(function(){" & "if(__wb_w.isDestroyed())return;" &
-  "__wb_w.setSize(__wb_s[0],__wb_s[1]);" & "__wb_fasc()" & "},50)" & "})" & "})"
+  "{__wb_lsz=__wb_s;__wb_fasc()}" & "});" & "__wb_w.once(\"ready-to-show\",__wb_fasc);" &
+  "try{__wb_w.contentView.on(\"bounds-changed\",function(){" &
+  "if(!__wb_bl){__wb_bl=true;" &
+  "(globalThis.__cdbDiag||console.log)(\"[window-bounds] root view bounds-changed hook live\")}" &
+  "if(__wb_w.isDestroyed())return;" &
+  "var __wb_cs=__wb_w.getContentSize(),__wb_cw=__wb_cs[0],__wb_ch=__wb_cs[1];" &
+  "if(__wb_cw<=0||__wb_ch<=0)return;" & "var __wb_p=__wb_pb;__wb_pb=[__wb_cw,__wb_ch];" &
+  "var __wb_cv=__wb_w.contentView;" &
+  "if(!__wb_cv||!__wb_cv.children||!__wb_cv.children.length)return;" &
+  "var __wb_cb=__wb_cv.children[0].getBounds();" &
+  "if(__wb_cb.x===0&&__wb_cb.y===0&&__wb_cb.width===__wb_p[0]&&__wb_cb.height===__wb_p[1]" &
+  "&&(__wb_p[0]!==__wb_cw||__wb_p[1]!==__wb_ch))" &
+  "__wb_cv.children[0].setBounds({x:0,y:0,width:__wb_cw,height:__wb_ch})" &
+  "})}catch(__wb_e){(globalThis.__cdbDiag||console.log)(" &
+  "\"[window-bounds] root view hook failed: \"+((__wb_e&&__wb_e.message)||__wb_e))}" &
+  "})"
 
 # Main window factory. Since v6.28899.2 the window is constructed at its one
 # call site and handed in:
@@ -111,16 +128,17 @@ proc apply*(input: string): string =
   result = input
   var applied: seq[string] = @[]
 
-  # 1. Child view bounds fix + ready-to-show jiggle
+  # 1. Child view bounds fix, re-fitted on ready-to-show
   let boundsMarker = "__wb_fcb"
   let factories = result.findMainWindowFactories()
   if boundsMarker in result:
     # Positive end state: the IIFE on the main window, right before the
     # factory's final `,WIN}`.
     if factories.len != 1 or not factories[0].patched:
-      echo "  [FAIL] bounds-fix marker present but not in the main-window factory"
+      echo "  [FAIL] bounds-fix marker present but not in the main-window factory, or an older version of the injection"
       raise newException(
-        ValueError, "fix_window_bounds: bounds fix marker found outside the factory"
+        ValueError,
+        "fix_window_bounds: bounds fix marker outside the factory, or an older version of the injection",
       )
     echo "  [INFO] Window bounds fix already injected"
     applied.add("bounds-fix(skip)")
@@ -128,7 +146,7 @@ proc apply*(input: string): string =
     if factories.len == 1:
       let f = factories[0]
       result = result[0 ..< f.endAt] & boundsCall(f.win) & result[f.endAt .. ^1]
-      echo &"  [OK] Window bounds fix + size jiggle injected: 1 match(es) (factory {f.name})"
+      echo &"  [OK] Window bounds fix (re-fits content on ready-to-show) injected: 1 match(es) (factory {f.name})"
       applied.add("bounds-fix(1)")
     else:
       # Must raise on its own miss - do NOT rely on the `applied.len == 0` guard

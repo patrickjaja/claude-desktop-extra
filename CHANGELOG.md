@@ -6,13 +6,21 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ### Upstream v20.3155.1
 
-- **Quick write mutes other sound while you dictate** (new from Anthropic, on by default, Settings -> Desktop app): it also works in this package's Wayland version, on KDE Plasma 6.6+, GNOME 48+, sway, Hyprland, Umbriel and Wayfire. Anthropic's code does the muting through PulseAudio (or PipeWire's PulseAudio service); this package only passes the request on. Not tested on a real desktop yet.
+- **Quick write mutes other sound while you dictate** (new from Anthropic, on by default, Settings -> Desktop app): it also works in this package's Wayland version, on KDE Plasma 6.6+, GNOME 48+, sway, Hyprland, Umbriel and Wayfire. Anthropic's code does the muting through PulseAudio (or PipeWire's PulseAudio service); this package only passes the request on. Not tested on a real desktop yet. Not checked on NixOS: the package gives Anthropic's native module no path to the PulseAudio client library there, so the muting may do nothing.
 - **Patches re-fitted** for the new build: Computer Use, Quick write on Wayland, Custom Shortcuts, session-start dialog, Extra settings (Cowork page), archive grace in the 3P window and the reload of a stalled window. Anthropic's build tool now writes many functions straight into their export, which is what moved; no behavior of this package changed.
 - **Extra -> Deployment** lists seven new managed-settings keys: `skipApprovalsEnabled`, `artifactsDeviceAccessEnabled`, `artifactsPublicLibrariesEnabled`, `artifactsMotionRecordingEnabled`, `sensitiveTopicsInMemoryEnabled`, `conversationCopiesOnDevicesEnabled` and `organizationUnderHipaa`. `artifactsEmbeddedVideosEnabled` can now be set on the page, and a line of the Cowork egress allowlist can be a JSON object that limits a host to some tools or surfaces.
 - **GrowthBook catalog** in the `.jsonc` template: 1,757 flags (11 new, 15 gone).
 - **Removed by Anthropic:** the separate Design window.
 - **New from Anthropic, same on Linux as elsewhere:** artifacts can ask for the camera and microphone, a card to save a plugin from an artifact, and Global Privacy Control (switched on per account).
 - **Not on native Wayland (Anthropic's choice):** pictures of artifacts that the app draws for a self-hosted session host. X11 and XWayland draw them.
+
+### The main window keeps the size the desktop gives it at start (#403)
+
+- **Maximized, fullscreen and tiled windows open at their full size.** A window that was maximized or fullscreen when Claude was closed, or that the compositor puts into a tile at start, could open at its small saved size: on KDE Plasma and GNOME a small window that the desktop still treated as maximized or fullscreen, on sway and Hyprland a page that filled only part of its tile or was cut off at the right and bottom edge. The app no longer resizes its own window at start; it only fits its content to the window. Measured on KDE Plasma 6.8 (Wayland and XWayland), GNOME 51, sway, Hyprland and X11 with xfwm4.
+- **The page follows its window when the content area changes size without the window being resized,** as happens on sway and KDE Plasma shortly after a maximized start; the page could stay 20 px short there until the next focus change.
+- **The saved "maximized" state survives a start on sway,** where one start could reset it.
+- **Window transparency:** resize requests for the main window are no longer held back during the first 4 seconds after start.
+- **A window that opens without keyboard focus** and was saved maximized or fullscreen shows at its normal size for about 2 seconds, until Anthropic's code restores the saved state; before, such a window stayed small.
 
 ## 2026-12-24
 
