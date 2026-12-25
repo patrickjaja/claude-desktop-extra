@@ -5,9 +5,10 @@
 // v4.29.0 it ships packed as resources/ion-dist.asar (no .unpacked sibling).
 // openIonDist() accepts the install tree and returns whichever form is there,
 // behind one interface, so a harness never extracts 190 MB to read a few files.
-// The asar wins when both exist, like upstream's packaged path: since v4.16336.0
-// the .deb also ships resources/ion-dist/ with only a static placeholder
-// index.html for pre-4.29.0 processes, which the app never loads.
+// The asar wins when both exist, like upstream's packaged path: from v4.16336.0
+// to v19.56994.1 the .deb also shipped resources/ion-dist/ with only a static
+// placeholder index.html for pre-4.29.0 processes, which the app never loads
+// (v20.3155.1 ships the asar alone).
 //
 // The asar reader is the minimal subset of @electron/asar's format: an 8-byte
 // size pickle (uint32 payload size = 4, uint32 header size), then the header
