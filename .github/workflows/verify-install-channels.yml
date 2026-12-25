@@ -63,9 +63,13 @@ jobs:
           IMAGE: ${{ matrix.image }}
           VERSION: ${{ inputs.version }}
           PKGREL: ${{ inputs.pkgrel }}
+          # Only the nix row gets it: nix asks api.github.com for the newest
+          # commit, and a runner's address is often over the limit for calls
+          # without a token (see scripts/verify-install-channel.sh).
+          GH_API_TOKEN: ${{ matrix.channel == 'nix' && github.token || '' }}
         run: |
           for i in 1 2 3 4 5; do
-            if docker run --rm \
+            if docker run --rm -e GH_API_TOKEN \
                 -v "$PWD/scripts:/s:ro" -v "$PWD/README.md:/README.md:ro" \
                 "$IMAGE" bash /s/verify-install-channel.sh "$CHANNEL" "$VERSION" "$PKGREL" /README.md; then
               exit 0

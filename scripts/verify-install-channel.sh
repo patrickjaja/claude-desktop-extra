@@ -73,7 +73,16 @@ case "$CHANNEL" in
     GOT="$(pacman -Q claude-desktop-extra | cut -d' ' -f2)"
     ;;
   nix)
-    export NIX_CONFIG="experimental-features = nix-command flakes"
+    NIX_CONFIG="experimental-features = nix-command flakes"
+    # `nix run github:...` asks api.github.com for the newest commit. Without a
+    # token GitHub allows 60 such calls an hour per address, and CI runners
+    # share addresses, so a release was reported red for a limit, not for the
+    # package. A token only lifts that limit: the command and what it fetches
+    # stay the README's. Unset (a local run), nothing changes.
+    if [ -n "${GH_API_TOKEN:-}" ]; then
+      NIX_CONFIG+=$'\n'"access-tokens = github.com=${GH_API_TOKEN}"
+    fi
+    export NIX_CONFIG
     OUT="$(${SNIPPET/nix run/nix build --no-link --print-out-paths})"
     echo "built: $OUT"
     [ -x "$OUT/bin/claude-desktop" ] || { echo "FAIL: $OUT/bin/claude-desktop missing" >&2; exit 1; }
