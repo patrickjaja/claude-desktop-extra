@@ -2,6 +2,18 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-25
+
+### Upstream v20.3155.1
+
+- **Quick write mutes other sound while you dictate** (new from Anthropic, on by default, Settings -> Desktop app): it also works in this package's Wayland version, on KDE Plasma 6.6+, GNOME 48+, sway, Hyprland, Umbriel and Wayfire. Anthropic's code does the muting through PulseAudio (or PipeWire's PulseAudio service); this package only passes the request on. Not tested on a real desktop yet.
+- **Patches re-fitted** for the new build: Computer Use, Quick write on Wayland, Custom Shortcuts, session-start dialog, Extra settings (Cowork page), archive grace in the 3P window and the reload of a stalled window. Anthropic's build tool now writes many functions straight into their export, which is what moved; no behavior of this package changed.
+- **Extra -> Deployment** lists seven new managed-settings keys: `skipApprovalsEnabled`, `artifactsDeviceAccessEnabled`, `artifactsPublicLibrariesEnabled`, `artifactsMotionRecordingEnabled`, `sensitiveTopicsInMemoryEnabled`, `conversationCopiesOnDevicesEnabled` and `organizationUnderHipaa`. `artifactsEmbeddedVideosEnabled` can now be set on the page, and a line of the Cowork egress allowlist can be a JSON object that limits a host to some tools or surfaces.
+- **GrowthBook catalog** in the `.jsonc` template: 1,757 flags (11 new, 15 gone).
+- **Removed by Anthropic:** the separate Design window.
+- **New from Anthropic, same on Linux as elsewhere:** artifacts can ask for the camera and microphone, a card to save a plugin from an artifact, and Global Privacy Control (switched on per account).
+- **Not on native Wayland (Anthropic's choice):** pictures of artifacts that the app draws for a self-hosted session host. X11 and XWayland draw them.
+
 ## 2026-12-24
 
 ### Computer Use on other compositors with the wlroots protocols (#400)
