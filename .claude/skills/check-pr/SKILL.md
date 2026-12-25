@@ -102,6 +102,7 @@ Before reporting done, update **this file**. Fold lessons into the phase they be
 
 ## Lessons
 
+- 2026-12-25 (#405): our own automated `/update` PR gets no thank-you and no `force_rebuild`: merging it dispatches the release for that version from master as it is at that moment. To ship a pending fix in the same release, merge the branch locally in a worktree, put the fix on top and push once (recipe in `/check-issue` Phase 6). Mark the draft ready first so its CI runs. The review re-runs every gate on a fresh extract of the new version, counts the matches of every re-fitted anchor, and gives a verdict per "Needs maintainer sign-off" entry with the bundle text quoted; that extract is then shared read-only with the other workers.
 - 2026-11-04 (#308): a PR's harness can be green with the feature unreachable. Always trace the gates *before* the patched site in the pristine bundle, and read the fixtures' starting state.
 - 2026-11-04 (#309): a contributor may put a new feature in `patches/core/` because the infrastructure patches live there; the category question is the first thing the maintainer asks.
 - 2026-11-05 (#312): when two PRs append a `{ ... }` block at the same spot of a harness, git keeps the shared closing braces as common text and a keep-both resolution leaves the first block unclosed; `node --check` still passes when the block lives inside a driver string. Re-run the harness after every merge resolution and gate the commit on it.
