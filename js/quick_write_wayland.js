@@ -72,9 +72,10 @@
   var NO_NIRI = "Quick write on niri is not switched on in this build yet";
   // --diagnose says it with the cause (_diag_bridge_runs in the launcher).
   var NIXOS = ". On NixOS, install Claude Desktop Extra from its own flake: that package makes the helper run there";
-  // What claude-native does without X11: microphone and speech. Nothing else of
-  // it is reachable on Wayland (see native()).
-  var REAL = ["watchVoiceoverStart", "watchVoiceoverStop", "watchVoiceoverSubscribePcm", "sableOtterAnnounce", "sableOtterScreenReaderRunning"];
+  // What claude-native does without X11: microphone and speech, and muting the
+  // other apps while the microphone is open (PulseAudio, as on upstream's own
+  // Wayland route). Nothing else of it is reachable on Wayland (see native()).
+  var REAL = ["watchVoiceoverStart", "watchVoiceoverStop", "watchVoiceoverSubscribePcm", "sableOtterAnnounce", "sableOtterScreenReaderRunning", "sableOtterMuteOthers", "sableOtterIsMuting"];
   var HOLD_KEYS = { talk: 1, card: 1, dictate: 1 };
   var SWALLOW_KEYS = { escape: 1, "return": 1, "ctrl-return": 1, tab: 1, pageup: 1, pagedown: 1 };
   var VERDICTS = { ready: 1, terminal: 1, secure: 1, own_process: 1, no_window: 1, unreadable: 1 };
@@ -1695,6 +1696,10 @@
     sableOtterReportTaps: function () {},
     // Called right before the HUD is shown; hudWindow() sends the owner along.
     sableOtterAttachHud: function (hud, owner) { S.owner = Number(owner); },
+    // Mute the other apps while dictating: claude-native's own (REAL) where it has
+    // them. Without them nothing is muted, and upstream's unmute returns at once.
+    sableOtterMuteOthers: function () {},
+    sableOtterIsMuting: function () { return false; },
   };
   // Does this module serve the session? Decided for good by native().
   function provides() { return isWayland() && (S.ours === null ? !!backend().bin : S.ours); }

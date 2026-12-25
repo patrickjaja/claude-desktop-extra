@@ -4,6 +4,8 @@ Anchors relied upon by [`js/custom_shortcuts_page.js`](../js/custom_shortcuts_pa
 
 Remember: `claude.ai` itself is remote web code and can change independently of a `.deb` release. Every missing anchor in `custom_shortcuts_page.js` degrades to a short toast notice plus a deduped `[cdb-shortcuts]` warning line in DevTools and `claude-patches.log`.
 
+**Local SPA re-checked on v20.3155.1 (2026-12-25), not live (an indication only, the page is remote claude.ai code):** every test id and attribute of the table below is in the SPA with the same counts as on v19.56994.1 (`action-bar-read-aloud` 1, `epitaxy-read-aloud` 1, `transcript-tail-actions` 1, `awaiting-turn-send-now` 1, `data-keyboard-shortcut-input` 5, `data-transcript-last-row-controls` 7, `data-transcript-tail-turn` 3, `transcript-after-rows` 12, `data-deferred` 12, `Show message actions` 4, `data-press-renders-now` 5, `onSendNow` 25; `Use voice mode` 3 -> 4, one more chunk `c9980f8d5-*` carries it), again except `new-chat-trigger` (0 hits). `globalShortcut` / `quickEntryShortcut` settings names, the two `globalShortcut.register` callers (Computer Use Escape `function Vbr(){if(!(Nbr||$_())){Wx=0;try{if(!u.globalShortcut.register(`; the Quick Entry wrapper `function f3s(e,t){let n=u.globalShortcut.register(`) and `initSableOtter(` (2 starts) are unchanged.
+
 **Local SPA re-checked on v19.56994.1 (2026-12-23), not live:** all test ids and attributes of the table below are present (`action-bar-read-aloud` in `ca7219689-*`, `epitaxy-read-aloud` in `cc341cf64-*`, `transcript-tail-actions` in `cd220076c-*`, `awaiting-turn-send-now` in `c211aacaf-*`), except `new-chat-trigger`, which v19.39161.7 did not have either.
 
 ## Page-side anchors (`ion-dist.asar` / `claude.ai`)
@@ -35,11 +37,11 @@ Settled wrap-ups become their own transcript rows; older replies keep their acti
 
 ## Cancel Quick write (build-time, main process)
 
-Names as of v19.56994.1. Sub-patch B of `add_feature_custom_shortcuts.nim` keeps upstream's Quick write controller in `globalThis.__cdbQuickWriteController` and fails the build when one of these moves. `cancelQuickWrite()` in `js/custom_shortcuts_main.js` uses them.
+Names as of v20.3155.1. Sub-patch B of `add_feature_custom_shortcuts.nim` keeps upstream's Quick write controller in `globalThis.__cdbQuickWriteController` and fails the build when one of these moves. `cancelQuickWrite()` in `js/custom_shortcuts_main.js` uses them.
 
 | Anchor | Upstream shape |
 |--------|----------------|
-| Controller | two starts in `initSableOtterLinux`: `n.initSableOtter(new ze(e,o),(async()=>!0))` (X11, and Wayland served by `fix_quick_write_wayland.nim`) and `r=new ze(...t(e,o));n.initSableOtter(r,(async()=>!0))` (upstream's own Wayland route, KDE and GNOME). The same class, so one shortcut code for all |
+| Controller | two starts in `initSableOtterLinux`: `n.initSableOtter(new P(e,o),(async()=>!0))` (X11, and Wayland served by `fix_quick_write_wayland.nim`) and `r=new P(...t(e,o));n.initSableOtter(r,(async()=>!0))` (upstream's own Wayland route, KDE and GNOME). The same class, so one shortcut code for all. Since v20.3155.1 the function is the expression assigned to the export (`exports.initSableOtterLinux=async function(){...},exports.n=w`); v19.56994.1 declared it and exported it after (`}exports.initSableOtterLinux=ot`). B takes both |
 | Cancel | `cancelQuietly(e){let t=this.close();"context"in t&&...emit("outcome",{...,cancelReason:e})}`, with the reason `"escape"` |
 | What it does | `close()`: `toIdle()`, hides the bar or card, gives the focus back. `toIdle()`: stops the request timer and the microphone, `this.state={kind:"idle"},this.away=null,this.stopWatchingForeground(),this.disarm()` (`disarm()` sends `sableOtterSwallowOff`) |
 | Running or not | `this.state.kind` is `"idle"`; `this.hold={key:"talk",from:0,until:null,strayed:!1}`, and per press `{key,from:Date.now(),until:null,strayed:!1}` (`until` is set on release) |
@@ -52,14 +54,14 @@ Check: `grep -ao 'initSableOtter([^;]*)=>!0))' tmp/app.asar.contents/.vite/build
 
 ## Stop Computer Use (build-time, main process)
 
-Names as of v19.56994.1. Sub-patch C of `add_feature_custom_shortcuts.nim` adds `globalThis.__cdbCuStopAll=e=>Uwr?Qwr(Uwr,e):[];` right after `Zwr` and fails the build when one of these moves. `stopComputerUse()` in `js/custom_shortcuts_main.js` calls it with a log prefix and counts the session ids it returns.
+Names as of v20.3155.1 (v19.56994.1 in brackets; shapes identical). Sub-patch C of `add_feature_custom_shortcuts.nim` adds `globalThis.__cdbCuStopAll=e=>Mbr?Bbr(Mbr,e):[];` right after `zbr` (`Uwr?Qwr(Uwr,e):[]` after `Zwr`) and fails the build when one of these moves. `stopComputerUse()` in `js/custom_shortcuts_main.js` calls it with a log prefix and counts the session ids it returns.
 
 | Anchor | Upstream shape |
 |--------|----------------|
-| Escape handler | `function Ywr(){TO>0?TO--:Zwr()}` |
-| Its stop | `function Zwr(){Uwr&&Qwr(Uwr,"[cu-esc] escape pressed")}` |
-| Stop every holder | `function Qwr(e,t){let n=bS.currentHolder,r=[];n&&(...e(n),r.push(n));for(let{sessionId:i}of bS.currentAppHolders)...;return r}`: the lock holder, then each session that holds a single app |
-| Stop callback | `function nTr(e){Uwr=e,bS.on("cuLockChanged",tTr),tTr()}`, called once while the main window is set up. The callback stops the session in the local Cowork manager and in the Code manager (each ignores an id it does not know), releases a cloud session's hold with reason `"esc"`, tells the page, and ends the session's Computer Use grants |
+| Escape handler | `function Lbr(){Wx>0?Wx--:zbr()}` (`Ywr`, `TO`, `Zwr`) |
+| Its stop | `function zbr(){Mbr&&Bbr(Mbr,"[cu-esc] escape pressed")}` (`Zwr`, `Uwr`, `Qwr`) |
+| Stop every holder | `function Bbr(e,t){let n=C2.currentHolder,r=[];n&&(...e(n),r.push(n));for(let{sessionId:i}of C2.currentAppHolders)...;return r}` (`Qwr`, `bS`): the lock holder, then each session that holds a single app |
+| Stop callback | `function Wbr(e){Mbr=e,C2.on("cuLockChanged",Ubr),Ubr()}` (`nTr`, `tTr`), called once while the main window is set up. The callback stops the session in the local Cowork manager and in the Code manager (each ignores an id it does not know), releases a cloud session's hold with reason `"esc"`, tells the page, and ends the session's Computer Use grants |
 
 Check: `grep -ao 'function [A-Za-z0-9_$]*(){[^{}]*escape pressed[^{}]*}' tmp/app.asar.contents/.vite/build/index*.js` must print one line.
 
@@ -104,8 +106,9 @@ await window.__cdbCustomShortcuts.trigger("sendNow")
 ## Quick write hold keys (main process)
 
 `js/custom_shortcuts_main.js` reads three names of upstream's settings in `claude_desktop_config.json` under `preferences`
-(v19.56994.1): `sableOtterDictateHold`, `sableOtterTalkHold`, `sableOtterCardHold`, with upstream's defaults
-`right-control`, `right-control+right-shift`, `right-option`, and `sableOtterEnabled` ("Dictate anywhere"). They are used for
+(v20.3155.1, unchanged since v19.56994.1): `sableOtterDictateHold`, `sableOtterTalkHold`, `sableOtterCardHold`, with upstream's defaults
+`right-control`, `right-control+right-shift`, `right-option`, and `sableOtterEnabled` ("Dictate anywhere"). The other
+Quick write preferences (`sableOtterMuteAudio` among them, shown on Linux since v20.3155.1) are not read here. They are used for
 the page only: while Quick write runs, the adapter gets the keys from upstream's controller (`sableOtterSetKeys`). If a name
 moves, the rows show the default instead of the menu's key while Quick write is off, and on X11. Upstream's list of key
 names is the enum with `"right-control+right-shift","off"`; a new name there needs a line in `HOLD_MODS`.
@@ -129,4 +132,4 @@ Why they do not go through `electron.globalShortcut` (checked on Electron 45.8.2
 
 Our path: component `claude-custom-shortcuts[-<profile>]`, one action `_k_session:claude-<slug>` per action (never written to `kglobalshortcutsrc`), D-Bus client from `js/kde_global_shortcuts_rebind.js`. On a new Electron, look at both files above again; when the id carries every key, only the owner check still needs this path.
 
-**Load-bearing settings names (v19.56994.1), check on every new version:** `globalShortcut` (top level, a string; used while native Quick Entry is not available, as on Linux) and `preferences.quickEntryShortcut` (`{accelerator}`) in `claude_desktop_config.json`; also `preferences.quickEntryDictationShortcut`. An old portal entry is removed only for the exact key of a custom Global action, after claude.ai is loaded, and when upstream neither has registered nor has set that key. These names are the real guard: on a normal Wayland start upstream registers Quick Entry only after the main page has loaded and the window has the focus, later than our cleanup can run (`("ready_shortcuts_registered")` is a timing mark, not a guarantee). If upstream renames them to something without "shortcut" or `accelerator`, Quick Entry's stored entry can be removed again. Check: `grep -aoh 'globalShortcut:D()[^,}]*\|quickEntryShortcut:[A-Za-z_$]*(\[[^]]*' tmp/app.asar.contents/.vite/build/index*.js | sort -u` must still show both; the default key `Ctrl+Alt+Space` is reserved in `js/custom_shortcuts_main.js`. Upstream's callers of `globalShortcut.register` (two sites: Escape for Computer Use, and one wrapper for Quick Entry, dictation and artifact apps) are unchanged since v19.39161.7; a new caller needs its settings name here. "Reopen Closed Window" (Ctrl+Shift+T) is a menu key, not a global one, and is reserved too.
+**Load-bearing settings names (v20.3155.1, unchanged since v19.56994.1), check on every new version:** `globalShortcut` (top level, a string; used while native Quick Entry is not available, as on Linux) and `preferences.quickEntryShortcut` (`{accelerator}`) in `claude_desktop_config.json`; also `preferences.quickEntryDictationShortcut`. An old portal entry is removed only for the exact key of a custom Global action, after claude.ai is loaded, and when upstream neither has registered nor has set that key. These names are the real guard: on a normal Wayland start upstream registers Quick Entry only after the main page has loaded and the window has the focus, later than our cleanup can run (`("ready_shortcuts_registered")` is a timing mark, not a guarantee). If upstream renames them to something without "shortcut" or `accelerator`, Quick Entry's stored entry can be removed again. Check: `grep -aoh 'globalShortcut:D()[^,}]*\|quickEntryShortcut:[A-Za-z_$]*(\[[^]]*' tmp/app.asar.contents/.vite/build/index*.js | sort -u` must still show both; the default key `Ctrl+Alt+Space` is reserved in `js/custom_shortcuts_main.js`. Upstream's callers of `globalShortcut.register` (two sites: Escape for Computer Use, and one wrapper for Quick Entry, dictation and artifact apps) are unchanged since v19.39161.7 (re-checked on v20.3155.1: the same two, names `Vbr` and `f3s`); a new caller needs its settings name here. "Reopen Closed Window" (Ctrl+Shift+T) is a menu key, not a global one, and is reserved too.

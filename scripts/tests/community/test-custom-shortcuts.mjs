@@ -72,8 +72,9 @@ for (const bin of [PATCH_CS, PATCH_QE]) {
   }
 }
 
-// The parts of upstream's Quick write controller chunk (v19.56994.1) that
-// sub-patch B reads. Never called here.
+// The parts of upstream's Quick write controller chunk (v20.3155.1: the init
+// function is the expression assigned to the export) that sub-patch B reads.
+// Never called here.
 const CONTROLLER_CHUNK = `
 function __qwChunk(n,t,ze,exports){class C{constructor(){this.config={enabled:!1,holdTalk:"off",holdCard:"off",holdDictate:"off"},this.hold={key:"talk",from:0,until:null,strayed:!1}}on(e,t){(this.listeners[e]??=[]).push(t)}
 nativeEvent(e){if(e.kind==="tap"||e.kind==="second-tap")this.tapped(e.kind==="second-tap");else if(e.kind==="hold"&&e.key==="talk"){if(e.down===!0){if(this.platform.keyMayBeInjected?.())return;this.hold={key:e.key,from:Date.now(),until:null,strayed:!1}}else this.hold.until=Date.now(),this.emit("hold",{key:e.key==="talk"?"tell":e.key,down:e.down===!0})}else e.kind==="stray"?(this.hold.strayed=!0,this.y()):this.z()}
@@ -82,8 +83,10 @@ async start(e,t){let n=this.hold;if(n.strayed)return"busy"}
 toIdle(){this.state.kind==="requesting"&&clearTimeout(this.state.timeout),this.state={kind:"idle"},this.away=null,this.stopWatchingForeground(),this.disarm()}
 close(){let e=this.state,t=this.hud.focused;return this.toIdle(),this.clearPendingEdit(),this.hud.hide(),e}
 cancelQuietly(e){let t=this.close();"context"in t&&this.emit("outcome",{cancelReason:e})}}
-async function ot(e,o){if(!t.zcn())n.initSableOtter(new ze(e,o),(async()=>!0));else if(await t.pot()&&await e.sableOtterAvailable()){let{onWayland:t}=await Promise.resolve().then((()=>require("./index.chunk-x.js"))),r=new ze(...t(e,o));n.initSableOtter(r,(async()=>!0))}else t.ykn.info("[sableOtter] unsupported Wayland desktop; not starting")}exports.initSableOtterLinux=ot,exports.n=me;}
+exports.initSableOtterLinux=async function(){let e=t.Sjn(),o={apps:ot,toDip:e=>st(e,1)};if(!t.zcn())n.initSableOtter(new ze(e,o),(async()=>!0));else if(await t.pot()&&await e.sableOtterAvailable()){let{onWayland:t}=await Promise.resolve().then((()=>require("./index.chunk-x.js"))),r=new ze(...t(e,o));n.initSableOtter(r,(async()=>!0))}else t.ykn.info("[sableOtter] unsupported Wayland desktop; not starting")},exports.n=me;}
 `;
+// v19.56994.1: the same function declared, then exported.
+const INIT_DECLARED = ["exports.initSableOtterLinux=async function(){", "},exports.n=me;}"], INIT_DECLARED_AS = ["async function ot2(){", "}exports.initSableOtterLinux=ot2,exports.n=me;}"];
 
 // Upstream's Computer Use stop (v19.56994.1, names as shipped) that sub-patch C
 // reads. mk() runs it on its own to see what the export does.
@@ -161,7 +164,10 @@ const csModFile = join(csModDir, "bundle.cjs");
     ["Computer Use: single-app holders are no longer stopped", "eS.currentAppHolders", "eS.others"],
     ["Computer Use: the stop callback is set elsewhere", "{Jwi=e,eS.on(", "{Jwi=e;eS.on("],
     ["Computer Use: an export of ours in another place", "function eTi(", "globalThis.__cdbCuStopAll=0;function eTi("],
-    ["the module is not there but a marker is", "function __qwChunk", "/*__CDB_CUSTOM_SHORTCUTS__*/function __qwChunk"]
+    ["the module is not there but a marker is", "function __qwChunk", "/*__CDB_CUSTOM_SHORTCUTS__*/function __qwChunk"],
+    ["the starts are in a function inside the export", "o={apps:ot,toDip:e=>st(e,1)}", "o={apps:ot,toDip:function(e){return st(e,1)}}"],
+    ["the starts are in a function that is not the export", "exports.initSableOtterLinux=async function(){", "exports.initSableOtterLinux=ot;async function ot9(){"],
+    ["the function goes on after upstream's Wayland branch", 'not starting")},exports.n=me;', 'not starting");t.x()},exports.n=me;']
   ]) {
     const text = seed.replace(from, () => to);
     writeFileSync(partial, text, "utf8");
@@ -169,6 +175,21 @@ const csModFile = join(csModDir, "bundle.cjs");
     ok(text !== seed && r.status === 1 && /\[FAIL\]/.test(r.stdout + r.stderr) && readFileSync(partial, "utf8") === text,
        "refused, file untouched: " + what);
   }
+}
+
+// --- 1b. the init function declared, then exported (v19.56994.1) ----------
+section("1b. sub-patch B on the declared init function");
+{
+  const dir = tempDir("cdb-cs-decl-"), file = join(dir, "bundle.cjs");
+  const chunk = CONTROLLER_CHUNK.replace(INIT_DECLARED[0], INIT_DECLARED_AS[0]).replace(INIT_DECLARED[1], INIT_DECLARED_AS[1]);
+  ok(chunk !== CONTROLLER_CHUNK && chunk.includes(INIT_DECLARED_AS[1]), "fixture: the declared shape");
+  writeFileSync(file, '"use strict";\n' + CU_CHUNK + chunk, "utf8");
+  const r = spawnSync(PATCH_CS, [file], { encoding: "utf8" });
+  ok(r.status === 0 && readFileSync(file, "utf8").split("globalThis.__cdbQuickWriteController=").length === 3, "the declared shape is kept at both starts too", r.stdout + r.stderr);
+  const bad = '"use strict";\n' + CU_CHUNK + chunk.replace("}exports.initSableOtterLinux=ot2,", "}function zz(){}exports.initSableOtterLinux=ot2,");
+  writeFileSync(file, bad, "utf8");
+  const r2 = spawnSync(PATCH_CS, [file], { encoding: "utf8" });
+  ok(r2.status === 1 && readFileSync(file, "utf8") === bad, "refused, file untouched: a declared function that is not the one exported");
 }
 
 // --- 2. fix_quick_entry_cli_toggle shortcut:<slug> socket & argv -----------

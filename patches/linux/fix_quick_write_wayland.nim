@@ -10,18 +10,20 @@
 # On the desktops where js/quick_write_wayland.js has a bridge (provides(): sway,
 # Hyprland, Umbriel, Wayfire, KDE Plasma 6.6+, GNOME 48+) this patch hands the controller that module's native
 # object instead (a `<bridge> quick-write` child for keys, focus, field probe,
-# paste and clipboard; microphone and speech stay with claude-native). Exactly
+# paste and clipboard; microphone, speech and muting other sound stay with
+# claude-native). Exactly
 # one route runs: the module decides once, in native(), by the user's choice
 # (quickWriteRoute) where both could (KDE Plasma 6.6+, GNOME 48 to 50); without one of
 # ours, or with Anthropic's chosen, it steps aside. Then, on X11 and on any other
 # desktop, upstream's code runs with upstream's objects.
 #
-# Sub-patches (names as of v19.56994.1):
-#   A  init gate, controller chunk, initSableOtterLinux:
-#        async function ot(){t.zcn()&&await at();let e=t.LDn(),r=e?.sableOtterPaste;
-#        ... if(!t.zcn())n.initSableOtter(new ze(e,o),...);
-#        else if(await t.pot()&&await e.sableOtterAvailable()){let{onWayland:t}=...
-#      zcn = "Wayland session", at() waits for the rollout flag, pot = "a desktop
+# Sub-patches (names as of v20.3155.1):
+#   A  init gate, controller chunk, initSableOtterLinux (since v20.3155.1 the
+#      function expression assigned to the export; before, a declared function):
+#        exports.initSableOtterLinux=async function(){t.Rfn()&&await ct();let e=t.Sjn(),
+#        r=e?.sableOtterPaste; ... if(!t.Rfn())n.initSableOtter(new P(e,o),...);
+#        else if(await t.Nct()&&await e.sableOtterAvailable()){let{onWayland:t}=...
+#      Rfn = "Wayland session", ct() waits for the rollout flag, Nct = "a desktop
 #      upstream serves". On Wayland the native object is
 #      __cdbQuickWrite.native(<claude-native>), awaited: on GNOME it has to know the
 #      Shell's version first. With one, neither the wait nor upstream's Wayland
@@ -47,6 +49,9 @@
 #   G  no rewrite: the native methods the controller uses are exactly the ones
 #      the module knows. A new one is X11 code until somebody has read it; the
 #      module refuses it at run time, this stops the build and names it.
+#      sableOtterMuteOthers / sableOtterIsMuting (v20.3155.1, "mute audio while
+#      dictating", preference sableOtterMuteAudio) are claude-native's PulseAudio
+#      calls, passed through by the module as upstream's own Wayland route does.
 #   H  "double tap to keep dictating" (flag 4059587315) needs a native half that
 #      reports taps. The bridges report holds only, so Settings does not offer it
 #      where the module serves.
@@ -70,10 +75,11 @@ const
   CLIP_USES = 4
   NATIVE_METHODS = [
     "focusWindow", "getActiveWindowHandle", "sableOtterAnnounce", "sableOtterAttachHud",
-    "sableOtterAvailable", "sableOtterCopy", "sableOtterLastResultBeforeCaret",
-    "sableOtterPaste", "sableOtterProbe", "sableOtterReadWindow",
-    "sableOtterReportTaps", "sableOtterScreenReaderRunning", "sableOtterSetKeys",
-    "sableOtterStart", "sableOtterStop", "sableOtterSwallow", "sableOtterSwallowOff",
+    "sableOtterAvailable", "sableOtterCopy", "sableOtterIsMuting",
+    "sableOtterLastResultBeforeCaret", "sableOtterMuteOthers", "sableOtterPaste",
+    "sableOtterProbe", "sableOtterReadWindow", "sableOtterReportTaps",
+    "sableOtterScreenReaderRunning", "sableOtterSetKeys", "sableOtterStart",
+    "sableOtterStop", "sableOtterSwallow", "sableOtterSwallowOff",
     "sableOtterTrimSelection", "watchVoiceoverStart", "watchVoiceoverStop",
     "watchVoiceoverSubscribePcm",
   ]
@@ -87,9 +93,9 @@ const
   # 5 module, 6 native getter, 7 rest up to the branch, 8 module, 9 Wayland test,
   # 10 the X11 start, 11 upstream's own Wayland branch.
   GATE_OLD =
-    re2"""(async function [\w$]+\(\)\{)([\w$]+)\.([\w$]+)\(\)&&(await [\w$]+\(\);)let ([\w$]+)=([\w$]+)\.([\w$]+)\(\)(,[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;)if\(!([\w$]+)\.([\w$]+)\(\)\)([\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);)(else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:)"""
+    re2"""(async function(?: [\w$]+)?\(\)\{)([\w$]+)\.([\w$]+)\(\)&&(await [\w$]+\(\);)let ([\w$]+)=([\w$]+)\.([\w$]+)\(\)(,[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;)if\(!([\w$]+)\.([\w$]+)\(\)\)([\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);)(else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:)"""
   GATE_NEW =
-    re2"""async function [\w$]+\(\)\{let cdbQwNative=[\w$]+\.[\w$]+\(\)\?await globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;[\w$]+\.[\w$]+\(\)&&!cdbQwNative&&await [\w$]+\(\);let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;if\(cdbQwNative\|\|![\w$]+\.[\w$]+\(\)\)[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:"""
+    re2"""async function(?: [\w$]+)?\(\)\{let cdbQwNative=[\w$]+\.[\w$]+\(\)\?await globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;[\w$]+\.[\w$]+\(\)&&!cdbQwNative&&await [\w$]+\(\);let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;if\(cdbQwNative\|\|![\w$]+\.[\w$]+\(\)\)[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:"""
   # Groups: 0 head, 1 answer, 2 answer, 3 upstream's checks, 4 Wayland test,
   # 5 answer, 6 answer.
   SETTINGS_OLD =
