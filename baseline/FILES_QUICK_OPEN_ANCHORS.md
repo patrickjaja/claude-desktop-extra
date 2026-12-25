@@ -87,6 +87,8 @@ shapes are in its sibling `sdk-*.js`, unchanged, and the worker patch applies to
 `fileIndexWorker.js` alone it fails, on v19.39161.7 too). The local SPA carries `"Filter files` 4, `"Show file tree"` 3,
 `"Hide file tree"` 1, `data-perf-screen` 9, `"More options for ` 41, `onPreview:` 31. DOM/fiber rows not re-measured live.
 
+**Local rows re-verified statically on v20.3155.1 (2026-12-25, pristine extract):** all unchanged. The fork is still behind the wrapper (`function zJn(e,t,n,{exitsOnSigterm:r=!1}={}){return u.utilityProcess.fork(e,t,n)}`, was `T2n`), called once by the generic host as `(r,[],{serviceName:t,stdio:"pipe",...this.opts.env&&{env:this.opts.env()},...this.opts.disclaim&&!1},n)` in `index.chunk-gd52z8pv.js` (same chunk as `worker:{buildName:"file-index-worker",fileName:"fileIndexWorker.js"}`). `of this.index.search(` is 0 hits (the expected state since v6.28899.2, NOT "exactly once"); the worker reads `of r.search(e,t)` once in `file-index-worker/fileIndexWorker.js`; both scorer shapes are in `file-index-worker/sdk-sbSObNNI.js` (was `sdk-Do7zjLHg.js`): `search(e,t){return t<=0?[]:e.length===0?(this.topLevelCache??=TG(this.paths,SG),this.topLevelCache.s…` and `…,s.length<t)s.push({pathIndex:`, once each. `fetchMentionOptions:(e,t)=>R$a(e,t??void 0)` in main, `Resources_$_fetchMentionOptions` once in `mainView.js`. The local SPA counts are identical to v19.56994.1 (`"Filter files` 4, `"Show file tree"` 3, `"Hide file tree"` 1, `data-perf-screen` 9, `"More options for ` 41, `onPreview:` 31). Harnesses: `test-files-quick-open-worker.mjs` 38 passed, `test-files-quick-open-main.mjs` 63 passed. DOM/fiber rows not re-measured live.
+
 ## Anchors
 
 | Anchor | Used for | Measured value | If it moves |

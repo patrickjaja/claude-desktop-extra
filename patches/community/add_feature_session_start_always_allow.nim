@@ -84,9 +84,17 @@ proc classOf(src: string, at: int, label: string): string =
     )
   name
 
+# Keywords that can follow `exports.K=` without being a local name
+# (`exports.K=async function(...)`, `exports.K=function(...)`, ...).
+const JsKeywords = [
+  "async", "function", "class", "new", "void", "typeof", "await", "yield", "delete",
+  "this", "null", "true", "false", "undefined",
+]
+
 iterator iterExports(part: string): tuple[exportName, localName: string] =
   ## Yield `(exportName, localName)` for both `Object.defineProperty(exports,"K",...)`
-  ## and direct `exports.K=X` assignments in `part`.
+  ## and direct `exports.K=X` assignments in `part`. An export whose value is an
+  ## inline function expression has no local name; see `inlineExports`.
   for m in part.findAll(
     re2"""Object\.defineProperty\(exports,"([\w$]+)",\{enumerable:!0,get:function\(\)\{return ([\w$]+)\}\}\)"""
   ):
@@ -98,21 +106,49 @@ iterator iterExports(part: string): tuple[exportName, localName: string] =
       continue
     if b + 1 < part.len and (part[b + 1] in IdentChars or part[b + 1] == '('):
       continue
+    if part[m.group(1)] in JsKeywords:
+      continue
     yield (part[m.group(0)], part[m.group(1)])
 
-proc exportTarget(part: string, name: string): string =
-  ## Local name behind an export of `name`, once.
+proc inlineExports(part, name: string): seq[int] =
+  ## Offsets (of `function`) of `exports.<name>=function(` / `=async function(`:
+  ## since v20.3155.1 the minifier inlines a function used only by its export
+  ## into the export assignment itself.
+  for m in part.findAll(
+    re2("""(?:^|[^\w$.])exports\.""" & escapeRe(name) & """=(?:async )?(function)\(""")
+  ):
+    result.add m.group(0).a
+
+type ExportSite = tuple[local: string, inlineAt: int]
+
+proc exportSite(part: string, name: string): ExportSite =
+  ## The definition behind an export of `name`, once: a local name, or (local
+  ## empty) the offset of an inline function expression assigned to the export.
   var hits = 0
+  result = ("", -1)
   for exportName, localName in iterExports(part):
     if exportName == name:
-      result = localName
+      result = (localName, -1)
       inc hits
+  for at in inlineExports(part, name):
+    result = ("", at)
+    inc hits
   if hits != 1:
     raise newException(
       ValueError,
       "session-start: export " & name &
         " must be defined once in the broker's namespace chunk (" & $hits & ")",
     )
+
+proc exportTarget(part: string, name: string): string =
+  ## Local name behind an export of `name`, once (an inline export has none).
+  let site = exportSite(part, name)
+  if site.local.len == 0:
+    raise newException(
+      ValueError,
+      "session-start: export " & name & " is an inline function, expected a local name",
+    )
+  site.local
 
 proc apply*(input: string): string =
   let headers = input.findAll(
@@ -187,7 +223,11 @@ proc apply*(input: string): string =
     "unattended",
   )
   for name in [hostCliFn, ownAskFn, hostPolicyFn, unattendedFn]:
-    let local = exportTarget(apiSrc, name)
+    let site = exportSite(apiSrc, name)
+    # An inline export (`exports.K=async function(`) is its own single definition.
+    if site.local.len == 0:
+      continue
+    let local = site.local
     if apiSrc.count("function " & local & "(") != 1:
       raise newException(
         ValueError,
@@ -370,11 +410,17 @@ proc apply*(input: string): string =
       anchorAt = a.boundaries.a
       let ns = input[a.group(3)]
       if ns.len > 0:
-        let local = exportTarget(apiSrc, input[a.group(4)])
+        let site = exportSite(apiSrc, input[a.group(4)])
+        # Named `function L(e){...}` or inline `exports.K=function(e){...}`.
+        let head =
+          if site.local.len > 0:
+            """function """ & escapeRe(site.local)
+          else:
+            """(?:^|[^\w$.])exports\.""" & escapeRe(input[a.group(4)]) & """=function"""
         if ns != api or
             apiSrc.findAll(
               re2(
-                """function """ & escapeRe(local) &
+                head &
                   """\([\w$]+\)\{let [\w$]+=[\w$]+\.getStore\(\);if\([\w$]+\)\{let [\w$]+=\(\)=>\{[\w$]+\.answeredAt=Date\.now\(\)\}"""
               )
             ).len != 1:

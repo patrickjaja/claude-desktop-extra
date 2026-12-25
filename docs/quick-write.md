@@ -208,6 +208,8 @@ Your own key bindings and settings files are not edited, and a key you already b
 
 After a dictation is pasted, your previous clipboard content is restored.
 
+Muting other sound while you dictate (a setting in the same Quick write section, on by default) works as on X11: Anthropic's audio part mutes the sound output through PulseAudio, or PipeWire's PulseAudio service, while the microphone is open.
+
 The paste shortcut is Ctrl plus the V key of your active keyboard layout. On a layout without Latin letters, such as Russian or Greek, it is the V key of your other layouts, or the standard V position. When it cannot be decided, nothing is pressed and the text stays on the clipboard as a copy.
 
 If the helper that does the typing does not answer in time, nothing is typed later.

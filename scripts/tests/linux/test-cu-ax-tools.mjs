@@ -451,9 +451,11 @@ if (patchMissing || !existsSync(stubPath)) {
     const coreMissing = bindCoreNames(bsrc);
     check("core-chunk helpers located in the builder chunk", coreMissing.join(","), "");
     const builderFn = (/function ([\w$]+)\(([\w$]+),[\w$]+,[\w$]+\)\{let [\w$]+=\2\.hitTest===/.exec(bsrc) || [])[1];
-    const bindFn = (/function ([\w$]+)\([\w$]+,[\w$]+,[\w$]+\)\{let\{logger:[\w$]+,serverName:[\w$]+\}=[\w$]+,[\w$]+,(?:[\w$]+=[^,;]{1,20},)*[\w$]+=[\w$]+\.skipFirstRequestWarnings/.exec(bsrc) || [])[1];
+    // v20.3155.1 inlines the dispatcher into its export (`exports.l=function(t,n,r){let{logger:...`): m[2] is the key.
+    const bindM = /(?:function ([\w$]+)|(?<![\w$.])exports\.([\w$]+)=function)\([\w$]+,[\w$]+,[\w$]+\)\{let\{logger:[\w$]+,serverName:[\w$]+\}=[\w$]+,[\w$]+,(?:[\w$]+=[^,;]{1,20},)*[\w$]+=[\w$]+\.skipFirstRequestWarnings/.exec(bsrc) || [];
+    const bindFn = bindM[1] || (bindM[2] && "(inline)");
     const BKEY = builderFn && exportKeyFor(bsrc, builderFn);
-    const DKEY = bindFn && exportKeyFor(bsrc, bindFn);
+    const DKEY = bindM[1] ? exportKeyFor(bsrc, bindM[1]) : bindM[2] || null;
     check("builder + per-session dispatcher exported by the chunk", !!BKEY && !!DKEY, true);
     console.log(`  (builder ${builderChunk} ${builderFn} as exports.${BKEY}, dispatcher ${bindFn} as exports.${DKEY}, cache key ${keyChunk}, handler ${handlerChunk})`);
     for (const name of ["index.js", builderChunk, keyChunk]) {

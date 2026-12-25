@@ -125,13 +125,13 @@ load, until the next page load or feature refresh.
 Where `status().choice` is true (our helper runs and Anthropic's version supports the desktop) main adds `route` to the
 view: two radio buttons, saved as `quickWriteRoute.<kde|gnome>`, applied at the next start. It is there whichever version
 runs and whatever the rollout flag says. The adapter decides like upstream does, so these three facts of the bundle must
-be compared on every update (v19.56994.1 names):
+be compared on every update (v20.3155.1 names; unchanged since v19.56994.1):
 
 | What | Upstream | Ours (`js/quick_write_wayland.js`) |
 |---|---|---|
-| Desktop | `Z_()`: `XDG_CURRENT_DESKTOP` upper-cased, split on `:`, `KDE` before `GNOME`; unset with `KDE_FULL_SESSION` = kde | `deskKey()` |
-| GNOME versions | `M0a=["46","47","48","49","50"]`, compared with the major of claude-native's `sableOtterGnomeVersion()` | `GNOME_THEIRS`, `canAnthropic()` |
-| KDE | `P0a()` asks the portals (RemoteDesktop 2 or newer, Clipboard) when it starts | counted as yes |
+| Desktop | `e1()`: `XDG_CURRENT_DESKTOP` upper-cased, split on `:`, `KDE` before `GNOME`; unset with `KDE_FULL_SESSION` = kde | `deskKey()` |
+| GNOME versions | `oIa=["46","47","48","49","50"]`, compared with the major of claude-native's `sableOtterGnomeVersion()` in `cIa()` | `GNOME_THEIRS`, `canAnthropic()` |
+| KDE | `cIa()` asks the portals (`ron()`: RemoteDesktop 2 or newer, Clipboard) when it starts | counted as yes |
 
 Recipe: `grep -aohE '=\["46"[^]]*\]' tmp/app.asar.contents/.vite/build/index*.js` and
 `grep -aohP '.{20}sableOtterGnomeVersion.{200}' tmp/app.asar.contents/.vite/build/index*.js`.
@@ -169,26 +169,35 @@ On X11 `state()` says `watching: false` and nothing is drawn. The harness
 
 ## Build-time anchors of `fix_quick_write_wayland.nim`
 
-**Re-checked on v19.56994.1 (2026-12-23), from the bundle; the run-time part above was not re-measured.** The local
+**Re-checked on v20.3155.1 (2026-12-25), from the bundle; the run-time part above was not re-measured.** The local
 SPA (`assets/v1/c71860c77-*.js`) still has the section and the three key rows. A moved anchor fails the build; the
 shapes are in the patch header.
 
-| What | v19.39161.7 | v19.56994.1 |
-|---|---|---|
-| Init gate | `if(Wayland){log;return}` | upstream waits for flag `3834698282`, then X11 start or its own Wayland route (`onWayland` chunk) |
-| Settings gate | `if(Wayland)return unavailable` | `(!Wayland\|\|await <GNOME 46 to 50 or KDE portals>)&&await sableOtterAvailable()` |
-| Rollout | none | `(!Wayland\|\|flag("3834698282"))` in the account gate that every Quick write consumer asks |
-| Clipboard | 12 direct Electron calls | the controller's own field (`this.clipboard=<platform>.clipboard??<electron>.clipboard`) plus 3 direct uses |
-| HUD window | `new BrowserWindow({...})` | `let n={...},a=this.platform.createWindow?.(n)??new BrowserWindow(n)`, same options |
-| Key hint | `[holdTalk,holdCard].find(...)` | unchanged. The patch makes it `.map(...).find(Boolean)`: the text comes from `keyHint()`. Upstream words its own names through a map (`Ge(e)=Me[e]??e`) and shows any other text as it is, one cap per `+`; an own key such as `F8` or `left Ctrl+right Shift` relies on that |
-| Native methods | 19 | 21: `sableOtterAvailable`, `sableOtterReportTaps` (double tap, flag `4059587315`) |
+| What | v19.39161.7 | v19.56994.1 | v20.3155.1 |
+|---|---|---|---|
+| Init gate | `if(Wayland){log;return}` | upstream waits for flag `3834698282`, then X11 start or its own Wayland route (`onWayland` chunk) | unchanged, but the function is now the expression assigned to the export (`exports.initSableOtterLinux=async function(){...}`), not a declared one exported after it |
+| Settings gate | `if(Wayland)return unavailable` | `(!Wayland\|\|await <GNOME 46 to 50 or KDE portals>)&&await sableOtterAvailable()` | unchanged; the answer adds `canMute:!0` on every platform, which shows upstream's "mute" row (`sableOtterMuteAudio`) on Linux |
+| Rollout | none | `(!Wayland\|\|flag("3834698282"))` in the account gate that every Quick write consumer asks | unchanged |
+| Clipboard | 12 direct Electron calls | the controller's own field (`this.clipboard=<platform>.clipboard??<electron>.clipboard`) plus 3 direct uses | unchanged |
+| HUD window | `new BrowserWindow({...})` | `let n={...},a=this.platform.createWindow?.(n)??new BrowserWindow(n)`, same options | unchanged |
+| Key hint | `[holdTalk,holdCard].find(...)` | unchanged. The patch makes it `.map(...).find(Boolean)`: the text comes from `keyHint()`. Upstream words its own names through a map (`Ge(e)=Me[e]??e`) and shows any other text as it is, one cap per `+`; an own key such as `F8` or `left Ctrl+right Shift` relies on that | unchanged (the map is `Le` now) |
+| Native methods | 19 | 21: `sableOtterAvailable`, `sableOtterReportTaps` (double tap, flag `4059587315`) | 23: `sableOtterMuteOthers(on)`, `sableOtterIsMuting()`, see below |
+
+**Mute audio while dictating (v20.3155.1).** With the preference `sableOtterMuteAudio` (default `true`) and no screen
+reader running, the controller's speech start calls `sableOtterMuteOthers(!0)` once the microphone is open, and
+`sableOtterMuteOthers(!1)` when it closes; it registers a quit step `sable-otter-unmute` once that calls
+`sableOtterMuteOthers(!1)` and then waits up to 3 s while `sableOtterIsMuting()` is true. Both are synchronous methods
+of claude-native; the Linux binding implements them with libpulse (`pa_context_set_sink_mute_by_name`, loaded as
+`libpulse.so.0`), independent of X11. Upstream's own Wayland route passes them through unchanged (`{...e,...c}`), and so
+does the adapter (`REAL`). Without them in claude-native the adapter's own pair mutes nothing and answers `false`, so
+the unmute returns at once.
 
 Upstream's page shows the section with `sableOtter.needs` `"login"` or `"extension"` as a hint under "Dictate anywhere"
 (texts `needs_login`, `needs_extension`). Only upstream's own Wayland route sets it; ours never does.
 
 ## The bar's own process (GNOME)
 
-**Read in Claude Desktop 19.56994.1** (`launcher.js`, controller chunk `index.chunk-mq0hmi35.js`; names change per release).
+**Re-checked in Claude Desktop 20.3155.1** (`launcher.js`, controller chunk `index.chunk-evxb08uk.js`; names change per release). The page script of the card is minified since v20.3155.1 (`el("span","cap",e)`); the class names are unchanged.
 
 [`fix_quick_write_hud_host.nim`](../patches/linux/fix_quick_write_hud_host.nim) puts
 [`quick_write_hud_host.js`](../js/quick_write_hud_host.js) behind `process.env.CDB_QW_HUD_HOST==="1"` at the head of
@@ -215,7 +224,7 @@ takes that name in `sableOtterGnomeStart`; the only caller is the chunk with `ex
 B=tmp/app.asar.contents; C=$(grep -al 'exports.initSableOtterLinux=' $B/.vite/build/index*.js)
 grep -o '"main": *"[^"]*"' $B/package.json                    # .vite/build/launcher.js
 grep -c 'require("./index.pre.js")' $B/.vite/build/launcher.js  # 1
-grep -aoE '(claude-ui-generated://page|el\("div","(foot|taps)"\)|el\("span","cap",text\))' $C | sort | uniq -c   # all four
+grep -aoE '(claude-ui-generated://page|el\("div","(foot|taps)"\)|el\("span","cap",[A-Za-z0-9_$]+\))' $C | sort | uniq -c   # all four
 grep -aoE 'createWindow\?\.\([A-Za-z0-9_$]+\)\?\?new.{0,1600}' $C   # read the calls on the new window
 grep -aoE '(bodyKind:"(draft|kept)"|swallowed\([A-Za-z0-9_$]+,[A-Za-z0-9_$]+\)\{if)' $C | sort | uniq -c   # all three
 grep -l 'sableOtterGnomeStart' $B/.vite/build/*.js   # one chunk, the one with exports.onWayland

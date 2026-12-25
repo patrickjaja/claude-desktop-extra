@@ -651,6 +651,16 @@ async function main() {
     eq("claude-native got only audio and speech", w.real.map((r) => r[0]), ["watchVoiceoverSubscribePcm", "watchVoiceoverStart", "watchVoiceoverStop", "sableOtterAnnounce"]);
     eq("announce text passed on", w.real.at(-1), ["sableOtterAnnounce", "Inserted"]);
     eq("the screen reader check is claude-native's", a.sableOtterScreenReaderRunning(), false);
+    {
+      const n = w.real.length, { sableOtterMuteOthers, sableOtterIsMuting } = a; // upstream calls them on the object, the quit hook later
+      eq("claude-native without the mute functions: nothing muted, upstream's unmute ends at once", [sableOtterMuteOthers(true), sableOtterIsMuting(), w.real.length], [undefined, false, n]);
+      const m = await world({ start: false });
+      let on = false;
+      Object.assign(m.native, { sableOtterMuteOthers: (x) => { m.real.push(["sableOtterMuteOthers", x]); on = x === true; }, sableOtterIsMuting: () => { m.real.push(["sableOtterIsMuting"]); return on; } });
+      const b = await m.qw.native(m.native), seen = [];
+      b.sableOtterMuteOthers(true); seen.push(b.sableOtterIsMuting()); b.sableOtterMuteOthers(false); seen.push(b.sableOtterIsMuting());
+      eq("... with them: muting the other apps is claude-native's, as on upstream's own Wayland route", [seen, m.real], [[true, false], [["sableOtterMuteOthers", true], ["sableOtterIsMuting"], ["sableOtterMuteOthers", false], ["sableOtterIsMuting"]]]);
+    }
     w.native.sableOtterTeleport = () => { w.real.push(["sableOtterTeleport"]); return true; };
     for (let i = 0; i < 2; i++) ok(/not available on Wayland/.test((await threw(() => a.sableOtterTeleport(1)))?.message), "an unknown claude-native method throws");
     ok(!!(await threw(() => a.somethingElse())) && !w.real.some((r) => /Teleport|somethingElse/.test(r[0])), "... and never reaches claude-native");
@@ -2079,7 +2089,7 @@ async function gnomeHost() {
     b.win.showInactive(); ok(await w.host.when("passive", "showInactive"), "the patched launcher.js runs the bar, and nothing of upstream's");
     w.a.sableOtterStop(); await until(() => w.host.closed);
     const chunk = readdirSync(BUILD_DIR).filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(BUILD_DIR, f), "utf8")).find((c) => c.includes("exports.initSableOtterLinux="));
-    ok(chunk.includes('el("div","foot")') && chunk.includes('el("div","taps")') && chunk.includes('el("span","cap",text)'), "upstream's card still names its keys in .foot > .cap and .taps");
+    ok(chunk.includes('el("div","foot")') && chunk.includes('el("div","taps")') && /el\("span","cap",[\w$]+\)/.test(chunk), "upstream's card still names its keys in .foot > .cap and .taps");
     ok(chunk.includes('==="claude-ui-generated://page"'), "... and is served from the scheme the bar registers");
   });
 }
@@ -2138,7 +2148,7 @@ async function realController() {
   const esc = (n) => n.replaceAll("$", "\\$");
   const one2 = (text, re, what) => { const m = [...text.matchAll(new RegExp(re, "g"))]; if (m.length !== 1) throw new Error((what || re) + ": " + m.length + " matches"); return m[0]; };
   const one = (re, what) => one2(code, re, what);
-  const gate = /async function [\w$]+\(\)\{([\w$]+)\.([\w$]+)\(\)&&await ([\w$]+)\(\);let ([\w$]+)=\1\.([\w$]+)\(\),[\w$]+=\4\?\.sableOtterPaste;if\(!\4\?\.sableOtterStart\|\|![\w$]+\)\{\1\.([\w$]+)\.info\(/;
+  const gate = /async function(?: [\w$]+)?\(\)\{([\w$]+)\.([\w$]+)\(\)&&await ([\w$]+)\(\);let ([\w$]+)=\1\.([\w$]+)\(\),[\w$]+=\4\?\.sableOtterPaste;if\(!\4\?\.sableOtterStart\|\|![\w$]+\)\{\1\.([\w$]+)\.info\(/;
   // The names this version gave to what the controller takes from other chunks.
   const G = one(gate, "init gate"), M = G[1], isWl = G[2], getNative = G[5], logger = G[6];
   // Upstream's own Wayland route: the wait for its rollout flag, the desktops it serves, its chunk.
@@ -2146,7 +2156,7 @@ async function realController() {
   const theirs = one(/else if\(await [\w$]+\.([\w$]+)\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:[\w$]+\}=await Promise\.resolve\(\)\.then\(\(\(\)=>require\("([^"]+)"\)\)\)/, "upstream's Wayland route");
   const main = one(new RegExp("[\\s,;]" + esc(M) + '=require\\("([^"]+)"\\)'), "main chunk")[1];
   const glue = one(/([\w$]+)\.initSableOtter\(new /, "glue")[1], gluePath = one(new RegExp("[\\s,;]" + esc(glue) + '=require\\("([^"]+)"\\)'), "glue chunk")[1];
-  const name = { sleep: one(/this\.native\.focusWindow\([\w$.]+\),await [\w$]+\.([\w$]+)\(60\)/, "sleep")[1], bridge: one(/=[\w$]+\.([\w$]+)\([\w$]+,"SableOtterHud"/, "page bridge")[1], creds: one(/let ([\w$]+)=await [\w$]+\.([\w$]+)\([\w$]+\);if\([\w$]+!==[\w$]+\)return null;if\(!\1\)/, "speech credentials")[2], speech: one(/\.socket=await [\w$]+\.([\w$]+)\(\{/, "speech socket")[1] };
+  const name = { sleep: one(/this\.native\.focusWindow\([\w$.]+\),await [\w$]+\.([\w$]+)\(60\)/, "sleep")[1], bridge: one(/=[\w$]+\.([\w$]+)\([\w$]+,"SableOtterHud"/, "page bridge")[1], creds: one(/let ([\w$]+)=await [\w$]+\.([\w$]+)\([\w$]+\);if\([\w$]+!==[\w$]+\)return null;if\(!\1\)/, "speech credentials")[2], speech: one(/\.socket=await [\w$]+\.([\w$]+)\(\{/, "speech socket")[1], atQuit: one(new RegExp(esc(M) + '\\.([\\w$]+)\\(\\{name:"sable-otter-unmute",'), "the unmute at quit")[1] };
   code = parts.get(file);
   eq("the bundle head carries this very module", parts.get("index.js").split(readFileSync(MODULE_FILE, "utf8")).length, 2);
 
@@ -2217,6 +2227,8 @@ async function realController() {
     const w = await world({ ...opts, start: false }), x11 = opts.env?.XDG_SESSION_TYPE === "x11";
     w.route = [];
     if (opts.rolledOut) w.native.sableOtterAvailable = async () => true;
+    if (opts.mute) { let on = false; Object.assign(w.native, { sableOtterMuteOthers: (m) => { w.real.push(["sableOtterMuteOthers", m]); on = m === true; }, sableOtterIsMuting: () => on }); }
+    w.atQuit = [];
     w.x11clip = "x11 before"; w.out = []; w.said = ["hello world"]; w.render = [];
     if (x11) {
       Object.assign(w.native, { sableOtterStart: (cb) => { w.cb = cb; }, sableOtterPaste: (h) => { w.real.push(["sableOtterPaste", h]); w.xtext = w.x11clip; return true; }, sableOtterCopy: (t) => { w.x11clip = t; w.real.push(["sableOtterCopy"]); return true; }, getActiveWindowHandle: () => 77, focusWindow: (h) => w.real.push(["focusWindow", h]), sableOtterLastResultBeforeCaret: async () => false,
@@ -2228,7 +2240,7 @@ async function realController() {
         [isWl]: w.qw.isWayland, [getNative]: () => w.native,
         [wait[1]]: () => opts.rolledOut === true, [wait[2]]: "3834698282", [wait[3]]: (id) => { w.route.push("waits for flag " + id); return () => {}; }, [theirs[1]]: async () => { w.route.push("desktop asked"); return opts.theirDesktop !== false; }, [logger]: { info: (...a) => w.log.push("up: " + a.join(" ")), warn: (...a) => w.log.push("up: " + util.format(...a)) }, [name.sleep]: sleep,
         [name.bridge]: () => ({ getDispatcher: () => loose({ dispatchRender: (c) => w.render.push(c) }), for: () => ({ setImplementation: (i) => { w.page = i; } }) }),
-        [name.creds]: async () => ({}), [name.speech]: async (o) => ({ sendPcm() {}, abort() {}, requestClose: () => { o.onTranscript(w.said.join(" ")); o.onClosed(false); } }),
+        [name.creds]: async () => ({}), [name.atQuit]: (h) => w.atQuit.push(h), [name.speech]: async (o) => ({ sendPcm() {}, abort() {}, requestClose: () => { o.onTranscript(w.said.join(" ")); o.onClosed(false); } }),
       }),
       [gluePath]: { initSableOtter: (c) => { w.c = c; } },
       [theirs[2]]: { onWayland: (native, platform) => { w.route.push("onWayland"); w.theirs = { native, platform }; return [native, { ...platform, clipboard: { theirs: true } }]; } },
@@ -2297,6 +2309,23 @@ async function realController() {
     eq("microphone opened and closed once", w.real.filter((r) => /Start|Stop/.test(r[0])).map((r) => r[0]), ["watchVoiceoverStart", "watchVoiceoverStop"]);
     ok(w.win.options.title === "Claude Quick write" && w.win.options.alwaysOnTop === true, "its HUD has the distinct title");
     ok(!w.log.some((l) => /hello world/.test(l)), "no dictated text in the log");
+  });
+  // "Mute audio while dictating" (sableOtterMuteAudio): upstream's own calls into claude-native.
+  block(async () => {
+    const w = await app({ mute: true }, { muteAudio: true });
+    await w.dictate();
+    const calls = () => w.real.filter((r) => /Mute|Voiceover(Start|Stop)/.test(r[0])).map((r) => r[0] + (r[0] === "sableOtterMuteOthers" ? " " + r[1] : ""));
+    eq("mute while dictating: claude-native mutes the other apps while the microphone is open", [w.out[0]?.outcome, calls()], ["inserted", ["watchVoiceoverStart", "sableOtterMuteOthers true", "sableOtterMuteOthers false", "watchVoiceoverStop"]]);
+    eq("... upstream's unmute at quit is registered once", w.atQuit.map((h) => h.name), ["sable-otter-unmute"]);
+    await w.atQuit[0].fn();
+    eq("... and unmutes", calls().slice(4), ["sableOtterMuteOthers false"]);
+  });
+  block(async () => {
+    const w = await app({}, { muteAudio: true });
+    await w.dictate();
+    eq("mute while dictating, claude-native without it: inserted, nothing muted", [w.out[0]?.outcome, w.real.some((r) => /Mut/.test(r[0]))], ["inserted", false]);
+    const t0 = Date.now(); await w.atQuit[0]?.fn();
+    ok(w.atQuit.length === 1 && Date.now() - t0 < 1000, "... upstream's unmute at quit returns at once");
   });
   block(async () => {
     const w = await app(); await w.kid.send({ active: TERMINAL });

@@ -436,14 +436,16 @@ log_info "desktopName is upstream com.anthropic.Claude.desktop (no pin)"
 # tree) and repacked to its upstream path after patching. Neither form present
 # is a hard failure: silently skipping would ship the SPA unpatched.
 #
-# Since v4.16336.0 the .deb ALSO ships resources/ion-dist/ holding one static
-# index.html ("Claude was updated - quit and reopen"): a page for a pre-4.29.0
-# process still running after the upgrade, which resolves the old directory
-# path. Its own comment says "This version never loads it"; the main bundle
-# still serves only ion-dist.asar when packaged. We ship it verbatim and leave
-# it unpatched (no script, nothing of the SPA in it). Exactly that shape is
-# accepted next to the asar, plus a tripwire that the bundle's packaged path
-# is still ion-dist.asar; any other dir next to the asar fails the build.
+# From v4.16336.0 to v19.56994.1 the .deb ALSO shipped resources/ion-dist/
+# holding one static index.html ("Claude was updated - quit and reopen"): a
+# page for a pre-4.29.0 process still running after the upgrade, which resolves
+# the old directory path. Its own comment says "This version never loads it";
+# the main bundle still serves only ion-dist.asar when packaged. We ship it
+# verbatim and leave it unpatched (no script, nothing of the SPA in it). Exactly
+# that shape is accepted next to the asar, plus a tripwire that the bundle's
+# packaged path is still ion-dist.asar; any other dir next to the asar fails the
+# build. Since v20.3155.1 the .deb ships the asar alone, and this check is
+# skipped.
 ION_ASAR="$TREE_DIR/resources/ion-dist.asar"
 ION_UPSTREAM_DIR="$TREE_DIR/resources/ion-dist"
 if [ -e "$ION_ASAR" ] && [ -e "$ION_UPSTREAM_DIR" ]; then

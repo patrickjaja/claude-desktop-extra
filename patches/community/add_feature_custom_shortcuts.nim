@@ -5,15 +5,16 @@
 # now on queued messages (issues #350, #352), Cancel Quick write (#394), and
 # Stop Computer Use.
 #
-# Sub-patches (names as of v19.56994.1):
+# Sub-patches (names as of v20.3155.1; C as of v19.56994.1):
 #   A  injects js/custom_shortcuts_main.js (with js/custom_shortcuts_page.js
 #      embedded) after the bundle's "use strict"; prologue (at the head if absent).
-#   B  Cancel Quick write: upstream's Quick write controller (class `ze`) is kept
+#   B  Cancel Quick write: upstream's Quick write controller (class `P`) is kept
 #      where the action finds it, at both places upstream starts one: on X11 (and
 #      on the Wayland desktops fix_quick_write_wayland serves), and on upstream's
-#      own Wayland route:
-#        n.initSableOtter(new ze(e,o),(async()=>!0))
-#        -> n.initSableOtter(globalThis.__cdbQuickWriteController=new ze(e,o),...)
+#      own Wayland route, both in initSableOtterLinux (declared and exported, or
+#      since v20.3155.1 the function expression assigned to the export):
+#        n.initSableOtter(new P(e,o),(async()=>!0))
+#        -> n.initSableOtter(globalThis.__cdbQuickWriteController=new P(e,o),...)
 #        n.initSableOtter(r,(async()=>!0))
 #        -> n.initSableOtter(globalThis.__cdbQuickWriteController=r,...)
 #      A reference, nothing else: only the action reads it, and on X11 the key
@@ -66,9 +67,17 @@ const
   INIT_NEW =
     re2"""[\w$]+\.initSableOtter\(globalThis\.__cdbQuickWriteController=(?:new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+),\(async\(\)=>!0\)\)"""
   INIT_SITES = 2
-  # The function both sites are in, up to its export.
+  # The end of the function both sites are in: the X11 start, upstream's own
+  # Wayland branch with its start, the "unsupported" else, the closing brace.
   INIT_TAIL =
-    re2"""\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(.{0,100}\)\{let\{onWayland:[^;]*;[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\)\}else [^;]*;[^;]*\}exports\.initSableOtterLinux="""
+    re2"""\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(.{0,100}\)\{let\{onWayland:[^;]*;[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\)\}else [^;{}]*;[^;{}]*\}"""
+  # That function is the export: declared and then exported (v19.56994.1,
+  # `async function ot(){...}exports.initSableOtterLinux=ot`), or the function
+  # expression assigned to it (v20.3155.1, `exports.initSableOtterLinux=async
+  # function(){...},exports.n=w`).
+  INIT_EXPORT = "exports.initSableOtterLinux="
+  INIT_EXPR = INIT_EXPORT & "async function(){"
+  INIT_MAX = 4000
   ENGINE = [
     ("nativeEvent()", re2"""nativeEvent\([\w$]+\)\{if\([\w$]+\.kind===["`]tap["`]"""),
     ("a stray key", re2"""\.kind===["`]stray["`]\?\(this\.hold\.strayed=!0,"""),
@@ -153,7 +162,21 @@ proc keepController(s: string): string =
       )
   let ours = s.findAll(INIT_NEW).len
   let old = s.findAll(INIT_OLD)
-  if s.findAll(INIT_TAIL).len != 1:
+  let tail = s.findAll(INIT_TAIL)
+  var inExport = false
+  if tail.len == 1 and s.count(INIT_EXPORT) == 1:
+    let t = tail[0].boundaries
+    if s.continuesWith(INIT_EXPORT, t.b + 1):
+      inExport = true
+    else:
+      let e = s.find(INIT_EXPR)
+      # The expression's own body: no other function in between, and it ends
+      # right after the tail.
+      inExport =
+        e >= 0 and e + INIT_EXPR.len <= t.a and t.a - e < INIT_MAX and
+        "function" notin s[e + INIT_EXPR.len ..< t.a] and t.b + 1 < s.len and
+        s[t.b + 1] in {',', ';'}
+  if not inExport:
     raise newException(
       ValueError,
       "B Quick write controller: the two starts (X11, upstream's Wayland route) are not in initSableOtterLinux as expected",

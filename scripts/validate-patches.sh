@@ -226,9 +226,10 @@ for patch_file in "${PATCH_FILES[@]}"; do
         # a "<target>.asar" file is extracted once into $WORK_DIR and that
         # extract is the pristine directory every patch on the target stages
         # from (the shipped tree is never touched). The asar wins over a
-        # same-named directory, like upstream's packaged path: since v4.16336.0
-        # the .deb also ships resources/ion-dist/ holding only a static
-        # placeholder index.html that the app never loads.
+        # same-named directory, like upstream's packaged path: from v4.16336.0
+        # to v19.56994.1 the .deb also shipped resources/ion-dist/ holding only
+        # a static placeholder index.html that the app never loads (v20.3155.1
+        # ships the asar alone).
         if [ -z "$actual_target" ] || [ ! -d "$actual_target" ]; then
             sibling_tree="$(dirname "$APP_CONTENTS")/extract/usr/lib/claude-desktop"
             for tree in "$DEB_TREE" "$sibling_tree"; do

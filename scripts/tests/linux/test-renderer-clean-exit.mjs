@@ -761,6 +761,24 @@ try {
     FIXTURE.replace(UPSTREAM_KILL, "e.forcefullyCrashRenderer();" + UPSTREAM_KILL),
     "[FAIL] D: the hang-kill helper's"
   );
+  {
+    // v20.3155.1 added two unrelated crash requests (the hidden PDF reader
+    // window, the late password-card press); only the timed helper is armed.
+    const OTHER_CALLS =
+      "function __pdf(r,e){r.isDestroyed()||(!e.yvt(r,()=>!0,()=>!0).signaled&&r.forcefullyCrashRenderer(),r.close())}" +
+      "function __late(e,t){t.has(e.getOSProcessId())||(QVi(e,(()=>!0),(()=>!1)),e.forcefullyCrashRenderer())}\n";
+    const src = OTHER_CALLS + FIXTURE;
+    const f = join(scratch, "index-other-crash-calls.js");
+    writeFileSync(f, src);
+    const r = runPatch(PATCH_BIN, f);
+    check("unrelated crash requests elsewhere: exit 0", r.status, 0);
+    const out = readFileSync(f, "utf8");
+    check("...the hang-kill helper is armed", out.includes(PATCHED_KILL_CALL), true);
+    check("...the unrelated calls are untouched", out.startsWith(OTHER_CALLS), true);
+    check("...one escalation call in total", out.split("globalThis.__cdbHungKillEscalate(").length - 1, 1);
+    const r2 = runPatch(PATCH_BIN, f);
+    check("...second run exits 0 (already armed)", r2.status === 0 && r2.out.includes("already armed"), true);
+  }
   refusal(
     "own kill no longer handed to the post-kill reload",
     FIXTURE.replace(OWN_KILL, 'a==="own kill";'),

@@ -573,6 +573,29 @@ try {
     const applied = spawnSync(patch, [fixture], { encoding: "utf8" });
     assert.equal(applied.status, 0, applied.stdout + applied.stderr);
   });
+  await test("compiled: an export defined inline (exports.K=async function) resolves once (v20.3155.1)", () => {
+    const kExport = 'Object.defineProperty(exports,"_K",{enumerable:!0,get:function(){return apiK}});';
+    const inline = original.replace("async function apiK(e,t){return flags.ownAsk}", "")
+      .replace(kExport, "exports._K=async function(e,t){return flags.ownAsk},exports.zz=apiTF;");
+    assert.notEqual(inline, original);
+    fs.writeFileSync(fixture, inline);
+    let r = spawnSync(patch, [fixture], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const once = fs.readFileSync(fixture, "utf8");
+    assert.match(once, /__cdbSessionStartDeps=/);
+    r = spawnSync(patch, [fixture], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(fs.readFileSync(fixture, "utf8"), once);
+    // Inline and named definitions of one export, or two inline ones, fail loud.
+    for (const [label, text] of [
+      ["inline and named", inline + kExport + "async function apiK(e,t){return!1}"],
+      ["two inline", inline + "exports._K=async function(e,t){return!1};"]
+    ]) {
+      fs.writeFileSync(fixture, text);
+      r = spawnSync(patch, [fixture], { encoding: "utf8" });
+      assert.notEqual(r.status, 0, label); assert.match(r.stdout + r.stderr, /FAIL/, label);
+      assert.equal(fs.readFileSync(fixture, "utf8"), text, label + ": nothing written");
+    }
+  });
   await test("compiled: partial injections, missing anchors and layout changes fail loud", () => {
     const broken = [
       ["partial injection", patched.replace("Start another session?", "partial injection")],

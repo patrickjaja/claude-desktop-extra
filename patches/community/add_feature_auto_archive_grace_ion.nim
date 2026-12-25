@@ -236,9 +236,12 @@ proc applyRail(s: string, aliases: Aliases): string =
   let body = s[site.boundaries.a ..< bodyEnd]
   # Every return is either `return null` or the aside with a two-element
   # children array (the wrapper also guards with Array.isArray at run time).
+  # Event handler props between tabIndex and className come and go
+  # (onMouseDownCapture/onClickCapture/onDoubleClickCapture until v19.56994.1,
+  # onFocusCapture/onBlurCapture in v20.3155.1); the wrapper passes them on.
   let aside = unique(
     body,
-    re2"""return [^;]*?([\w$]+)\("aside",\{ref:[\w$]+,"aria-label":[\w$]+,tabIndex:-1,(?:onMouseDownCapture:[\w$]+,onClickCapture:[\w$]+,onDoubleClickCapture:[\w$]+,)?className:[\w$]+,children:(?:\[[\w$]+,[\w$]+\]|[\w$]+\([\w$]+,[\w$]+\))\}\)\)?(?::[\w$]+\[\d+\])?\}$""",
+    re2"""return [^;]*?([\w$]+)\("aside",\{ref:[\w$]+,"aria-label":[\w$]+,tabIndex:-1,(?:on[A-Z][A-Za-z]*:[\w$]+,)*className:[\w$]+,children:(?:\[[\w$]+,[\w$]+\]|[\w$]+\([\w$]+,[\w$]+\))\}\)\)?(?::[\w$]+\[\d+\])?\}$""",
     "session rail aside",
   )
   let returns = body.findAll(re2"""\breturn\b""").len

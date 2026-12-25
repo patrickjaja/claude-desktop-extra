@@ -16,8 +16,13 @@
 #     let r=Math.round(performance.now()-t);
 #     return H.info("The hang kill blocked the main process for %d ms ...",r,n),...}
 #
-# where Pja(e,t) is `return!1` on Linux, so upstream still never escalates to
-# SIGKILL on Linux. Electron's WebContents::ForcefullyCrashRenderer() is, on
+# where Pja(e,t) is `return!1` on Linux, so upstream never escalated to
+# SIGKILL on Linux. Since at least v19.56994.1 (unchanged in v20.3155.1) the
+# helper is `{signaled:n,ioPriority:r}=QVi(e,d,f)`, which SIGKILLs the pid on
+# every platform when `d` = hangKillSkipDumpEnabled (GrowthBook 1412133650,
+# default on) is true; this patch then finds the renderer crashed or replaced
+# and does nothing. It still acts when that flag is served off.
+# Electron's WebContents::ForcefullyCrashRenderer() is, on
 # Linux only, `rph->ForceCrash()` with no Shutdown() fallback, which is a no-op
 # when the renderer's IO thread is stalled as well (futex deadlock, SIGSTOP,
 # thrashing).
@@ -31,11 +36,13 @@
 # token, so upstream's filter returns "own kill" and upstream's post-kill
 # reload loads the view into a new renderer.
 #
-# Preconditions asserted (fail loud, Rule 4): the bundle's only
-# `.forcefullyCrashRenderer()` call is a bare identifier preceded by a
-# statement/comma/block boundary and followed by the hang-kill timing log, and
-# the handler's "own kill" verdict hands the death to a post-kill reload that
-# logs "Reloading after the hang kill".
+# Preconditions asserted (fail loud, Rule 4): exactly one
+# `.forcefullyCrashRenderer()` call is followed by the hang-kill timing log
+# (other upstream calls, e.g. the hidden PDF reader's in v20.3155.1, are left
+# alone), its WebContents is a bare identifier preceded by a
+# statement/comma/block boundary, no second crash request sits right before it,
+# and the handler's "own kill" verdict hands the death to a post-kill reload
+# that logs "Reloading after the hang kill".
 
 import std/[os, strformat, strutils]
 import regex
@@ -81,11 +88,27 @@ proc apply*(input: string): string =
 
   const crashCall = ".forcefullyCrashRenderer()"
   const JsIdent = {'a' .. 'z', 'A' .. 'Z', '0' .. '9', '_', '$'}
+  # Upstream calls forcefullyCrashRenderer() at other sites too (v20.3155.1: the
+  # hidden PDF reader window and the late password-card press, both SIGKILL the
+  # pid first through upstream's own helper). Only the hang-kill helper is ours:
+  # the one call followed by the hang-kill timing log.
+  let timingRe = re2(
+    """^(?:,[\w$]+(?:\.[\w$]+)*\(\))?;let ([\w$]+)=Math\.round\(performance\.now\(\)-[\w$]+\);return [\w$]+(?:\.[\w$]+)*""" &
+      """\.info\(["`]The hang kill blocked the main process for %d ms"""
+  )
   let anyCrash = result.count(".forcefullyCrashRenderer(")
-  let at = result.find(crashCall)
+  var timedSites = 0
+  var at = -1
   var wc = ""
   var siteOk = false
-  if anyCrash == 1 and at > 0:
+  var pos = result.find(crashCall)
+  while pos >= 0:
+    let tailEnd = min(result.len, pos + crashCall.len + 200)
+    if result[pos + crashCall.len ..< tailEnd].contains(timingRe):
+      inc timedSites
+      at = pos
+    pos = result.find(crashCall, pos + crashCall.len)
+  if timedSites == 1 and at > 0:
     var ws = at
     while ws > 0 and result[ws - 1] in JsIdent:
       dec ws
@@ -94,21 +117,18 @@ proc apply*(input: string): string =
     # spliced after the dot, so the WebContents must be a bare identifier
     # preceded by a statement/comma/block boundary.
     let bare = ws > 0 and result[ws - 1] in {';', ',', '{', '\n'}
-    let tailEnd = min(result.len, at + crashCall.len + 200)
-    let tail = result[at + crashCall.len ..< tailEnd]
-    let timingRe = re2(
-      """^(?:,[\w$]+(?:\.[\w$]+)*\(\))?;let ([\w$]+)=Math\.round\(performance\.now\(\)-[\w$]+\);return [\w$]+(?:\.[\w$]+)*""" &
-        """\.info\(["`]The hang kill blocked the main process for %d ms"""
-    )
-    siteOk =
-      bare and wc.len > 0 and wc[0] notin {'0' .. '9'} and tail.contains(timingRe)
+    # The helper asks for the crash once: a second crash request just before
+    # the timed one means the helper was reshaped.
+    let headStart = max(0, ws - 400)
+    let soleInHelper = ".forcefullyCrashRenderer(" notin result[headStart ..< ws]
+    siteOk = bare and soleInHelper and wc.len > 0 and wc[0] notin {'0' .. '9'}
   let ownKillRe = re2("""[\w$]+===["`]own kill["`]&&[\w$]+\(["`]death notice["`]\);""")
   let ownKill = result.countRe(ownKillRe)
   let reloadLog = result.count("Reloading after the hang kill: %s")
-  if anyCrash != 1 or not siteOk or ownKill != 1 or reloadLog != 1:
+  if timedSites != 1 or not siteOk or ownKill != 1 or reloadLog != 1:
     echo &"  [FAIL] D: the hang-kill helper's `<wc>.forcefullyCrashRenderer()` statement " &
-      &"followed by its timing log found {ord(siteOk)} time(s) ({anyCrash} " &
-      &"forcefullyCrashRenderer call(s) in total), \"own kill\" -> death-notice reload " &
+      &"followed by its timing log found {timedSites} time(s) (well-formed: {ord(siteOk)}; " &
+      &"{anyCrash} forcefullyCrashRenderer call(s) in total), \"own kill\" -> death-notice reload " &
       &"{ownKill} time(s), post-kill reload log {reloadLog} time(s); expected 1/1/1/1; " &
       "re-audit the unresponsive watchdog"
     quit(1)

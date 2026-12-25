@@ -341,6 +341,13 @@
       "reason": "Read side of the same Design/Slides cover rule (v6.28899.2): the thumbnail reader returns null for a typed artifact under native Wayland instead of reading the stored cover, so the card list matches the refused capture. Same user-visible effect: no cover pictures on native Wayland."
     },
     {
+      "predicate": "isOzoneWayland",
+      "anchor": "claude-artifact-picture",
+      "consumers": 1,
+      "verdict": "upstream-ok",
+      "reason": "New in v20.3155.1: for a self-hosted session host's GET of an artifact that carries the header claude-artifact-picture, the app draws a JPEG of the artifact (coverOfArtifact, the Design/Slides cover capture) and answers with it; under native Wayland it passes the host's own response on instead (`if(!o||!a()||w4())return e`). Same hidden-window capture upstream already refuses with {reason:'native_wayland'}: under Ozone Wayland an unmapped surface gets no frame callbacks, so no picture would come. XWayland (--ozone-platform=x11) and X11 keep drawing. User-visible effect: no drawn artifact pictures for self-hosted sessions on native Wayland; nothing of ours provides them. Not live-verified."
+    },
+    {
       "predicate": "isWaylandSession",
       "anchor": "wroteOutsideApp",
       "consumers": 1,
@@ -614,9 +621,9 @@
   "coveredSites": [
     {
       "predicate": "isWaylandSession",
-      "shape": "function [\\w$]+\\(\\)\\{if\\(process\\.platform===[\"`]linux[\"`]\\)\\{let (__cdb\\w+);try\\{\\1=globalThis\\.__cdbCuConsent\\?\\.spSuffix\\?\\.\\(\\)\\}catch\\(__cdb\\w+\\)\\{\\}if\\(typeof \\1===[\"`]string[\"`]\\)return \\1\\}return @@\\(\\)\\?",
+      "shape": "(?:function [\\w$]+|exports\\.[\\w$]+=function)\\(\\)\\{if\\(process\\.platform===[\"`]linux[\"`]\\)\\{let (__cdb\\w+);try\\{\\1=globalThis\\.__cdbCuConsent\\?\\.spSuffix\\?\\.\\(\\)\\}catch\\(__cdb\\w+\\)\\{\\}if\\(typeof \\1===[\"`]string[\"`]\\)return \\1\\}return @@\\(\\)\\?",
       "consumers": 1,
-      "reason": "Wayland system-prompt suffix (per-app-truth A, 16a): on Linux our spSuffix() text returns before upstream's arm; upstream's text stays only as the fallback when js/cu_consent.js is missing or throws."
+      "reason": "Wayland system-prompt suffix (per-app-truth A, 16a): on Linux our spSuffix() text returns before upstream's arm; upstream's text stays only as the fallback when js/cu_consent.js is missing or throws. Since v20.3155.1 the function is defined inline in its export (exports.r=function(){...}); same site, same injection."
     },
     {
       "predicate": "isWaylandSession",

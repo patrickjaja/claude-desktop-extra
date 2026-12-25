@@ -7,6 +7,10 @@ serves for the Code tab. **Not yet measured live on claude.ai.** Note (v18.19841
 (`{hold:t,sessionRef:n}=e`; `div` with `role:"status","aria-live":"polite","data-find-omitted":""` and the class
 `max-w-full text-footnote min-w-0 text-secondary`), the rail with `id:"pullRequests",title:` in `cf74bc599-*`.
 The label `"Session details"` moved to its own chunk `cd7474008-*` (a helper that returns the translated label).
+**Re-checked statically on v20.3155.1 (2026-12-25), still not live:** same chunks (`c3fef5c6f-*`, `cf74bc599-*`,
+`cd7474008-*`), same notice div and class. The rail `aside` now carries `onFocusCapture` / `onBlurCapture`
+between `tabIndex:-1` and `className` (the earlier `onMouseDownCapture` / `onClickCapture` /
+`onDoubleClickCapture` are gone); the page half's anchors (fiber props, `aria-label`, `children`) are unchanged.
 
 This covers the 1P half of the PR auto-archive delay's UI:
 [`add_feature_auto_archive_grace_web.nim`](../patches/community/add_feature_auto_archive_grace_web.nim)
