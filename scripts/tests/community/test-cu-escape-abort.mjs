@@ -469,7 +469,7 @@ function escRig(mode, opts = {}) {
   const W = ctx.__cdbCuEscWatch;
   const log = () => { try { return readFileSync(join(dir, "log"), "utf8").split("\n").filter(Boolean); } catch { return []; } };
   const starts = () => log().filter((l) => l.startsWith("start"));
-  return { W, ctx, diag, log, starts, dir, quit, env, sw, listeners, timerLog };
+  return { W, ctx, diag, log, starts, dir, quit, env, sw, listeners, timerLog, timers };
 }
 const escLoaded = existsSync(ESC_JS);
 if (!escLoaded) {
@@ -597,9 +597,13 @@ if (!escLoaded) {
 
   console.log("\n[c4] disarm escalation: stdin EOF, SIGTERM, SIGKILL; then a cleanup run (grace periods scaled)");
   {
-    const r = escRig("ignore", { timers: { 5000: 250, 30000: 600 } });
+    // The grace periods are scaled only once the watcher is ready: READY_MS is
+    // 5000 ms too, and on a busy machine the fake needs longer than the scaled
+    // time to start, which would stop it as "no ready line" before the disarm.
+    const r = escRig("ignore");
     r.W.arm(() => {});
-    await until(() => r.W.state().running && r.W.state().mechanism);
+    await until(() => r.W.state().running && r.W.state().mechanism, 15000);
+    Object.assign(r.timers, { 5000: 250, 30000: 600 });
     r.W.disarm();
     await until(() => r.W.state().cleanups === 1 && r.log().some((l) => l.startsWith("start cleanup")) && r.log().filter((l) => l === "EOF").length >= 2, 5000);
     const L = r.log();
@@ -611,9 +615,11 @@ if (!escLoaded) {
 
   console.log("\n[c5] app quit: stdin EOF + SIGTERM, never SIGKILL");
   {
-    const r = escRig("ignore", { timers: { 5000: 100, 30000: 300 } });
+    const r = escRig("ignore");
     r.W.arm(() => {});
-    await until(() => r.W.state().mechanism);
+    ok(await until(() => r.W.state().mechanism, 15000), "the watcher is ready before the quit");
+    // Scaled after ready, as in [c4]: a SIGKILL scheduled by the quit would fire within the second below.
+    Object.assign(r.timers, { 5000: 100, 30000: 300 });
     const pid = r.W.state().pid;
     ok(typeof r.quit["will-quit"] === "function" && r.quit["before-quit"] === undefined, "will-quit handler only (a cancelled quit leaves the watcher armed)");
     r.quit["will-quit"]();
