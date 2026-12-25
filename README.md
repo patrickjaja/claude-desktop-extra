@@ -192,7 +192,7 @@ Check it with `curl -fsSL https://patrickjaja.github.io/claude-desktop-extra/gpg
 Settings → **Extra** holds everything this project adds, no config file or `sudo` needed:
 
 - **[Themes](docs/themes.md)** - pick one of 141 palettes and 50 animated SVG backdrops (or your own), applied live across Chat, Cowork and Code.
-- **[Community](docs/patches.md#community-features)** - opt-in switches such as Files quick open, panel tabs, diff view modes, custom models and Escape stops Computer Use (see [Computer Use](docs/cu-escape-abort.md)).
+- **[Community](docs/patches.md#community-features)** - opt-in switches such as Files quick open, panel tabs, custom models and Escape stops Computer Use (see [Computer Use](docs/cu-escape-abort.md)).
 - **[Cowork (Linux)](docs/cowork.md)** - the state of cloud Cowork and the local Cowork VM on this computer, with TPM and KVM access.
 - **[Computer Use](docs/computer-use.md)** - its status on this desktop and its switches.
 - **[Models](docs/custom-models.md)** - providers and models for the Code tab's model picker.
@@ -224,7 +224,6 @@ Three Community switches make the Code tab work like VS Code:
 
 - **Files quick open** - <kbd>Ctrl</kbd>+<kbd>P</kbd> finds a file and opens it in the Files panel; `path:42` jumps to a line, and words match in any order (`user service` finds `user-service.spec.ts`).
 - **Panel tabs** - turns on Anthropic's own tabbed side panel from the macOS app: diff, terminal, browser and files open as tabs instead of a shrinking split.
-- **Diff view modes** - the diff panel shows Working tree, Branch changes or Latest turn, against the branch you actually forked from, with expand/collapse all.
 
 Off by default; turn them on in Settings → Extra → Community. Details: [docs/code-tab.md](docs/code-tab.md).
 
@@ -319,7 +318,7 @@ Override Anthropic's server-side feature flags in `~/.config/Claude/claude-deskt
 
 ## Patches
 
-We patch the official `app.asar` at repackage time: [`patches/community/`](docs/patches.md#community-features) (31 patches, opt-in features), [`patches/core/`](docs/patches.md#core-infrastructure) (12, infrastructure) and [`patches/linux/`](docs/patches.md#linux-compatibility) (40, Linux fixes). A patch that stops matching fails the build, and a patch is removed once upstream ships the behavior. Catalog: [docs/patches.md](docs/patches.md).
+We patch the official `app.asar` at repackage time: [`patches/community/`](docs/patches.md#community-features) (29 patches, opt-in features), [`patches/core/`](docs/patches.md#core-infrastructure) (12, infrastructure) and [`patches/linux/`](docs/patches.md#linux-compatibility) (40, Linux fixes). A patch that stops matching fails the build, and a patch is removed once upstream ships the behavior. Catalog: [docs/patches.md](docs/patches.md).
 
 ## Command-line flags
 

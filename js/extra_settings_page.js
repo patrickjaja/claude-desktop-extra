@@ -1346,36 +1346,6 @@
     return { head: head, host: host, spec: spec };
   }
 
-  // --- source control: the Code tab's diff view modes ----------------------
-  // Ours, and it applies live, so it sits above the GrowthBook list and outside
-  // the restart notice - exactly like the Motion row below. The switch is OFF by
-  // default: the feature reshapes Anthropic's own diff panel, so it is opt-in and
-  // this row is the way to ask for it.
-  function renderDiffViewsRow(panel) {
-    return renderToggleRow(panel, {
-      title: "Diff view modes",
-      note: "Adds a scope dropdown to the Code tab's diff panel: Working tree, Branch changes or Latest turn. Off leaves the panel as Anthropic ships it. Applies live.",
-      keywords: "expand collapse all button branched from committed work latest turn scope",
-      ariaLabel: "show the diff view modes dropdown and the expand/collapse-all button",
-      read: "diffViewsRead",
-      write: "diffViewsSet",
-      lockFile: "claude-desktop-extra.jsonc",
-      // Opt-in: only an explicit true is on, so a shape we do not understand
-      // renders as off rather than claiming a feature that is not running.
-      isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - dropdown and expand/collapse-all in the diff panel" : "off - stock single view";
-      },
-      writeArg: function (next) { return next; },
-      toast: function (next) {
-        return next
-          ? "Diff view modes on - the dropdown and expand/collapse-all are back in the diff panel"
-          : "Diff view modes off - the diff panel is stock again";
-      },
-      errorPrefix: "Could not change diff view modes: "
-    });
-  }
-
   // --- layout: the Code tab's side-panel tabs -------------------------------
   // Ours, applies live, and off by default: it reshapes how Anthropic's own tile
   // layout is presented, so it is opt-in and this row is the way to ask for it.
@@ -4614,11 +4584,6 @@
   //
   // "Applies live" was verified per row, not assumed - each live row's note says
   // so, and this is where each one gets it from:
-  //   * diff view modes - the main side flips its own `prefEnabled` inside the
-  //     pref-set handler and replays upstream's invalidation (nudgeRefetch), so
-  //     the git IPC rewrite stops or starts at once; the page half re-reads
-  //     state() on a 5s poll and mounts or tears down the dropdown and the
-  //     expand button with it.
   //   * panel tabs - the page half polls state() and switches the side panel
   //     to upstream's tabbed mode; switching it off takes a window reload.
   //   * theme picker - the hotkey re-reads the config file on every press.
@@ -4642,12 +4607,11 @@
   // replaces what used to be a per-row section label; nothing here changes what
   // a row does.
   var FEATURE_GROUPS = [
-    { title: "Code", sub: "Code tab: panels, files, diffs and sessions", items: [
+    { title: "Code", sub: "Code tab: panels, files and sessions", items: [
       renderSidebarSessionsRow,
       renderSystemInfoRow,
       renderPanelTabsRow,
       renderFilesQuickOpenRow,
-      renderDiffViewsRow,
       renderTranscriptLimitsRow,
       renderCodeInstructionsRow,
       renderSessionStartAlwaysAllowRow,
@@ -8175,8 +8139,6 @@
       keywords: "layout split divider resize background live preview side by side code tab" },
     { kind: "features", title: "Files quick open", rowTitle: "Files quick open",
       keywords: "ctrl+p vs code quick-open arrow keys enter file tab spaces split query files panel filter composer @ file picker index" },
-    { kind: "features", title: "Diff view modes", rowTitle: "Diff view modes",
-      keywords: "expand collapse all button branched from committed work latest turn scope source control git" },
     { kind: "features", title: "Load large sessions in full", rowTitle: "Load large sessions in full",
       keywords: "transcript limits too large 50 mib 32 mib 256 mib 192 mib subagents browser screenshots memory" },
     { kind: "features", title: "Code session instructions", rowTitle: "Code session instructions",

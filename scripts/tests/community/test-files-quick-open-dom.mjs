@@ -408,10 +408,9 @@ const CHROME_IO = { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["igno
 //
 // Without this split a browser that wedges in one environment reads as a code
 // regression and blocks every release until someone reads the log. That is the
-// same convention this file already uses for "no chromium on PATH" (exit 3), and
-// the same one scripts/tests/community/test-diff-views-expand-dom.mjs uses for a
-// missing font. The SKIP is deliberately loud about what went unverified - a
-// silent skip would be the false-positive the project forbids.
+// same convention this file already uses for "no chromium on PATH" (exit 3). The
+// SKIP is deliberately loud about what went unverified - a silent skip would be
+// the false-positive the project forbids.
 function preflight() {
   const url = writeFixture('<!doctype html><html><body><pre id="__result">{"preflight":true}</pre></body></html>');
   try {

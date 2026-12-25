@@ -2,6 +2,12 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-25
+
+### The "Diff view modes" switch is gone
+
+- **The Code tab's diff panel is Anthropic's own again.** The scope dropdown (Working tree, Branch changes, Latest turn), the expand/collapse-all button and the base-branch detection were no longer maintained, and Anthropic's built-in diff panel has improved since they were added. `add_feature_diff_views`, `add_feature_diff_views_bridge` and their Community Features row are removed; a leftover `diffViewModes` key in `claude-desktop-extra.json(c)` is ignored.
+
 ## 2026-12-24
 
 ### Computer Use on other compositors with the wlroots protocols (#400)

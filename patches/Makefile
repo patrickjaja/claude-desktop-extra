@@ -98,17 +98,6 @@ linux/fix_popout_menus_wayland: \
   ../js/popout_frames_main.js \
   ../js/popout_frames_page.js
 
-# Diff view modes: the main-process half embeds the injected page script AND the
-# expand/collapse-all module, both via staticRead, so a change to any of them has
-# to rebuild the binary. (This line was missing until 2026-08-01 - JS-only edits
-# silently produced a stale binary.)
-community/add_feature_diff_views: \
-  ../js/diff_views_main.js \
-  ../js/diff_views_page.js \
-  ../js/diff_views_expand.js
-
-community/add_feature_diff_views_bridge: ../js/diff_views_bridge.js
-
 # Panel tabs: the main-process half embeds the page script via staticRead,
 # so a change to either file has to rebuild the binary.
 community/add_feature_panel_tabs: \

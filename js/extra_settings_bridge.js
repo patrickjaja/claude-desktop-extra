@@ -306,21 +306,9 @@
       return ipcRenderer.invoke("cdb-cu-ask:set", enabled === true);
     },
 
-    // Diff view modes (the Code tab's diff-scope dropdown). BOTH channels are
-    // owned by patches/add_feature_diff_views.nim, not by the settings patch:
-    // that patch reads and writes `diffViewModes` and applies it live, the same
-    // cross-patch arrangement as cdb-themes:apply above. set() takes a plain
-    // boolean and the main side re-validates the type.
-    diffViewsRead: function () {
-      return ipcRenderer.invoke("cdb-diff:pref-read");
-    },
-    diffViewsSet: function (enabled) {
-      return ipcRenderer.invoke("cdb-diff:pref-set", enabled === true);
-    },
-
     // Panel tabs (upstream's tabbed side panel on the Code tab). BOTH channels are owned
     // by patches/add_feature_panel_tabs.nim, not by the settings patch - the same
-    // cross-patch arrangement as diffViewsRead/Set above. set() takes a plain
+    // cross-patch arrangement as cdb-themes:apply above. set() takes a plain
     // boolean and the main side re-validates the type.
     panelTabsRead: function () {
       return ipcRenderer.invoke("cdb-tabs:pref-read");

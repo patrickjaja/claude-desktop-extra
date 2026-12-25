@@ -178,7 +178,7 @@ Since 4.23118 the app narrows its own `PATH` at startup to the system folders (`
 2. Fix: install the tool system-wide (your package manager; on NixOS `environment.systemPackages` or `users.users.<you>.packages`), or as root in `/usr/local/bin`.
 3. Links, "Open in ..." and sign-in run `xdg-open` from the system folders. Where `xdg-open` is not installed in a system folder but is available in one of the root-managed folders above (as with the Nix package's wrapper, which carries its own `xdg-utils`), the link opens with those folders on `PATH` for that call; where `xdg-open` is in a system folder (on NixOS: the system profile), nothing changes.
 
-Programs you name yourself (an MCP server command, a Code session's tools, `CLAUDE_QEMU_PATH`, `COWORK_SCREENSHOT_CMD`, an app Computer Use opens) keep the `PATH` you started the app with. So does `git` for Diff views, the one tool of ours looked up the way the app itself looks up git for Code sessions: the `PATH` you started the app with comes first, so a `git` in `~/.local/bin` or a standalone home-manager profile is used.
+Programs you name yourself (an MCP server command, a Code session's tools, `CLAUDE_QEMU_PATH`, `COWORK_SCREENSHOT_CMD`, an app Computer Use opens) keep the `PATH` you started the app with.
 
 ## Computer Use screenshots refused on Hyprland with a capture error
 
