@@ -8,6 +8,8 @@ The patch's only build-time anchor is the bundle's `"use strict";` prologue (fal
 
 **Local SPA re-checked on v19.56994.1 (2026-12-23), not live:** both recipes below give the same result as on v19.39161.7 (`"/epitaxy/sessions"` 2 hits, `path:"sessions",component:Qe("EpitaxySessionsRoute")` 1 hit); `path:"recents"`, `data-nav-item`, `data-code-list`, `frameMode` and `__TSR_index` are present. The router fiber walk and the 1P row labels need a signed-in claude.ai page.
 
+**Local SPA re-checked on v20.3155.1 (2026-12-25), not live:** all asset hashes changed, both recipes below give the same result as on v19.56994.1 (`"/epitaxy/sessions"` 2 hits, `path:"sessions",component:Qe("EpitaxySessionsRoute")` 1 hit, `path:"recents",component:Nl(CxJ,"RecentsRoute",dt("recentsRouteFallback")` 1 hit); `"/code/sessions"` 2, `data-nav-item` 8 in 2 files, `data-code-list` 2, `frameMode` 14, `__TSR_index` 29 and the sidebar registry id `epitaxy-apps` 6 are as before (`"/recents"` 9 -> 8 occurrences, still in 6 files). Only an indication for the claude.ai page; the router fiber walk and the 1P row labels need a signed-in claude.ai page. `test-sidebar-sessions.mjs`: 83 passed.
+
 ## Route
 
 | Anchor | v18.35363.2 evidence | Used as |

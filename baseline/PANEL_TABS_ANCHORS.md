@@ -23,6 +23,8 @@ The caller also passes `mountedSidePanel:{tabbed:m}`, fixed when the panel mount
 switches the mode. `epitaxy.sidePaneStore.v1`, `data-pane-root`, `data-route-scope`, `data-code-theme-ground`,
 `data-pane-strip-ground`, `data-pane-corner-row` and the gate name `__gb__2285377532` are all still there.
 
+**Local ion-dist re-checked statically on v20.3155.1 (2026-12-25), not live:** the `sidePanelTabbed:[^,]*,sidePanelServed:[^,]*` grep on `ion-dist.asar` prints the same four lines as on 19.56994.1 (`sidePanelTabbed:m,sidePanelServed:p`, `sidePanelTabbed:!1,sidePanelServed:!1`, `sidePanelTabbed:r=!1,sidePanelServed:i=!1`, `sidePanelTabbed:r,sidePanelServed:i`); `function tq({host:e,persistKey:t,hasSidePanes:n=!0,sidePanelTabbed:r=!1,sidePanelServed:i=!1,...})` and `mountedSidePanel:{tabbed:` (1 hit) are unchanged. `epitaxy.sidePaneStore.v1` 31, `data-route-scope` 3, `data-code-theme-ground` 10, `data-pane-strip-ground` 7, `data-pane-corner-row` 85, `__gb__2285377532` 1, `--strip-end-ground` 2, `--code-theme-sunk-bg` 6 and `--code-theme-raised-bg` 2 hits are as before (`data-pane-root` 169 -> 171). Whether `setState` still switches the mode needs the live console recipe. `test-panel-tabs-main.mjs`: 55 passed.
+
 ## Mode switch (`js/panel_tabs_upstream.js`)
 
 | Anchor | What we rely on | If it moves |

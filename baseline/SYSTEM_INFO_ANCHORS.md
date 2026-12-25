@@ -8,6 +8,8 @@ The patch's only build-time anchor is the bundle's `"use strict";` prologue (fal
 
 **Local SPA re-checked on v19.56994.1 (2026-12-23), not live:** `data-rail-card`, `data-rail-section`, `data-rail-slot-off`, `data-rail-panel`, `data-rail-grip`, `data-rail-grab`, the `[data-session-rail-flat]` separator rule and the card ids `environment`, `pullRequests`, `connectors`, `outputs`, `servers`, `backgroundTasks` are all in the rail chunk `cf74bc599-*`. The rendered header, folder row and colours need a signed-in claude.ai page.
 
+**Local SPA re-checked on v20.3155.1 (2026-12-25), not live:** every string of the v19.56994.1 note is still in the SPA with the same counts (`data-rail-card` 7, `data-rail-section` 11, `data-rail-slot-off` 5, `data-rail-panel` 1, `data-rail-grip` 2, `data-rail-grab` 2, `data-session-rail-flat` 34, `pullRequests` 46); the card ids still in it: `environment`, `pullRequests`, `connectors`, `outputs`, `servers`, `backgroundTasks`. Only an indication for the 1P claude.ai page. `test-system-info.mjs`: 99 passed.
+
 | Anchor | v19.28495.1 evidence | Used as | Warning key |
 |---|---|---|---|
 | Section title | `section[data-rail-section]` > header `button[aria-expanded]` > `span.shrink-0` with the text `Environment`, `Changes`, `Connectors`, `Outputs` | `railSection(card, title)`: the card id first (`[data-rail-card="environment"] section[data-rail-section]`), the English title only as a fallback | - |

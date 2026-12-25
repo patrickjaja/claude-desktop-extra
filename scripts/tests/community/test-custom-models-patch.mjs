@@ -159,7 +159,7 @@ try {
   // --- census: routeHeldBack and the other readers see the env B built -------
   // routeHeldBack evaluates the session env variable (Jn), and the SDK
   // options carry that same variable as env:Jn; the SDK copies it in query().
-  const held = /routeHeldBack:([\w$]+)\.t\(([\w$]+),\{thirdParty:/.exec(first.text);
+  const held = /routeHeldBack:([\w$]+)\.[\w$]+\(([\w$]+),\{thirdParty:/.exec(first.text);
   ok(!!held, "census: routeHeldBack still evaluates a session env variable" + (held ? " (" + held[2] + ")" : " - MOVED, re-audit the splice"));
   if (held) {
     const jn = held[2].replace(/\$/g, "\\$");
@@ -209,8 +209,11 @@ try {
     ok(/updateEnv\([\w$]+\)\{this\.options\.env\?Object\.assign\(this\.options\.env,/.test(first.text),
        "E: the transport keeps that copy as options.env (what sessionRouted() checks by identity)");
     // The predicate's consumers read the session env (or settings), never the copy:
-    // its export is required by three chunks only, none of them the SDK's.
-    const pred = /function ([\w$]+)\([\w$]+,[\w$]+\)\{let [\w$]+=new Map\(Object\.entries\([\w$]+\)\.map\(\(\[[\w$]+,[\w$]+\]\)=>\[[\w$]+\.toUpperCase\(\),[\w$]+\]\)\),[^;]*?;return!![\w$]+\.get\("ANTHROPIC_UNIX_SOCKET"\)/.exec(first.text);
+    // its export is required by a few chunks only, none of them the SDK's.
+    // Until v19.56994.1 one function (env, options) returned the boolean; since
+    // v20.3155.1 a function (env) returns {goesElsewhere:!!..., clouds, isOn, values}
+    // and the exported predicates read that.
+    const pred = /function ([\w$]+)\([\w$]+(?:,[\w$]+)?\)\{let [\w$]+=new Map\(Object\.entries\([\w$]+\)\.map\(\(\[[\w$]+,[\w$]+\]\)=>\[[\w$]+\.toUpperCase\(\),[\w$]+\]\)\),[^;]*?;return(?:\{goesElsewhere:)?!![\w$]+\.get\("ANTHROPIC_UNIX_SOCKET"\)/.exec(first.text);
     ok(!!pred, "census: upstream's own-endpoint predicate is still where the census found it");
     if (pred) {
       const partOf = (at) => { let n = 0, acc = 0; for (const p of out) { acc += p.text.length + (n ? marker(p.name).length : 0); if (at < acc) return p; n++; } return null; };

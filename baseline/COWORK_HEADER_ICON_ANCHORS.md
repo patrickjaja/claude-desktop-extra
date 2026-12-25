@@ -11,6 +11,8 @@ connect logs, not measured in the page.
 mode line's anchor needs a live look. `WindowState_$_deviceLink_$store$_getStateSync` is still in `mainView.js`, and both
 core captures (`__cdbNavigation`, `__cdbCoworkVmProbe`) apply.
 
+**Re-checked statically on v20.3155.1 (2026-12-25), not live:** same result as on v19.56994.1. The local SPA still holds `cowork-computer-link-indicator` (2 hits), `-indicator-slot`, `-manage`, `cowork-local-session-indicator`, `"Only on this computer"` (10 hits), `session-title-split` (4), `deviceLinkStore` (9) and `workspaceDeviceBound` (3, was 5; the linked-indicator condition `P.computerLinked!==!1||P.workspaceDeviceBound===!0||X!==void 0||Z!==void 0` is intact). `cowork-computer-link-status-detail` is still not in the SPA (0 hits; `cowork-computer-link-status` 1). `WindowState_$_deviceLink_$store$_getStateSync` is still in `mainView.js` once. Only an indication for the live claude.ai page.
+
 This covers [`fix_cowork_device_icon_web.nim`](../patches/linux/fix_cowork_device_icon_web.nim), which injects
 [`cowork_device_icon_web_main.js`](../js/cowork_device_icon_web_main.js); main inserts the stylesheet and runs
 [`cowork_device_icon_web_page.js`](../js/cowork_device_icon_web_page.js) in every https claude.ai / claude.com
