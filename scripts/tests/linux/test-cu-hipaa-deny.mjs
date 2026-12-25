@@ -356,14 +356,18 @@ async function testSshHostDeny() {
     const target = file ? parts[names.indexOf(file)] || "" : "";
     const localM = new RegExp('Object\\.defineProperty\\(exports,"' + key + '",\\{enumerable:!0,get:function\\(\\)\\{return ([\\w$]+)\\}\\}\\)').exec(target)
       || new RegExp('(?:^|[^\\w$.])exports\\.' + key + '=([\\w$]+)(?=[,;\\s}]|$)').exec(target);
-    const local = (localM || [])[1];
-    const pm = local && new RegExp("function " + local.replace(/\$/g, "\\$") + "\\(([\\w$]+)\\)\\{return \\1\\.cliOnSshHost===!0&&([\\w$]+)\\(\\)\\}").exec(target);
+    // v20.3155.1 inlines a function used only through its export into it:
+    // `exports.bTt=function(e){return e.cliOnSshHost===!0&&KCi()}`.
+    const inline = !localM && new RegExp("(?<![\\w$.])exports\\." + key.replace(/\$/g, "\\$") + "=function\\(").test(target);
+    const local = (localM || [])[1] || (inline ? "exports." + key : undefined);
+    const head = inline ? "(?<![\\w$.])exports\\." + key.replace(/\$/g, "\\$") + "=function" : local && "function " + local.replace(/\$/g, "\\$");
+    const pm = head && new RegExp(head + "\\(([\\w$]+)\\)\\{return \\1\\.cliOnSshHost===!0&&([\\w$]+)\\(\\)\\}").exec(target);
     ok(!!pm, `${ns}.${key} is \`return e.cliOnSshHost===!0&&flag()\``, file + ":" + local);
     const tm = new RegExp("(?<![\\w$.])" + textName.replace(/\$/g, "\\$") + '="([^"]*)"').exec(part);
     ok(!!tm && /runs on another computer over SSH/.test(tm[1]), "the refusal text is upstream's constant", tm && tm[1].slice(0, 60));
     if (!pm || !tm) return;
     let flag = true;
-    const sv = new Function(pm[2], "return " + pm[0])(() => flag);
+    const sv = new Function(pm[2], "return function" + pm[0].slice(pm[0].indexOf("(")))(() => flag);
     // The rig names the session param `__session` (as __SESSION__ becomes it).
     const sshRig = { stmt: stmt.replace(`${ns}.${key}(${sess})`, `${ns}.${key}(__session)`), scope: { [ns]: { [key]: sv }, [textName]: tm[1] } };
     const isSshDenial = (r) => r && r.isError === true && r.content.length === 1 && r.content[0].text === tm[1];

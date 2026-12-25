@@ -134,7 +134,8 @@ const UP_WL_FRONT_RE = /async getFrontmostApp\(\)\{return ([\w$]+)\.([\w$]+)\(\)
 const CTX_RE = /\{sessionId:[\w$]+,skipFirstRequestWarnings:!0,getAllowedApps:\(\)=>([\w$]+)\(([\w$]+)\),getGrantFlags:/;
 const PATCHED_CTX_RE = /getAllowedApps:\(\)=>process\.platform==="linux"&&typeof globalThis\.__cdbCuWithScreenGrant=="function"\?globalThis\.__cdbCuWithScreenGrant\(([\w$]+)\(([\w$]+)\),([\w$]+)\.([\w$]+)\(\),([\w$]+)\.([\w$]+),\5\.([\w$]+),([\w$]+)\.([\w$]+),([\w$]+)\.([\w$]+)\(\)\.getHoldRemoteDesktops\?\.\(\)\):\1\(\2\),/;
 const PATCHED_STORE_RE = /([\w$]+)\.apps=process\.platform==="linux"\?\[\.\.\.([\w$]+)\]\.filter\(__cuScr=>__cuScr\.bundleId!==([\w$]+)\.([\w$]+)\):\[\.\.\.\2\],\1\.flags=/;
-const DIALOG_FN_RE = /function [\w$]+\(\)\{if\(([\w$]+)(?:>0|\.size>0|\(\))\)throw Error\("A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\."\)\}(?:function ([\w$]+)\(\)\{return \1>0\})?/;
+// v20.3155.1 inlines the thrower into its export (`exports.k0=function(){if(Obe())throw ...}`).
+const DIALOG_FN_RE = /(?:function [\w$]+|(?<![\w$.])exports\.[\w$]+=function)\(\)\{if\(([\w$]+)(?:>0|\.size>0|\(\))\)throw Error\("A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\."\)\}(?:function ([\w$]+)\(\)\{return \1>0\})?/;
 const PATCHED_DIALOG_RE = /\{return (?:[\w$]+>0|[\w$]+\.size>0)\}process\.platform==="linux"&&\(globalThis\.__cdbCuDialogOpen=([\w$]+)\);/;
 
 let bundle = null;
@@ -153,16 +154,21 @@ const partOf = (pred) => { const i = bundle.parts.bodies.findIndex(pred); return
 // Upstream's REAL Wayland input guard predicate and own-input marker, cut from
 // the bundle (the counters, the event-type map, the marker, the per-kind and
 // per-event predicates); a fresh instance per row.
-const MARK_RE = /async function ([\w$]+)\(([\w$]+),([\w$]+)\)\{([\w$]+)\[\2\]\.inFlight\+\+;try\{return await \3\(\)\}finally\{\4\[\2\]\.inFlight--,\4\[\2\]\.until=performance\.now\(\)\+([\w$]+)\}\}/;
+// v20.3155.1 inlines the marker into its export (`exports.D0=async function(e,t){...}`),
+// which sits in the chunk's export list, outside the guard's source span: the
+// harness then appends it to the cut source as a local of the same name.
+const MARK_RE = /(?:async function ([\w$]+)|(?<![\w$.])exports\.([\w$]+)=async function)\(([\w$]+),([\w$]+)\)\{([\w$]+)\[\3\]\.inFlight\+\+;try\{return await \4\(\)\}finally\{\5\[\3\]\.inFlight--,\5\[\3\]\.until=performance\.now\(\)\+([\w$]+)\}\}/;
 let guardSrc = null;
 if (bundle) {
   const kp = partOf((b) => MARK_RE.test(b));
   if (kp) {
     const m = MARK_RE.exec(kp.body);
-    const start = kp.body.search(new RegExp("var " + esc(m[5]) + "=\\d+,"));
+    const start = kp.body.search(new RegExp("var " + esc(m[6]) + "=\\d+,"));
     const ev = new RegExp("function ([\\w$]+)\\(([\\w$]+)\\)\\{return ([\\w$]+)\\(([\\w$]+)\\[\\2\\.type\\]\\)\\}").exec(kp.body.slice(start));
     const end = ev ? start + ev.index + ev[0].length : -1;
-    if (start >= 0 && end > start) guardSrc = { src: kp.body.slice(start, end), mark: m[1], kind: ev[3], event: ev[1], grace: Number(new RegExp("var " + esc(m[5]) + "=(\\d+),").exec(kp.body.slice(start))[1]) };
+    const markName = m[1] || m[2];
+    const markSrc = m[1] ? "" : ";var " + markName + "=async function" + m[0].slice(m[0].indexOf("("));
+    if (start >= 0 && end > start) guardSrc = { src: kp.body.slice(start, end) + markSrc, mark: markName, kind: ev[3], event: ev[1], grace: Number(new RegExp("var " + esc(m[6]) + "=(\\d+),").exec(kp.body.slice(start))[1]) };
   }
 }
 function loadGuard() {
@@ -260,7 +266,9 @@ if (bundle) {
         ok(good, "node --check " + name);
       }
     }
-    const gm = /(=!0,)process\.platform==="linux"&&\(globalThis\.__cdbCuMarkInput=([\w$]+)\),/.exec(patchedBlob);
+    // v20.3155.1: the marker is an export assigned after the install branch runs, read lazily.
+    const gm = /(=!0,)process\.platform==="linux"&&\(globalThis\.__cdbCuMarkInput=(?:([\w$]+)|\(__cdbMk,__cdbMf\)=>exports\.([\w$]+)\(__cdbMk,__cdbMf\))\),/.exec(patchedBlob);
+    if (gm) gm[2] = gm[2] || gm[3];
     ok(!!gm && guardSrc && gm[2] === guardSrc.mark, "17g exposes the marker the harness runs as upstream's guard counter", gm && gm[2]);
     if (gm) {
       const r8 = run(patchedBlob.replace(gm[0], gm[1]), "missing_17g.js");

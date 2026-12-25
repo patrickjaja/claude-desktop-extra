@@ -708,11 +708,13 @@ if (patchMissing || !existsSync(stub)) {
     // (`let o=r==="idle"||r==="stopping"||r==="archived"...if(o&&(gc(n,this,...),...,U.ot(n)`).
     let turnEnds = gated.length >= 3 ? "inline, " + gated.length + " sites" : null;
     if (!turnEnds && gated.length === 2) {
-      const HELPER_RE = /function ([\w$]+)\(([\w$]+)\)\{(?:[\w$]+\.[\w$]+\(\2\.sessionId\);)?let ([\w$]+)=\2\.cuHiddenDuringTurn;\2\.cuHiddenDuringTurn=void 0,\2\.cuHiddenPendingNote=void 0,\3&&\3\.size>0&&[\w$]+\.[\w$]+\((["`])chicagoAutoUnhide\4\)&&[\w$]+\.[\w$]+\(\[\.\.\.\3\]\)/;
+      // v20.3155.1 inlines the helper into its export: `exports.Yt=function(e){t.Sct(e.sessionId);let n=e.cuHiddenDuringTurn;...`
+      // (m[1] the local, or m[2] the export key; the parameter is m[3]).
+      const HELPER_RE = /(?:function ([\w$]+)|(?<![\w$.])exports\.([\w$]+)=function)\(([\w$]+)\)\{(?:[\w$]+\.[\w$]+\(\3\.sessionId\);)?let ([\w$]+)=\3\.cuHiddenDuringTurn;\3\.cuHiddenDuringTurn=void 0,\3\.cuHiddenPendingNote=void 0,\4&&\4\.size>0&&[\w$]+\.[\w$]+\((["`])chicagoAutoUnhide\5\)&&[\w$]+\.[\w$]+\(\[\.\.\.\4\]\)/;
       const hIdx = pristine.bodies.findIndex((b) => HELPER_RE.test(b));
       const hm = hIdx >= 0 ? HELPER_RE.exec(pristine.bodies[hIdx]) : null;
       const hBody = hIdx >= 0 ? pristine.bodies[hIdx] : "";
-      const hKey = hm && (new RegExp("(?:^|[^\\w$.])exports\\.([\\w$]+)=" + esc(hm[1]) + "(?=[,;\\s}]|$)").exec(hBody) ||
+      const hKey = hm && hm[2] || hm && (new RegExp("(?:^|[^\\w$.])exports\\.([\\w$]+)=" + esc(hm[1]) + "(?=[,;\\s}]|$)").exec(hBody) ||
         new RegExp("Object\\.defineProperty\\(exports,([\"`])([\\w$]+)\\1,\\{enumerable:!0,get:function\\(\\)\\{return " + esc(hm[1]) + "\\}\\}\\)").exec(hBody) || []).slice(-1)[0];
       const hAt = hm ? blob.indexOf(hm[0]) : -1;
       const inHelper = (m) => hAt >= 0 && m.index > hAt && m.index < hAt + hm[0].length;
@@ -736,7 +738,7 @@ if (patchMissing || !existsSync(stub)) {
       check("  called from the Code tab's releaseTurnScopedState helper", found.rts, true);
       check("  called from local Cowork's turn result", found.result, true);
       check("  called from local Cowork's transition leaving running (idle / stopping / archived)", found.leaving, true);
-      if (hm && hKey && remoteOk && found.rts && found.result && found.leaving) turnEnds = "shared helper " + hm[1] + " (exports." + hKey + "), 3 turn-end callers + the remote tools";
+      if (hm && hKey && remoteOk && found.rts && found.result && found.leaving) turnEnds = "shared helper " + (hm[1] || "(inline)") + " (exports." + hKey + "), 3 turn-end callers + the remote tools";
     }
     console.log("  (turn-end unhide: " + (turnEnds || gated.length + " gated sites, shape not recognised") + ")");
     check("turn-end callers (gated on chicagoAutoUnhide) found", !!turnEnds, true);

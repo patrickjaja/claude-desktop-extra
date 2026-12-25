@@ -593,18 +593,25 @@ async function perAppTruth(patched, pristineBlob) {
   const vm = await import("node:vm");
   const P = splitParts(patched);
   // --- the three patched sites, cut from their chunks
-  const SUFFIX_RE = /function ([\w$]+)\(\)\{if\(process\.platform==="linux"\)\{let __cdbSpx;try\{__cdbSpx=globalThis\.__cdbCuConsent\?\.spSuffix\?\.\(\)\}catch\(__cdbSpe\)\{\}if\(typeof __cdbSpx==="string"\)return __cdbSpx\}return ([\w$]+)\.([\w$]+)\(\)\?/;
+  // v20.3155.1 inlines it into its export: `exports.r=function(){...}` (m[4] = the alias; no local).
+  const SUFFIX_RE = /(?:function ([\w$]+)|(?<![\w$.])exports\.([\w$]+)=function)\(\)\{if\(process\.platform==="linux"\)\{let __cdbSpx;try\{__cdbSpx=globalThis\.__cdbCuConsent\?\.spSuffix\?\.\(\)\}catch\(__cdbSpe\)\{\}if\(typeof __cdbSpx==="string"\)return __cdbSpx\}return ([\w$]+)\.([\w$]+)\(\)\?/;
+  const execSuffix = (b) => { const m = SUFFIX_RE.exec(b); return m && [m[0], m[1], m[3], m[4], m[2]]; };
   const sIdx = P.bodies.findIndex((b) => SUFFIX_RE.test(b));
   ok(sIdx >= 0 && patched.match(new RegExp(SUFFIX_RE.source, "g")).length === 1, "16a: the patched suffix function is in the bundle once");
   if (sIdx < 0) return;
-  const sb = P.bodies[sIdx], sm = SUFFIX_RE.exec(sb);
-  const suffixSrc = fnSource(sb, sm[1]);
+  const sb = P.bodies[sIdx], sm = execSuffix(sb);
+  // sm[1]: the local (or, for an inline export, a stand-in name the rig defines); sm[4]: the inline alias.
+  const inlineAlias = sm[4];
+  if (inlineAlias) sm[1] = "__cdbSfxInline";
+  const suffixSrc = inlineAlias
+    ? (() => { const at = sb.indexOf("exports." + inlineAlias + "=function("); const f = fnSource(sb.slice(at + ("exports." + inlineAlias + "=").length).replace(/^function\(/, "function " + sm[1] + "("), sm[1]); return f; })()
+    : fnSource(sb, sm[1]);
   const upstreamText = /\?(`[^`]*`):""\}$/.exec(suffixSrc);
   ok(!!upstreamText && /whole shared screen/.test(upstreamText[1]) && /dialogs is open/.test(upstreamText[1]), "16a: upstream's own text stays as the fallback (" + sm[1] + ")");
   // Its consumers: local calls in its chunk, and `X.<alias>()` in chunks that require it.
   // Calls in its own chunk (or exported `X.<alias>()` in chunks that require it): computer_use / cu_only / request_access + canUseTool.
-  const localCalls = [...sb.matchAll(new RegExp("(?<![\\w$.])" + escRe(sm[1]) + "\\(\\)", "g"))].filter((m) => sb.slice(Math.max(0, m.index - 9), m.index) !== "function ").length;
-  const aliases = aliasesOf(sb, sm[1]);
+  const localCalls = inlineAlias ? 0 : [...sb.matchAll(new RegExp("(?<![\\w$.])" + escRe(sm[1]) + "\\(\\)", "g"))].filter((m) => sb.slice(Math.max(0, m.index - 9), m.index) !== "function ").length;
+  const aliases = inlineAlias ? [inlineAlias] : aliasesOf(sb, sm[1]);
   let outside = 0;
   P.bodies.forEach((b, i) => {
     if (i === sIdx) return;
@@ -615,7 +622,8 @@ async function perAppTruth(patched, pristineBlob) {
       }
   });
   ok(localCalls + outside >= 4, "16a: the suffix is called across computer_use / cu_only / request_access / canUseTool (" + localCalls + " local + " + outside + " outside)");
-  ok(outside >= 1 && aliases.every((a) => exportOf(sb, a) === sm[1]), "16a: the other chunk's consumer (canUseTool deny message) resolves to the patched function");
+  const inlineDefs = inlineAlias ? sb.split("exports." + inlineAlias + "=").length - 1 : 0;
+  ok(outside >= 1 && (inlineAlias ? inlineDefs === 1 : aliases.every((a) => exportOf(sb, a) === sm[1])), "16a: the other chunk's consumer (canUseTool deny message) resolves to the patched function");
 
   const PA_RE = /computerUsePerAppAccess:(\(process\.platform==="linux"&&typeof globalThis\.__cdbCuSharedScreen==="function"\?globalThis\.__cdbCuSharedScreen\(\):([\w$]+)\(\)\)\?(\{status:"unsupported",reason:"[^"]*",unsupportedCode:"[^"]*"\}):([\w$]+)),/;
   const pIdx = P.bodies.findIndex((b) => PA_RE.test(b));

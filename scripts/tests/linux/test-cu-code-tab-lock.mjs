@@ -238,12 +238,17 @@ if (tool) {
   if (lcm && lcm[2]) {
     const hookChunk = (new RegExp("(?:^|[^\\w$.])" + esc(lcm[2]) + "=require\\([\"`]\\./([^\"`]+)[\"`]\\)").exec(tool.body) || [])[1];
     const hookBody = hookChunk && P.bodies[P.names.indexOf(hookChunk)];
-    const hookFn = hookBody && (new RegExp("(?:^|[^\\w$.])exports\\." + esc(lcm[3]) + "=([\\w$]+)(?=[,;\\s}]|$)").exec(hookBody) || [])[1];
-    const hookSrc = hookFn && fnSrc(hookBody, hookFn);
+    // v20.3155.1 inlines the hook into its export (`exports.SEt=async function(){fSi&&await W(fSi().catch(..),1e3,void 0)}`)
+    // and declares its variable in a var list elsewhere in the chunk (`var fSi,pSi=new Set,...`).
+    const inlineHook = hookBody && new RegExp("(?:^|[^\\w$.])exports\\." + esc(lcm[3]) + "=async function\\(\\)\\{([\\w$]+)&&await [\\w$]+\\(\\1\\(\\)\\.catch\\([^{}]*\\),[\\d.e]+,void 0\\)\\}").exec(hookBody);
+    const hookFn = hookBody && (inlineHook ? "(inline export)" : (new RegExp("(?:^|[^\\w$.])exports\\." + esc(lcm[3]) + "=([\\w$]+)(?=[,;\\s}]|$)").exec(hookBody) || [])[1]);
+    const hookSrc = hookFn && !inlineHook && fnSrc(hookBody, hookFn);
     const hookAt = hookSrc ? hookBody.indexOf(hookSrc) : -1;
     const isAsync = hookAt >= 6 && hookBody.slice(hookAt - 6, hookAt) === "async ";
-    const hv = isAsync && new RegExp("^function " + esc(hookFn) + "\\(\\)\\{([\\w$]+)&&await [\\w$]+\\(\\1\\(\\)\\.catch\\([^{}]*\\),[\\d.e]+,void 0\\)\\}$").exec(hookSrc);
-    const declared = hv && hookBody.slice(hookAt - 6 - ("var " + hv[1] + ";").length, hookAt - 6) === "var " + hv[1] + ";";
+    const hv = inlineHook ? [inlineHook[0], inlineHook[1]] : isAsync && new RegExp("^function " + esc(hookFn) + "\\(\\)\\{([\\w$]+)&&await [\\w$]+\\(\\1\\(\\)\\.catch\\([^{}]*\\),[\\d.e]+,void 0\\)\\}$").exec(hookSrc);
+    const declared = hv && (inlineHook
+      ? countRe(hookBody, new RegExp("[;}]var " + esc(hv[1]) + "[,;]")) === 1
+      : hookBody.slice(hookAt - 6 - ("var " + hv[1] + ";").length, hookAt - 6) === "var " + hv[1] + ";");
     const assigned = hv && countRe(hookBody, new RegExp("(?<![\\w$.])" + esc(hv[1]) + "(?:=(?!=)|\\?\\?=|\\|\\|=|&&=)"));
     hookOk = !!declared && assigned === 0;
     hookNote = "post-acquire hook " + lcm[3] + " = " + hookFn + " in " + hookChunk + (hv ? ", hook var " + hv[1] + (declared ? " declared" : " NOT declared next to it") + ", assigned " + assigned + "x" : ", shape changed");
@@ -285,11 +290,15 @@ let shared = null;
 for (let i = 0; i < P.bodies.length && !shared; i++) {
   const b = P.bodies[i], m = SHARED_LOCK_RE.exec(b);
   if (!m) continue;
-  const at = b.lastIndexOf("function ", m.index);
-  const hm = /^function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+)\)\{return\{/.exec(b.slice(at));
-  const src = hm && fnSrc(b, hm[1]);
-  if (!hm || !src || at + src.length < m.index || hm[2] !== m[3]) continue;
-  shared = { name: P.names[i], body: b, fn: hm[1], src, ns: m[1], lock: m[2], key: exportKeyOf(b, hm[1]) };
+  // v20.3155.1 inlines the helper into its export: `exports.wt=function(e,n,r){return{getCuLastScreenshotDims:...`.
+  const at = b.lastIndexOf("function", m.index);
+  const hm = /^function(?: ([\w$]+))?\(([\w$]+),([\w$]+),([\w$]+)\)\{return\{/.exec(b.slice(at));
+  const inl = hm && !hm[1] && /(?:^|[^\w$.])exports\.([\w$]+)=$/.exec(b.slice(Math.max(0, at - 60), at));
+  if (!hm || (!hm[1] && !inl)) continue;
+  const end = braceEnd(b, b.indexOf("{", at));
+  const src = hm[1] ? fnSrc(b, hm[1]) : end > 0 ? b.slice(at, end) : null;
+  if (!src || at + src.length < m.index || hm[2] !== m[3]) continue;
+  shared = { name: P.names[i], body: b, fn: hm[1] || "(inline export)", src, ns: m[1], lock: m[2], key: hm[1] ? exportKeyOf(b, hm[1]) : inl[1] };
 }
 let codePart = null, coworkPart = null, cm = null, wm = null, cmNew = null, wmNew = null;
 if (shared) {
@@ -930,7 +939,7 @@ const SHARED_DISP_RE = /getCuSelectedDisplayId:\(\)=>([\w$]+)\(\)\?\.cuSelectedD
 const DISP_KEYS = ["getCuSelectedDisplayId", "onCuSelectedDisplayUpdated", "getCuDisplayPinnedByModel", "onCuDisplayPinned"];
 const sharedDisp = !sessDispSrc && shared && cmNew && SHARED_DISP_RE.exec(shared.src);
 ok((!!sessDispSrc && /onCuSelectedDisplayUpdated:[\s\S]*emit\("cuSelectedDisplayChanged"[\s\S]*onCuDisplayPinned:/.test(sessDispSrc)) ||
-  (!!sharedDisp && sharedDisp[2] === new RegExp("^function [\\w$]+\\(([\\w$]+),").exec(shared.src)[1]),
+  (!!sharedDisp && sharedDisp[2] === new RegExp("^function(?: [\\w$]+)?\\(([\\w$]+),").exec(shared.src)[1]),
   "the Code tab's session: getCuSelectedDisplayId / onCuSelectedDisplayUpdated / onCuDisplayPinned emit cuSelectedDisplayChanged", sharedDisp ? "shared helper, emitter " + cmNew[3] : undefined);
 function displaySession(w, id, rec, extra = {}) {
   const emitted = [];

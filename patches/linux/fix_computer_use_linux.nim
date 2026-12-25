@@ -246,25 +246,49 @@ proc waylandPredicateDefs(content, name: string): int =
   ## How often `name` is defined as upstream's XDG_SESSION_TYPE Wayland check:
   ## `M=()=>{let e=ENV().XDG_SESSION_TYPE;return e?e==="wayland":!!ENV().WAYLAND_DISPLAY}`.
   let nEsc = escapeRe(name)
+  let head =
+    if name.startsWith("=exports."):
+      # an inline export as returned by `exportTarget` (see INLINE_EXPORT)
+      "(?<![\\w$.])exports\\." & escapeRe(name[9 ..^ 1]) & "=function\\(\\)"
+    else:
+      "(?<![\\w$.])" & nEsc & "=\\(\\)=>|function " & nEsc & "\\(\\)"
   let envAcc = """(?:[\w$]+\(\)|process\.env)"""
   let body =
     """\{let ([\w$]+)=""" & envAcc &
     """\.XDG_SESSION_TYPE;return \1\?\1===["'`]wayland["'`]:!!""" & envAcc &
     """\.WAYLAND_DISPLAY\}"""
-  countMatches(
-    content,
-    re("(?:(?<![\\w$.])" & nEsc & "=\\(\\)=>|function " & nEsc & "\\(\\))" & body),
-  )
+  countMatches(content, re("(?:" & head & ")" & body))
+
+# v20.3155.1 inlines a function that is used only through its export into the
+# export itself: `exports.bTt=function(e){return e.cliOnSshHost===!0&&KCi()}`
+# where v19.56994.1 had `function qzi(e){...}` + `exports.bTt=qzi`. For such
+# an export `exportTarget` returns INLINE_EXPORT & <alias>, and `fnDef` turns
+# either kind of name into the regex of its definition head (up to the `(`).
+const INLINE_EXPORT = "=exports."
+
+proc isInlineExport(local: string): bool =
+  local.startsWith(INLINE_EXPORT)
+
+proc fnDef(local: string): string =
+  ## Regex fragment for the head of `local`'s definition, without the `(`:
+  ## `function <local>` for a plain local, `exports.<alias>=function` for an
+  ## inline export as returned by `exportTarget`.
+  if local.isInlineExport:
+    "(?<![\\w$.])exports\\." & escapeRe(local[INLINE_EXPORT.len ..^ 1]) & "=function"
+  else:
+    "function " & escapeRe(local)
 
 proc exportTarget(part, alias: string): string =
   ## The local an `exports.<alias>` binding of this part returns, "" unless
   ## defined once (supports both `Object.defineProperty(exports,...)` and direct
-  ## `exports.<alias>=<local>`).
+  ## `exports.<alias>=<local>`). An export defined inline as
+  ## `exports.<alias>=function(` yields INLINE_EXPORT & alias (see `fnDef`).
   let aEsc = escapeRe(alias)
   let pat = re(
     """(?:Object\.defineProperty\(exports,(["`])""" & aEsc &
       """\1,\{enumerable:!0,get:function\(\)\{return ([\w$]+)\}\}\)|(?<![\w$.])exports\.""" &
-      aEsc & """=([\w$]+)(?![\w$.]))"""
+      aEsc & """=(?!function\()([\w$]+)(?![\w$.])|(?<![\w$.])exports\.""" & aEsc &
+      """=(function)\()"""
   )
   var names: seq[string] = @[]
   for m in part.findIter(pat):
@@ -272,6 +296,8 @@ proc exportTarget(part, alias: string): string =
       names.add m.captures[1]
     elif 2 in m.captureBounds:
       names.add m.captures[2]
+    elif 3 in m.captureBounds:
+      names.add INLINE_EXPORT & alias
   if names.len != 1:
     return ""
   return names[0]
@@ -695,7 +721,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
     ),
     rx(
       "16a prompt suffix",
-      """function [\w$]+\(\)\{if\(process\.platform==="linux"\)\{let __cdbSpx;try\{__cdbSpx=globalThis\.__cdbCuConsent\?\.spSuffix\?\.\(\)\}catch\(__cdbSpe\)\{\}if\(typeof __cdbSpx==="string"\)return __cdbSpx\}return [\w$]+\.[\w$]+\(\)\?[`"]\\n\\nOn this system \(a Linux Wayland session\)""",
+      """(?:function [\w$]+|exports\.[\w$]+=function)\(\)\{if\(process\.platform==="linux"\)\{let __cdbSpx;try\{__cdbSpx=globalThis\.__cdbCuConsent\?\.spSuffix\?\.\(\)\}catch\(__cdbSpe\)\{\}if\(typeof __cdbSpx==="string"\)return __cdbSpx\}return [\w$]+\.[\w$]+\(\)\?[`"]\\n\\nOn this system \(a Linux Wayland session\)""",
     ),
     rx(
       "16b per-app access",
@@ -750,7 +776,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
     rx(
       # Inside upstream's guard install branch (Wayland sessions only).
       "17g own-input marker",
-      """\(([\w$]+)=!0,process\.platform==="linux"&&\(globalThis\.__cdbCuMarkInput=[\w$]+\),[\w$]+\(\),""",
+      """\(([\w$]+)=!0,process\.platform==="linux"&&\(globalThis\.__cdbCuMarkInput=(?:[\w$]+|\(__cdbMk,__cdbMf\)=>exports\.[\w$]+\(__cdbMk,__cdbMf\))\),[\w$]+\(\),""",
     ),
     rx(
       # The screenshot handler's two image returns (resolvePrepareCapture /
@@ -1588,7 +1614,9 @@ proc apply*(input: string): string =
     #   deny (CLI on an SSH host)`),s(st);
     # Same predicate on the same session param, exactly once in the handler,
     # its refusal text a string constant of the same chunk part, and the
-    # predicate `function P(e){return e.cliOnSshHost===!0&&F()}`.
+    # predicate `function P(e){return e.cliOnSshHost===!0&&F()}` (v20.3155.1
+    # inlines it into its export, `exports.bTt=function(e){return
+    # e.cliOnSshHost===!0&&KCi()}`, F the same server flag 3699048477).
     let sshEsc = escapeRe(sshFn)
     let handlerHead = content[injectPos ..< min(injectPos + 1500, content.len)]
     let sshDenyPat = re(
@@ -1628,7 +1656,7 @@ proc apply*(input: string): string =
         countMatches(
           sshTarget,
           re(
-            "function " & escapeRe(sshLocal) &
+            fnDef(sshLocal) &
               """\(([\w$]+)\)\{return \1\.cliOnSshHost===!0&&[\w$]+\(\)\}"""
           ),
         ) == 1
@@ -2627,10 +2655,11 @@ proc apply*(input: string): string =
             ) == 1
           # The per-call SSH-host deny's switch (`function N(e){return
           # e.cliOnSshHost===!0&&F()}`, F a server flag), for the status
-          # page's standing fact; same chunk.
+          # page's standing fact; same chunk. v20.3155.1 inlines it into its
+          # export: `exports.bTt=function(e){return e.cliOnSshHost===!0&&KCi()}`.
           var sshFlags: seq[string] = @[]
           for d in gPart.findIter(
-            re"""function [\w$]+\(([\w$]+)\)\{return \1\.cliOnSshHost===!0&&([\w$]+)\(\)\}"""
+            re"""(?:function [\w$]+|(?<![\w$.])exports\.[\w$]+=function)\(([\w$]+)\)\{return \1\.cliOnSshHost===!0&&([\w$]+)\(\)\}"""
           ):
             sshFlags.add d.captures[1]
           let sshFlagOk =
@@ -3497,11 +3526,13 @@ proc apply*(input: string): string =
   # index.chunk-DGosOwKd.js via `D.ct()`):
   #   function xe(){return t.X0()?`\n\nOn this system (a Linux Wayland session)
   #   those tiers apply to the whole shared screen at once ...`:""}
+  # v20.3155.1 inlines it into its export (`exports.r=function(){return
+  # e.Rfn()?...`); both heads are matched.
   # On Linux, a string from spSuffix() wins ("" in kwin mode); without it
   # upstream's text stays. Pre-assert: X0 resolves to the Wayland check.
   block:
     let pat =
-      re"""(function ([\w$]+)\(\)\{)(return ([\w$]+)\.([\w$]+)\(\)\?([`"])\\n\\nOn this system \(a Linux Wayland session\) those tiers apply to the whole shared screen)"""
+      re"""((?:function |(?<![\w$.])exports\.)([\w$]+)(?:=function)?\(\)\{)(return ([\w$]+)\.([\w$]+)\(\)\?([`"])\\n\\nOn this system \(a Linux Wayland session\) those tiers apply to the whole shared screen)"""
     var hits: seq[RegexMatch] = @[]
     for m in content.findIter(pat):
       hits.add m
@@ -3922,6 +3953,11 @@ proc apply*(input: string): string =
   #   "showOpenDialog","showSaveDialog"]){...NJ++,t.finally((()=>{NJ--}))...}}
   #   function Cxi(){if(NJ>0)throw Error("A Claude dialog is open on the
   #   screen; ...")}function wxi(){return NJ>0}
+  # (v20.3155.1 inlines the thrower into its export: `exports.k0=function(){
+  # if(Obe())throw Error(...)}`; the predicate Obe stays a local.)
+  # v20.3155.1 also passes showMessageBox's arguments through an icon helper
+  # (`n.apply(u.dialog,r?bbe(e):e)`, r = the method is showMessageBox); the
+  # tracking (`xbe.set(n,e)` ... `xbe.delete(n)`) is unchanged.
   # wxi is what upstream's own Wayland executor asks in getFrontmostApp
   # (`nO()?{bundleId:host+" (dialog)",...}`). It is exposed as
   # globalThis.__cdbCuDialogOpen right after its declaration (Linux only), so
@@ -3930,7 +3966,7 @@ proc apply*(input: string): string =
   # the dialog wrapper counts.
   block:
     let throwPat =
-      re"""function [\w$]+\(\)\{if\(([\w$]+)\(\)\)throw Error\((["'`])A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\.\2\)\}"""
+      re"""(?:function [\w$]+|(?<![\w$.])exports\.[\w$]+=function)\(\)\{if\(([\w$]+)\(\)\)throw Error\((["'`])A Claude dialog is open on the screen; wait for the user to answer it before clicking, scrolling or typing\.\2\)\}"""
     var throwHits: seq[RegexMatch] = @[]
     for m in content.findIter(throwPat):
       throwHits.add m
@@ -3959,7 +3995,7 @@ proc apply*(input: string): string =
               svEsc & """\+\+,[\w$]+\.finally\(\(?\(\)=>\{""" & svEsc & """--\}\)?\)|""" &
               svEsc & """\.set\(([\w$]+),[\w$]+\[0\]\),[\w$]+\.finally\(\(?\(\)=>\{""" &
               svEsc & """\.delete\(\2\)|""" &
-              """([\w$]+)\([\w$]+\[0\],[\w$]+\.apply\([\w$]+\.dialog,[\w$]+\)\)\}\}function \3\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\+\+[\w$]+;return """ &
+              """([\w$]+)\([\w$]+\[0\],[\w$]+\.apply\([\w$]+\.dialog,(?:[\w$]+\?[\w$]+\([\w$]+\):)?[\w$]+\)\)\}\}function \3\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\+\+[\w$]+;return """ &
               svEsc &
               """\.set\(\6,\4\),(?:queueMicrotask\([\w$]+\.notify\),)?\5\.finally\(\(\(\)=>\{""" &
               svEsc & """\.delete\(\6\))"""
@@ -4001,7 +4037,7 @@ proc apply*(input: string): string =
     let instPat =
       re"""(function [\w$]+\(\)\{!([\w$]+)&&[\w$]+\(\)&&\(\2=!0,)(([\w$]+)\(\),[\w$]+\(\),)"""
     let markPat =
-      re"""async function ([\w$]+)\(([\w$]+),([\w$]+)\)\{([\w$]+)\[\2\]\.inFlight\+\+;try\{return await \3\(\)\}finally\{\4\[\2\]\.inFlight--,\4\[\2\]\.until=performance\.now\(\)\+[\w$]+\}\}"""
+      re"""(?:async function ([\w$]+)|(?<![\w$.])exports\.([\w$]+)=async function)\(([\w$]+),([\w$]+)\)\{([\w$]+)\[\3\]\.inFlight\+\+;try\{return await \4\(\)\}finally\{\5\[\3\]\.inFlight--,\5\[\3\]\.until=performance\.now\(\)\+[\w$]+\}\}"""
     var inst: seq[RegexMatch] = @[]
     for m in content.findIter(instPat):
       inst.add m
@@ -4011,8 +4047,22 @@ proc apply*(input: string): string =
     if marks.len != 1:
       echo &"  [FAIL] 17g own-input marker (`async function G(e,t){{M[e].inFlight++;try{{return await t()}}finally{{...}}}}`): {marks.len} matches, expected 1 - re-audit"
     else:
-      let markFn = marks[0].captures[0]
-      let mapName = marks[0].captures[3]
+      # v20.3155.1 inlines the marker into its export
+      # (`exports.D0=async function(e,t){CCo[e].inFlight++;...}`), assigned
+      # in the chunk's export list AFTER the module-load call of the install
+      # branch, so the global reads the export lazily.
+      let markInline = 0 notin marks[0].captureBounds
+      let markFn =
+        if markInline:
+          "exports." & marks[0].captures[1]
+        else:
+          marks[0].captures[0]
+      let markRef =
+        if markInline:
+          "(__cdbMk,__cdbMf)=>" & markFn & "(__cdbMk,__cdbMf)"
+        else:
+          markFn
+      let mapName = marks[0].captures[4]
       let predHits = countMatches(
         content,
         re(
@@ -4032,8 +4082,17 @@ proc apply*(input: string): string =
         if countMatches(content, body) == 1:
           inc guardOk
           installer = g
+      # An inline marker is reached through `exports`, which is each chunk's
+      # own object: the install branch must sit in the marker's chunk.
+      var sameChunk = true
+      if markInline and inst.len == 1:
+        let lo = min(marks[0].matchBounds.a, inst[0].matchBounds.a)
+        let hi = max(marks[0].matchBounds.b, inst[0].matchBounds.b)
+        sameChunk = "/*__CDB_SPLIT__" notin content[lo .. hi]
       if predHits != 1:
         echo &"  [FAIL] 17g own-input marker {markFn}: the guard's predicate does not read {mapName} ({predHits} matches, expected 1) - re-audit"
+      elif not sameChunk:
+        echo &"  [FAIL] 17g own-input marker {markFn}: the guard install branch is in another chunk, where `exports` is another object - re-audit"
       elif inst.len != 1 or guardOk != 1:
         echo &"  [FAIL] 17g guard install branch (`function F(){{!T&&W()&&(T=!0,guard(),dialogs(),...`): {inst.len} matches, {guardOk} with the webContents guard, expected 1 - re-audit"
       else:
@@ -4042,10 +4101,11 @@ proc apply*(input: string): string =
           instPat,
           proc(m: RegexMatch): string =
             m.captures[0] & "process.platform===\"linux\"&&(globalThis.__cdbCuMarkInput=" &
-              markFn & ")," & m.captures[2],
+              markRef & ")," & m.captures[2],
         )
         if n == 1:
-          echo &"  [OK] 17g own-input marker: {markFn} (counts {mapName}, read by the guard {installer} installs) exposed as globalThis.__cdbCuMarkInput where the guard is installed (1 match)"
+          let markShown = markFn.replace("exports.", "")
+          echo &"  [OK] 17g own-input marker: {markShown} (counts {mapName}, read by the guard {installer} installs) exposed as globalThis.__cdbCuMarkInput where the guard is installed (1 match)"
           inc changes
           inc patchesApplied
         else:
