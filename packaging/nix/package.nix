@@ -70,8 +70,8 @@
 let
   # Updated automatically by CI (build-and-release.yml) on each release.
   version = "20.3155.1"; # pkgver: always the upstream Claude Desktop version
-  pkgrel = "1"; # Arch-style release counter: bumped on re-releases of the same upstream version, reset to 1 on version bumps
-  hash = "sha256-dN2D8wzg7U221eu1v21sS3kutWUXbu2sM7mRluvy9IA=";
+  pkgrel = "2"; # Arch-style release counter: bumped on re-releases of the same upstream version, reset to 1 on version bumps
+  hash = "sha256-WdUsySAVUjDVJ4Iqe5w4ffgeCo9E6ijnSbl1QDg45+c=";
   # Every release publishes under its own tag (v<version> for pkgrel 1,
   # v<version>-<pkgrel> for re-releases) and its assets are never overwritten
   # afterwards, so this URL is immutable and a pinned flake.lock keeps fetching
