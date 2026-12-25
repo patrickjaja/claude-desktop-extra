@@ -192,7 +192,7 @@ Check it with `curl -fsSL https://patrickjaja.github.io/claude-desktop-extra/gpg
 Settings → **Extra** holds everything this project adds, no config file or `sudo` needed:
 
 - **[Themes](docs/themes.md)** - pick one of 141 palettes and 50 animated SVG backdrops (or your own), applied live across Chat, Cowork and Code.
-- **[Community](docs/patches.md#community-features)** - opt-in switches such as Files quick open, panel tabs, custom models and Escape stops Computer Use (see [Computer Use](docs/cu-escape-abort.md)).
+- **[Community](docs/patches.md#community-features)** - opt-in switches such as Files quick open, custom models and Escape stops Computer Use (see [Computer Use](docs/cu-escape-abort.md)).
 - **[Cowork (Linux)](docs/cowork.md)** - the state of cloud Cowork and the local Cowork VM on this computer, with TPM and KVM access.
 - **[Computer Use](docs/computer-use.md)** - its status on this desktop and its switches.
 - **[Models](docs/custom-models.md)** - providers and models for the Code tab's model picker.
@@ -220,14 +220,13 @@ Settings → **Extra** holds everything this project adds, no config file or `su
 
 ### The Code tab as an IDE
 
-Three Community switches make the Code tab work like VS Code:
+One Community switch makes the Code tab work more like VS Code:
 
 - **Files quick open** - <kbd>Ctrl</kbd>+<kbd>P</kbd> finds a file and opens it in the Files panel; `path:42` jumps to a line, and words match in any order (`user service` finds `user-service.spec.ts`).
-- **Panel tabs** - turns on Anthropic's own tabbed side panel from the macOS app: diff, terminal, browser and files open as tabs instead of a shrinking split.
 
-Off by default; turn them on in Settings → Extra → Community. Details: [docs/code-tab.md](docs/code-tab.md).
+Off by default; turn it on in Settings → Extra → Community. Details: [docs/code-tab.md](docs/code-tab.md).
 
-![Ctrl+P quick open over the Files panel, and the side panels as tabs](docs/code-tab/quick-open-and-panel-tabs.png)
+![Ctrl+P quick open over the Files panel](docs/code-tab/quick-open-and-panel-tabs.png)
 
 ## Computer Use
 

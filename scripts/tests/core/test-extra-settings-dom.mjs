@@ -368,7 +368,7 @@ async function featuresPanel(featuresItem) {
     ok(!!rs && rs.classList.contains("cdbx-hide"), "a hidden Restart now next to the switch: " + label);
   });
   [
-    "show the Code tab's side panels as tabs instead of a split layout"
+    "open the theme gallery with Ctrl+Shift+T"
   ].forEach(function (label) {
     const sw = panel.querySelector('.cdbx-switch[aria-label="' + label + '"]');
     ok(!!sw, "renders the live row: " + label);
@@ -397,25 +397,9 @@ async function featuresPanel(featuresItem) {
       .some(function (a) { return a.textContent.endsWith("claude-desktop-extra.json"); }),
      "the internal .json is not linked here either");
 
-  // All these rows go through the same renderToggleRow contract, so the panel
-  // tabs one below stands in for the mechanics and the others are checked for
+  // All these rows go through the same renderToggleRow contract, so the Files
+  // quick open one below stands in for the mechanics and the others are checked for
   // the facts that differ: their title, their default, and their note.
-  const tabsSel = '.cdbx-switch[aria-label="show the Code tab\'s side panels as tabs instead of a split layout"]';
-  const tabs = panel.querySelector(tabsSel);
-  ok(!!tabs, "the panel tabs switch renders in the Community Features panel");
-  if (tabs) {
-    const tabsRow = tabs.closest(".cdbx-row");
-    ok(tabsRow.querySelector(".cdbx-id").textContent === "Panel tabs", "titled Panel tabs");
-    ok(tabs.getAttribute("aria-checked") === "false", "the panel tabs switch reflects enabled:false");
-    ok(!tabs.disabled, "the panel tabs switch is enabled when the .jsonc does not lock it");
-
-    tabs.click();
-    await sleep(60);
-    ok(window.__panelTabsCalls.length === 1 && window.__panelTabsCalls[0] === true,
-       "clicking it calls panelTabsSet(true) exactly once: " + JSON.stringify(window.__panelTabsCalls));
-    ok(tabs.getAttribute("aria-checked") === "true", "the switch reflects the write");
-  }
-
   const qoSel = '.cdbx-switch[aria-label="open files with Ctrl+P from a quick-open box over the Files panel"]';
   const qo = panel.querySelector(qoSel);
   ok(!!qo, "renders the Files quick open switch");
@@ -423,6 +407,7 @@ async function featuresPanel(featuresItem) {
     const qoRow = qo.closest(".cdbx-row");
     ok(qoRow.querySelector(".cdbx-id").textContent === "Files quick open", "titled Files quick open");
     ok(qo.getAttribute("aria-checked") === "false", "off by default (opt-in)");
+    ok(!qo.disabled, "the switch is enabled when the .jsonc does not lock it");
 
     qo.click();
     await sleep(60);
@@ -1191,7 +1176,7 @@ async function featuresPanel(featuresItem) {
         return !own || n.closest(".cdbx-group") === g;
       }).map(function (n) { return n.textContent; });
     };
-    ok(titlesIn(topGroups[0], true).join("|") === "Sessions in the sidebar|System info in the side panel|Temperature unit|Panel tabs|Files quick open|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
+    ok(titlesIn(topGroups[0], true).join("|") === "Sessions in the sidebar|System info in the side panel|Temperature unit|Files quick open|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
        "Code rows in order, the session dialog before the subgroup: " + titlesIn(topGroups[0], true).join("|"));
     ok(titlesIn(subGroup[0]).join("|") === "Trusted Auto-fix PR authors|Auto-fix notices: ready to merge, comments after merge|Auto-archive delay after a PR merges or closes",
        "Pull requests rows: " + titlesIn(subGroup[0]).join("|"));
@@ -1214,16 +1199,16 @@ async function featuresPanel(featuresItem) {
     // The trusted-authors row is a list editor, not a switch, so count switches rather than heads.
     const switchesBefore = panel.querySelectorAll(".cdbx-switch").length;
 
-    await type("panel tabs");
+    await type("files quick open");
     ok(visible().join(",") === "Code",
        "a title match leaves only its group: " + visible().join(","));
     ok(!!panel.querySelector(".cdbx-row .cdbx-id"), "the matching row is still in the DOM");
     ok(panel.querySelectorAll(".cdbx-switch").length === switchesBefore,
        "no row was re-rendered - all switches survive the filter (" +
        panel.querySelectorAll(".cdbx-switch").length + ")");
-    ok(window.__panelTabsCalls.length === 1 && window.__pickerCalls.length === 2,
+    ok(window.__quickOpenCalls.length === 1 && window.__pickerCalls.length === 2,
        "and no read or write was fired again: " +
-       JSON.stringify(window.__panelTabsCalls) + JSON.stringify(window.__pickerCalls));
+       JSON.stringify(window.__quickOpenCalls) + JSON.stringify(window.__pickerCalls));
 
     await type("ctrl+shift+t");
     ok(visible().join(",") === "App and window",
@@ -1255,10 +1240,10 @@ async function featuresPanel(featuresItem) {
   // Locked: a hand-edited claude-desktop-extra.jsonc wins the startup merge, so
   // a fresh mount must render disabled with the "edit that file" affordance -
   // not just decline the write. Leave the panel and come back so renderFeatures
-  // re-reads panelTabsRead()/pickerRead() against the updated fixture state.
+  // re-reads quickOpenRead()/pickerRead() against the updated fixture state.
   document.getElementById("row-account").click();
   await sleep(30);
-  window.__panelTabsState = { ok: true, enabled: true, lockedByJsonc: true, source: "jsonc-locked" };
+  window.__quickOpenState = { ok: true, enabled: true, lockedByJsonc: true, source: "jsonc-locked" };
   window.__pickerState = { ok: true, enabled: false, lockedByJsonc: true };
   window.__archiveGraceState = { ok: true, minutes: 30, lockedByJsonc: true, warning: null };
   featuresItem.click();
@@ -1276,14 +1261,14 @@ async function featuresPanel(featuresItem) {
     }
     window.__archiveGraceState = null;
   }
-  const tabs2 = panel2 && panel2.querySelector(tabsSel);
-  ok(!!tabs2, "the panel tabs switch renders again after remounting the panel");
-  if (tabs2) {
-    ok(tabs2.getAttribute("aria-checked") === "true", "a locked response still reports its real state (on)");
-    ok(tabs2.disabled, "but the switch is disabled once the .jsonc locks it");
-    ok(tabs2.title.indexOf("claude-desktop-extra.jsonc") >= 0,
-       "and names the file to edit: " + tabs2.title);
-    ok(tabs2.closest(".cdbx-row").querySelector(".cdbx-state").textContent
+  const qo2 = panel2 && panel2.querySelector(qoSel);
+  ok(!!qo2, "the Files quick open switch renders again after remounting the panel");
+  if (qo2) {
+    ok(qo2.getAttribute("aria-checked") === "true", "a locked response still reports its real state (on)");
+    ok(qo2.disabled, "but the switch is disabled once the .jsonc locks it");
+    ok(qo2.title.indexOf("claude-desktop-extra.jsonc") >= 0,
+       "and names the file to edit: " + qo2.title);
+    ok(qo2.closest(".cdbx-row").querySelector(".cdbx-state").textContent
          .indexOf("claude-desktop-extra.jsonc") >= 0,
        "the state line says so too");
   }
@@ -4385,7 +4370,7 @@ async function flagsPanel(flagsItem) {
   ok(panel.querySelector(".cdbx-h1").textContent === "Anthropic Features",
      "the heading spells the full name out even though the nav row says Anthropic: " +
      panel.querySelector(".cdbx-h1").textContent);
-  ok(!panel.querySelector(".cdbx-switch[aria-label=\"show the Code tab's side panels as tabs instead of a split layout\"]"),
+  ok(!panel.querySelector(".cdbx-switch[aria-label=\"open files with Ctrl+P from a quick-open box over the Files panel\"]"),
      "our own switches stayed behind in Community Features");
 
   // The restart notice speaks only for these flags, which is why it lives here.
@@ -4774,8 +4759,8 @@ async function themesPanel(themesItem) {
     await sleep(80);
   }
 
-  ok(!document.querySelector(".cdbx-panel .cdbx-switch[aria-label=\"show the Code tab's side panels as tabs instead of a split layout\"]"),
-     "the panel tabs switch is NOT in the Themes panel");
+  ok(!document.querySelector('.cdbx-panel .cdbx-switch[aria-label="open files with Ctrl+P from a quick-open box over the Files panel"]'),
+     "the Files quick open switch is NOT in the Themes panel");
 
   headlineContract(document.querySelector(".cdbx-sections"), "Themes gallery");
   {
@@ -5556,8 +5541,6 @@ window.__themes = [
 // cdb-deploy:read returns, secrets already replaced by the placeholder.
 window.__deployCalls = [];
 window.__revealCalls = [];
-window.__panelTabsCalls = [];
-window.__panelTabsState = { ok: true, enabled: false, lockedByJsonc: false, source: "default" };
 window.__quickOpenCalls = [];
 window.__quickOpenState = { ok: true, enabled: false, lockedByJsonc: false, source: "default" };
 // The theme picker switch is the one row that is ON unless the config says
@@ -5757,11 +5740,6 @@ window.cdbExtra = {
   appRelaunch: function () {
     window.__relaunchCalls++;
     return Promise.resolve({ ok: true });
-  },
-  panelTabsRead: function () { return Promise.resolve(window.__panelTabsState); },
-  panelTabsSet: function (enabled) {
-    window.__panelTabsCalls.push(enabled);
-    return Promise.resolve({ ok: true, enabled: enabled, path: "/tmp/panel-tabs.json" });
   },
   quickOpenRead: function () { return Promise.resolve(window.__quickOpenState || { ok: true, enabled: false, lockedByJsonc: false, source: "default" }); },
   quickOpenSet: function (enabled) { window.__quickOpenCalls = (window.__quickOpenCalls || []).concat([enabled]); return Promise.resolve({ ok: true, enabled: enabled }); },

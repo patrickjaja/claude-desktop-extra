@@ -3,7 +3,7 @@
  * for 1P mode, injected by patches/community/add_feature_auto_archive_grace_web.nim.
  *
  * Runs js/auto_archive_grace_web_page.js (embedded below) in every claude.ai /
- * claude.com page on dom-ready, the same route as panel tabs. The page does one
+ * claude.com page on dom-ready, the same route as GitHub alerts. The page does one
  * read of the delay and installs nothing more while it is Immediately.
  * globalThis.__cdbArchiveGraceWebRefresh() re-runs it in every such page; the
  * Extra settings handler calls it after the delay changes, so a change applies

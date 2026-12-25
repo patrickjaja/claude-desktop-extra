@@ -74,8 +74,8 @@
   function userDir() {
     try { return require("electron").app.getPath("userData"); } catch (e) { return null; }
   }
-  // Same as every other config consumer (js/panel_tabs_main.js,
-  // js/files_quick_open_main.js, extra_settings_main.js, growthbook_overrides.js):
+  // Same as every other config consumer (js/files_quick_open_main.js,
+  // extra_settings_main.js, growthbook_overrides.js):
   // the one-time claude-desktop-bin.* -> claude-desktop-extra.* rename
   // migration is installed by the custom-themes patch and same-anchor prefix
   // injections stack in reverse, so it may not have run yet when we get here.
@@ -88,7 +88,7 @@
   }
 
   // Comment/trailing-comma stripper for the .jsonc/.json config files, same as
-  // the panel-tabs and files-quick-open pref readers. A naive "strip from // to end
+  // the files-quick-open pref reader. A naive "strip from // to end
   // of line" heuristic corrupts any string VALUE that happens to contain "//"
   // - e.g. {"note":"see a//b for details"} truncates mid-string and the file
   // fails to parse. Matching whole quoted strings FIRST and passing them
@@ -135,7 +135,7 @@
     if (json && typeof json[key] === "boolean") {
       return { value: json[key], source: "json" };
     }
-    // "default" is the same word the panel-tabs reader uses for "the key is on
+    // "default" is the same word the files-quick-open reader uses for "the key is on
     // neither file" - the default being FALSE, absence IS off.
     return { value: PREF_DEFAULT, source: "default" };
   }

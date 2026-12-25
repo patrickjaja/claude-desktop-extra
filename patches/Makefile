@@ -98,13 +98,6 @@ linux/fix_popout_menus_wayland: \
   ../js/popout_frames_main.js \
   ../js/popout_frames_page.js
 
-# Panel tabs: the main-process half embeds the page script via staticRead,
-# so a change to either file has to rebuild the binary.
-community/add_feature_panel_tabs: \
-  ../js/panel_tabs_main.js \
-  ../js/panel_tabs_upstream.js
-
-community/add_feature_panel_tabs_bridge: ../js/panel_tabs_bridge.js
 
 # No window controls: the patch embeds the synchronous pref reader AND the IPC
 # half via staticRead, so a change to either has to rebuild the binary.

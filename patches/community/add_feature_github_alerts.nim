@@ -15,7 +15,7 @@
 # One sub-patch:
 #   A  js/github_alerts_main.js, with js/github_alerts_page.js and
 #      js/github_alerts.css embedded as strings, injected after the bundle's
-#      "use strict"; (the panel tabs injection point; at the head if the
+#      "use strict"; (the files quick open injection point; at the head if the
 #      prologue is gone).
 #
 # Both settings are read on every page load, so a switch applies without a
@@ -69,7 +69,7 @@ proc apply*(input: string): string =
   let code = injection()
   if MARKER in input:
     # Positive end state: our exact, current injection, once. Later prefix
-    # injections (panel tabs, ...) may sit between it and the prologue.
+    # injections (files quick open, ...) may sit between it and the prologue.
     if input.count(MARKER) != 1 or input.count(code) != 1:
       raise newException(ValueError, "injection stale or duplicated")
     echo "  [OK] GitHub alerts: injection already present (idempotent)"

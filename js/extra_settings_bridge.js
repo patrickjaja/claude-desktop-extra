@@ -306,20 +306,9 @@
       return ipcRenderer.invoke("cdb-cu-ask:set", enabled === true);
     },
 
-    // Panel tabs (upstream's tabbed side panel on the Code tab). BOTH channels are owned
-    // by patches/add_feature_panel_tabs.nim, not by the settings patch - the same
-    // cross-patch arrangement as cdb-themes:apply above. set() takes a plain
-    // boolean and the main side re-validates the type.
-    panelTabsRead: function () {
-      return ipcRenderer.invoke("cdb-tabs:pref-read");
-    },
-    panelTabsSet: function (enabled) {
-      return ipcRenderer.invoke("cdb-tabs:pref-set", enabled === true);
-    },
-
     // Files quick open (Ctrl+P over the Code tab's Files panel). BOTH channels are
     // owned by patches/community/add_feature_files_quick_open.nim, not by the
-    // settings patch - the same cross-patch arrangement as panelTabsRead/Set.
+    // settings patch - the same cross-patch arrangement as cdb-themes:apply above.
     quickOpenRead: function () {
       return ipcRenderer.invoke("cdb-qopen:pref-read");
     },
@@ -330,7 +319,7 @@
     // Custom models (Anthropic-compatible endpoints in the Code model picker).
     // BOTH channels are owned by patches/community/add_feature_custom_models.nim,
     // not by the settings patch - the same cross-patch arrangement as
-    // panelTabsRead/Set. set() takes a plain boolean and the main side
+    // quickOpenRead/Set. set() takes a plain boolean and the main side
     // re-validates the type; the providers and models are edited through the
     // customModels* methods below (Settings > Extra > Models).
     customModelsRead: function () {
@@ -443,7 +432,7 @@
 
     // Frameless main window, no window-control buttons, no shadow. BOTH channels
     // are owned by patches/community/add_feature_window_controls.nim, not by the
-    // settings patch - the same cross-patch arrangement as panelTabsRead/Set.
+    // settings patch - the same cross-patch arrangement as quickOpenRead/Set.
     // The pref is read when the window is created, so a flip here only reaches
     // the next start; the page half says so and offers a restart. set() takes a
     // plain boolean and the main side re-validates the type.

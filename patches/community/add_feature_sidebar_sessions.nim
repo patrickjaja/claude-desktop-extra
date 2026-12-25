@@ -63,7 +63,7 @@ proc apply*(input: string): string =
   let code = injection()
   if MARKER in input:
     # Positive end state: our exact, current injection, once. Later prefix
-    # injections (panel tabs, GitHub alerts, ...) may sit between it and the prologue.
+    # injections (GitHub alerts, ...) may sit between it and the prologue.
     if input.count(MARKER) != 1 or input.count(code) != 1:
       raise newException(ValueError, "injection stale or duplicated")
     echo "  [OK] Sidebar Sessions: injection already present (idempotent)"

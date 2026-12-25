@@ -232,7 +232,7 @@
   function userDir() {
     try { return _app.getPath("userData"); } catch (e) { return null; }
   }
-  // Same nudge as every other config consumer (js/panel_tabs_main.js explains
+  // Same nudge as every other config consumer (js/files_quick_open_main.js explains
   // why: the claude-desktop-bin.* -> claude-desktop-extra.* rename migration
   // may not have run yet when a same-anchor prefix injection gets here).
   function pathFor(name) {
@@ -760,7 +760,7 @@
   }
 
   // Writes ONLY the .json, tmp + rename, every other key survives. A broken
-  // existing file refuses instead of being overwritten (see panel_tabs_main.js
+  // existing file refuses instead of being overwritten (see files_quick_open_main.js
   // for the reasoning; same contract here). `mutate(customModels)` edits the
   // key in place and returns nothing.
   function writeJson(mutate) {

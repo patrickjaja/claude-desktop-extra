@@ -1346,34 +1346,6 @@
     return { head: head, host: host, spec: spec };
   }
 
-  // --- layout: the Code tab's side-panel tabs -------------------------------
-  // Ours, applies live, and off by default: it reshapes how Anthropic's own tile
-  // layout is presented, so it is opt-in and this row is the way to ask for it.
-  function renderPanelTabsRow(panel) {
-    return renderToggleRow(panel, {
-      title: "Panel tabs",
-      note: "Switches the Code tab's side panel to Anthropic's own tabbed view (a tab row, a + menu and a launcher when no panel is open), as the macOS app shows it. Turning it on applies live; turning it off returns the split layout after the window reloads.",
-      keywords: "layout split divider resize background live preview side by side",
-      ariaLabel: "show the Code tab's side panels as tabs instead of a split layout",
-      read: "panelTabsRead",
-      write: "panelTabsSet",
-      lockFile: "claude-desktop-extra.jsonc",
-      // Opt-in: only an explicit true is on, so a shape we do not understand
-      // renders as off rather than claiming a feature that is not running.
-      isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - side panels are tabs" : "off - stock split layout";
-      },
-      writeArg: function (next) { return next; },
-      toast: function (next) {
-        return next
-          ? "Panel tabs on - the Code tab's side panel now uses tabs"
-          : "Panel tabs off - reload the window to get the split layout back";
-      },
-      errorPrefix: "Could not change panel tabs: "
-    });
-  }
-
   // --- files: Ctrl+P quick open over the Files panel -------------------------
   // Ours, opt-in, and off by default: it adds a hotkey and a search box over
   // Anthropic's own Files panel and changes how the file index treats spaces.
@@ -4584,13 +4556,9 @@
   //
   // "Applies live" was verified per row, not assumed - each live row's note says
   // so, and this is where each one gets it from:
-  //   * panel tabs - the page half polls state() and switches the side panel
-  //     to upstream's tabbed mode; switching it off takes a window reload.
   //   * theme picker - the hotkey re-reads the config file on every press.
   //   * tray icon - the set handler re-runs upstream's crash-contained tray
   //     update (globalThis.__cdbTrayRefresh), which re-asks the patched selector.
-  // The two polled ones are the reason their notes promise "within a few
-  // seconds" rather than "instantly".
   //
   // The two exceptions are the Window rows, and they are exceptions in the
   // other direction, verified just as concretely: frame, controls overlay and
@@ -4610,7 +4578,6 @@
     { title: "Code", sub: "Code tab: panels, files and sessions", items: [
       renderSidebarSessionsRow,
       renderSystemInfoRow,
-      renderPanelTabsRow,
       renderFilesQuickOpenRow,
       renderTranscriptLimitsRow,
       renderCodeInstructionsRow,
@@ -8135,8 +8102,6 @@
       keywords: "system cpu memory ram disk storage space usage load temperature swap monitor side panel rail" },
     { kind: "features", title: "Temperature unit", rowTitle: "Temperature unit",
       keywords: "temperature unit fahrenheit celsius degrees cpu system info" },
-    { kind: "features", title: "Panel tabs", rowTitle: "Panel tabs",
-      keywords: "layout split divider resize background live preview side by side code tab" },
     { kind: "features", title: "Files quick open", rowTitle: "Files quick open",
       keywords: "ctrl+p vs code quick-open arrow keys enter file tab spaces split query files panel filter composer @ file picker index" },
     { kind: "features", title: "Load large sessions in full", rowTitle: "Load large sessions in full",

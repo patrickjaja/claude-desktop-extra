@@ -1,8 +1,8 @@
 # The Code tab as an IDE
 
-Two switches in Settings → Extra → **Community** make the Code tab work more like VS Code. Each is off by default, applies live, and switching it off leaves the Code tab exactly as Anthropic ships it.
+A switch in Settings → Extra → **Community** makes the Code tab work more like VS Code. It is off by default, applies live, and switching it off leaves the Code tab exactly as Anthropic ships it.
 
-![Ctrl+P quick open over the Files panel, and the side panels as tabs](code-tab/quick-open-and-panel-tabs.png)
+![Ctrl+P quick open over the Files panel](code-tab/quick-open-and-panel-tabs.png)
 
 ## Files quick open
 
@@ -15,17 +15,9 @@ Two switches in Settings → Extra → **Community** make the Code tab work more
 
 It searches Anthropic's own file index, the one behind the Files panel's filter, so results match what the panel shows.
 
-## Panel tabs
-
-The side panel uses Anthropic's own tabbed view, the one the macOS app shows: the side panels (diff, terminal, browser, files, side chat, background tasks) open as tabs in one row instead of squeezing into a split. The Linux build ships this view but keeps it off behind a server switch; this setting turns it on.
-
-- The **+** at the end of the tab row opens another panel, and an empty panel shows a launcher.
-- Tabs close, reorder and expand the way they do on macOS, and upstream keeps each session's tabs.
-- Turning the switch on applies at once. Turning it off brings the split layout back after the window reloads.
-- With a custom theme, the panel takes the theme's background. Diff cards and the terminal keep the code theme.
 
 ## When something breaks
 
-The Code tab is remote claude.ai code that changes without a desktop release. If an update moves something these features depend on, they step aside and leave the stock layout, then log a `[cdb-tabs]` or `[cdb-qopen]` warning in `claude.ai-web.log`. Please [open an issue](https://github.com/patrickjaja/claude-desktop-extra/issues) with that line.
+The Code tab is remote claude.ai code that changes without a desktop release. If an update moves something these features depend on, they step aside and leave the stock layout, then log a `[cdb-qopen]` warning in `claude.ai-web.log`. Please [open an issue](https://github.com/patrickjaja/claude-desktop-extra/issues) with that line.
 
 Patch details: [`patches/community/`](patches.md#community-features).

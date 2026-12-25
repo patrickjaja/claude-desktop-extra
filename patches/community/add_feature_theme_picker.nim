@@ -73,7 +73,7 @@ var __cdbPk_win=null;
 // The opt-out, read straight from this package's config files. Self-contained on
 // purpose: the Extra settings patch writes the key but the shortcut must keep
 // working in a build that does not carry that patch, so nothing here depends on
-// it. Comment/trailing-comma stripper as in js/panel_tabs_main.js - whole quoted
+// it. Comment/trailing-comma stripper as in js/files_quick_open_main.js - whole quoted
 // strings are matched FIRST and passed through, or a "//" inside a string value
 // truncates the file.
 var __cdbPk_JSONC="claude-desktop-extra.jsonc",__cdbPk_JSON="claude-desktop-extra.json";
