@@ -22,8 +22,7 @@
 //   C  the core patch: inserts the head script, idempotent, fails loud.
 //   D  sites (run through the compiled patches over upstream-shaped fixtures,
 //      or the real js): open-in-editor xdg-mime, Quick Entry hyprctl, the
-//      Chrome DevTools xdg-open, Diff views git (APP PATH, like upstream's own
-//      git). Per TOOL PATH site: ordinary distro ->
+//      Chrome DevTools xdg-open. Per site: ordinary distro ->
 //      the same tool by absolute path; narrowing off -> unchanged; NixOS
 //      wrapper store dir -> found; planted ~/.local/bin copy -> never run;
 //      resolver missing -> the old bare-name code.
@@ -31,7 +30,7 @@
 // harnesses (test-cowork-qemu-shim, test-host-tool-paths,
 // test-cu-background-display-main).
 //
-// TOOL_PATH_JS / CU_EXECUTOR / DIFF_VIEWS_JS / PATCHES_DIR override the files
+// TOOL_PATH_JS / CU_EXECUTOR / PATCHES_DIR override the files
 // under test (old-code runs). Exit: 0 PASS, 3 SKIP, other FAIL.
 
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, accessSync, constants } from "node:fs";
@@ -47,7 +46,6 @@ import { VECTORS, NARROWED, makeHost, runVector, loadResolver, loadExecutorCopy 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RESOLVER_JS = process.env.TOOL_PATH_JS || join(ROOT, "js", "tool_path.js");
 const EXECUTOR_JS = process.env.CU_EXECUTOR || join(ROOT, "js", "cu_linux_executor.js");
-const DIFF_VIEWS_JS = process.env.DIFF_VIEWS_JS || join(ROOT, "js", "diff_views_main.js");
 const PATCHES = process.env.PATCHES_DIR || join(ROOT, "patches");
 const RSRC = readFileSync(RESOLVER_JS, "utf8");
 
@@ -386,41 +384,6 @@ globalThis.__fixture={VUi};
     vm.runInContext(pb.src, s.ctx);
     await s.ctx.__fixture.VUi();
     judge("xdg-open", kind, "xdg-open", s.ran[0], false);
-  }
-
-  // ---------------------------------------------------------------- D4 git
-  section("D4: Diff views git (js/diff_views_main.js) - the one tool on the APP PATH, like upstream's own git");
-  {
-    const src = readFileSync(DIFF_VIEWS_JS, "utf8");
-    const a = src.indexOf("  // spawn-based collector");
-    const b = src.indexOf("\n  var idxSeq = 0;", a);
-    check("git collector found in diff_views_main.js", a > 0 && b > a);
-    const APP = (started) => [...new Set([...started.split(":"), ...NARROWED.split(":")].filter((d) => d.startsWith("/")))].join(":");
-    // [kind, expected spawned command, expected PATH in its env]
-    const want = {
-      "distro": [PLANTED + "/git", APP(PLANTED + ":/usr/bin")],
-      "distro-off": ["/usr/bin/git", "/usr/bin:/bin"],
-      "nix-wrapper": [STORE + "/git", APP(PLANTED + ":" + STORE + ":/run/current-system/sw/bin")],
-      "planted": [PLANTED + "/git", APP(PLANTED + ":/usr/bin")],
-      "no-resolver": ["git", NARROWED]
-    };
-    const why = {
-      "distro": "the user's own git first on the started PATH, as their shell (and upstream) runs it",
-      "distro-off": "narrowing off: /usr/bin/git, the binary the bare name found, env unchanged",
-      "nix-wrapper": "git from the wrapper's store dir, APP PATH in its env",
-      "planted": "per-user git (~/.local/bin, standalone home-manager) found again",
-      "no-resolver": "resolver missing: bare git, process.env (as before)"
-    };
-    for (const kind of KINDS) {
-      const s2 = siteCtx(scenario(kind, "git"));
-      Object.assign(s2.ctx, { MAX_DIFF_BYTES: 1 << 21, GIT_TIMEOUT_MS: 5000, TRUNCATED_MARK: "T", _cp: s2.ctx.require("child_process") });
-      vm.runInContext(src.slice(a, b) + "\nglobalThis.__git=git;", s2.ctx);
-      const res = await new Promise((r) => s2.ctx.__git(["write-tree"], "/repo", { GIT_INDEX_FILE: "/tmp/idx" }, (err, out) => r({ err, out })));
-      const r = s2.ran[0];
-      const [wc, wp] = want[kind];
-      check(`git [${kind}]: ${why[kind]}`, r && r.cmd === wc && r.envPath === wp && JSON.stringify(r.args) === '["write-tree"]', JSON.stringify(r));
-      if (kind !== "no-resolver") check(`git [${kind}]: the git that ran is the one looked up, extra env kept`, r.exec === (wc.includes("/") ? wc : r.exec) && !res.err, JSON.stringify(res));
-    }
   }
 }
 

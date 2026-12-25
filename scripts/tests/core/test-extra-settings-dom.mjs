@@ -397,17 +397,9 @@ async function featuresPanel(featuresItem) {
       .some(function (a) { return a.textContent.endsWith("claude-desktop-extra.json"); }),
      "the internal .json is not linked here either");
 
-  // All four rows go through the same renderToggleRow contract, so the panel
+  // All these rows go through the same renderToggleRow contract, so the panel
   // tabs one below stands in for the mechanics and the others are checked for
   // the facts that differ: their title, their default, and their note.
-  const diff = panel.querySelector('.cdbx-switch[aria-label="show the diff view modes dropdown and the expand/collapse-all button"]');
-  ok(!!diff, "the diff view modes switch renders in the Community Features panel");
-  if (diff) {
-    ok(diff.closest(".cdbx-row").querySelector(".cdbx-id").textContent === "Diff view modes",
-       "titled Diff view modes");
-    ok(diff.getAttribute("aria-checked") === "false", "off by default - it reshapes a first-party panel");
-  }
-
   const tabsSel = '.cdbx-switch[aria-label="show the Code tab\'s side panels as tabs instead of a split layout"]';
   const tabs = panel.querySelector(tabsSel);
   ok(!!tabs, "the panel tabs switch renders in the Community Features panel");
@@ -1182,7 +1174,7 @@ async function featuresPanel(featuresItem) {
     ok(topGroups.map(gtitle).join("|") === "Code|App and window|Models and 3P|Computer Use",
        "four group headlines in order: " + topGroups.map(gtitle).join("|"));
     ok(topGroups.map(function (g) { return g.children[1].textContent; }).join("|") ===
-       "Code tab: panels, files, diffs and sessions|Look and behavior of the app window, tray and theme|Extra models and gateway options|Computer Use on Linux",
+       "Code tab: panels, files and sessions|Look and behavior of the app window, tray and theme|Extra models and gateway options|Computer Use on Linux",
        "each headline has its one-line subtitle");
     const subGroup = groupNodes.filter(function (g) { return g.classList.contains("cdbx-group-sub"); });
     ok(subGroup.length === 1 && gtitle(subGroup[0]) === "Pull requests" && subGroup[0].parentElement === topGroups[0] &&
@@ -1199,7 +1191,7 @@ async function featuresPanel(featuresItem) {
         return !own || n.closest(".cdbx-group") === g;
       }).map(function (n) { return n.textContent; });
     };
-    ok(titlesIn(topGroups[0], true).join("|") === "Sessions in the sidebar|System info in the side panel|Temperature unit|Panel tabs|Files quick open|Diff view modes|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
+    ok(titlesIn(topGroups[0], true).join("|") === "Sessions in the sidebar|System info in the side panel|Temperature unit|Panel tabs|Files quick open|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker",
        "Code rows in order, the session dialog before the subgroup: " + titlesIn(topGroups[0], true).join("|"));
     ok(titlesIn(subGroup[0]).join("|") === "Trusted Auto-fix PR authors|Auto-fix notices: ready to merge, comments after merge|Auto-archive delay after a PR merges or closes",
        "Pull requests rows: " + titlesIn(subGroup[0]).join("|"));
@@ -5568,9 +5560,6 @@ window.__panelTabsCalls = [];
 window.__panelTabsState = { ok: true, enabled: false, lockedByJsonc: false, source: "default" };
 window.__quickOpenCalls = [];
 window.__quickOpenState = { ok: true, enabled: false, lockedByJsonc: false, source: "default" };
-window.__diffViewsCalls = [];
-window.__diffViewsState = { ok: true, enabled: false, source: "default", defaultEnabled: false,
-  lockedByJsonc: false, key: "diffViewModes" };
 // The theme picker switch is the one row that is ON unless the config says
 // otherwise, so its fixture starts enabled with nothing on disk.
 window.__pickerCalls = [];
@@ -5838,11 +5827,6 @@ window.cdbExtra = {
   windowTransparencySet: function (enabled) { window.__wtCalls = (window.__wtCalls || []).concat([enabled]); return Promise.resolve({ ok: true, enabled: enabled, path: "/tmp/wt.json" }); },
   windowTransparencyLevelPreview: function (v) { window.__wtlPreview = (window.__wtlPreview || []).concat([v]); return Promise.resolve({ ok: true, level: v, live: 1 }); },
   windowTransparencyLevelSet: function (v) { window.__wtlSet = (window.__wtlSet || []).concat([v]); return Promise.resolve({ ok: true, level: v, path: "/tmp/wt.json" }); },
-  diffViewsRead: function () { return Promise.resolve(window.__diffViewsState); },
-  diffViewsSet: function (enabled) {
-    window.__diffViewsCalls.push(enabled);
-    return Promise.resolve({ ok: true, enabled: enabled, path: "/tmp/diff-views.json", nudged: true });
-  },
   autoArchiveGraceRead: function () { return Promise.resolve(window.__archiveGraceState || { ok: true, minutes: 0, lockedByJsonc: null }); },
   autoArchiveGraceSet: function (minutes) { window.__archiveGraceCalls = (window.__archiveGraceCalls || []).concat([minutes]); return Promise.resolve({ ok: true, minutes: minutes }); },
   // Wake Auto-fix sessions when a PR is ready to merge: opt-in, live.

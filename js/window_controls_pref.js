@@ -75,7 +75,7 @@
     try { return require("electron").app.getPath("userData"); } catch (e) { return null; }
   }
   // Same as every other config consumer (js/panel_tabs_main.js,
-  // js/diff_views_main.js, extra_settings_main.js, growthbook_overrides.js):
+  // js/files_quick_open_main.js, extra_settings_main.js, growthbook_overrides.js):
   // the one-time claude-desktop-bin.* -> claude-desktop-extra.* rename
   // migration is installed by the custom-themes patch and same-anchor prefix
   // injections stack in reverse, so it may not have run yet when we get here.
@@ -88,7 +88,7 @@
   }
 
   // Comment/trailing-comma stripper for the .jsonc/.json config files, same as
-  // the panel-tabs and diff-views pref readers. A naive "strip from // to end
+  // the panel-tabs and files-quick-open pref readers. A naive "strip from // to end
   // of line" heuristic corrupts any string VALUE that happens to contain "//"
   // - e.g. {"note":"see a//b for details"} truncates mid-string and the file
   // fails to parse. Matching whole quoted strings FIRST and passing them
