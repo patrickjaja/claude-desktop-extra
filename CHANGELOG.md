@@ -32,6 +32,12 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **The Panel tabs switch is gone.** The Code tab's tabbed side panel no longer needs it: Anthropic switches it on per account on claude.ai, and in 3P mode the app always shows it. An account Anthropic has not switched on yet shows the split layout.
 - A leftover `panelTabs` key in `claude-desktop-extra.json(c)` is ignored.
 
+### Smaller fixes
+
+- **Sessions in the sidebar** no longer writes a false "no Search row" warning to the log. The row itself was always placed under Search.
+- **Quick Entry docs:** if you do not use Quick Entry, clear its shortcut in Settings -> Desktop app and GNOME stops asking for a hotkey at launch.
+- **Install check for Nix** after a release no longer fails on GitHub's limit for calls without a token.
+
 ## 2026-12-24
 
 ### Computer Use on other compositors with the wlroots protocols (#400)

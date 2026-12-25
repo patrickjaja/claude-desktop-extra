@@ -844,7 +844,7 @@ fi
 for qw_bridge in wlroots-bridge kwin-portal-bridge gnome-portal-bridge x11-bridge; do
     [ -f "$TREE_DIR/resources/$qw_bridge" ] || continue
     if ! bash "$SCRIPT_DIR/check-bridge-contract.sh" --quick-write "$TREE_DIR/resources/$qw_bridge"; then
-        log_error "the bundled $qw_bridge does not support Quick write on Wayland - rebuild it from the current $qw_bridge source"
+        log_error "the bundled $qw_bridge does not support Quick write on Wayland - rebuild it from the current $qw_bridge source, or pass a current binary (for example from the latest release package) in its *_BRIDGE_BIN variable"
         exit 1
     fi
 done

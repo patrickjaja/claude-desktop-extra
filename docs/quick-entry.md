@@ -75,6 +75,8 @@ gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings
 # should include '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/claude-desktop-quick-entry/'
 ```
 
+If you do not use Quick Entry, clear its shortcut in Settings -> Desktop app: the app then no longer asks GNOME for a hotkey, and the prompt at launch stays away.
+
 `--install-gnome-hotkey` targets the default profile; for a named one, add a custom shortcut for `claude-desktop --profile=NAME --toggle` in GNOME Settings -> Keyboard.
 
 **KDE Plasma** - nothing to do; the hotkey shows up under System Settings -> Shortcuts, where you can change it.

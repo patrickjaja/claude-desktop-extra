@@ -268,7 +268,7 @@ Run several instances side by side, each with its own account and fully isolated
 
 ## Quick Entry
 
-Global hotkey popup (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>) on the monitor under your cursor. Works as installed on KDE; on other desktops bind `claude-desktop --toggle` to a key. Per-desktop setup: [docs/quick-entry.md](docs/quick-entry.md).
+Global hotkey popup (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>) on the monitor under your cursor. Works as installed on KDE; on other desktops bind `claude-desktop --toggle` to a key. Not using it? Clear the shortcut in Settings -> Desktop app, and GNOME stops asking for it at launch. Per-desktop setup: [docs/quick-entry.md](docs/quick-entry.md).
 
 ## Quick write
 
