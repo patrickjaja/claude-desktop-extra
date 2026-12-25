@@ -151,6 +151,10 @@ function spawnFor(w) {
     if (at > 0) w.reap = Number(a[1][at + 1]); // the shell that kills after the app's end: its rounds of 0.2 s
     const p = cp.spawn(...a);
     if (at < 0) [p, p.stdout, p.stderr, p.stdio[3]].forEach((e) => e && second(e));
+    if (at < 0 && p.stdin) { // how many requests the app has written to this process, for w.sync
+      const write = p.stdin.write;
+      p.stdin.write = (line, ...r) => { w.written.set(p.pid, (w.written.get(p.pid) || 0) + 1); return write.call(p.stdin, line, ...r); };
+    }
     return p;
   };
 }
@@ -172,7 +176,7 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
     env = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "ubuntu:GNOME", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":9", XDG_RUNTIME_DIR: barDir(), QW_HOST_SOCK: join(scratch, "h" + ++sockets), QW_HOST_JS: bar.js || HOST_JS, QW_HOST: JSON.stringify(bar.host || {}), ...env };
     globals = { __cuWlrootsBridgeBin: undefined, __cuGnomeBridgeBin: BRIDGE, ...globals };
   }
-  const w = { prefs: [], shell: 0, log: [], reqs: [], kids: [], field: "", events: [], real: [], app: {}, eof: 0 };
+  const w = { prefs: [], shell: 0, log: [], reqs: [], kids: [], field: "", events: [], real: [], app: {}, eof: 0, written: new Map() };
   const path = join(scratch, "s" + ++sockets);
   w.server = net.createServer((s) => {
     // send() resolves once the helper did it, so all it reported before is in.
@@ -264,7 +268,14 @@ async function world({ env = {}, fake = {}, globals = {}, start = true, platform
   };
   for (const k of ["sableOtterAvailable", "sableOtterReportTaps", "sableOtterStart", "sableOtterSetKeys", "sableOtterStop", "sableOtterProbe", "sableOtterPaste", "sableOtterCopy", "sableOtterSwallow", "sableOtterSwallowOff", "focusWindow", "getActiveWindowHandle", "sableOtterLastResultBeforeCaret", "sableOtterTrimSelection", "sableOtterReadWindow", "sableOtterAttachHud"]) w.native[k] = note(k);
   // A frozen helper that nobody replaces must fail a check, not hang the harness.
-  w.sync = () => (w.kid ? Promise.race([w.kid.send({}), sleep(20000)]) : null);
+  // The helper hears the app on its stdin and this harness on a socket: two pipes, in no
+  // order. So first every request the app has written has to be there.
+  w.sync = async () => {
+    const k = w.kid;
+    if (!k) return null;
+    await until(() => k.closed || (k.pid !== undefined && k.reqs.length >= (w.written.get(k.pid) || 0)), 20000);
+    return Promise.race([k.send({}), sleep(20000)]);
+  };
   w.ops = () => w.reqs.map((r) => r.op);
   w.since = () => { const n = w.reqs.length; return () => w.reqs.slice(n); };
   w.logged = (re) => w.log.filter((l) => re.test(l)).length;
@@ -1248,7 +1259,7 @@ async function main() {
     const k0 = await world({ start: false, own: {}, fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps: none } } });
     k0.begin(k0.qw.native(k0.native)); await until(() => k0.ops().includes("activate")); await sleep(80); await k0.sync();
     ok(!k0.ops().includes("set-keys") && k0.qw.status().holdKeys.classes.function === "taken", "caps.keys none and no own key: none is sent, own keys can still be set", k0.ops());
-    k0.own = { dictate: F8 }; k0.kid.send({ set: { recheck: { ...none, keys: "modifier" } } });
+    k0.own = { dictate: F8 }; await k0.kid.send({ set: { recheck: { ...none, keys: "modifier" } } });
     await k0.qw.applyHoldKeys();
     ok(await until(() => k0.qw.status().running), "... a function key brings Quick write up", k0.log.slice(-6));
     const k1 = await world({ start: false, own: { dictate: F8 }, fake: { gate: ["set-keys"], hello: { ev: "ready", proto: 1, desktop: "kde", caps: none } } });
@@ -1456,7 +1467,7 @@ async function main() {
     const have = (d, t = "f9", c = "f7", detail = {}) => ({ bound: ["dictate", "talk", "card"], refused: {}, chosen: { dictate: name(d), talk: name(t), card: name(c) }, detail: { dictate: { cost: "taken" }, talk: { cost: "taken" }, card: { cost: "taken" }, ...detail } });
     const roles3 = ["dictate", "talk", "card"], pending = { bound: [], chosen: {}, refused: Object.fromEntries(roles3.map((r) => [r, "GNOME is asking which keys to use"])), detail: Object.fromEntries(roles3.map((r) => [r, { code: "pending" }])) };
     const mk = async (own, first = have("f8")) => { const w = await world({ own, bar: { caps: { holdKeys: HK } }, fake: { hello: { ev: "ready", proto: 1, desktop: "gnome", caps }, result: { "set-keys": first } } }); await until(() => w.qw.status().bound.length === 3 || w.qw.status().holdKeys.asking); await w.sync(); return w; };
-    const done = (w, keys) => w.kid.send({ emit: { ev: "caps", caps, keys } });
+    const done = async (w, keys) => { await w.sync(); await w.kid.send({ emit: { ev: "caps", caps, keys } }); }; // not before its set-keys
     const last = (w) => { const { id, ...r } = w.reqs.filter((q) => q.op === "set-keys").at(-1); return r; };
     const today = { op: "set-keys", talk: "right-control+right-shift", card: "right-option", dictate: "right-control" };
     const w = await mk({});
