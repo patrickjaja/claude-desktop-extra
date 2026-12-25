@@ -844,7 +844,7 @@
     };
   }
 
-  // The managed-config key catalog of Claude Desktop v19.56994.1 (293 keys), read out of the
+  // The managed-config key catalog of Claude Desktop v20.3155.1 (300 keys), read out of the
   // bundle's own schema (flat key, zod leaf type, scopes, title). Upstream drives
   // its 3P Setup wizard from that schema; we cannot reach it from here (it is
   // module-scoped in managedConfigSchemas.js since v18.19841.1), so this is a PINNED COPY and is therefore
@@ -890,8 +890,8 @@
       label: "Always start with the default model",
       note: "New conversations open on the first model in the list and at the default effort, instead of remembering the user's last choice." },
     { key: "modelAutoPickEnabled", kind: "bool", group: "connection", scope: "3p", dflt: false,
-      label: "Auto in the model menu",
-      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
+      label: "Model router",
+      lock: "public-undocumented (available since v19.56994.0; titled \"Auto in the model menu\" before v20.3155.1) for self-hosted sessions: the host picks the model and effort at a chat's first message, so this page never writes it" },
     { key: "modelCatalogEnabled", kind: "bool", group: "connection", scope: "3p",
       label: "Model catalog metadata", dflt: true,
       note: "Fetches display names and capability metadata for the configured models. Off keeps the built-in labels and makes no catalog request." },
@@ -1076,7 +1076,7 @@
       lock: "upstream marks it public-undocumented and hidden in its own wizard (predicates.show returns false, added in v18.19841.1, availableInVersion @next), so this page never writes it" },
     { key: "keepMirrorPreviews", kind: "bool", group: "connection", scope: "3p",
       label: "File previews from the trusted mirror",
-      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) and hidden in upstream's own setup window, so this page never writes it" },
+      lock: "public-undocumented (available since v19.56994.0) and hidden in upstream's own setup window, so this page never writes it" },
 
     // --- usage limits -------------------------------------------------------
     { key: "inferenceMaxTokensPerWindow", kind: "int", group: "limits", scope: "3p",
@@ -1139,7 +1139,9 @@
     { key: "allowedWorkspaceFolders", kind: "lines", group: "sandbox", scope: "both",
       label: "Allowed workspace folders", note: "One absolute path per line. Empty means no restriction." },
     { key: "coworkEgressAllowedHosts", kind: "lines", group: "sandbox", scope: "3p",
-      label: "Cowork egress allowlist", note: "One host per line; * opens the sandbox network." },
+      objKey: "host", objFields: { surfaces: ["claude", "code"], tools: ["WebFetch"] },
+      label: "Cowork egress allowlist",
+      note: "One host per line; $packageManagers adds the package registries and * opens the sandbox network. A JSON line such as {\"host\": \"*\", \"tools\": [\"WebFetch\"]} limits an entry to some tools or surfaces (since v20.3155.1)." },
     { key: "disabledBuiltinTools", kind: "lines", group: "sandbox", scope: "both",
       label: "Disabled built-in tools", note: "One tool name per line, e.g. computer-use." },
     { key: "builtinToolPolicy", kind: "json", group: "sandbox", scope: "both",
@@ -1204,6 +1206,9 @@
     { key: "disableBypassPermissionsMode", kind: "bool", group: "sandbox", scope: "3p",
       label: "Disable bypass permissions mode",
       note: "Removes the bypass permissions mode from Code sessions and Cowork tasks, so Claude always follows the permission policy (available since v1.46388.1)." },
+    { key: "skipApprovalsEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Allow \"Skip all approvals\" mode",
+      note: "Lets Claude use tools, edit files and fetch pages in tasks without asking, which can put organizational data at risk. Blocked tools stay blocked and ask rules still ask; disableBypassPermissionsMode turns it off, and Code sessions do not read it (added in v20.3155.1, availableInVersion @next)." },
     { key: "allowManagedHooksOnly", kind: "bool", group: "sandbox", scope: "3p",
       label: "Allow managed hooks only",
       note: "Locks Claude Code to hooks from managed settings (the host hands the lock to Claude Code on self-hosted sessions); added in v4.23118.0, availableInVersion @next." },
@@ -1219,7 +1224,7 @@
       lock: "public-undocumented and hidden in upstream's own wizard (availableInVersion @next, added in v18.35363.2) - sets aside managed settings on the person's computer" },
     { key: "allowUncheckedShellCommands", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Reserved setting 44 (allow unchecked shell commands)",
-      lock: "upstream titles it \"Reserved setting 44\" (public-undocumented, availableInVersion @next, added in v19.56994.1), so this page never writes it" },
+      lock: "upstream titles it \"Reserved setting 44\" (public-undocumented, available since v19.56994.0), so this page never writes it" },
     { key: "autoModeRules", kind: "json", group: "sandbox", scope: "3p",
       label: "Auto mode rules",
       note: "JSON object { allow, soft_deny, hard_deny, environment, classifyAllShell } for Auto mode: rule lists for what it allows, blocks unless asked, always blocks and trusts, plus whether it checks every shell command; at most 16,384 characters (added in v6.28899.2, availableInVersion @next)." },
@@ -1318,6 +1323,10 @@
     { key: "artifactsMotionEnabled", kind: "bool", group: "sandbox", scope: "3p",
       label: "Reserved setting 5 (Claude Docs/Slides/Designs editors: Motion)",
       lock: "upstream titles it \"Reserved setting 5\" with no wizard group and a one-line description (\"Off until set to true.\"), available since v3.1623.0; it belongs to the Docs, Slides, Designs, Dashboards and Motion editors (\"Make Claude Docs, Slides, Designs and more\"), whose 3P switches are not documented yet, so this page never writes it" },
+    { key: "artifactsMotionRecordingEnabled", kind: "bool", group: "sandbox", scope: "3p",
+      label: "Reserved setting 47 (Claude Docs/Slides/Designs editors: Motion recording)",
+      lock: "upstream titles it \"Reserved setting 47\" (public-undocumented, availableInVersion @next, added in v20.3155.1); it belongs to the editors above, whose 3P switches are not documented yet, so this page never writes it" },
+
     { key: "artifactsClaudeEnabled", kind: "bool", group: "sandbox", scope: "3p",
       label: "Reserved setting 6 (Claude Docs/Slides/Designs editors: calls to Claude)",
       lock: "upstream titles it \"Reserved setting 6\" with no wizard group and a one-line description, availableInVersion @next (added in v5.1231.0); it belongs to the Docs, Slides, Designs, Dashboards and Motion editors, whose 3P switches are not documented yet, so this page never writes it" },
@@ -1392,7 +1401,7 @@
       lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
     { key: "voiceModeDefaultSpeed", kind: "enum", group: "sandbox", scope: "3p",
       label: "Default voice speed", options: ["slow", "normal", "fast"],
-      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
+      lock: "public-undocumented (available since v19.56994.0) for self-hosted sessions, so this page never writes it" },
     { key: "duetEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow Claude Duet",
       lock: "public-undocumented (availableInVersion @next, added in v19.28495.1) for self-hosted sessions, so this page never writes it" },
@@ -1402,9 +1411,15 @@
     { key: "threadFolderAccessEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow threads to work in local folders and the built-in browser",
       lock: "public-undocumented (availableInVersion @next, added in v19.39161.1) for self-hosted sessions, so this page never writes it" },
-    { key: "artifactsEmbeddedVideosEnabled", kind: "bool", group: "sandbox", scope: "3p",
+    { key: "artifactsEmbeddedVideosEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
       label: "Allow embedded videos in artifacts",
-      lock: "public-undocumented (availableInVersion @next, added in v19.39161.1) for self-hosted sessions, so this page never writes it" },
+      note: "Lets artifacts play videos from YouTube, Vimeo, Loom and Google Drive, each loaded from its own site; off, a slide links to the video instead. disableNonessentialServices turns videos off too (added in v19.39161.1, documented since v20.3155.1, upstream gates this @next)." },
+    { key: "artifactsDeviceAccessEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Allow artifacts to use devices",
+      note: "Lets artifacts ask each person for camera, microphone or motion access; an artifact can save what it captures, or send it to Claude or to others who have it open (added in v20.3155.1, availableInVersion @next)." },
+    { key: "artifactsPublicLibrariesEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Allow public scripts and fonts in artifacts",
+      lock: "public-undocumented (availableInVersion @next, added in v20.3155.1) for self-hosted sessions, so this page never writes it" },
     { key: "artifactsCertifiedQueriesEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Certified queries",
       lock: "public-undocumented (availableInVersion @next, added in v19.39161.1) for self-hosted sessions, so this page never writes it" },
@@ -1413,7 +1428,7 @@
       lock: "public-undocumented (availableInVersion @next, added in v19.39161.1) for self-hosted sessions, so this page never writes it" },
     { key: "artifactsLiveSharingEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Live sharing",
-      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
+      lock: "public-undocumented (available since v19.56994.0) for self-hosted sessions, so this page never writes it" },
     { key: "skillScanningAllowedFingerprints", kind: "lines", group: "sandbox", scope: "3p",
       label: "Reserved setting 28 (skill scanning allowed fingerprints)",
       lock: "upstream titles it \"Reserved setting 28\" (public-undocumented, availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
@@ -1432,6 +1447,15 @@
     { key: "computerAccess", kind: "enum", group: "sandbox", scope: "3p",
       label: "Computer access", options: ["off", "scheduled-tasks"],
       lock: "public-undocumented (added in v19.9903.0) for self-hosted sessions, so this page never writes it" },
+    { key: "sensitiveTopicsInMemoryEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Sensitive topics in memory",
+      lock: "public-undocumented (availableInVersion @next, added in v20.3155.1) for self-hosted sessions, so this page never writes it" },
+    { key: "conversationCopiesOnDevicesEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
+      label: "Keep recent conversations on devices",
+      lock: "public-undocumented (availableInVersion @next, added in v20.3155.1) for self-hosted sessions, so this page never writes it" },
+    { key: "organizationUnderHipaa", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Organization under HIPAA",
+      lock: "public-undocumented (availableInVersion @next, added in v20.3155.1) for self-hosted sessions, so this page never writes it" },
     { key: "coworkFileCheckExportEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "File export through the file read check",
       lock: "public-undocumented and hidden in upstream's own wizard (predicates.show returns false, added in v19.9903.0), so this page never writes it" },
@@ -1443,7 +1467,7 @@
       note: "macOS 15 or later with Xcode only; no effect on Linux (added in v19.9903.0)." },
     { key: "deviceSharingEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow sharing simulators with phones",
-      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
+      lock: "public-undocumented (available since v19.56994.0) for self-hosted sessions, so this page never writes it" },
     { key: "ExtensionSettings", kind: "json", group: "sandbox", scope: "both",
       label: "Administrator setting (browser extension policy)",
       lock: "internal-only upstream (hidden in its own wizard, read from the device's own configuration, availableInVersion @next in v5.1231.0), so this page never writes it" },
@@ -1472,7 +1496,7 @@
       label: "Allow user-added MCP servers", dflt: true },
     { key: "strictPluginOnlyCustomization", kind: "lines", group: "connectors", scope: "3p",
       label: "Block MCP servers from users' and repositories' Claude Code files",
-      note: "One name per line; upstream accepts skills, agents, hooks and mcp, but only mcp has an effect (added in v19.56994.1, availableInVersion @next)." },
+      note: "One name per line; upstream accepts skills, agents, hooks and mcp, but only mcp has an effect (available since v19.56994.0)." },
     { key: "allowedPluginMcpServers", kind: "json", group: "connectors", scope: "3p",
       label: "Allowed plugin MCP servers",
       note: "JSON array of { serverUrl } patterns, with * wildcards, that a plugin's remote MCP server must match. Up to 100 entries; an empty array blocks them all." },
@@ -1487,7 +1511,7 @@
     { key: "mcpAlwaysAllowOnToolChange", kind: "json", group: "connectors", scope: "3p",
       label: "Always allow when a tool changes",
       note: "JSON object of MCP server name to \"keep\" or \"ask\".",
-      lock: "public-undocumented (availableInVersion @next, added in v19.56994.1) for self-hosted sessions, so this page never writes it" },
+      lock: "public-undocumented (available since v19.56994.0) for self-hosted sessions, so this page never writes it" },
     { key: "mcpScheduledTaskApprovalLifetimeDays", kind: "int", group: "connectors", scope: "3p", max: 3650,
       label: "Scheduled-task tool approval lifetime (days)",
       note: "How many days a scheduled task may reuse a lasting MCP-tool approval before it asks again; blank changes nothing. Upstream also accepts 0 to remove the lasting option, which this page cannot write (available since v2.7032.0)." },
@@ -1499,8 +1523,8 @@
       label: "MCP tool call timeout (s)",
       note: "Per-call deadline for every MCP tool call, 60 to 3600; Cowork and Chat default to 180, and setting it introduces a timeout in Code sessions too (available since v1.37937.0)." },
     { key: "mcpAppWidgetsEnabled", kind: "bool", group: "connectors", scope: "3p",
-      label: "Show widgets from session host connectors",
-      note: "For self-hosted sessions only: lets the session host pass connector widgets to the app; no session host reads it yet (in the schema since v4.4212.0, which marks it for an upcoming release)." },
+      label: "Show ready-made cards and widgets from session host connectors",
+      note: "For self-hosted sessions only: lets the session host offer ready-made cards and pass connector widgets to the app; no session host reads it yet (in the schema since v4.4212.0, which marks it for an upcoming release)." },
     { key: "mcpAppWidgetWriteToolsEnabled", kind: "bool", group: "connectors", scope: "3p",
       label: "Let widgets call write tools with no approval prompt",
       note: "Self-hosted sessions only: lets a widget call write tools without asking (added in v18.19841.1, availableInVersion 7.37095.0)." },
@@ -1947,27 +1971,43 @@
           .filter(function (v) { return typeof v !== "string" || v.length > 0; });
         if (!list.length) return { del: true };
         if (list.length > 200) return { error: entry.key + " has too many entries" };
+        // Model entries may also be objects ({ name, labelOverride, supports1m,
+        // ... }), and a list with entry.objKey takes objects keyed by that field
+        // (e.g. { host, surfaces, tools } egress entries); the page shows each as
+        // one JSON line. Other lists stay strings only.
+        var objKey = entry.kind === "models" ? "name" : entry.objKey;
         for (var i = 0; i < list.length; i++) {
-          // Model entries may also be objects ({ name, labelOverride, supports1m,
-          // ... }), which the page shows as one JSON line each. Plain lists stay
-          // strings only.
-          if (entry.kind === "models" && typeof list[i] === "string" && list[i].charAt(0) === "{") {
+          if (objKey && typeof list[i] === "string" && list[i].charAt(0) === "{") {
             try { list[i] = JSON.parse(list[i]); } catch (e) {
               return { error: entry.key + ": line " + (i + 1) + ": " + e.message };
             }
           }
-          if (entry.kind === "models" && list[i] !== null && typeof list[i] === "object" && !Array.isArray(list[i])) {
-            if (typeof list[i].name !== "string" || !list[i].name.trim()) {
-              return { error: entry.key + ": line " + (i + 1) + " needs a \"name\"" };
+          if (objKey && list[i] !== null && typeof list[i] === "object" && !Array.isArray(list[i])) {
+            if (typeof list[i][objKey] !== "string" || !list[i][objKey].trim()) {
+              return { error: entry.key + ": line " + (i + 1) + " needs a \"" + objKey + "\"" };
             }
-            if (list[i].name.length > 300 || JSON.stringify(list[i]).length > 2000) {
+            if (list[i][objKey].length > 300 || JSON.stringify(list[i]).length > 2000) {
               return { error: entry.key + " has an over-long entry" };
+            }
+            // entry.objFields: the only other fields allowed, each a list drawn
+            // from the given values (upstream's own enums).
+            if (entry.objFields) {
+              for (var fk in list[i]) {
+                if (!Object.prototype.hasOwnProperty.call(list[i], fk) || fk === objKey) continue;
+                var allowed = Object.prototype.hasOwnProperty.call(entry.objFields, fk) ? entry.objFields[fk] : null;
+                var fv = list[i][fk];
+                if (!allowed) return { error: entry.key + ": line " + (i + 1) + ": unknown field \"" + fk + "\"" };
+                if (!Array.isArray(fv) || !fv.every(function (x) { return allowed.indexOf(x) >= 0; })) {
+                  return { error: entry.key + ": line " + (i + 1) + ": \"" + fk + "\" must be a list of " + allowed.join(", ") };
+                }
+              }
             }
             continue;
           }
           if (typeof list[i] !== "string") {
             return { error: entry.key + (entry.kind === "models"
               ? " entries must be model ids or { \"name\": ... } objects"
+              : objKey ? " entries must be strings or { \"" + objKey + "\": ... } objects"
               : " must be a list of strings") };
           }
           if (list[i].length > 300) return { error: entry.key + " has an over-long entry" };

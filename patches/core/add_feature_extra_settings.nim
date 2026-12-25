@@ -49,7 +49,9 @@
 #   D  globalThis.__cdbCoworkVmProbe   upstream's sync getter of the cached
 #      local Cowork VM probe,
 #        function Xrr(){return Hrr}
-#      where Yrr() memoizes Hrr={qemuPath,firmwarePath,virtiofsdPath,...,kvm}.
+#      where Yrr() memoizes Hrr={qemuPath,firmwarePath,virtiofsdPath,...,kvm}
+#      (v20.3155.1: rLa() memoizes XIa, getter iLa; the minifier dropped the
+#      redundant `,XIa` / `,ZIa` returns, so both tails are accepted).
 #      The Cowork (Linux) page shows what the app found at start (the probe is
 #      cached per process, so a KVM permission fixed later needs a restart).
 #      D sits after the Yrr/Xrr pair, away from the Promise.all arguments that
@@ -302,7 +304,10 @@ proc apply*(input: string): string =
   # ── Sub-patch D: publish upstream's cached local Cowork VM probe ───────
   # 4.23118.0 (tail of the memoized probe Yrr and its sync getter Xrr):
   #   return Hrr={qemuPath:t,firmwarePath:n,virtiofsdPath:r,...,kvm:s},Hrr})(),Urr}function Xrr(){return Hrr}
-  # -> the same, followed by `globalThis.__cdbCoworkVmProbe=Xrr;`.
+  # v20.3155.1 (the comma-returns are gone; same values, an assignment
+  # expression yields the object it assigns):
+  #   function rLa(){return ZIa??=(async()=>{...;return XIa={qemuPath:t,...,kvm:s}})()}function iLa(){return XIa}
+  # -> the same, followed by `globalThis.__cdbCoworkVmProbe=<getter>;`.
   block:
     let landedPat = re2"""\}globalThis\.__cdbCoworkVmProbe=[\w$]+;"""
     let landed = findAll(result, landedPat)
@@ -313,10 +318,12 @@ proc apply*(input: string): string =
       echo "  [FAIL] VM probe capture: " & $landed.len & " end-state hits (expected 1)"
       quit(1)
     else:
-      # Groups: 0 the cache assigned, 1 the cache the IIFE returns, 2 the memo,
-      # 3 the getter, 4 the cache the getter returns. 0, 1 and 4 must agree.
+      # Groups: 0 the cache assigned, 1 the cache the IIFE returns (older
+      # minifier output only), 2 the memo the outer function returns (older
+      # output only), 3 the getter, 4 the cache the getter returns. 0, 4 and
+      # (when present) 1 must agree.
       let probePat =
-        re2"""([\w$]+)=\{qemuPath:[\w$]+,firmwarePath:[\w$]+,virtiofsdPath:[\w$]+,[^{}]*,kvm:[\w$]+\},([\w$]+)\}\)\(\),([\w$]+)\}function ([\w$]+)\(\)\{return ([\w$]+)\}"""
+        re2"""([\w$]+)=\{qemuPath:[\w$]+,firmwarePath:[\w$]+,virtiofsdPath:[\w$]+,[^{}]*,kvm:[\w$]+\}(?:,([\w$]+))?\}\)\(\)(?:,([\w$]+))?\}function ([\w$]+)\(\)\{return ([\w$]+)\}"""
       let hits = findAll(result, probePat)
       if hits.len != 1:
         echo "  [FAIL] VM probe capture: " & $hits.len &
@@ -324,15 +331,33 @@ proc apply*(input: string): string =
         quit(1)
       let m = hits[0]
       let cache = result[m.group(0)]
-      let memo = result[m.group(2)]
       let getter = result[m.group(3)]
-      if result[m.group(1)] != cache or result[m.group(4)] != cache:
+      if result[m.group(4)] != cache or
+          (m.group(1) != reNonCapture and result[m.group(1)] != cache):
         echo "  [FAIL] VM probe capture: the getter `" & getter & "` returns `" &
           result[m.group(4)] & "`, the probe caches `" & cache & "` -- wrong site"
         quit(1)
-      if (memo & "??=(") notin result:
-        echo "  [FAIL] VM probe capture: memo `" & memo &
-          "` is not assigned with ??= -- wrong site"
+      # The probe must be the body of a memo `function F(){return M??=(async()=>{`
+      # that opens in the same function: the nearest such opener before the
+      # match, with no other function between it and the match.
+      const memoOpen = "??=(async()=>{"
+      let openAt = result.rfind(memoOpen, last = m.boundaries.a)
+      if openAt < 0 or m.boundaries.a - openAt > 4000 or
+          "function" in result[openAt ..< m.boundaries.a]:
+        echo "  [FAIL] VM probe capture: no `X??=(async()=>{` memo opens the probe's function -- wrong site"
+        quit(1)
+      var memoStart = openAt
+      while memoStart > 0 and isIdentChar(result[memoStart - 1]):
+        memoStart.dec
+      let memo = result[memoStart ..< openAt]
+      const memoHead = "(){return "
+      if memo.len == 0 or memoStart < memoHead.len or
+          result[memoStart - memoHead.len ..< memoStart] != memoHead:
+        echo "  [FAIL] VM probe capture: the memo before the probe is not `function F(){return M??=` -- wrong site"
+        quit(1)
+      if m.group(2) != reNonCapture and result[m.group(2)] != memo:
+        echo "  [FAIL] VM probe capture: the probe function returns `" &
+          result[m.group(2)] & "` but memoizes `" & memo & "` -- wrong site"
         quit(1)
       let at = m.boundaries.b + 1
       result =
@@ -342,7 +367,7 @@ proc apply*(input: string): string =
         echo "  [FAIL] VM probe capture did not land"
         quit(1)
       echo "  [OK] VM probe capture: upstream getter `" & getter & "` (cache `" & cache &
-        "`) published as globalThis.__cdbCoworkVmProbe"
+        "`, memo `" & memo & "`) published as globalThis.__cdbCoworkVmProbe"
       patchesApplied.inc
 
   if patchesApplied < EXPECTED_PATCHES:

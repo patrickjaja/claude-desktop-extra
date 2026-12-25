@@ -66,15 +66,21 @@ function buildModule() {
     // test-extra-settings-css.mjs keeps the older shape without the `let`, so
     // both branches of the capture regex stay covered.
     // Stand-ins for the anchors of the navigation and VM-probe capture
-    // sub-patches (C and D, 4.23118.0 shapes), which the patch also strictly
-    // requires. Declarations only: neither function is ever called here.
-    "var Hrr,Urr;function Yrr(){return Urr??=(async()=>{let t,n,r,s;return Hrr={qemuPath:t,firmwarePath:n,virtiofsdPath:r,virtiofsdAptInstallable:!0,kvm:s},Hrr})(),Urr}function Xrr(){return Hrr}\n" +
+    // sub-patches (C 4.23118.0 shape; D v20.3155.1 shape, without the
+    // `,Hrr` / `,Urr` comma returns - test-extra-settings-css.mjs keeps the
+    // older D shape), which the patch also strictly requires. Declarations
+    // only: neither function is ever called here.
+    "var Hrr,Urr;function Yrr(){return Urr??=(async()=>{let t,n,r,s;return Hrr={qemuPath:t,firmwarePath:n,virtiofsdPath:r,virtiofsdAptInstallable:!0,kvm:s}})()}function Xrr(){return Hrr}\n" +
     "function nav0(){let Uy=go(Hy,\"Navigation\",Xy,{events:[[\"navigate\",[[\"path\",I]]]]});return Uy}\n" +
     "function FHa(e=[]){let t=G().type===\"3p\"&&ou()===\"1p\"?[...e,j$t]:e;a.app.isPackaged?Mj(!0,t):fj(t)}\n");
   execFileSync(PATCH_BIN, [mod], { stdio: "ignore" });
   const src = readFileSync(mod, "utf8");
   if (!src.includes("cdb-deploy:read")) {
     console.error("FAIL: the patch output carries no cdb-deploy handlers");
+    process.exit(1);
+  }
+  if (!src.includes("function Xrr(){return Hrr}globalThis.__cdbCoworkVmProbe=Xrr;")) {
+    console.error("FAIL: the VM probe capture did not land after the v20.3155.1-shaped stand-in");
     process.exit(1);
   }
   if (!src.includes("}globalThis.__cdbRelaunchApp=FHa;")) {
@@ -418,9 +424,24 @@ section("[8] values are coerced and validated, or refused with a reason");
   ok(s("inferenceModels", '{"name":"x"').ok === false, "and a broken JSON line");
   ok(s("inferenceModels", '[1,2]').ok === true && JSON.stringify(read().inferenceModels) === '["[1,2]"]',
      "a line that is not an object stays a plain string id");
-  ok(s("coworkEgressAllowedHosts", '{"name":"x"}').ok === true
-     && JSON.stringify(read().coworkEgressAllowedHosts) === '["{\\"name\\":\\"x\\"}"]',
-     "plain lists never parse JSON", JSON.stringify(read().coworkEgressAllowedHosts));
+  ok(s("disabledBuiltinTools", '{"name":"x"}').ok === true
+     && JSON.stringify(read().disabledBuiltinTools) === '["{\\"name\\":\\"x\\"}"]',
+     "plain lists never parse JSON", JSON.stringify(read().disabledBuiltinTools));
+  // v20.3155.1: the egress list also takes { host, surfaces, tools } objects
+  // (upstream's own example: {"host": "*", "tools": ["WebFetch"]}).
+  ok(s("coworkEgressAllowedHosts", 'a.example\n$packageManagers\n{"host":"*","tools":["WebFetch"]}\n{"host":"b.example","surfaces":["code"]}').ok === true
+     && JSON.stringify(read().coworkEgressAllowedHosts) === '["a.example","$packageManagers",{"host":"*","tools":["WebFetch"]},{"host":"b.example","surfaces":["code"]}]',
+     "an egress JSON line is stored as a real { host } object, order kept", JSON.stringify(read().coworkEgressAllowedHosts));
+  ok(s("coworkEgressAllowedHosts", '{"surfaces":["code"]}').ok === false, "an egress object without a host is rejected");
+  ok(s("coworkEgressAllowedHosts", '{"host":"a.example","tools":["Bash"]}').ok === false, "and one with a tool upstream does not list");
+  ok(s("coworkEgressAllowedHosts", '{"host":"a.example","surfaces":"code"}').ok === false, "and surfaces that are not a list");
+  ok(s("coworkEgressAllowedHosts", '{"host":"a.example","port":1}').ok === false, "and an unknown field");
+  ok(s("coworkEgressAllowedHosts", '{"host":"a.example"').ok === false, "and a broken JSON line");
+  {
+    const e = p.call("cdb-deploy:read").keys.find((k) => k.key === "coworkEgressAllowedHosts");
+    ok(!!e && e.objKey === "host" && e.objFields.tools.join(",") === "WebFetch" && e.objFields.surfaces.join(",") === "claude,code",
+       "the egress object fields are pinned to upstream's enums");
+  }
 
   ok(s("banner", "{ not json").ok === false, "a JSON key rejects a broken document");
   ok(s("banner", '{"text":"hi"}').ok === true, "and parses a good one");
