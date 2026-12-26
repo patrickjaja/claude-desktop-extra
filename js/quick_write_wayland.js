@@ -457,7 +457,7 @@
       if (x11) args.push("--x11-bridge", x11);
       else once("nox11", "x11-bridge not found; the KDE helper has no key watcher to start");
     }
-    var c = { gen: ++S.gen, name: b.name, greeted: false, busy: null, pasting: false, owes: false, backAt: 0, active: false, limited: false, ready: false, ended: false, stopping: false, unavailable: "", pending: new Map(), timeouts: 0, heard: Date.now(), at: Date.now(), err: "", proc: null };
+    var c = { gen: ++S.gen, name: b.name, greeted: false, busy: null, pasting: false, owes: false, backAt: 0, active: false, limited: false, ready: false, ended: false, stopping: false, unavailable: "", pending: new Map(), later: null, timeouts: 0, heard: Date.now(), at: Date.now(), err: "", proc: null };
     try { proc = _cp.spawn(b.bin, args, { stdio: ["pipe", "pipe", "pipe"], env: process.env, detached: true }); }
     catch (e) { S.child = c; onEnd(c, "could not start: " + codeOf(e)); return; }
     c.proc = proc;
@@ -580,6 +580,7 @@
     if (o.id !== undefined) {
       var p = c.pending.get(o.id);
       if (!p) return; // answered after its timeout
+      if (o.result && o.result.caps) c.later = null;
       if (o.ok === true) p.done(o.result); else p.fail(String(o.error || "no reason given").slice(0, 500), false, true);
       return;
     }
@@ -591,6 +592,7 @@
         // The user answered a dialog, changed a setting, the key watcher died or
         // came back. The same caps again change nothing (and cannot loop).
         // What became of a question about the keys comes with them, though.
+        if (o.caps && typeof o.caps === "object" && !Array.isArray(o.caps)) c.later = o;
         if (JSON.stringify(known(o.caps)) === JSON.stringify(S.caps)) { if (o.keys) keysAre(o.keys); break; }
         try { freshCaps(c, o); } catch (e) { once("badcaps", "caps event without caps ignored"); }
         break;
@@ -651,11 +653,15 @@
     }
     freshCaps(c, { caps: o.caps && typeof o.caps === "object" ? o.caps : {} });
   }
+  // An answer is handled a moment after it was read, an event at once. When both came
+  // together the event is the newer one: "ready" must not become "starting" again.
+  function newest(c, r) { return c.later ? { caps: c.later.caps, keys: c.later.keys || r.keys } : r; }
   // The child's caps, from its greeting, a `caps` event, activate, recheck or
   // setup-run: {caps, keys?}.
   function freshCaps(c, r) {
     if (!r || !r.caps || typeof r.caps !== "object" || Array.isArray(r.caps)) throw new Error("unexpected answer");
     if (c.ended) return null;
+    r = newest(c, r);
     S.caps = known(r.caps);
     log("caps: " + capsLine(r.caps));
     capsMoved();
@@ -680,6 +686,7 @@
     if (wanted && !c.active && !(hosted() && !process.env.DISPLAY)) return step(c, activateOp(), T.ACTIVATE, function (r) {
       c.active = true;
       if (!r || !r.caps || typeof r.caps !== "object" || Array.isArray(r.caps)) throw new Error("unexpected answer");
+      r = newest(c, r);
       S.caps = known(r.caps);
       log("active: " + capsLine(r.caps));
       if (r.keys) keysAre(r.keys);

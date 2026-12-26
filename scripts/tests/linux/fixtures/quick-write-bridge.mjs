@@ -37,6 +37,7 @@ const B = {
   recheck: null, // fresh caps for the recheck op; null = those of hello
   activated: null, // caps of the activate answer; null = those of hello
   capsFirst: null, // a caps event before any answer
+  capsWith: {},  // op -> caps of an event written together with its answer, right after it
   keys: null,    // its key report; null = the last set-keys answer
   hudFlag: true, // "hud":true in the active event of the HUD
   probe: {},     // merged over the active window's probe
@@ -124,7 +125,11 @@ lines(process.stdin, (r) => {
   if (B.unknown && LOOK.test(r.op)) { out({ id: r.id, ok: false, error: UNKNOWN }); return; }
   if (B.hang && r.wait) { D.kept = r.items || []; return; }
   if (/^clip-/.test(r.op)) { if (open.size) tell({ overlap: r.op }); open.add(r.id); }
-  const answer = () => open.delete(r.id) | out(B.error[r.op] ? { id: r.id, ok: false, error: B.error[r.op] } : { id: r.id, ok: true, result: B.result[r.op] !== undefined ? B.result[r.op] : ops[r.op](r) });
+  const answer = () => {
+    open.delete(r.id);
+    const a = B.error[r.op] ? { id: r.id, ok: false, error: B.error[r.op] } : { id: r.id, ok: true, result: B.result[r.op] !== undefined ? B.result[r.op] : ops[r.op](r) };
+    if (B.capsWith[r.op]) process.stdout.write(JSON.stringify(a) + "\n" + JSON.stringify({ ev: "caps", caps: B.capsWith[r.op] }) + "\n"); else out(a);
+  };
   if (B.busy && WORKER.test(r.op)) worker = worker.then(() => new Promise((go) => setTimeout(go, r.wait ? B.busy : 0))).then(answer);
   else if (B.gate.includes(r.op)) (gated[r.op] ||= []).push(answer);
   else if (B.delay[r.op]) setTimeout(answer, B.delay[r.op]); else answer();

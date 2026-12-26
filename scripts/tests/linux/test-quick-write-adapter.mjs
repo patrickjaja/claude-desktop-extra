@@ -1105,6 +1105,15 @@ async function main() {
       const p = await world({ start: false, fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps: { ...base, paste } } } });
       eq("paste " + paste + ": available", [await p.qw.available(), p.qw.status().caps.paste], [true, paste]);
     }
+    // KDE gives the permission while the helper answers: both lines are read at once.
+    const starting = { ...base, paste: "starting" }, ready = { ...base, paste: "ready" };
+    const both = await world({ fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps: starting }, capsWith: { activate: ready } } });
+    await both.sync();
+    eq("the answer to activate and a newer caps event together: the event counts", [both.qw.status().caps.paste, (await both.a.sableOtterProbe()).verdict], ["ready", "ready"]);
+    await both.kid.send({ set: { capsWith: { recheck: starting }, recheck: ready } }); await both.qw.recheck(); await both.sync();
+    eq("... the same with recheck", both.qw.status().caps.paste, "starting");
+    await both.kid.send({ set: { capsWith: {} } }); await both.qw.recheck();
+    eq("... a later answer counts again", both.qw.status().caps.paste, "ready");
     const denied = { ...base, paste: "denied", setup: allow };
     const w = await world({ start: false, times: { LINGER: 60000 }, fake: { hello: { ev: "ready", proto: 1, desktop: "kde", caps: { ...base, paste: "unknown" } }, capsFirst: denied, activated: denied } });
     await w.qw.available();

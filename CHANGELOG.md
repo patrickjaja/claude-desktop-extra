@@ -23,6 +23,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **The frame helper of this package works together with claude.ai's own one.** claude.ai now ships a helper for pop-outs; ours is installed before it on every page load. Before, in some launches the two doubled animation callbacks, which could cost CPU during long animations.
 - **Native Wayland only;** `CDB_POPOUT_RAF_SHIM=0` still turns ours off.
 
+### Quick write on Wayland types again after an unlucky start
+
+- **Dictate only copied the text and Type said "Can't read this app right now", in every app, until a restart.** It happened when the desktop gave Claude the keyboard permission at the same moment as Quick write's helper started: Claude read "ready" and then went back to the older "starting". The newer message now counts.
+
 ## 2026-12-25
 
 ### Upstream v20.3155.1
