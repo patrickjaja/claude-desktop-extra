@@ -9,6 +9,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **The voice dictation waveform draws from the first frame,** in the main window and in popped-out windows. With some graphics drivers (reported with NVIDIA) it was a solid black bar until the window changed size.
 - **Native Wayland sessions only;** X11 and XWayland are untouched. `CDB_WAVEFORM_CANVAS_FIX=0` turns the fix off.
 
+### Quick write: combinations as hold keys on KDE Plasma
+
+- **Pick your own key combination,** for example Ctrl+Space, Super+Space or Ctrl+Alt+A. Settings -> Extra -> Custom Shortcuts -> Quick write keys took one key or two modifiers on KDE Plasma; now it also takes Ctrl, Alt or Super with another key, for Dictate, Speak and Type. A combination another program has is refused by name. On sway, Hyprland, Umbriel, Wayfire and X11 nothing changes ([details](docs/quick-write.md#your-own-keys)).
+
 ## 2026-12-25
 
 ### Upstream v20.3155.1
