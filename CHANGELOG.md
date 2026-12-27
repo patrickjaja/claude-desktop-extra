@@ -2,6 +2,13 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-27
+
+### Dictation waveform on native Wayland (#408)
+
+- **The voice dictation waveform draws from the first frame,** in the main window and in popped-out windows. With some graphics drivers (reported with NVIDIA) it was a solid black bar until the window changed size.
+- **Native Wayland sessions only;** X11 and XWayland are untouched. `CDB_WAVEFORM_CANVAS_FIX=0` turns the fix off.
+
 ## 2026-12-25
 
 ### Upstream v20.3155.1

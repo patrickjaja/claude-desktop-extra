@@ -143,6 +143,8 @@ a pixel region numerically for loops:
   and characters around commas: write prompts without commas. Under XWayland
   type with `DISPLAY=:<nested> xdotool`. In-page Radix menus (the model picker)
   do not react: set that state through the app's own files while it is stopped.
+  The seat has no pointer either: `swaymsg seat - cursor press` reaches nobody,
+  so click through `wlroots-bridge` inside the private session (2026-12-27).
 
 ## 2. Probes inside the Electron client
 
