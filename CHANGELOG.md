@@ -33,6 +33,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 - **Dictate only copied the text and Type said "Can't read this app right now", in every app, until a restart.** It happened when the desktop gave Claude the keyboard permission at the same moment as Quick write's helper started: Claude read "ready" and then went back to the older "starting". The newer message now counts.
 
+### Neon Rain backdrop
+
+- **The rain in the Neon Rain backdrop loops without a sideways jump,** in the bundled scene and in `themes/neon-rain`. The rain tile is skewed by 11 degrees but the loop moved it straight down, so both rain layers jumped about 31 px at the end of every cycle.
+
 ## 2026-12-25
 
 ### Upstream v20.3155.1
