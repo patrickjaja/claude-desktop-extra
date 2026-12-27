@@ -204,7 +204,7 @@ Settings are saved per profile under `customShortcuts` in `~/.config/Claude/clau
 ```
 
 - Setting `"customShortcuts": false` in `.jsonc` disables and locks the entire feature and all bindings.
-- `holdKeys` values: `RightCtrl`, `RightShift`, `RightAlt`, `LeftCtrl`, `LeftShift`, `LeftAlt`, two of them with `+`, `F1` to `F24`, `Pause`, `ScrollLock`, `Insert`, `Menu`, and on KDE Plasma and GNOME also combinations such as `Ctrl+Space` or `Ctrl+Alt+D`. A key a desktop cannot use counts as not set there. `"customShortcuts": false` means the default keys, locked. A key in the `.jsonc` locks its row only.
+- `holdKeys` values: `RightCtrl`, `RightShift`, `RightAlt`, `LeftCtrl`, `LeftShift`, `LeftAlt`, two of them with `+`, `F1` to `F24`, `Pause`, `ScrollLock`, `Insert`, `Menu`, and on KDE Plasma and GNOME also combinations such as `Ctrl+Space` or `Ctrl+Alt+D`. A key a desktop cannot use counts as not set there, and on KDE Plasma so does a [reserved](#shortcut-recorder-rules) combination such as `Ctrl+C`. `"customShortcuts": false` means the default keys, locked. A key in the `.jsonc` locks its row only.
 - Setting only `"bindings"` in `.jsonc` locks only those specific action rows while leaving the master switch editable.
 
 ## Implementation files

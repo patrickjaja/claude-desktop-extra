@@ -913,6 +913,8 @@
   // The Quick write helper gives its keys back meanwhile, or they never reach the page.
   // Resolves when it did. Undefined when there is nothing to wait for.
   function pauseHoldKeys(yes) {
+    // Applying the keys ends the pause as well.
+    if (yes !== true && holdKeysStale && !isRecording()) return reapplyHoldKeys();
     var q = globalThis.__cdbQuickWrite;
     try { return q && typeof q.pauseKeys === "function" ? q.pauseKeys(yes) : undefined; } catch (e) { return undefined; }
   }
@@ -1021,7 +1023,24 @@
     if (!input || input.type !== "keyDown" || input.shift || input.key === "AltGraph" ||
         (Array.isArray(input.modifiers) && input.modifiers.indexOf("altgr") >= 0)) return;
     var m = /^Digit([0-9])$/.exec(input.code || "");
-    if (m && typeof input.key === "string" && input.key.length === 1) digitShifted[m[1]] = !/^[0-9]$/.test(input.key);
+    if (!m || typeof input.key !== "string" || input.key.length !== 1) return;
+    var was = digitShifted[m[1]] === true;
+    digitShifted[m[1]] = !/^[0-9]$/.test(input.key);
+    // A hold key that may now be used, or no longer: the helper has to be told.
+    if (was !== digitShifted[m[1]] && holdKeyUses(m[1])) reapplyHoldKeys();
+  }
+  function holdKeyUses(digit) {
+    if (detectSessionRaw().family !== "kde") return false;
+    var stored = readMergedConfig().holdKeys;
+    return HOLD_ROLES.some(function (role) { var k = stored[role.id].key; return !!k && k.cls === "chord" && parseAccelerator(k.accel, true).key === digit; });
+  }
+  // Keys sent during a recording would end the helper's pause: they wait for its end.
+  var holdKeysStale = false;
+  function reapplyHoldKeys() {
+    var q = globalThis.__cdbQuickWrite;
+    holdKeysStale = isRecording();
+    if (holdKeysStale || !q || typeof q.applyHoldKeys !== "function") return undefined;
+    return Promise.resolve(q.applyHoldKeys()).catch(ignore);
   }
 
   function profileSuffix() { return process.env.CLAUDE_PROFILE ? "-" + process.env.CLAUDE_PROFILE : ""; }
@@ -1672,7 +1691,8 @@
     var stored = readMergedConfig().holdKeys, out = {};
     HOLD_ROLES.forEach(function (role) {
       var k = stored[role.id].key;
-      if (k) out[role.id] = { name: k.name, cls: k.cls, label: k.label };
+      // A key that may not be used here counts as not set, wherever it came from.
+      if (k && !holdRefusal(k)) out[role.id] = { name: k.name, cls: k.cls, label: k.label };
     });
     return out;
   }
@@ -1696,6 +1716,22 @@
   function holdLabel(name) {
     var p = parseHoldKey(name);
     return p.ok && !p.empty ? p.label : String(name || "");
+  }
+  // May this key (parseHoldKey's answer) be used here: "" when it may, else why not.
+  // The recorder passes `hk` (the helper's offer), which adds the check by class; a
+  // stored key gets that one from the adapter. A key of the settings files is refused
+  // only on KDE and only when it is a combination: a single key such as F12 written by
+  // hand counts, and GNOME has its own keys bound, whatever we would say.
+  function holdRefusal(p, hk, desktop) {
+    var kde = detectSessionRaw().family === "kde";
+    if (!hk && (!kde || p.cls !== "chord")) return "";
+    if (p.accel && RESERVED_CHORDS.has(p.accel)) return "\"" + p.label + "\" is reserved for standard app or editing shortcuts";
+    var why = hk ? holdClassError(p, hk, desktop) : "";
+    if (why || !kde || p.cls !== "chord") return why;
+    var chord = parseAccelerator(p.accel, true);
+    // digitShifted is known only after a key press on that digit; until then the key
+    // is let through, and on such a layout it just never fires.
+    return kdeCannotDeliver({ parsed: chord, digitShifted: digitShifted[chord.key] === true });
   }
   // Why this desktop cannot have the key, "" when it can.
   function holdClassError(p, hk, desktop) {
@@ -1766,11 +1802,12 @@
       var defName = hk.defaults && hk.defaults[role.id];
       if (draft) label = draft.empty ? holdLabel(defName) : draft.label;
       var isOwn = r.source === "own", off = r.source === "off";
+      var never = mine.key ? holdRefusal(mine.key) : "";
       // GNOME: no key at all is set for the mode, whatever the row names. Without a
       // refusal (Quick write was turned off and on) the helper's caps tell it.
       var unset = ours && hk.confirm && !off && !draft && !r.bound && r.code !== "pending" && !out.asking &&
         (!!r.refused || (st.started === true && !!st.caps && st.caps.keys === "none"));
-      if (off) { label = "Off"; notes.push("Turned off in " + HOLD_WHERE + (mine.key && !theirs ? ". Your own key " + mine.key.label + " counts once it is on there." : ".")); }
+      if (off) { label = "Off"; notes.push("Turned off in " + HOLD_WHERE + (mine.key && !theirs && !never ? ". Your own key " + mine.key.label + " counts once it is on there." : ".")); }
       else if (draft) notes.push("Not applied yet.");
       // GNOME has another one: its window was cancelled, or another key was typed there.
       else if (isOwn && hk.confirm && r.bound && mine.key && r.code !== "pending" && !(p.ok && p.name === mine.key.name)) {
@@ -1782,21 +1819,25 @@
       if (ours && !hk.classes && holdStored(mine) && !off) notes.push("Your own key " + (mine.key ? mine.key.label : "\"" + mine.bad + "\"") + " is stored but does not count now.");
       if (theirs && holdStored(mine)) notes.push("Your own key " + (mine.key ? mine.key.label : "\"" + mine.bad + "\"") + " is for Claude Desktop Extra's version and does not count here.");
       if (stuck) {
-        if (mine.key) notes.push("Your key " + mine.key.label + " cannot be used here either.");
+        if (mine.key) notes.push("Your key " + mine.key.label + " cannot be used here either." + (never ? " " + dot(never) : ""));
         error = label + " cannot be held on this desktop the way it is set up." + (own(hk.classes, "function") ? " Record a function key such as F8 here, that works" + (stepForKeys(st) ? ", or do the step in " + HOLD_WHERE : "") + "." : stepForKeys(st) ? " Do the step in " + HOLD_WHERE + "." : "");
       }
       if (ours && hk.classes && !off && !draft) {
         if (mine.bad) notes.push("\"" + mine.bad + "\" in the settings file is no key that can be held, so " + (r.key === defName || !hk.confirm ? "the default" : label) + " counts.");
-        else if (mine.key && !isOwn && !stuck) notes.push("Your key " + mine.key.label + " cannot be used on " + desktop + ", so " + (r.key === defName || !hk.confirm ? "the default " : "") + label + " counts here.");
+        else if (mine.key && !isOwn && !stuck) notes.push("Your key " + mine.key.label + " cannot be used on " + desktop + ", so " + (r.key === defName || !hk.confirm ? "the default " : "") + label + " counts here." + (never ? " " + dot(never) : ""));
         if (unset) cost = "";
         if (cost === "taken") notes.push("Apps do not get " + label + " while Quick write is on.");
         if (cost === "alone-taken") notes.push("Apps do not see " + label.replace(" + ", " or ") + " pressed on its own while Quick write is on." + (isOwn ? "" : aloneAdvice(role, p, hk)));
         if (cost === "toggle") notes.push("Press it to start, press it again to stop.");
         if (isOwn && p.left) notes.push(HOLD_LEFT);
-        // What KDE's helper says about the hold of a function key: letters, and windows
-        // that take all keys.
-        if (cost === "taken" && st.desktopKey === "kde" && st.caps && Array.isArray(st.caps.notes)) {
-          st.caps.notes.forEach(function (t) { if (typeof t === "string" && /hold a function key|held function key/.test(t)) notes.push(dot(t)); });
+        // What KDE's helper says about the hold of a function key or a combination:
+        // letters, windows that take all keys, and Escape with Super (only for such a key).
+        if (cost === "taken" && detectSessionRaw().family === "kde" && st.caps && Array.isArray(st.caps.notes)) {
+          var withSuper = p.ok && !p.empty && /(^|\+)super\+/.test(p.name);
+          st.caps.notes.forEach(function (t) {
+            if (typeof t !== "string") return;
+            if (/combination with Super/.test(t) ? withSuper : /hold a function key|held function key/.test(t)) notes.push(dot(t));
+          });
         }
         // Neither free nor taken for certain.
         if (r.bound && r.code === "unchecked") notes.push(dot(r.text || desktop + "'s own shortcuts could not be checked"));
@@ -2052,10 +2093,7 @@
       var st = q.status(), hk = st.holdKeys, p = parseHoldKey(rawKey), was = hk.roles[role.id];
       if (!p.ok) return { ok: false, error: p.error };
       if (!p.empty) {
-        if (p.accel && RESERVED_CHORDS.has(p.accel)) return { ok: false, error: "\"" + p.label + "\" is reserved for standard app or editing shortcuts" };
-        var chord = st.desktopKey === "kde" && p.cls === "chord" ? parseAccelerator(p.accel, true) : null;
-        var why = holdClassError(p, hk, h.desktop) || holdConflict(role.id, p, h, cfg) ||
-          (chord ? kdeCannotDeliver({ parsed: chord, digitShifted: digitShifted[chord.key] === true }) : "");
+        var why = holdRefusal(p, hk, h.desktop) || holdConflict(role.id, p, h, cfg);
         if (why) return { ok: false, error: why };
         // Stored for another mode that has another key here (GNOME): both would be the
         // same key on the next desktop. A waiting change of that mode replaces it.

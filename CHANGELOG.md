@@ -23,7 +23,13 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **The frame helper of this package works together with claude.ai's own one.** claude.ai now ships a helper for pop-outs; ours is installed before it on every page load. Before, in some launches the two doubled animation callbacks, which could cost CPU during long animations.
 - **Native Wayland only;** `CDB_POPOUT_RAF_SHIM=0` still turns ours off.
 
-### Quick write on Wayland types again after an unlucky start
+### Quick write: combinations as hold keys on KDE Plasma (thanks @OmiChrome, #409)
+
+- **Pick your own key combination,** for example Ctrl+Space, Super+Space or Ctrl+Alt+A. Settings -> Extra -> Custom Shortcuts -> Quick write keys took one key or two modifiers on KDE Plasma; now it also takes Ctrl, Alt or Super with another key, for Dictate, Speak and Type. A combination another program has is refused by name. On sway, Hyprland, Umbriel, Wayfire and X11 nothing changes ([details](docs/quick-write.md#your-own-keys)). A combination recorded on GNOME is now also used on KDE Plasma, where KDE can use it.
+- **A combination ends when the first of its keys comes up.** With Super in it, Escape also opens KDE's System Monitor; it cancels if you hold on for half a second, from Plasma 6.8.4 on with "Legacy X11 App Support" on and a letter, Space or a named key; otherwise it may not cancel.
+- **Combinations your apps need, such as Ctrl+C,** are not used as a hold key on KDE Plasma, also when they are written into the settings file by hand or were recorded on GNOME; the row says why.
+
+### Quick write on Wayland types again after an unlucky start (thanks @OmiChrome, #409)
 
 - **Dictate only copied the text and Type said "Can't read this app right now", in every app, until a restart.** It happened when the desktop gave Claude the keyboard permission at the same moment as Quick write's helper started: Claude read "ready" and then went back to the older "starting". The newer message now counts.
 

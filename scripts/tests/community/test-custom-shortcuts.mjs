@@ -1540,14 +1540,17 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
   ok(sameJson(jf.h.api.holdKeys(), {}) && r.dictate.locked && r.dictate.key === "Right Ctrl", "customShortcuts: false: the defaults, locked");
   jf.close();
 
-  // KDE: what a letter does to a function key, in the helper's words.
-  const KN = "Typing a letter while you hold a function key ends Quick write there instead of cancelling it.";
-  const KW = "While a virtual machine or remote desktop window has the keyboard, a held function key may count as released.";
-  const kc = await open({ classes: { ...FULL, chord: "taken" }, notes: ["Typing a letter while you hold a function key or a combination ends Quick write there instead of cancelling it.", "Other."], st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland" });
+  // KDE: the helper's caps with "Legacy X11 App Support" on and off, and its notes.
+  const KDE_ON = { chord: "taken", function: "taken", "left-modifier": "shared", "modifier-pair": "shared", "right-modifier": "shared" }, KDE_OFF = { chord: "taken", function: "taken" };
+  const KN = "Typing a letter while you hold a function key or a combination can end Quick write there instead of cancelling it.";
+  const KW = "While a virtual machine or remote desktop window has the keyboard, a held function key or combination may count as released.";
+  const KS_NEW = "Escape also opens KDE's System Monitor while you hold a combination with Super. To cancel, hold on for half a second.";
+  const KS_MAYBE = "Escape also opens KDE's System Monitor while you hold a combination with Super, and may not cancel.";
+  const kc = await open({ classes: KDE_ON, notes: [KN, "Other."], st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland" });
   const cs = await kc.call("hold-bind", "dictate", "LeftCtrl+Space");
   ok(cs.ok && sameJson(kc.disk().holdKeys, { dictate: "Ctrl+Space" }) && sameJson(kc.h.api.holdKeys().dictate, { name: "ctrl+space", cls: "chord", label: "Ctrl+Space" }), "KDE: Ctrl+Space as recorded, stored without a side", JSON.stringify(kc.disk()));
   const cr = (await kc.rows()).dictate;
-  ok(cr.key === "Ctrl+Space" && !cr.error && /Apps do not get Ctrl\+Space while Quick write is on\./.test(cr.note) && /or a combination ends Quick write/.test(cr.note), "... its row says what it costs", cr.note);
+  ok(cr.key === "Ctrl+Space" && !cr.error && /Apps do not get Ctrl\+Space while Quick write is on\./.test(cr.note) && /or a combination can end Quick write/.test(cr.note), "... its row says what it costs", cr.note);
   for (const [role, key, why] of [["talk", "Ctrl+Space", /already the key for Dictate/], ["talk", "RightCtrl+V", /reserved/], ["talk", "LeftShift+Space", /Shift alone/], ["talk", "LeftCtrl+LeftShift+1", /Shift with a digit or sign/], ["talk", "LeftCtrl+LeftAlt+F2", /text console/]]) {
     const x = await kc.call("hold-bind", role, key);
     ok(!x.ok && why.test(x.error), "KDE refuses " + key, x.error);
@@ -1555,10 +1558,78 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
   for (const [role, key] of [["talk", "LeftCtrl+LeftShift+Space"], ["card", "LeftCtrl+LeftAlt+A"], ["dictate", "Super+Space"]]) ok((await kc.call("hold-bind", role, key)).ok, "KDE takes " + key);
   ok(!(await kc.call("bind", "readAloud", "Ctrl+Alt+A")).ok, "a custom shortcut cannot take it as well");
   kc.close();
-  const k = await open({ classes: FULL, notes: [KN, KW, "Other."], st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland", seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } });
+  const k = await open({ classes: KDE_ON, notes: [KN, KW, KS_NEW, "Other."], st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland", seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } });
   r = await k.rows();
-  ok(r.dictate.note.includes(KN) && r.dictate.note.includes(KW) && !r.dictate.note.includes("Other.") && !r.card.note.includes(KN) && !r.card.note.includes(KW), "KDE: the row of a function key carries the helper's notes on letters and on windows that take all keys, the others do not");
+  ok(r.dictate.note.includes(KN) && r.dictate.note.includes(KW) && !r.dictate.note.includes("Other.") && !r.card.note.includes(KN) && !r.card.note.includes(KW) && !Object.values(r).some((x) => x.note.includes(KS_NEW)), "KDE: the row of a function key carries the helper's notes on letters and on windows that take all keys, the others do not; no Super note without Super");
   k.close();
+
+  // The note on Escape with Super: only in the row whose own key has Super.
+  for (const [label, classes, note] of [["X11 app support on", KDE_ON, KS_NEW], ["a Super combination with a digit or sign", KDE_ON, KS_MAYBE], ["X11 app support off", KDE_OFF, KS_MAYBE]]) {
+    const x = await open({ classes, notes: [KN, KW, note], st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland", seedJson: { customShortcuts: { holdKeys: { dictate: "F8", talk: "Ctrl+Alt+A", card: "Super+Space" } } } }), n = await x.rows();
+    ok(n.card.note.includes(note) && !n.dictate.note.includes(note) && !n.talk.note.includes(note), "KDE, " + label + ": the Super note is in the Super row only", JSON.stringify([n.dictate.note, n.talk.note, n.card.note]));
+    ok(Object.values(n).every((y) => y.note.includes(KN) && y.note.includes(KW)), "... and the two other notes are in the rows of a function key and of a combination");
+    x.close();
+  }
+
+  // Keys that may not be used, written by hand or stored: they count as not set.
+  const BAD = [["dictate", "Ctrl+C", /is reserved for standard app or editing shortcuts\./], ["talk", "Ctrl+Shift+1", /KDE does not pass on Shift with a digit or sign\./], ["card", "Ctrl+Alt+F2", /Linux uses this key to switch to a text console\./]];
+  const bad = Object.fromEntries(BAD.map(([role, key]) => [role, key]));
+  for (const [label, seed] of [["in the .jsonc", { seedJsonc: JSON.stringify({ customShortcuts: { holdKeys: bad } }) }], ["stored", { seedJson: { customShortcuts: { holdKeys: bad } } }]]) {
+    const x = await open({ classes: KDE_ON, st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland", ...seed });
+    ok(sameJson(x.h.api.holdKeys(), {}), "KDE, " + label + ": no reserved or undeliverable key goes to the helper", JSON.stringify(x.h.api.holdKeys()));
+    const n = await x.rows();
+    for (const [role, key, why] of BAD) ok(n[role].key !== key && n[role].note.includes("Your key " + key + " cannot be used on KDE Plasma") && why.test(n[role].note), "... the row of " + key + " says why, the default counts", n[role].note);
+    x.close();
+  }
+  {
+    // A combination stored on GNOME reaches KDE; on GNOME it counts as before.
+    const stored = { dictate: "Ctrl+D", talk: "Ctrl+Shift+1", card: "Ctrl+V" }, seed = { seedJson: { customShortcuts: { holdKeys: stored } } };
+    const g = await open({ classes: GN, confirm: true, usedNames: { dictate: "ctrl+d", talk: "ctrl+shift+1", card: "ctrl+v" }, st: { desktop: "gnome", desktopKey: "gnome" } }, { desktop: "GNOME", sessionType: "wayland", ...seed }), gr = await g.rows();
+    ok(sameJson(g.h.api.holdKeys(), { dictate: { name: "ctrl+d", cls: "chord", label: "Ctrl+D" }, talk: { name: "ctrl+shift+1", cls: "chord", label: "Ctrl+Shift+1" }, card: { name: "ctrl+v", cls: "chord", label: "Ctrl+V" } }), "GNOME: stored combinations go to the helper as ever, reserved ones too", JSON.stringify(g.h.api.holdKeys()));
+    ok(Object.values(gr).every((y) => y.note === "Your own key. Press it to start, press it again to stop." && !y.error), "... and their rows say what they said before", JSON.stringify(Object.values(gr).map((y) => y.note)));
+    g.close();
+    const x = await open({ classes: KDE_ON, st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland", ...seed });
+    ok(sameJson(x.h.api.holdKeys(), {}) && sameJson(x.disk().holdKeys, stored), "... on KDE they count as not set and stay stored", JSON.stringify(x.disk()));
+    ok((await x.call("hold-bind", "talk", "")).ok && !x.disk().holdKeys.talk, "... and can be removed");
+    x.close();
+  }
+  // A single key written by hand or stored counts as before, also one the recorder refuses.
+  {
+    const keys = { dictate: "F5", talk: "F11", card: "F12" }, sent = { dictate: { name: "f5", cls: "function", label: "F5" }, talk: { name: "f11", cls: "function", label: "F11" }, card: { name: "f12", cls: "function", label: "F12" } };
+    for (const [desk, o, main] of [
+      ["sway", { classes: FULL }, {}],
+      ["KDE", { classes: KDE_ON, st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland" }],
+      ["GNOME", { classes: GN, confirm: true, usedNames: { dictate: "f5", talk: "f11", card: "f12" }, st: { desktop: "gnome", desktopKey: "gnome" } }, { desktop: "GNOME", sessionType: "wayland" }]
+    ]) {
+      for (const [label, seed] of [["in the .jsonc", { seedJsonc: JSON.stringify({ customShortcuts: { holdKeys: keys } }) }], ["stored", { seedJson: { customShortcuts: { holdKeys: keys } } }]]) {
+        const x = await open({ ...o }, { ...main, ...seed }), n = await x.rows();
+        ok(sameJson(x.h.api.holdKeys(), sent) && Object.entries(keys).every(([role, key]) => n[role].key === key && n[role].note === "Your own key. Apps do not get " + key + " while Quick write is on." && !n[role].error), desk + ", F5, F11 and F12 " + label + ": they count, with the same row as ever", JSON.stringify([x.h.api.holdKeys(), n.dictate.note]));
+        x.close();
+      }
+    }
+    const x = await open({ classes: FULL });
+    for (const [role, key] of [["dictate", "F5"], ["talk", "F11"], ["card", "F12"]]) ok(/reserved/.test((await x.call("hold-bind", role, key)).error), "... the recorder still refuses " + key);
+    x.close();
+  }
+  {
+    // A layout that types the digit with Shift is known after a key press only.
+    const x = await open({ classes: KDE_ON, st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland", seedJson: { customShortcuts: { holdKeys: { dictate: "Ctrl+1" } } } });
+    ok(x.h.api.holdKeys().dictate.label === "Ctrl+1", "digit not typed yet: the stored key counts");
+    const type = (key, code) => x.h.fireBeforeInput({ type: "keyDown", key, code, shift: false, control: false, alt: false, meta: false, modifiers: [] }), applied = () => x.q.calls.filter((c) => c === "apply").length;
+    x.q.calls.length = 0;
+    type("\u00e9", "Digit2");
+    ok(applied() === 0, "a digit that no hold key uses: the helper is left alone");
+    type("&", "Digit1");
+    ok(!x.h.api.holdKeys().dictate && /types this digit with Shift/.test((await x.rows()).dictate.note) && applied() === 1, "... typed with Shift only: it counts as not set, and the helper gets the keys again", JSON.stringify(x.q.calls));
+    type("&", "Digit1");
+    ok(applied() === 1, "... once");
+    await x.call("recording", true); x.q.calls.length = 0;
+    type("1", "Digit1");
+    ok(applied() === 0 && !x.q.calls.includes("pause false"), "another layout while a key is recorded: the pause is not ended", JSON.stringify(x.q.calls));
+    await x.call("recording", false);
+    ok(applied() === 1 && x.h.api.holdKeys().dictate.label === "Ctrl+1", "... the keys are sent when the recording is over", JSON.stringify(x.q.calls));
+    x.close();
+  }
 
   // Where the keys are not ours to change.
   for (const [label, o, main, want] of [
