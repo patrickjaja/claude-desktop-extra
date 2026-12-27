@@ -28,6 +28,18 @@ import std/[os, strutils]
 const URL_ROUTING_JS =
   """;(function(){
 if(process.platform!=="linux")return;
+// claude-patches.log (__cdbDiag) exists only once upstream's "ready" handler ran, and the official
+// build discards the console: queue what is logged before that (the first 500 lines), flush after
+// "ready" or with the next line. A build without the sink still gets the console.
+var _logQueue=[];
+function _logEmit(l){try{(globalThis.__cdbDiag||(l.warn?console.warn:console.log))(l.text)}catch(e){}}
+function _logFlush(){var q=_logQueue,i;_logQueue=null;for(i=0;q&&i<q.length;i++)_logEmit(q[i])}
+function _log(m,warn){
+var l={text:"[claude-profile-route] "+m,warn:warn};
+if(_logQueue&&typeof globalThis.__cdbDiag!=="function"){if(_logQueue.length<500)_logQueue.push(l);return}
+_logFlush();_logEmit(l);
+}
+try{require("electron").app.whenReady().then(function(){setTimeout(_logFlush,0)},function(){})}catch(e){setTimeout(_logFlush,0)}
 try{
 var _shell=require("electron").shell;
 var _fs=require("fs"),_path=require("path");
@@ -45,13 +57,13 @@ _shell.openExternal=function(url,opts){
 try{
 if(typeof url==="string"&&_authRe.test(url)){
 _fs.writeFileSync(_markerPath,String(Date.now()),{mode:0o600});
-(globalThis.__cdbDiag||console.log)("[claude-profile-route] auth marker written for profile '"+_profile+"' (url matched)");
+_log("auth marker written for profile '"+_profile+"' (url matched)");
 }
-}catch(e){(globalThis.__cdbDiag||console.warn)("[claude-profile-route] marker write failed: "+e.message)}
+}catch(e){_log("marker write failed: "+e.message,true)}
 return _origOpen.call(_shell,url,opts);
 };
-(globalThis.__cdbDiag||console.log)("[claude-profile-route] shell.openExternal hooked for profile '"+_profile+"'");
-}catch(e){(globalThis.__cdbDiag||console.warn)("[claude-profile-route] init failed: "+e.message)}
+_log("shell.openExternal hooked for profile '"+_profile+"'");
+}catch(e){_log("init failed: "+e.message,true)}
 })();"""
 
 const MARKER = "[claude-profile-route]"

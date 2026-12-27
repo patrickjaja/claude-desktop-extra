@@ -18,10 +18,18 @@
 # does not have the problem.
 #
 # Injects js/popout_frames_main.js at the head of the main bundle; on native
-# Wayland it executes js/popout_frames_page.js in the main view on dom-ready,
-# which makes each batch of rAF callbacks run on the next real frame or on a
-# 100 ms timer, whichever comes first (see both headers). With frames flowing
-# the timer never wins, so a visible main window behaves as before.
+# Wayland it executes js/popout_frames_page.js in the main view at navigation
+# (normally before the page's own scripts; dom-ready is the backup), which makes
+# each batch of rAF callbacks run on the next real frame or on a 100 ms timer,
+# whichever comes first (see both headers). With frames flowing the timer never
+# wins, so a visible main window behaves as before. The fix does not depend on
+# being first in the page: claude.ai's own wrapper captures the functions when a
+# pop-out mounts, not at load.
+#
+# claude.ai has a wrapper of its own that borrows frames from a pop-out, on Linux
+# only while the pop-out has the keyboard focus (v20.3155.1), so this patch is
+# still needed for an unfocused one. The harness runs upstream's literal wrapper
+# together with ours, in both orders.
 #
 # The main view is remote claude.ai code (app://localhost in 3P mode), so the
 # fix is injected at run time rather than patched into a bundle on disk.

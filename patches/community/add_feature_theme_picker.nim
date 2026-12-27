@@ -60,7 +60,18 @@ if(process.platform!=="linux")return;
 var _electron=require("electron"),_app=_electron.app,_bw=_electron.BrowserWindow,_ipc=_electron.ipcMain;
 var _path=require("path"),_fs=require("fs");
 var __cdbPk_marker="__cdb_theme_picker";
-function __cdbPk_log(m){(globalThis.__cdbDiag||console.log)("[ThemePicker] "+m)}
+// claude-patches.log (__cdbDiag) exists only once upstream's "ready" handler ran, and the official
+// build discards the console: queue what is logged before that (the first 500 lines), flush after
+// "ready" or with the next line. A build without the sink still gets the console.
+var __cdbPk_logQueue=[];
+function __cdbPk_logEmit(a){try{(globalThis.__cdbDiag||console.log).apply(null,a)}catch(e){}}
+function __cdbPk_logFlush(){var q=__cdbPk_logQueue,i;__cdbPk_logQueue=null;for(i=0;q&&i<q.length;i++)__cdbPk_logEmit(q[i])}
+function __cdbPk_logLine(){
+if(__cdbPk_logQueue&&typeof globalThis.__cdbDiag!=="function"){if(__cdbPk_logQueue.length<500)__cdbPk_logQueue.push(arguments);return}
+__cdbPk_logFlush();__cdbPk_logEmit(arguments);
+}
+try{_app.whenReady().then(function(){setTimeout(__cdbPk_logFlush,0)},function(){})}catch(e){setTimeout(__cdbPk_logFlush,0)}
+function __cdbPk_log(m){__cdbPk_logLine("[ThemePicker] "+m)}
 var __cdbPk_html="""
 
 const PICKER_JS_MID =

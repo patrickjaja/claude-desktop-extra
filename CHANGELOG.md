@@ -9,6 +9,20 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **The voice dictation waveform draws from the first frame,** in the main window and in popped-out windows. With some graphics drivers (reported with NVIDIA) it was a solid black bar until the window changed size.
 - **Native Wayland sessions only;** X11 and XWayland are untouched. `CDB_WAVEFORM_CANVAS_FIX=0` turns the fix off.
 
+### Themes in pop-out windows
+
+- **A custom theme reaches popped-out windows again,** with its colours, backdrop, spinner and window background, and follows live theme changes. Since upstream 6.28899.2 they showed the stock look.
+
+### Theme settings are never overwritten by mistake
+
+- **A config file that cannot be read or has a syntax error is left untouched** when a theme is applied (`claude-desktop-extra.json` / `.jsonc`). The picker says it applied the theme but could not save, with the place of a syntax error (line and column, no file content).
+- **Start-up messages of the theme engine, the theme picker and profile URL routing** reach `claude-patches.log`, for example an unknown theme name or a broken config.
+
+### Pop-out menus on native Wayland (#280)
+
+- **The frame helper of this package works together with claude.ai's own one.** claude.ai now ships a helper for pop-outs; ours is installed before it on every page load. Before, in some launches the two doubled animation callbacks, which could cost CPU during long animations.
+- **Native Wayland only;** `CDB_POPOUT_RAF_SHIM=0` still turns ours off.
+
 ## 2026-12-25
 
 ### Upstream v20.3155.1

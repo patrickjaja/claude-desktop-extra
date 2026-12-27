@@ -378,7 +378,18 @@ var __cdb_marker="__cdb_dualvariant";
 var __cdb_cfgPath=_path.join(_app.getPath("userData"),"claude-desktop-extra.json");
 var __cdb_cfgPathC=_path.join(_app.getPath("userData"),"claude-desktop-extra.jsonc");
 var __cdb_themesDir=_path.join(_app.getPath("userData"),"themes.d");
-function __cdb_log(m){(globalThis.__cdbDiag||console.log)("[CustomThemes] "+m)}
+// claude-patches.log (__cdbDiag) exists only once upstream's "ready" handler ran, and the official
+// build discards the console: queue what is logged before that (the first 500 lines), flush after
+// "ready" or with the next line. A build without the sink still gets the console.
+var __cdb_logQueue=[];
+function __cdb_logEmit(a){try{(globalThis.__cdbDiag||console.log).apply(null,a)}catch(e){}}
+function __cdb_logFlush(){var q=__cdb_logQueue,i;__cdb_logQueue=null;for(i=0;q&&i<q.length;i++)__cdb_logEmit(q[i])}
+function __cdb_logLine(){
+if(__cdb_logQueue&&typeof globalThis.__cdbDiag!=="function"){if(__cdb_logQueue.length<500)__cdb_logQueue.push(arguments);return}
+__cdb_logFlush();__cdb_logEmit(arguments);
+}
+try{_app.whenReady().then(function(){setTimeout(__cdb_logFlush,0)},function(){})}catch(e){setTimeout(__cdb_logFlush,0)}
+function __cdb_log(m){__cdb_logLine("[CustomThemes] "+m)}
 // One-time rename migration (claude-desktop-bin -> claude-desktop-extra): copy
 // each legacy file to its new name, pairwise (.json stays machine-written, .jsonc
 // stays human-owned - crossing them would flip who owns which keys). Copies, not
@@ -415,10 +426,23 @@ __cdb_migrate();
 // to stripJsonComments() in js/growthbook_overrides.js and __cdbEx_strip() in
 // js/extra_settings_main.js: if they disagree, the theme engine and the flag
 // loader disagree about what the very same file says.
-var __cdb_stripJsonc=function(s){var o="",q=false,i=0;while(i<s.length){var c=s[i];if(q){o+=c;if(c==="\\"&&i+1<s.length){o+=s[i+1];i++}else if(c==='"'){q=false}i++;continue}if(c==='"'){q=true;o+=c;i++;continue}if(c==="/"&&s[i+1]==="/"){while(i<s.length&&s[i]!=="\n")i++;continue}if(c==="/"&&s[i+1]==="*"){i+=2;while(i<s.length&&!(s[i]==="*"&&s[i+1]==="/"))i++;i+=2;continue}if(c===","){var j=i+1;while(j<s.length){if(s[j]===" "||s[j]==="\t"||s[j]==="\r"||s[j]==="\n"){j++;continue}if(s[j]==="/"&&s[j+1]==="/"){while(j<s.length&&s[j]!=="\n")j++;continue}if(s[j]==="/"&&s[j+1]==="*"){j+=2;while(j<s.length&&!(s[j]==="*"&&s[j+1]==="/"))j++;j+=2;continue}break}if(s[j]==="}"||s[j]==="]"){i++;continue}}o+=c;i++}return o};
-var __cdb_readRaw=function(p){try{return _fs.readFileSync(p,"utf8")}catch(e){if(e.code!=="ENOENT")__cdb_log("Error reading "+p+": "+e.message);return null}};
+// `at`, when given, receives the index in `s` of every character that is kept.
+var __cdb_stripJsonc=function(s,at){var o="",q=false,i=0;while(i<s.length){var c=s[i];if(q){o+=c;if(at)at.push(i);if(c==="\\"&&i+1<s.length){o+=s[i+1];i++;if(at)at.push(i)}else if(c==='"'){q=false}i++;continue}if(c==='"'){q=true;o+=c;if(at)at.push(i);i++;continue}if(c==="/"&&s[i+1]==="/"){while(i<s.length&&s[i]!=="\n")i++;continue}if(c==="/"&&s[i+1]==="*"){i+=2;while(i<s.length&&!(s[i]==="*"&&s[i+1]==="/"))i++;i+=2;continue}if(c===","){var j=i+1;while(j<s.length){if(s[j]===" "||s[j]==="\t"||s[j]==="\r"||s[j]==="\n"){j++;continue}if(s[j]==="/"&&s[j+1]==="/"){while(j<s.length&&s[j]!=="\n")j++;continue}if(s[j]==="/"&&s[j+1]==="*"){j+=2;while(j<s.length&&!(s[j]==="*"&&s[j+1]==="/"))j++;j+=2;continue}break}if(s[j]==="}"||s[j]==="]"){i++;continue}}o+=c;if(at)at.push(i);i++}return o};
+// Where JSON.parse gave up on `raw`, as " at line L column C", or "" when the message does not say.
+// Never the message itself: V8 quotes the file around the error, and that can be a key or a token.
+function __cdb_parseWhere(raw,e){
+var m=/ at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(String(e&&e.message)),l,at,head;
+if(!m){l=/ line (\d+) column (\d+)\)?$/.exec(String(e&&e.message));return l?" at line "+l[1]+" column "+l[2]:""}
+// The position counts in the stripped text; the user looks at the file.
+at=[];__cdb_stripJsonc(raw,at);
+head=raw.slice(0,+m[1]<at.length?at[+m[1]]:raw.length).split("\n");
+return " at line "+head.length+" column "+(head[head.length-1].length+1);
+}
+// Why the last read failed, "" when it worked or there is no such file.
+var __cdb_readFailed="";
+var __cdb_readRaw=function(p){try{return _fs.readFileSync(p,"utf8")}catch(e){if(e.code!=="ENOENT"){__cdb_readFailed=e.message||String(e);__cdb_log("Error reading "+p+": "+__cdb_readFailed)}return null}};
 var __cdb_parseFailed=false;
-var __cdb_readCfg=function(p){var r=__cdb_readRaw(p);if(r===null)return null;try{return JSON.parse(__cdb_stripJsonc(r))}catch(e){__cdb_parseFailed=true;__cdb_log("Error parsing "+p+": "+e.message);return null}};
+var __cdb_readCfg=function(p){var r=__cdb_readRaw(p);if(r===null)return null;try{return JSON.parse(__cdb_stripJsonc(r))}catch(e){__cdb_parseFailed=true;__cdb_log("Error parsing "+p+": syntax error"+__cdb_parseWhere(r,e));return null}};
 // One theme per file from themes.d/. A file is either the theme object itself (name =
 // file stem, so matugen.json -> "matugen") or a {"themes":{"<name>":{...}}} wrapper.
 // Files are read in sorted order, so x.jsonc lands after x.json and wins. A file that
@@ -445,10 +469,10 @@ return out;
 // Merge .json then .jsonc, per key and per theme name; .jsonc wins. Themes from
 // themes.d/ sit below both config files.
 function __cdb_loadCfg(){
-__cdb_parseFailed=false;
+__cdb_parseFailed=false;__cdb_readFailed="";
 // Only the two main files count as a parse failure (a broken themes.d drop-in is
-// logged and skipped, it must not block reloads), so capture the flag before themes.d.
-var j=__cdb_readCfg(__cdb_cfgPath),c=__cdb_readCfg(__cdb_cfgPathC),cfg={},k,pf=__cdb_parseFailed,d=__cdb_loadThemesDir();
+// logged and skipped, it must not block reloads), so capture the flags before themes.d.
+var j=__cdb_readCfg(__cdb_cfgPath),c=__cdb_readCfg(__cdb_cfgPathC),cfg={},k,pf=__cdb_parseFailed,rf=__cdb_readFailed,d=__cdb_loadThemesDir();
 for(k in (j||{}))cfg[k]=j[k];
 for(k in (c||{}))cfg[k]=c[k];
 cfg.themes={};
@@ -457,6 +481,7 @@ for(k in ((j&&j.themes)||{}))cfg.themes[k]=j.themes[k];
 for(k in ((c&&c.themes)||{}))cfg.themes[k]=c.themes[k];
 cfg.__present=!(!j&&!c);
 cfg.__parseError=pf;
+cfg.__readError=rf;
 return cfg;
 }
 function __cdb_pretty(s){return String(s).split(/[-_ ]+/).map(function(w){return w?w.charAt(0).toUpperCase()+w.slice(1):w}).join(" ")}
@@ -833,11 +858,16 @@ return raw.slice(0,at+1)+"\n  "+JSON.stringify(key)+": "+val+","+raw.slice(at+1)
 // file: .jsonc is the primary target because it wins the merge; fall back to .json;
 // else create a commented .jsonc. An existing key is rewritten in place (comments
 // and every other key untouched), a missing one is inserted after the opening brace.
+// A file that is there but cannot be read or parsed is never written: its content
+// would be lost, or the edit would land in text we do not understand.
+function __cdb_notSaved(key,error){__cdb_log(key+" not saved: "+error);return {ok:false,error:error}}
 function __cdb_persistKey(key,value){
 var val=JSON.stringify(typeof value==="string"?value:""),targets=[__cdb_cfgPathC,__cdb_cfgPath],i,p,raw,span,out;
 for(i=0;i<targets.length;i++){
-p=targets[i];raw=__cdb_readRaw(p);
+p=targets[i];__cdb_readFailed="";raw=__cdb_readRaw(p);
+if(__cdb_readFailed)return __cdb_notSaved(key,"could not read "+p+", file left unchanged: "+__cdb_readFailed);
 if(raw===null)continue;
+try{JSON.parse(__cdb_stripJsonc(raw))}catch(e){return __cdb_notSaved(key,"syntax error in "+p+__cdb_parseWhere(raw,e)+", file left unchanged")}
 span=__cdb_scanKey(raw,key);
 if(span)out=raw.slice(0,span.s)+val+raw.slice(span.e);
 else{
@@ -964,6 +994,7 @@ function __cdb_reload(reason){
 try{
 var cfg=__cdb_loadCfg(),raw=cfg.activeTheme,bd0=__cdb_resolveBackdrop(cfg,null),next={name:null,src:"",css:"",font:false,spinnerJson:"null",backdropJson:"null",backdrop:bd0.override,effectiveBackdrop:null,overlay:null,chrome:null,dark:__cdb_isDark()};
 if(cfg.__parseError)return {ok:false,error:"a config file has a syntax error (see log); keeping the current theme"};
+if(cfg.__readError)return {ok:false,error:"a config file could not be read (see log); keeping the current theme"};
 if(raw!==null&&raw!==undefined&&raw!==""){
 if(typeof raw!=="string")return {ok:false,error:"activeTheme must be a string"};
 var canon=__cdb_resolveName(raw),hit=__cdb_lookup(cfg,canon);
@@ -1105,8 +1136,10 @@ return true;
 try{
 __cdb_log("Reading config: "+__cdb_cfgPath+" + .jsonc");
 var __cdb_cfg0=__cdb_loadCfg();
-if(!__cdb_cfg0.__present)__cdb_log("No config file found (claude-desktop-extra.json/.jsonc); registry installed, no theme applied");
-else{
+if(!__cdb_cfg0.__present){
+// A file that is there but cannot be read or parsed was already reported while loading.
+if(!__cdb_cfg0.__parseError&&!__cdb_cfg0.__readError)__cdb_log("No config file found (claude-desktop-extra.json/.jsonc); registry installed, no theme applied");
+}else{
 var __cdb_name0=__cdb_cfg0.activeTheme;
 if(!__cdb_name0){
 var __cdb_bdOnly0=__cdb_buildBackdropOnlyCss(__cdb_cfg0);
@@ -1124,7 +1157,7 @@ __cdb_log("Active theme: "+__cdb_name0);
 var __cdb_hit0=__cdb_lookup(__cdb_cfg0,__cdb_name0);
 if(!__cdb_hit0){
 // LOUD fallback (CONTRACT 5): do not silently succeed.
-(globalThis.__cdbDiag||console.log)("%c[CustomThemes] THEME NOT FOUND: '"+__cdb_name0+"'","color:#ff5555;font-weight:bold");
+__cdb_log("THEME NOT FOUND: '"+__cdb_name0+"'");
 __cdb_log("Not among "+Object.keys(__cdb_cfg0.themes||{}).length+" config theme(s), "+Object.keys(__cdb_builtins).length+" built-in(s) or "+Object.keys(__cdb_community).length+" bundled community palette(s).");
 __cdb_log("Valid built-in names: "+Object.keys(__cdb_builtins).concat(Object.keys(__cdb_aliases)).join(", "));
 __cdb_log("Press Ctrl+Shift+T to browse every theme, or define \""+__cdb_name0+"\" under \"themes\" in "+__cdb_cfgPathC+". Nothing applied.");
@@ -1165,8 +1198,18 @@ return __cdb_themeOrigins.indexOf(__cdb_originOf(u))>=0;
 // pre-creates). Each is a window.open("about:blank") child whose document the main view's realm
 // portals into, so its URL is never themable. Content from other sites inside them lives in iframes
 // or separate views that insertCSS/executeJavaScript on this wc do not reach. Accept an about:blank
-// "window" that owns its BrowserWindow and whose opener is a MAIN frame (parent===null) on one of
-// __cdb_themeOrigins (a file: opener is refused). Any error or unknown means "no".
+// "window" that owns its BrowserWindow, whose opener is a MAIN frame (parent===null) on one of
+// __cdb_themeOrigins (a file: opener is refused), and that still has the opener's origin. Any error
+// or unknown means "no".
+//
+// The opener is read once, when the webContents is created: upstream's preload (mainView.js) sets
+// window.opener to null in every pop-out, so wc.opener is already null at dom-ready. Plain values,
+// not the frame object: that one is live, its url and origin follow the main view's later
+// navigations (and it can be disposed).
+var __cdb_openers=new WeakMap();
+function __cdb_captureOpener(wc){
+try{var o=wc.opener;if(o)__cdb_openers.set(wc,{url:o.url,origin:o.origin,main:o.parent===null})}catch(e){}
+}
 function __cdb_popoutChild(wc,url){
 try{
 if(url!=="about:blank"||wc.getType()!=="window")return false;
@@ -1174,16 +1217,21 @@ if(url!=="about:blank"||wc.getType()!=="window")return false;
 // another window (the main view, a WebContentsView, a webview guest) resolves to its HOST window.
 var w=_BW&&_BW.fromWebContents&&_BW.fromWebContents(wc);
 if(!w||w.webContents!==wc||(w.isDestroyed&&w.isDestroyed()))return false;
-var o=wc.opener;
-if(!o||o.parent!==null)return false;
+var o=__cdb_openers.get(wc);
+if(!o||!o.main)return false;
 if(typeof o.url!=="string")return false;
 var ou=new URL(o.url);
-return ou.protocol!=="file:"&&__cdb_themeOrigins.indexOf(__cdb_originOf(ou))>=0;
+if(ou.protocol==="file:"||__cdb_themeOrigins.indexOf(__cdb_originOf(ou))<0)return false;
+// about:blank inherits the origin of the page that navigated to it: a child that went to another
+// site and back is that site's document. WebFrameMain's own strings, "null" is an opaque origin.
+if(typeof o.origin!=="string"||!o.origin||o.origin==="null")return false;
+return wc.mainFrame.origin===o.origin;
 }catch(e){return false}
 }
 // Reads __cdb_state at dom-ready, so a window opened after a live switch gets
 // the CURRENT theme rather than whatever was active at startup.
 _app.on("web-contents-created",function(_ev,wc){
+__cdb_captureOpener(wc);
 wc.on("dom-ready",function(){
 try{
 var url=wc.getURL()||"";
@@ -1199,7 +1247,7 @@ __cdb_styleOne(wc);
 if(__cdb_state.font){var qf=wc.executeJavaScript("window.__themeFontOverride=true;");if(qf&&qf.catch)qf.catch(function(){})}
 __cdb_spinnerOne(wc);
 var po="";
-if(pop)try{po=__cdb_originOf(new URL(wc.opener.url))}catch(e){}
+if(pop)try{po=__cdb_originOf(new URL(__cdb_openers.get(wc).url))}catch(e){}
 __cdb_log("Injected CSS+JS into "+url+(pop?" (popout child of "+po+")":""));
 }catch(e){__cdb_log("dom-ready hook error: "+e.message)}
 });

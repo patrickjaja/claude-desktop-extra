@@ -25,7 +25,7 @@
  *
  * Usage: node scripts/tests/core/test-theme-dom-ready-scope.mjs   (exit 3 = SKIP, 1 = FAIL)
  */
-import { installEngine, mkWc, settle, reporter, runSuite } from "../lib/theme-engine-harness.mjs";
+import { installEngine, mkWc, originOfUrl, settle, reporter, runSuite } from "../lib/theme-engine-harness.mjs";
 
 const V = (bg) => ({ "--bg-000": bg, "--accent-brand": "0 100% 50%" });
 const CONFIG = {
@@ -86,12 +86,19 @@ const OLD_GUARD =
 
 const injectedLog = (diag, url) => diag.some((m) => m === "[CustomThemes] Injected CSS+JS into " + url);
 
-/** A fake webContents whose URL can change, so navigation away can be simulated. */
+/** A fake webContents whose URL can change, so navigation away can be simulated (goTo). */
 function mkNavWc(url, opts) {
   const wc = mkWc(url, opts);
   wc.url = url;
   wc.getURL = () => wc.url;
   return wc;
+}
+
+/** Load another document: about:blank keeps the origin of the page that navigated to it. */
+function goTo(wc, url) {
+  wc.url = url;
+  if (url !== "about:blank") wc.origin = originOfUrl(url);
+  wc.fire("dom-ready");
 }
 
 function open(appEvents, url, opts) {
@@ -180,13 +187,19 @@ await runSuite(async () => {
   // A popped-out Code session is a window.open("about:blank") child of the main view
   // (GitHub #331). It is themed only when the opener is a main frame on an app origin.
   r.section("[6] a popout child of the main view is themed, followed live and painted");
+  // openerStays: wc.opener still set at dom-ready. The evidence for that order is indirect: the
+  // maintainer's log shows themed pop-outs, which needed it, up to the upgrade to 6.28899.2 on
+  // 2026-11-21 and none after.
   const POP = [
     ["1P", "https://claude.ai/new"],
     ["3P", "app://localhost/new"],
+    ["1P, opener kept", "https://claude.ai/new", { openerStays: true }],
+    ["3P, opener kept", "app://localhost/new", { openerStays: true }],
   ];
-  for (const [label, openerUrl] of POP) {
+  for (const [label, openerUrl, more] of POP) {
     const e = installEngine({ config: CONFIG });
-    const pop = open(e.appEvents, "about:blank", { opener: { url: openerUrl, parent: null } });
+    const pop = open(e.appEvents, "about:blank", { opener: { url: openerUrl, parent: null }, ...more });
+    r.ok((pop.opener === null) === !more, label + ": fixture: wc.opener at dom-ready is " + (more ? "set" : "null"));
     const stranger = open(e.appEvents, "about:blank", { opener: null });
     await settle();
     const logged = e.diag.some((m) => m.indexOf("Injected CSS+JS into about:blank") >= 0 &&
@@ -201,11 +214,13 @@ await runSuite(async () => {
     r.ok(pop.win.bg[pop.win.bg.length - 1] === "#fcfcfc",
       label + ": popout window background is painted with the theme color", JSON.stringify(pop.win.bg));
     r.ok(stranger.css.length === 0 && stranger.win.bg.length === 0, label + ": about:blank without an opener stays untouched");
-    const n = pop.css.length;
+    const n = pop.css.length, nBg = pop.win.bg.length;
     e.themes.apply("harness-b");
     await settle();
     r.ok(pop.css.length === n + 1 && pop.removedKeys.length >= 1 && pop.sheet() !== pop.css[0],
       label + ": live switch re-styles the popout child", "insertCSS x" + pop.css.length);
+    r.ok(pop.win.bg.length > nBg && pop.win.bg[pop.win.bg.length - 1] === "#f2f2f2",
+      label + ": live switch repaints the popout window", JSON.stringify(pop.win.bg));
     r.ok(stranger.css.length === 0 && stranger.win.bg.length === 0, label + ": ...and still not the opener-less about:blank");
     const rm = pop.removedKeys.length;
     e.themes.apply(null);
@@ -222,7 +237,8 @@ await runSuite(async () => {
 
   r.section("[7] about:blank that is not a popout child of an app main frame stays stock");
   const bgN = (wc) => (wc.win ? wc.win.bg.length : 0);
-  const VALID = { url: "https://claude.ai/new", parent: null };
+  const APP = "https://claude.ai";
+  const VALID = { url: "https://claude.ai/new", parent: null, origin: APP };
   const REFUSED = [
     ["no opener (null)", "about:blank", { opener: null }],
     ["opener getter throws", "about:blank", { openerThrows: true }],
@@ -231,8 +247,20 @@ await runSuite(async () => {
       { opener: { url: "https://x.frame.claudeusercontent.com/", parent: {} } }],
     ["subframe opener with a themable URL", "about:blank", { opener: { url: "https://claude.ai/new", parent: {} } }],
     ["opener url empty", "about:blank", { opener: { url: "", parent: null } }],
-    ["opener url about:blank", "about:blank", { opener: { url: "about:blank", parent: null } }],
-    ["opener url not a string", "about:blank", { opener: { url: undefined, parent: null } }],
+    // a popup of a popup: the opener has the app origin, but not an app URL
+    ["opener url about:blank", "about:blank", { opener: { url: "about:blank", parent: null, origin: APP } }],
+    ["opener url undefined", "about:blank", { opener: { url: undefined, parent: null, origin: APP } }],
+    ["opener url not a string", "about:blank",
+      { opener: { url: { toString: () => "https://claude.ai/new" }, parent: null, origin: APP } }],
+    ["opener known only after creation", "about:blank", { opener: VALID, openerLate: true }],
+    ["another origin than the opener's", "about:blank", { opener: VALID, origin: "https://github.com" }],
+    ["another app origin than the opener's", "about:blank", { opener: VALID, origin: "https://claude.com" }],
+    ["opaque origin (child only)", "about:blank", { opener: VALID, origin: "null" }],
+    ["opaque origin (opener and child)", "about:blank", { opener: { ...VALID, origin: "null" } }],
+    ["origin empty on both", "about:blank", { opener: { ...VALID, origin: "" } }],
+    ["origin missing on both", "about:blank", { opener: { ...VALID, origin: undefined } }],
+    ["child origin getter throws", "about:blank", { opener: VALID, originThrows: true }],
+    ["no main frame", "about:blank", { opener: VALID, noFrame: true }],
     ["opener parent undefined", "about:blank", { opener: { url: "https://claude.ai/new" } }],
     ["type webview", "about:blank", { opener: VALID, type: "webview" }],
     ["type backgroundPage", "about:blank", { opener: VALID, type: "backgroundPage" }],
@@ -240,6 +268,7 @@ await runSuite(async () => {
     ["empty child URL", "", { opener: VALID }],
     ["view-hosted (fromWebContents returns the host window)", "about:blank", { opener: VALID, hosted: true }],
     ["fromWebContents returns null", "about:blank", { opener: VALID, noWindow: true }],
+    ["its BrowserWindow is destroyed", "about:blank", { opener: VALID, winDestroyed: true }],
   ];
   {
     const e = installEngine({ config: CONFIG });
@@ -263,14 +292,81 @@ await runSuite(async () => {
     const pop = open(e.appEvents, "about:blank", { opener: VALID });
     await settle();
     r.ok(pop.css.length === 1, "the popout child is themed first", "insertCSS x" + pop.css.length);
-    pop.url = "https://github.com/";
-    pop.fire("dom-ready");
+    goTo(pop, "https://github.com/");
     await settle();
     const snapP = () => [pop.css.length, pop.js.length, pop.win.bg.length].join("/");
     const at = snapP();
     e.themes.apply("harness-b");
     await settle();
     r.ok(snapP() === at, "a live switch no longer reaches it", "css/js/bg " + at + " -> " + snapP());
+    // back on about:blank it is still that site's document
+    goTo(pop, "about:blank");
+    await settle();
+    r.ok(snapP() === at, "...nor does dom-ready after it went back to about:blank", "css/js/bg " + at + " -> " + snapP());
+    e.themes.apply("harness-a");
+    await settle();
+    r.ok(snapP() === at, "...nor a live switch after that", "css/js/bg " + at + " -> " + snapP());
+  }
+  {
+    // about:blank again with the opener's origin: a reload, or an app page in between
+    const e = installEngine({ config: CONFIG });
+    const pop = open(e.appEvents, "about:blank", { opener: VALID });
+    await settle();
+    goTo(pop, "about:blank");
+    await settle();
+    r.ok(pop.css.length === 2, "a reloaded popout child is themed again", "insertCSS x" + pop.css.length);
+    goTo(pop, "https://claude.ai/new");
+    goTo(pop, "about:blank");
+    await settle();
+    r.ok(pop.css.length === 4, "and so is one that came back from an app page", "insertCSS x" + pop.css.length);
+  }
+  {
+    // opener frame gone: reading it throws from then on
+    const e = installEngine({ config: CONFIG });
+    let gone = false;
+    const live = (v) => { if (gone) throw new Error("Render frame was disposed"); return v; };
+    const opener = {
+      get url() { return live(VALID.url); }, get origin() { return live(APP); }, get parent() { return live(null); },
+    };
+    const pop = mkNavWc("about:blank", { opener });
+    e.appEvents["web-contents-created"]({}, pop);
+    gone = true;
+    pop.fire("dom-ready");
+    await settle();
+    r.ok(pop.css.length === 1 && e.diag.some((m) => m.endsWith("(popout child of https://claude.ai)")),
+      "a popout whose opener frame is gone by dom-ready is themed and logged", "insertCSS x" + pop.css.length);
+    const bg = pop.win.bg.length;
+    e.themes.apply("harness-b");
+    await settle();
+    r.ok(pop.css.length === 2 && pop.win.bg.length > bg, "...and followed by a live switch",
+      "insertCSS x" + pop.css.length + ", bg " + pop.win.bg.length);
+  }
+  {
+    // the opener frame is live: its url and origin follow the main view to another app origin
+    const e = installEngine({ config: CONFIG });
+    const opener = { ...VALID };
+    const pop = mkNavWc("about:blank", { opener });
+    e.appEvents["web-contents-created"]({}, pop);
+    Object.assign(opener, { url: "https://claude.com/new", origin: "https://claude.com" });
+    pop.fire("dom-ready");
+    await settle();
+    r.ok(pop.css.length === 1 && e.diag.some((m) => m.endsWith("(popout child of https://claude.ai)")),
+      "a popout whose opener moved to another app origin is themed", "insertCSS x" + pop.css.length);
+    const bg = pop.win.bg.length;
+    e.themes.apply("harness-b");
+    await settle();
+    r.ok(pop.css.length === 2 && pop.win.bg.length > bg, "...and stays themed on a live switch",
+      "insertCSS x" + pop.css.length + ", bg " + pop.win.bg.length);
+  }
+  {
+    // the opener belongs to one window, it is not carried over to the next
+    const e = installEngine({ config: CONFIG });
+    const pop = open(e.appEvents, "about:blank", { opener: VALID });
+    const next = open(e.appEvents, "about:blank", { opener: null, origin: APP });
+    await settle();
+    r.ok(pop.css.length === 1 && next.css.length === 0 && next.js.length === 0 && next.win.bg.length === 0,
+      "an opener-less window on the app origin opened after a popout stays untouched",
+      "css " + next.css.length + ", js " + next.js.length + ", bg " + next.win.bg.length);
   }
 
   r.section("[9] tracking is decided at dom-ready only (did-start-navigation never untracks)");

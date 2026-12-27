@@ -22,6 +22,9 @@
  * PAI_PATCH_BIN overrides the patch binary (e.g. /bin/true to measure the
  * harness against a tree without the patch).
  *
+ * [URL routing] runs the compiled fix_profile_url_routing alone: its lines must reach
+ * claude-patches.log, whose sink only exists after "ready".
+ *
  * Usage: node scripts/tests/core/test-profile-app-identity.mjs
  * Exit: 0 = PASS, 1 = FAIL, 3 = SKIP (patch not compiled).
  */
@@ -32,6 +35,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import vm from "node:vm";
+import { bootScript, startupLogChecks } from "../lib/startup-log.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const PATCH_BIN = process.env.PAI_PATCH_BIN || join(ROOT, "patches", "core", "fix_profile_app_identity");
@@ -333,6 +337,39 @@ section("[5] protocol-client wrappers run with the base name");
   try { res.app.setAsDefaultProtocolClient("claude"); } catch (e) { threw = e.message; }
   ok(threw === "boom", "original's exception propagates", threw);
   ok(res.env.CHROME_DESKTOP === "com.anthropic.Claude-t319.desktop" && res.app.desktopName === "com.anthropic.Claude-t319.desktop", "restored after the original throws", res.env.CHROME_DESKTOP);
+}
+
+if (existsSync(ROUTE_BIN)) {
+  section("[URL routing] log lines reach claude-patches.log once its sink exists");
+  const f = join(work, "route.js");
+  writeFileSync(f, '"use strict";\n');
+  runBin(ROUTE_BIN, f);
+  const once = readFileSync(f, "utf8");
+  const again = runBin(ROUTE_BIN, f);
+  ok(again.status === 0 && /already applied/.test(again.out) && readFileSync(f, "utf8") === once, "second run: already applied, nothing changed", again.out);
+  const script = {
+    source: once, startup: [/^\[claude-profile-route\] shell\.openExternal hooked for profile 't319'$/],
+    trigger: (b, n) => b.el.shell.openExternal("https://x.example/oauth?" + n),
+  };
+  const electron = () => ({ app: {}, shell: { openExternal() {} } });
+  await startupLogChecks(ok, {
+    ...script, label: "marker written", electron,
+    proc: { env: { CLAUDE_PROFILE: "t319", XDG_RUNTIME_DIR: work } },
+    line: () => "[claude-profile-route] auth marker written for profile 't319' (url matched)",
+  });
+  await startupLogChecks(ok, {
+    ...script, label: "marker write fails", electron,
+    proc: { env: { CLAUDE_PROFILE: "t319", XDG_RUNTIME_DIR: join(work, "missing") } },
+    line: () => "[claude-profile-route] marker write failed: ENOENT",
+  });
+  const failing = { source: once, electron: () => ({ app: {}, get shell() { throw new Error("no shell"); } }) };
+  const want = J(["[claude-profile-route] init failed: no shell"]);
+  const b = bootScript(failing);
+  await b.ready({ lateSink: true });
+  ok(J(b.sink) === want && b.con.length === 0, "a failed init reaches the sink after ready", J(b.sink));
+  const c = bootScript(failing);
+  await c.ready();
+  ok(J(c.warned) === want, "without a sink it is still a console warning", J(c.warned));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

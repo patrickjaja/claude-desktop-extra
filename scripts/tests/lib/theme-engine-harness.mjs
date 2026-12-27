@@ -80,10 +80,18 @@ export function installEngine({ config, files, transform } = {}) {
       JSON.stringify(config, null, 2));
   }
   const appEvents = {};
+  // Upstream's preload severs window.opener in every pop-out, so wc.opener is set while
+  // web-contents-created fires and null by dom-ready (measured on Electron 45).
+  const onApp = (e, f) => {
+    appEvents[e] = e !== "web-contents-created" ? f : (ev, wc) => {
+      f(ev, wc);
+      if (wc.created) wc.created();
+    };
+  };
   const ntEvents = {};
   const nativeTheme = { shouldUseDarkColors: false, on: (e, f) => (ntEvents[e] = f), emit: (e) => ntEvents[e] && ntEvents[e]() };
   const BrowserWindow = { fromWebContents: (wc) => wc.win || null };
-  const fakeElectron = { app: { getPath: () => userData, on: (e, f) => (appEvents[e] = f) }, nativeTheme, BrowserWindow };
+  const fakeElectron = { app: { getPath: () => userData, on: onApp }, nativeTheme, BrowserWindow };
   const orig = Module._load;
   Module._load = function (req, ...rest) {
     return req === "electron" ? fakeElectron : orig.call(this, req, ...rest);
@@ -105,11 +113,20 @@ export function installEngine({ config, files, transform } = {}) {
   return { themes: globalThis.__cdbThemes, appEvents, diag, userData, nativeTheme };
 }
 
+/** What WebFrameMain.origin reports for a document loaded from `url` ("file://" for a file). */
+export const originOfUrl = (url) => /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(url || "")?.[0] ?? "null";
+
 /** A webContents that records every insertCSS / executeJavaScript it is handed. */
 /**
- * `opts` (optional): `hosted` / `noWindow` (window ownership, see below); `deferInsert` holds insertCSS promises until wc.flushInserts(); `type` is what getType() returns (default "window", what a main
+ * `opts` (optional): `hosted` / `noWindow` / `winDestroyed` (window ownership, see below); `deferInsert` holds insertCSS promises until wc.flushInserts(); `type` is what getType() returns (default "window", what a main
  * view and a window.open child report); `opener` is the wc.opener value - an object, a
- * getter-throwing marker via `openerThrows`, or absent (undefined, as on a plain wc).
+ * getter-throwing marker via `openerThrows`, or absent (undefined, as on a plain wc). It is
+ * null once web-contents-created has fired, unless `openerStays`: the maintainer's log shows
+ * themed pop-outs, which needed the opener at dom-ready, up to the upgrade to 6.28899.2 on
+ * 2026-11-21 and none after. `openerLate` is the reverse, null at creation and set afterwards.
+ * An opener without an `origin` gets the one of its URL. `wc.origin` is what mainFrame.origin
+ * returns: the opener's (about:blank inherits it), else the URL's, or `opts.origin`;
+ * `originThrows` and `noFrame` model a disposed frame.
  */
 export function mkWc(url = "https://claude.ai/new", opts = {}) {
   const ev = {};
@@ -141,15 +158,29 @@ export function mkWc(url = "https://claude.ai/new", opts = {}) {
     // `webContents` is the window's OWN webContents: a popout/shell wc owns its window. opts.hosted
     // makes it a view in another window (fromWebContents resolves to the HOST, whose own
     // webContents is a different object); opts.noWindow makes fromWebContents return null.
-    win: { bg: [], isDestroyed: () => false, setBackgroundColor: (c) => wc.win.bg.push(c) },
+    win: { bg: [], isDestroyed: () => !!opts.winDestroyed, setBackgroundColor: (c) => wc.win.bg.push(c) },
   };
   wc.win.webContents = opts.hosted ? { host: true } : wc;
   if (opts.noWindow) wc.win = null;
+  const opener = opts.opener;
+  if (opener && !("origin" in opener)) opener.origin = originOfUrl(opener.url);
+  let created = false;
+  wc.created = () => { created = true; };
   if (opts.openerThrows) {
     Object.defineProperty(wc, "opener", { get() { throw new Error("opener failed"); } });
   } else if ("opener" in opts) {
-    wc.opener = opts.opener;
+    Object.defineProperty(wc, "opener", {
+      get: () => (opts.openerStays || created === !!opts.openerLate ? opener : null),
+    });
   }
+  wc.origin = "origin" in opts ? opts.origin : opener ? opener.origin : originOfUrl(url);
+  const frame = {
+    get origin() {
+      if (opts.originThrows) throw new Error("frame disposed");
+      return wc.origin;
+    },
+  };
+  wc.mainFrame = opts.noFrame ? null : frame;
   return wc;
 }
 

@@ -22,6 +22,9 @@
  * default-prevented (upstream's reopen shortcut never sees the key); switch off
  * -> untouched; the picker's own window -> untouched.
  *
+ * The same module's start-up log line has to reach claude-patches.log, whose sink
+ * only exists after "ready".
+ *
  * The page is used verbatim; only the bridge is a stub with mutable state.
  *
  * Usage: node scripts/tests/community/test-picker-overlay.mjs [--keep]
@@ -33,6 +36,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import { ROOT, Skip, findChromium, dumpDom, readProbe, reporter, runSuite } from "../lib/theme-engine-harness.mjs";
+import { startupLogChecks } from "../lib/startup-log.mjs";
 
 const argv = process.argv.slice(2);
 const KEEP = argv.includes("--keep");
@@ -181,9 +185,9 @@ window.addEventListener("load", function () {
 // patch does it, run against a stub Electron with a throwaway userData.
 // Returns the number of failed checks, so a missing browser cannot turn a failure
 // here into a SKIP.
-function hotkeyChecks(report) {
+async function mainChecks(report) {
   let fails = 0;
-  const r = { ok: (cond, label) => { if (!cond) fails++; report.ok(cond, label); } };
+  const r = { ok: (cond, label, extra) => { if (!cond) fails++; report.ok(cond, label, extra); } };
   report.section("Ctrl+Shift+T handler");
   const patch = readFileSync(join(ROOT, "patches/community/add_feature_theme_picker.nim"), "utf8");
   const part = (name) => patch.match(new RegExp("const " + name + ' =\\s*"""([\\s\\S]*?)"""'))[1];
@@ -193,6 +197,7 @@ function hotkeyChecks(report) {
 
   const userData = mkdtempSync(join(tmpdir(), "cdb-picker-key-"));
   const windows = [];
+  let attempt = 0;
   let created;
   class BrowserWindow {
     constructor() {
@@ -219,6 +224,7 @@ function hotkeyChecks(report) {
     require: (m) => (m === "electron" ? electron : realRequire(m)),
     process: { platform: "linux" },
     console: { log() {} },
+    setTimeout,
   });
 
   // One webContents as the app sees it; returns whether the key was taken.
@@ -251,16 +257,27 @@ function hotkeyChecks(report) {
   r.ok(own() === false, "the picker's own window: the event reaches its page, which closes on it");
   r.ok(windows.length === 1 && windows[0].focused === 1, "the picker's own window: nothing is opened or focused");
 
+  report.section("start-up log line");
+  await startupLogChecks(r.ok, {
+    label: "picker", source, startup: [/^\[ThemePicker\] Ctrl\+Shift\+T armed/],
+    electron: () => ({
+      ...electron,
+      BrowserWindow: class { constructor() { throw new Error("window " + attempt + ";"); } },
+    }),
+    trigger: (b, n) => { attempt = n; b.ctx.__cdbOpenThemePicker(); },
+    line: (n) => "could not open the picker: window " + n + ";",
+  });
+
   rmSync(userData, { recursive: true, force: true });
   return fails;
 }
 
 await runSuite(async () => {
   const r = reporter("Theme picker: overlay bar (headless Chromium)");
-  const hotkeyFails = hotkeyChecks(r);
+  const mainFails = await mainChecks(r);
   const chromium = findChromium();
   if (!chromium) {
-    if (hotkeyFails) r.done();
+    if (mainFails) r.done();
     throw new Skip("no chromium/chrome on this machine");
   }
 

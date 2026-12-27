@@ -11,6 +11,11 @@
  *   - reload() + the directory watcher: the file on disk is re-read and re-applied to
  *     every live window without persisting; identical output is a no-op; our own
  *     writes do not bounce; "themeWatch": false switches the watcher off.
+ *   - a config file that is there but cannot be read or parsed is never written by a save,
+ *     and a reload keeps the current theme. A syntax error is reported by its place in the
+ *     file, never with the text around it.
+ *   - start-up lines (config read, active theme, unknown theme, broken file, migration) reach
+ *     claude-patches.log although its sink only exists after "ready".
  *   - the integrated titlebar's caption-button overlay: recolored to the theme's chrome
  *     color and --text-200 on every push, following mode flips and live switches; stock,
  *     a transparent window and native/bare titlebars (no overlay) are left as they were.
@@ -23,11 +28,15 @@
  *
  * Usage: node scripts/tests/core/test-theme-inherit-reload.mjs   (exit 3 = SKIP, 1 = FAIL)
  */
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
+import {
+  chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  installEngine, mkWc, pushedSpec, settle, reporter, runSuite, readJson,
+  buildInjectedModule, installEngine, mkWc, pushedSpec, settle, reporter, runSuite, readJson,
 } from "../lib/theme-engine-harness.mjs";
+import { startupLogChecks } from "../lib/startup-log.mjs";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const DEBOUNCE_SETTLE = 700; // engine debounce is 300 ms
@@ -758,6 +767,185 @@ await runSuite(async () => {
     await settle();
     r.ok(wc5.sheet().includes("transcript-bottom-backing-start") && wc5.sheet().endsWith("\n" + RULE),
        "standalone customCss appends cleanly after transparentChatComposer CSS");
+  }
+
+  // ------------------------------------------------------------------ untrusted config
+  r.section("a config file that cannot be read or parsed is never overwritten");
+  {
+    const J = JSON.stringify;
+    const good = { activeTheme: "mine", themeWatch: false, themes: { mine: { light: V("0 0% 91%"), dark: V("0 0% 9%") } } };
+    const text = "// my notes\n" + J(good, null, 2) + "\n";
+    // what is on disk, whatever the state of the file: kind, mode and bytes
+    const look = (p) => {
+      const st = statSync(p);
+      if (st.isDirectory()) return "dir " + readdirSync(p);
+      const mode = st.mode & 0o777;
+      if (mode === 0) chmodSync(p, 0o600);
+      const out = mode + " " + readFileSync(p, "utf8");
+      if (mode === 0) chmodSync(p, 0);
+      return out;
+    };
+    const asDir = (p) => { rmSync(p); mkdirSync(p); };
+    const states = [
+      ["unreadable (a directory)", asDir, (p) => "could not read " + p + ", file left unchanged: "],
+      ["syntax error", (p) => writeFileSync(p, text.replace("{", "{ oops")),
+        (p) => "syntax error in " + p + " at line 2 column 3, file left unchanged"],
+    ];
+    if (process.getuid() !== 0) states.push(["unreadable (mode 000)", (p) => chmodSync(p, 0), states[0][2]]);
+    else r.note("running as root: the mode 000 file is not tested");
+    for (const [state, spoil, why] of states) {
+      for (const file of ["claude-desktop-extra.jsonc", "claude-desktop-extra.json"]) {
+        const tag = state + ", " + file + ": ";
+        const e = installEngine({ files: { [file]: text } });
+        const p = join(e.userData, file);
+        const wc = attach(e.appEvents);
+        await settle();
+        spoil(p);
+        const disk = () => J([readdirSync(e.userData).sort(), look(p)]);
+        const was = disk();
+
+        const css = wc.sheet();
+        const rl = e.themes.reload("test");
+        await settle();
+        r.ok(rl.ok === false && /keeping the current theme$/.test(rl.error) && e.themes.active() === "mine" && wc.sheet() === css,
+          tag + "reload keeps the current theme and says so", J(rl));
+
+        for (const [what, key, save, prefix] of [
+          ["overlay", "themeOverlay", () => e.themes.setOverlay("nord"), "could not save themeOverlay: "],
+          ["backdrop", "activeBackdrop", () => e.themes.setBackdrop("off"), "could not save activeBackdrop: "],
+          ["apply", "activeTheme", () => e.themes.apply("nord"), "applied to 1 window(s) but could not save: "],
+          ["revert", "activeTheme", () => e.themes.apply(""), "reverted 1 window(s) but could not save: "],
+        ]) {
+          const at = e.diag.length;
+          const res = save();
+          await settle();
+          const reason = why(p);
+          r.ok(disk() === was, tag + what + " leaves the config folder byte for byte as it was", disk().slice(0, 200));
+          r.ok(res.ok === false && !("saved" in res) && (reason.endsWith("unchanged") ? res.error === prefix + reason
+            : res.error.startsWith(prefix + reason) && res.error.length > (prefix + reason).length),
+            tag + what + " reports that it was not saved, and why", J(res));
+          const lines = e.diag.slice(at).filter((l) => l.startsWith("[CustomThemes] " + key + " not saved: " + reason));
+          r.ok(lines.length === 1, tag + what + " logs one line with the file and the error", J(lines));
+          if (what === "apply") r.ok(e.themes.active() === "nord", tag + "the theme still applies for this session", e.themes.active());
+        }
+
+        // the file is fine again: nothing of the failure sticks
+        chmodSync(p, 0o700);
+        rmSync(p, { recursive: true });
+        writeFileSync(p, text);
+        const again = e.themes.reload("test");
+        r.ok(again.ok === true && again.changed === true && e.themes.active() === "mine", tag + "restored, a reload applies it", J(again));
+        const saved = e.themes.apply("nord");
+        r.ok(saved.ok === true && readFileSync(p, "utf8") === text.replace('"mine"', '"nord"'), tag + "restored, a save works", J(saved));
+        rmSync(e.userData, { recursive: true, force: true });
+      }
+    }
+    // Only the file that is written counts: a broken .json next to a good .jsonc does not block a save.
+    const e = installEngine({ files: { "claude-desktop-extra.jsonc": text, "claude-desktop-extra.json": "{ oops" } });
+    const res = e.themes.apply("nord");
+    r.ok(res.ok === true && readFileSync(join(e.userData, "claude-desktop-extra.jsonc"), "utf8") === text.replace('"mine"', '"nord"') &&
+      readFileSync(join(e.userData, "claude-desktop-extra.json"), "utf8") === "{ oops",
+      "a good .jsonc is still saved next to a broken .json, comments kept", J(res));
+    const none = installEngine();
+    const first = none.themes.apply("nord");
+    r.ok(first.ok === true && /"activeTheme": "nord"/.test(readFileSync(join(none.userData, "claude-desktop-extra.jsonc"), "utf8")),
+      "with no config file at all the template is still created", J(first));
+  }
+
+  // ------------------------------------------------------------------ syntax errors
+  r.section("a syntax error is reported by its place, without the file's text");
+  {
+    const J = JSON.stringify;
+    const head = "/* two\n   lines */ {\n  \"list\": [1, 2,],\n  /* x */ ";
+    for (const [label, text, where] of [
+      // V8 quotes the file here and gives no position
+      ["an unquoted value", head + '"apiKey": SECRETMARKER-1,\n  "activeTheme": "nord"\n}\n', ""],
+      // and gives a position here, counted without the comments and the trailing comma
+      ["a missing comma", head + '"apiKey": "SECRETMARKER-1" "activeTheme": "nord"\n}\n', " at line 4 column 38"],
+      ["an unterminated string", head + '"apiKey": "SECRETMARKER-1,\n  "activeTheme": "nord"\n}\n', " at line 4 column 37"],
+    ]) {
+      const e = installEngine({ files: { "claude-desktop-extra.jsonc": text } });
+      const p = join(e.userData, "claude-desktop-extra.jsonc");
+      const T = e.themes;
+      const results = [T.reload("test"), T.apply("nord"), T.apply(""), T.setOverlay("nord"), T.setBackdrop("off")];
+      const said = [...e.diag, ...results.map(J)];
+      r.ok(results.every((x) => x.ok === false) && !said.some((l) => /SECRET|MARKER|apiKey|\n/.test(l)),
+        label + ": neither a log line nor a result quotes the file", J(said.filter((l) => /SECRET|MARKER|apiKey|\n/.test(l))));
+      r.ok(e.diag.filter((l) => l.includes("Error parsing")).every((l) => l === "[CustomThemes] Error parsing " + p + ": syntax error" + where) &&
+        e.diag.some((l) => l.includes("Error parsing")), label + ": the log line says where", e.diag.find((l) => l.includes("Error parsing")));
+      r.ok(results.slice(1).every((x) => x.error.endsWith("syntax error in " + p + where + ", file left unchanged")),
+        label + ": and so do the four failed saves", J(results.slice(1)));
+    }
+
+    // How V8 versions word it; the text of the file is the same each time.
+    const e = installEngine({ files: { "claude-desktop-extra.jsonc": "// c\n{\n  x\n}\n" } });
+    for (const [message, where] of [
+      ["Unexpected token x in JSON at position 5", " at line 3 column 3"],
+      ["Expected property name or '}' in JSON at position 5 (line 3 column 3)", " at line 3 column 3"],
+      ["Unexpected token at line 7 column 9", " at line 7 column 9"],
+      ["Bad thing in JSON at position 999", " at line 5 column 1"],
+      ["Unexpected end of JSON input", ""],
+      ['Unexpected token \'x\', "x at position 5 SECRETMARKER" is not valid JSON', ""],
+    ]) {
+      const at = e.diag.length, parse = JSON.parse;
+      JSON.parse = () => { throw new SyntaxError(message); };
+      try { e.themes.reload("test"); } finally { JSON.parse = parse; }
+      const lines = e.diag.slice(at).filter((l) => l.includes("Error parsing"));
+      r.ok(lines.length === 1 && lines[0].endsWith(".jsonc: syntax error" + where), "worded as: " + message, J(lines));
+    }
+  }
+
+  // ------------------------------------------------------------------ start-up log
+  r.section("start-up log lines reach claude-patches.log once its sink exists");
+  {
+    const source = readFileSync(buildInjectedModule(), "utf8");
+    const base = { themeWatch: false, themes: { "harness-a": { light: V("0 0% 99%"), dark: V("0 0% 3%") } } };
+    const line = (n) => "dom-ready hook error: page " + n + ";";
+    const NO_FILE = /^\[CustomThemes\] No config file found \(claude-desktop-extra\.json\/\.jsonc\); registry installed/;
+    for (const [label, name, text, startup, absent] of [
+      ["active theme", "claude-desktop-extra.jsonc", JSON.stringify({ ...base, activeTheme: "harness-a" }),
+        [/Reading config: /, /Active theme: harness-a$/, /Loaded custom theme 'harness-a'/]],
+      ["unknown theme", "claude-desktop-extra.jsonc", JSON.stringify({ ...base, activeTheme: "nope" }),
+        [/Reading config: /, /Active theme: nope$/, /^\[CustomThemes\] THEME NOT FOUND: 'nope'$/, /Valid built-in names: /]],
+      ["broken config", "claude-desktop-extra.jsonc", "{ broken",
+        [/Reading config: /, /Error parsing .*claude-desktop-extra\.jsonc: /], NO_FILE],
+      // a directory of that name fails to read for every user, root included
+      ["unreadable config", "claude-desktop-extra.jsonc", null,
+        [/Reading config: /, /Error reading .*claude-desktop-extra\.jsonc: EISDIR/], NO_FILE],
+      // a broken drop-in theme is not the config file: there is still none
+      ["no config file", "themes.d/bad.json", "{ broken",
+        [/Reading config: /, /Error parsing .*bad\.json: /, NO_FILE]],
+      ["no config file, unreadable theme", "themes.d/bad.json", null,
+        [/Reading config: /, /Error reading .*bad\.json: EISDIR/, NO_FILE]],
+      ["migrated config", "claude-desktop-bin.jsonc", JSON.stringify({ ...base, activeTheme: "harness-a" }),
+        [/migrated claude-desktop-bin\.jsonc -> claude-desktop-extra\.jsonc/, /Reading config: /]],
+    ]) {
+      const userData = mkdtempSync(join(tmpdir(), "cdb-startlog-"));
+      mkdirSync(join(userData, "themes.d"));
+      if (text === null) mkdirSync(join(userData, name));
+      else writeFileSync(join(userData, name), text);
+      let hook;
+      await startupLogChecks(r.ok, {
+        label, source, startup, absent, line,
+        electron: () => {
+          // every boot is a first start: the migration target is ours to remove
+          if (name !== "claude-desktop-extra.jsonc") rmSync(join(userData, "claude-desktop-extra.jsonc"), { force: true });
+          return {
+            app: { getPath: () => userData, on: (e, f) => { if (e === "web-contents-created") hook = f; } },
+            nativeTheme: { shouldUseDarkColors: false, on() {} }, BrowserWindow: { fromWebContents: () => null },
+          };
+        },
+        // a run-time line that needs no theme: the dom-ready hook reports a failing page
+        trigger: (b, n) => {
+          b.hook ??= hook;
+          const wc = mkWc();
+          wc.getURL = () => { throw new Error("page " + n + ";"); };
+          b.hook({}, wc);
+          wc.fire("dom-ready");
+        },
+      });
+      rmSync(userData, { recursive: true, force: true });
+    }
   }
 
   r.done();
