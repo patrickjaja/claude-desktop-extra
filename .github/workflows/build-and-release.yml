@@ -1966,7 +1966,9 @@ jobs:
           cat .SRCINFO
           # The PKGBUILD derives its tag and URLs itself: they must name the
           # assets of the release this run publishes.
-          BASE="https://github.com/${REPO}/releases/download/${TAG}/claude-desktop-${VERSION}-${PKGREL}"
+          # A PR build's tag ends in -pr so no release job could publish over a real tag; the PKGBUILD cannot know that suffix.
+          EXPECT_TAG="${TAG%-pr}"
+          BASE="https://github.com/${REPO}/releases/download/${EXPECT_TAG}/claude-desktop-${VERSION}-${PKGREL}"
           for line in "source_x86_64 = ${BASE}-linux.tar.gz" "source_aarch64 = ${BASE}-linux-aarch64.tar.gz"; do
             grep -qxF $'\t'"$line" .SRCINFO \
               || { echo "::error::.SRCINFO does not contain '$line' - the PKGBUILD points at another URL than the release asset"; exit 1; }
