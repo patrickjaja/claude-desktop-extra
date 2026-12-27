@@ -110,9 +110,10 @@
   // write (F8, F9 and F7 on GNOME). dictate, talk (Speak) and card (Type), each one
   // key that is held: RightCtrl, RightShift, RightAlt, LeftCtrl, LeftShift, LeftAlt,
   // two of them ("RightCtrl+RightShift"), F1 to F24, Pause, ScrollLock, Insert or
-  // Menu. GNOME takes function keys and combinations ("Ctrl+Alt+D") only. A key that
-  // a desktop cannot use counts as not set there. Set them in Settings -> Extra ->
-  // Custom Shortcuts; a key set HERE wins and locks its row.
+  // Menu; on KDE Plasma and GNOME also a combination ("Ctrl+Space"). GNOME takes
+  // function keys and combinations only. A key that a desktop cannot use counts as not
+  // set there. Set them in Settings -> Extra -> Custom Shortcuts; a key set HERE wins
+  // and locks its row.
   // "customShortcuts": { "holdKeys": { "dictate": "F8", "card": "F9" } },
 
   // autoArchiveMergeDelayMinutes: hold upstream's PR auto-archive this many

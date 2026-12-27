@@ -92,7 +92,7 @@ The command needs **Enable custom shortcuts** to be on, but no key in the settin
 Three rows, Dictate, Speak and Type, for the keys you hold in Claude Desktop Extra's version of Quick write. What each desktop can use, and the limits, are in [Your own keys](quick-write.md#your-own-keys).
 
 - **No switch.** Quick write always has a key and is turned on in its own settings, so **Enable custom shortcuts** has no effect here. If you set nothing, the keys chosen in Anthropic's menus count, or F8, F9 and F7 on GNOME.
-- **Recording:** click a row, press the key and let go. It takes one key, also `Ctrl`, `Shift` or `Alt` alone, or two of those, and tells left from right. GNOME takes function keys and combinations instead. `Escape` cancels, `Backspace` or the `×` goes back to the default. While you record, Quick write gives its keys back, so that you can also record the key in use.
+- **Recording:** click a row, press the key and let go. It takes one key, also `Ctrl`, `Shift` or `Alt` alone, or two of those, and tells left from right. KDE Plasma also takes combinations such as `Ctrl+Space`. GNOME takes function keys and combinations only. `Escape` cancels, `Backspace` or the `×` goes back to the default. While you record, Quick write gives its keys back, so that you can also record the key in use.
 - **Read only** on X11 and where Anthropic's version runs: the rows show the keys of Anthropic's menus. A key of your own that is stored for another desktop can be removed there.
 - **Conflicts:** a key of another mode, of a custom shortcut, of Quick Entry or of Claude's dictation is refused, and a custom shortcut cannot take a Quick write key. A key that your desktop or another app has is reported in the row, where the desktop tells. On Hyprland with an `hyprland.conf` that includes a binding inside a submap, for example: F8 is already used by your Hyprland configuration ("x" in the submap "resize"). Pick another key.
 - **GNOME:** the rows change first; **Apply (GNOME asks once)** opens GNOME's window for all of them.
@@ -204,7 +204,7 @@ Settings are saved per profile under `customShortcuts` in `~/.config/Claude/clau
 ```
 
 - Setting `"customShortcuts": false` in `.jsonc` disables and locks the entire feature and all bindings.
-- `holdKeys` values: `RightCtrl`, `RightShift`, `RightAlt`, `LeftCtrl`, `LeftShift`, `LeftAlt`, two of them with `+`, `F1` to `F24`, `Pause`, `ScrollLock`, `Insert`, `Menu`, and on GNOME also combinations such as `Ctrl+Alt+D`. A key a desktop cannot use counts as not set there. `"customShortcuts": false` means the default keys, locked. A key in the `.jsonc` locks its row only.
+- `holdKeys` values: `RightCtrl`, `RightShift`, `RightAlt`, `LeftCtrl`, `LeftShift`, `LeftAlt`, two of them with `+`, `F1` to `F24`, `Pause`, `ScrollLock`, `Insert`, `Menu`, and on KDE Plasma and GNOME also combinations such as `Ctrl+Space` or `Ctrl+Alt+D`. A key a desktop cannot use counts as not set there. `"customShortcuts": false` means the default keys, locked. A key in the `.jsonc` locks its row only.
 - Setting only `"bindings"` in `.jsonc` locks only those specific action rows while leaving the master switch editable.
 
 ## Implementation files

@@ -12,7 +12,7 @@ Turn Quick write on in **Settings -> Desktop app -> Quick write -> Dictate anywh
 | Speak ("Write for me") | hold Right Ctrl + Right Shift | hold F9 | a spoken request, which can rewrite the selected text |
 | Type ("Write for me") | hold Right Alt | hold F7 | a small card for a typed request |
 
-The keys are chosen in the same settings section, as on X11. With this package's version you can also use other keys, for example F8 or Left Alt: see [Your own keys](#your-own-keys).
+The keys are chosen in the same settings section, as on X11. With this package's version you can also use other keys, for example F8, Left Alt or, on KDE Plasma, Ctrl+Space: see [Your own keys](#your-own-keys).
 
 ## Where it works
 
@@ -133,16 +133,17 @@ These keys are for this package's version. On X11, and where you chose Anthropic
 | Desktop | Ctrl, Shift or Alt, left or right, or two of them | F1 to F10, Pause, Scroll Lock, Insert, Menu | Combinations such as Ctrl+Alt+D |
 |---|---|---|---|
 | sway, Hyprland | yes, apps still get them | yes, apps do not get the key | no |
-| KDE Plasma | yes, apps still get them | yes, apps do not get the key | no |
+| KDE Plasma | yes, apps still get them | yes, apps do not get the key | yes, such as Ctrl+Space: hold it, let go to stop; apps do not get it |
 | Umbriel, Wayfire | yes, but apps do not see the key pressed on its own; on Wayfire no pairs with Right Alt | yes, apps do not get the key; on Wayfire from 0.11 on | no |
 | GNOME | no, GNOME does not report their release | yes, apps do not get the key | yes: press to start, press again to stop |
 
 - "Apps do not get the key" holds while Quick write is on, in all apps.
 - F5, F11 and F12 are left to your apps. F13 to F24 work on sway, Hyprland and Wayfire 0.11, not on GNOME, KDE Plasma and Umbriel.
+- **Combinations on KDE Plasma** are Ctrl, Alt or Super, also together and with Shift, plus one more key: Ctrl+Space, Super+Space, Ctrl+Alt+A. Record one like any other key. Not possible: Shift with a digit or a sign, Ctrl+Alt+F1 to F12, and what apps need themselves, such as Ctrl+C or Ctrl+V. When you are done, let go of the whole combination: the text is typed with Ctrl+V, and a key that is still down would make another shortcut of it.
 - A **left** Ctrl, Shift or Alt is also part of your normal shortcuts. If you hold it longer than a moment, Quick write starts; the next key cancels it.
-- **KDE Plasma up to 6.8.3:** if you type a letter while you hold a function key, the dictation ends there and is written. It is not cancelled. From 6.8.4 on a letter cancels: when you let go of the function key, or about three seconds after the letter if you keep holding it. A letter typed less than a second after the press, or right before the release, can go unnoticed, and so does every letter when key repetition is off in KDE's keyboard settings. Escape cancels in all versions.
-- **KDE Plasma, a function key in a window that takes all shortcuts** (a virtual machine, a remote desktop): KDE does not tell when you let go of the key there. Quick write ends such a hold by itself after about three seconds, also when you still hold the key. What you said is written if that window came to the front while you were holding the key, otherwise it is dropped. With key repetition off, such a hold can last up to two minutes. Ctrl, Shift and Alt as hold keys are not affected.
-- **KDE Plasma** without "Legacy X11 App Support" for Ctrl, Shift and Alt: a function key works without that [setup step](#setup-steps). The rows then say that the default keys cannot be held.
+- **KDE Plasma up to 6.8.3:** if you type a letter while you hold a function key or a combination, the dictation ends there and is written. It is not cancelled. From 6.8.4 on a letter cancels: when you let go of the function key, or about three seconds after the letter if you keep holding it. A letter typed less than a second after the press, or right before the release, can go unnoticed, and so does every letter when key repetition is off in KDE's keyboard settings. With a combination, a letter cancels when Ctrl or Alt is part of it; with Super alone it can end the dictation instead. Escape cancels in all versions.
+- **KDE Plasma, a function key or a combination in a window that takes all shortcuts** (a virtual machine, a remote desktop): KDE does not tell when you let go of the key there. Quick write ends such a hold by itself after about three seconds, also when you still hold the key. What you said is written if that window came to the front while you were holding the key, otherwise it is dropped. With key repetition off, such a hold can last up to two minutes. Ctrl, Shift and Alt as hold keys are not affected.
+- **KDE Plasma** without "Legacy X11 App Support" for Ctrl, Shift and Alt: a function key or a combination works without that [setup step](#setup-steps). The rows then say that the default keys cannot be held.
 - **Hyprland with an `hyprland.conf`:** a function key that one of your own bindings uses without Ctrl, Shift, Alt or Super is refused, also when that binding is inside a submap. The row names the binding and the submap. If you add such a binding with `hyprctl keyword` while Quick write is on, the key does nothing in your apps until Hyprland reloads its configuration.
 - **Wayfire:** while you hold a function key, your own Wayfire shortcuts do nothing, and Escape cancels but also reaches your app. If two [profiles](profiles.md) use the same function key, only one of them gets it.
 - **sway:** apps do not get a function key from [Computer Use](computer-use.md) either.
@@ -196,13 +197,13 @@ This and the following sections are about this package's version. Umbriel and Wa
 
 | | sway | Hyprland | KDE Plasma | GNOME |
 |---|---|---|---|---|
-| Hold keys | temporary sway key bindings | temporary Hyprland key bindings | KDE passes Ctrl, Shift and Alt to X11 apps; Claude only listens. A function key is a KDE shortcut | shortcuts that you confirm in GNOME's window |
+| Hold keys | temporary sway key bindings | temporary Hyprland key bindings | KDE passes Ctrl, Shift and Alt to X11 apps; Claude only listens. A function key or a combination is a KDE shortcut | shortcuts that you confirm in GNOME's window |
 | Typing the text | clipboard plus Ctrl+V | clipboard plus Ctrl+V | clipboard plus Ctrl+V, after one consent in KDE | clipboard plus Ctrl+V, after one consent in GNOME |
 | Listening bar | placed by window rules, does not take focus | placed by window rules, does not take focus | placed by a small KWin script, does not take focus | a small X11 window of its own process, does not take focus |
 | Cards | take Enter, Tab and Escape from the app under them | the same | the same | have the keyboard while they ask something |
 | Field check | accessibility interface | accessibility interface | accessibility interface | accessibility interface |
 
-Your own key bindings and settings files are not edited, and a key you already bound in your sway or Hyprland configuration is left to you. The keys you hold still reach the app under them: Right Ctrl + C still copies. Exceptions: a function key, any key on GNOME, and the key pressed on its own on [Umbriel and Wayfire](#umbriel-and-wayfire) do not reach your apps. The bindings and window rules exist only while Quick write runs, apart from the leftovers listed under the limits.
+Your own key bindings and settings files are not edited, and a key you already bound in your sway or Hyprland configuration is left to you. The keys you hold still reach the app under them: Right Ctrl + C still copies. Exceptions: a function key, a combination on KDE Plasma, any key on GNOME, and the key pressed on its own on [Umbriel and Wayfire](#umbriel-and-wayfire) do not reach your apps. The bindings and window rules exist only while Quick write runs, apart from the leftovers listed under the limits.
 
 `Escape` cancels a running Quick write (on GNOME only an open card, see [there](#quick-write-on-gnome)). If another app owns `Escape`, or you want a key that drops the text at every stage, set your own: [Cancel Quick write](custom-shortcuts.md#cancel-quick-write).
 
@@ -293,7 +294,7 @@ More limits: [sway](#quick-write-on-sway), [GNOME](#quick-write-on-gnome), [Umbr
 
 - The bar is not visible above a fullscreen window.
 - With KDE's default setting, typing a letter cancels the hold with Right Ctrl, but not with Right Shift, and with Right Alt only if that key is not AltGr. Claude does not change this to "all keys", because that would show every keystroke to every X11 app.
-- If KDE is set to pass no keys to X11 apps, only a function key can be the hold key ([Your own keys](#your-own-keys)). See also the setup steps.
+- If KDE is set to pass no keys to X11 apps, only a function key or a combination can be the hold key ([Your own keys](#your-own-keys)). See also the setup steps.
 - If the screen locks while you hold Ctrl, Shift or Alt as the Quick write key, the first hold after unlocking does nothing.
 - KDE's accessibility support is on while Quick write runs.
 

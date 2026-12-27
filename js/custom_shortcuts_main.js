@@ -429,7 +429,7 @@
   // --- Quick write hold keys: names -----------------------------------------
   // A key that is held is no accelerator: it can be a modifier alone, and left and
   // right are two keys. Stored: RightCtrl, RightCtrl+RightShift, F8, ScrollLock; on a
-  // desktop that takes combinations also Ctrl+Alt+D. `name` is the same key in the
+  // desktop that takes combinations also Ctrl+Space or Ctrl+Alt+D. `name` is the same key in the
   // helpers' requests, where upstream's names are the base (right-control). Both are read.
 
   var HOLD_ROLES = [
@@ -1700,7 +1700,7 @@
   // Why this desktop cannot have the key, "" when it can.
   function holdClassError(p, hk, desktop) {
     if (own(hk.classes, p.cls)) return "";
-    if (p.cls === "chord") return "A hold key is one key, or two modifiers. Release of a combination is not reported reliably.";
+    if (p.cls === "chord") return desktop + " cannot use combinations as a hold key. Use one key, or two modifiers such as Right Ctrl and Right Shift.";
     if (p.cls === "function-high") return desktop + " does not know this key by name. Use a key from F1 to F10.";
     if (p.cls === "function") return desktop === "Wayfire" ? "Function keys need Wayfire 0.11 or newer. Use a modifier such as Right Ctrl." : desktop + " cannot use this key. Use a modifier such as Right Ctrl.";
     return desktop + " does not report when this key is released. Use a function key.";
@@ -2053,7 +2053,9 @@
       if (!p.ok) return { ok: false, error: p.error };
       if (!p.empty) {
         if (p.accel && RESERVED_CHORDS.has(p.accel)) return { ok: false, error: "\"" + p.label + "\" is reserved for standard app or editing shortcuts" };
-        var why = holdClassError(p, hk, h.desktop) || holdConflict(role.id, p, h, cfg);
+        var chord = st.desktopKey === "kde" && p.cls === "chord" ? parseAccelerator(p.accel, true) : null;
+        var why = holdClassError(p, hk, h.desktop) || holdConflict(role.id, p, h, cfg) ||
+          (chord ? kdeCannotDeliver({ parsed: chord, digitShifted: digitShifted[chord.key] === true }) : "");
         if (why) return { ok: false, error: why };
         // Stored for another mode that has another key here (GNOME): both would be the
         // same key on the next desktop. A waiting change of that mode replaces it.

@@ -1464,7 +1464,7 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
   ok(![...t.h.registeredGlobals.keys(), ...t.h.electronCalls].some((k) => /F8|Alt$/.test(k)), "no hold key is ever registered as a shortcut", JSON.stringify(t.h.electronCalls));
   ok(!(await t.h.api.trigger("dictate", "cli")).ok && !(await t.h.api.trigger("hold-dictate", "cli")).ok, "--trigger-shortcut knows no hold key");
   // Conflicts, both ways.
-  for (const [role, key, why] of [["talk", "F8", /^F8 is already the key for Dictate\.$/], ["talk", "LeftAlt", /already the key for Type/], ["dictate", "right-control+right-shift", /already the key for Speak/], ["talk", "F5", /reserved/], ["talk", "F12", /reserved/], ["talk", "Ctrl+Alt+D", /one key, or two modifiers/], ["talk", "D", /for typing/]]) {
+  for (const [role, key, why] of [["talk", "F8", /^F8 is already the key for Dictate\.$/], ["talk", "LeftAlt", /already the key for Type/], ["dictate", "right-control+right-shift", /already the key for Speak/], ["talk", "F5", /reserved/], ["talk", "F12", /reserved/], ["talk", "Ctrl+Alt+D", /^sway cannot use combinations as a hold key\. Use one key/], ["talk", "D", /for typing/]]) {
     const x = await t.call("hold-bind", role, key);
     ok(!x.ok && why.test(x.error), "refused: " + role + " on " + key, x.error);
   }
@@ -1543,6 +1543,18 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
   // KDE: what a letter does to a function key, in the helper's words.
   const KN = "Typing a letter while you hold a function key ends Quick write there instead of cancelling it.";
   const KW = "While a virtual machine or remote desktop window has the keyboard, a held function key may count as released.";
+  const kc = await open({ classes: { ...FULL, chord: "taken" }, notes: ["Typing a letter while you hold a function key or a combination ends Quick write there instead of cancelling it.", "Other."], st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland" });
+  const cs = await kc.call("hold-bind", "dictate", "LeftCtrl+Space");
+  ok(cs.ok && sameJson(kc.disk().holdKeys, { dictate: "Ctrl+Space" }) && sameJson(kc.h.api.holdKeys().dictate, { name: "ctrl+space", cls: "chord", label: "Ctrl+Space" }), "KDE: Ctrl+Space as recorded, stored without a side", JSON.stringify(kc.disk()));
+  const cr = (await kc.rows()).dictate;
+  ok(cr.key === "Ctrl+Space" && !cr.error && /Apps do not get Ctrl\+Space while Quick write is on\./.test(cr.note) && /or a combination ends Quick write/.test(cr.note), "... its row says what it costs", cr.note);
+  for (const [role, key, why] of [["talk", "Ctrl+Space", /already the key for Dictate/], ["talk", "RightCtrl+V", /reserved/], ["talk", "LeftShift+Space", /Shift alone/], ["talk", "LeftCtrl+LeftShift+1", /Shift with a digit or sign/], ["talk", "LeftCtrl+LeftAlt+F2", /text console/]]) {
+    const x = await kc.call("hold-bind", role, key);
+    ok(!x.ok && why.test(x.error), "KDE refuses " + key, x.error);
+  }
+  for (const [role, key] of [["talk", "LeftCtrl+LeftShift+Space"], ["card", "LeftCtrl+LeftAlt+A"], ["dictate", "Super+Space"]]) ok((await kc.call("hold-bind", role, key)).ok, "KDE takes " + key);
+  ok(!(await kc.call("bind", "readAloud", "Ctrl+Alt+A")).ok, "a custom shortcut cannot take it as well");
+  kc.close();
   const k = await open({ classes: FULL, notes: [KN, KW, "Other."], st: { desktop: "kde", desktopKey: "kde" } }, { desktop: "KDE", sessionType: "wayland", seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } });
   r = await k.rows();
   ok(r.dictate.note.includes(KN) && r.dictate.note.includes(KW) && !r.dictate.note.includes("Other.") && !r.card.note.includes(KN) && !r.card.note.includes(KW), "KDE: the row of a function key carries the helper's notes on letters and on windows that take all keys, the others do not");
