@@ -1481,6 +1481,9 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const opper = r.presets.find((x) => x.id === "opper");
   ok(opper && opper.baseUrl === "https://eu.gw.opper.ai" && opper.modelsUrl === "https://eu.gw.opper.ai/v1/models",
      "the Opper preset: EU gateway, its model list on the same host");
+  const tr = r.presets.find((x) => x.id === "trustedrouter");
+  ok(tr && tr.baseUrl === "https://api.trustedrouter.com" && new URL(tr.modelsUrl).origin === tr.baseUrl && new URL(tr.modelsUrl).pathname === "/v1/models",
+     "the TrustedRouter preset: its model list on the same host");
   const oc = r.presets.find((x) => x.id === "opencode");
   const ocGo = r.presets.find((x) => x.id === "opencode-go");
   ok(oc && oc.label === "OpenCode Console (Zen)" && oc.baseUrl === "https://opencode.ai/inference/anthropic" &&
@@ -1983,6 +1986,58 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(r.ok === true && !("preset" in ocMovedJson) && !("sessionHeader" in ocMovedJson) &&
      !("userAgent" in ocMovedJson) && !("stripBillingHeader" in ocMovedJson),
      "moving opencode-go baseUrl off-host detaches preset and cleans empty/false overrides from .json: " + JSON.stringify(ocMovedJson));
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- a preset's fixed headers and public model list (TrustedRouter) ------------------
+{
+  const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
+  switchOn(dir);
+  const { h, sandbox } = load(dir);
+  const routes = () => gwRoutes(sandbox);
+  const keyHeaders = (c) => Object.keys(c.init.headers).filter((k) => /^(x-api-key|authorization)$/i.test(k));
+  let r = await h["cdb-cm:config-read"](okSenderEv);
+  const tr = r.presets.find((x) => x.id === "trustedrouter");
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "tr", baseUrl: tr.baseUrl, apiKey: "sk-tr-1234567890", preset: "trustedrouter", modelsUrl: tr.modelsUrl });
+  // The list in its real shape: context_length as a number, null when unknown.
+  sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ object: "list", data: [
+    { id: "trustedrouter/auto", name: "TrustedRouter Auto", context_length: 1050000, architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] } },
+    { id: "moonshotai/kimi-k2.6", name: "Kimi K2.6", context_length: 262144, architecture: { input_modalities: ["text"], output_modalities: ["text"] } },
+    { id: "vendor/unknown", name: "Unknown", context_length: null }] }), { status: 200 }));
+  r = await h["cdb-cm:models-list"](okSenderEv, "tr");
+  ok(r.ok === true && r.source === tr.modelsUrl && r.models.map((m) => m.id + "=" + (m.context || "")).join(",") ===
+     "trustedrouter/auto=1m,moonshotai/kimi-k2.6=200k,vendor/unknown=", "TrustedRouter's list gives ids and context sizes: " + JSON.stringify(r));
+  ok(sandbox.__fetchCalls.length === 1 && keyHeaders(sandbox.__fetchCalls[0]).length === 0, "the public list is asked once, without the key");
+  await h["cdb-cm:model-set"](okSenderEv, "tr", { id: "trustedrouter/auto" });
+  sandbox.__fetchCalls.length = 0;
+  sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ id: "msg" }), { status: 200 }));
+  await h["cdb-cm:provider-test"](okSenderEv, "tr");
+  ok(sandbox.__fetchCalls[0].url === "https://api.trustedrouter.com/v1/messages" && sandbox.__fetchCalls[0].init.headers["x-api-key"] === "sk-tr-1234567890" &&
+     sandbox.__fetchCalls[0].init.headers["X-Title"] === "claude-desktop-extra", "a Messages request carries the key and the preset's X-Title");
+  ok(routes().providers[0].headers["X-Title"] === "claude-desktop-extra", "the preset's X-Title reaches the gateway's routes");
+  // Another provider, and this one moved to another host, get none of it.
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "or", baseUrl: "https://openrouter.ai/api", apiKey: "sk-or-1234567890", preset: "openrouter" });
+  await h["cdb-cm:model-set"](okSenderEv, "or", { id: "m1" });
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "tr", baseUrl: "https://gw.example", apiKey: "sk-gw-1234567890", modelsUrl: "" });
+  ok(routes().providers.length === 2 && routes().providers.every((p) => !p.headers), "no other provider or host gets the header: " + JSON.stringify(routes().providers.map((p) => [p.id, p.headers])));
+  rmSync(dir, { recursive: true, force: true });
+}
+{
+  // Hand-written in the .jsonc: `headers` replaces the preset's; the preset named on another host gives neither its header nor its keyless list.
+  const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), `{ "customModels": { "enabled": true, "providers": [
+    { "id": "quiet", "baseUrl": "https://api.trustedrouter.com", "apiKey": "sk-tr-1234567890", "preset": "trustedrouter", "headers": {}, "models": [{ "id": "m1" }] },
+    { "id": "moved", "baseUrl": "https://gw.example", "apiKey": "sk-gw-1234567890", "preset": "trustedrouter", "models": [{ "id": "m2" }] }] } }`);
+  const { h, sandbox } = load(dir);
+  sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ data: [{ id: "m1" }] }), { status: 200 }));
+  for (const id of ["quiet", "moved"]) {
+    await h["cdb-cm:provider-test"](okSenderEv, id);
+    await h["cdb-cm:models-list"](okSenderEv, id);
+  }
+  const calls = sandbox.__fetchCalls;
+  ok(calls.length === 4 && calls.every((c) => !("X-Title" in c.init.headers)), "an empty headers object and another host both leave X-Title out");
+  ok(!("x-api-key" in calls[1].init.headers) && calls[3].url === "https://gw.example/v1/models" && calls[3].init.headers["x-api-key"] === "sk-gw-1234567890",
+     "only the preset's own host is listed without the key: " + JSON.stringify([calls[1].url, calls[3].url]));
   rmSync(dir, { recursive: true, force: true });
 }
 {

@@ -2,6 +2,12 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-28
+
+### Custom models: TrustedRouter preset
+
+- **Add a provider** offers **TrustedRouter**: base URL `https://api.trustedrouter.com`, with **Fetch models** reading its public model list, context sizes included, without the key. Requests to it carry `X-Title: claude-desktop-extra` ([details](docs/custom-models.md#what-reaches-the-provider)).
+
 ## 2026-12-27
 
 ### Dictation waveform on native Wayland (#408)
