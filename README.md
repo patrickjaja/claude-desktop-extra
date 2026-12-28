@@ -22,9 +22,10 @@ Everything else - Chat, Cowork, Claude Code, Browser Tools, 3P inference - is An
 | Debian / Ubuntu | `curl -fsSL https://patrickjaja.github.io/claude-desktop-extra/install.sh \| sudo bash && sudo apt install claude-desktop-extra` |
 | Fedora / RHEL | `curl -fsSL https://patrickjaja.github.io/claude-desktop-extra/install-rpm.sh \| sudo bash && sudo dnf install claude-desktop-extra` |
 | NixOS / Nix | `nix run github:patrickjaja/claude-desktop-extra` |
+| Gentoo (community-maintained) | `emerge --ask app-misc/claude-desktop-extra` from the [hossie overlay](https://github.com/daugustin/gentoo-overlay) ([setup](#gentoo-community-overlay)) |
 | Any distro | [AppImage from the latest release](https://github.com/patrickjaja/claude-desktop-extra/releases/latest) |
 
-x86_64 and aarch64 are supported everywhere except Nix (x86_64 only). **Cowork** has two backends: cloud Cowork needs no KVM (for desktop tools this computer needs a TPM device key), and the optional local Cowork VM needs QEMU/KVM. See [Cowork setup](#cowork-setup-needs-devkvm). Details per distro:
+x86_64 and aarch64 are supported everywhere except Nix and the Gentoo overlay (x86_64 only). **Cowork** has two backends: cloud Cowork needs no KVM (for desktop tools this computer needs a TPM device key), and the optional local Cowork VM needs QEMU/KVM. See [Cowork setup](#cowork-setup-needs-devkvm). Details per distro:
 
 <a name="arch-linux--manjaro-pacman-repository"></a>
 <a id="install-pacman"></a>
@@ -124,6 +125,31 @@ Try it with `nix run github:patrickjaja/claude-desktop-extra`, install with `nix
 Local Cowork VM tools (`qemu`, `virtiofsd`, OVMF) are baked into the closure (`.override { qemu = null; }` drops them). Host steps: `programs.claude-desktop-extra.kvmAccess.enable = true;` (or `users.users.<you>.extraGroups = [ "kvm" ];`) for the local VM and, outside GNOME, `services.gnome.gnome-keyring.enable = true;` to keep sign-in. Computer Use needs no extra packages, see [Computer Use dependencies](docs/computer-use-dependencies.md#nixos).
 
 A background display for Claude: `programs.claude-desktop-extra.backgroundDisplay = { enable = true; user = "<you>"; };` runs a headless sway as a user service (started at boot), with a browser for Claude in Chrome, a TPM-sealed keyring and optional wayvnc; Computer Use can target it too. See [NixOS background display](docs/nixos-background-display.md).
+</details>
+
+<a name="gentoo-community-overlay"></a>
+<a id="install-gentoo"></a>
+<details>
+<summary><b>Gentoo (community-maintained overlay)</b></summary>
+
+The [`app-misc/claude-desktop-extra`](https://github.com/daugustin/gentoo-overlay/tree/master/app-misc/claude-desktop-extra) ebuild lives in the [hossie overlay](https://github.com/daugustin/gentoo-overlay), which is in the official Gentoo overlay list. It repackages this project's release tarball (no compiling). It is maintained by [@daugustin](https://github.com/daugustin), not by this project, so new releases can arrive there a little later; report ebuild problems [in the overlay](https://github.com/daugustin/gentoo-overlay/issues). x86_64 only.
+
+As root:
+
+```bash
+emerge --ask --noreplace app-eselect/eselect-repository dev-vcs/git
+eselect repository enable hossie
+emaint sync -r hossie
+
+# testing keyword and Anthropic's license
+mkdir -p /etc/portage/package.accept_keywords /etc/portage/package.license
+echo "app-misc/claude-desktop-extra ~amd64" >> /etc/portage/package.accept_keywords/claude-desktop-extra
+echo "app-misc/claude-desktop-extra Anthropic-TOS" >> /etc/portage/package.license/claude-desktop-extra
+
+emerge --ask app-misc/claude-desktop-extra
+```
+
+Updates arrive with your regular `emerge --sync` and world update. The `cowork` USE flag (off by default) pulls in QEMU and virtiofsd for the local Cowork VM; the remaining step is Settings -> Extra -> Cowork (Linux) -> Enable KVM access, or the `kvm` group ([Cowork setup](docs/cowork.md)).
 </details>
 
 <a name="appimage-any-distro"></a>
