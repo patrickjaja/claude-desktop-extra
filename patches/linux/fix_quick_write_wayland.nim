@@ -8,8 +8,8 @@
 # to 50 through a GNOME Shell extension, KDE through the desktop portals), which
 # waits for the rollout flag 3834698282. It serves no other desktop.
 # On the desktops where js/quick_write_wayland.js has a bridge (provides(): sway,
-# Hyprland, Umbriel, Wayfire, KDE Plasma 6.6+, GNOME 48+) this patch hands the controller that module's native
-# object instead (a `<bridge> quick-write` child for keys, focus, field probe,
+# Hyprland, Umbriel, Wayfire, niri 26.12+, KDE Plasma 6.6+, GNOME 48+) this patch
+# hands the controller that module's native object instead (a `<bridge> quick-write` child for keys, focus, field probe,
 # paste and clipboard; microphone, speech and muting other sound stay with
 # claude-native). Exactly
 # one route runs: the module decides once, in native(), by the user's choice

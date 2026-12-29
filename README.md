@@ -306,9 +306,9 @@ Hold a key in any app, speak, and Claude types the text at your cursor. Anthropi
 | Wayland: KDE Plasma 6.6+ | **your choice**: this package (default) or Anthropic |
 | Wayland: GNOME 48 to 50 | **your choice**: Anthropic (default) or this package |
 | Wayland: GNOME 51+ | this package |
-| Wayland: sway, Hyprland, Umbriel, Wayfire | this package |
+| Wayland: sway, Hyprland, Umbriel, Wayfire, niri 26.12+ | this package |
 | Wayland: GNOME 46 and 47, KDE Plasma below 6.6 | Anthropic |
-| Wayland: niri, COSMIC, others | nobody |
+| Wayland: COSMIC, others | nobody |
 
 Anthropic's version on Wayland runs when Anthropic has switched it on for your account, or you [switch it on early](docs/quick-write.md#switching-anthropics-version-on-early).
 

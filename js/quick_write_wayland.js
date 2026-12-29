@@ -4,7 +4,8 @@
   // Upstream's Quick write (internal name sableOtter) talks to ONE native
   // object, @ant/claude-native, whose sableOtter* half is an X11 client, and
   // cannot serve a Wayland session. Where this module has a bridge for the
-  // desktop (provides(): sway, Hyprland, Umbriel, Wayfire, KDE Plasma 6.6+, GNOME 48+) it supplies
+  // desktop (provides(): sway, Hyprland, Umbriel, Wayfire, niri 26.12+, KDE Plasma 6.6+,
+  // GNOME 48+) it supplies
   // that object instead (native()): the X11-bound calls go to one long-lived
   // bridge child, `<bridge> quick-write` (one JSON object per line, protocol
   // version 1); microphone, announcements and the screen-reader check stay
@@ -65,10 +66,11 @@
   // starts. scripts/claude-desktop-launcher.sh has the same switch
   // (_diag_qw_sway) for --diagnose.
   var SWAY = true;
-  // Is niri served in this release? wlroots-bridge can, but niri rereads its
-  // configuration at every press of a hold key, which can take a shortcut away
-  // that another app registered. The launcher's switch is _diag_qw_niri.
-  var NIRI = false;
+  // Is niri served in this release? false refuses it before any process starts.
+  // Its hold keys are function keys unless the user chooses others: with Ctrl,
+  // Shift or Alt, niri can take a shortcut away that another app registered. The
+  // launcher's switch is _diag_qw_niri.
+  var NIRI = true;
   var NO_NIRI = "Quick write on niri is not switched on in this build yet";
   // --diagnose says it with the cause (_diag_bridge_runs in the launcher).
   var NIXOS = ". On NixOS, install Claude Desktop Extra from its own flake: that package makes the helper run there";
@@ -95,12 +97,16 @@
   function flush() { var q = queue; queue = null; for (var i = 0; q && i < q.length; i++) emit(q[i]); }
   // The one sanitiser: no path of the user's leaves this module, neither into the
   // log nor into status(). The home directory becomes ~, any other absolute path
-  // its last part.
+  // its last part. Except the helper's own files in the runtime directory: niri's
+  // setup step is a line with such a path, and cut short it includes nothing.
   function home() { return String(process.env.HOME || "").replace(/\/+$/, ""); }
   function clean(t) {
+    var run = String(process.env.XDG_RUNTIME_DIR || "").replace(/\/+$/, ""), keep = run[0] === "/" ? run + "/claude-quick-write/" : "";
     t = String(t).replace(/file:\/\//g, "");
     if (home()) t = t.replace(new RegExp(home().replace(/[^\w\/]/g, "\\$&") + "(?![\\w-])", "g"), "~");
-    return t.replace(/(?<![\w.~\/-])\/(?:[^\s"'`()\[\]{}<>:,;\/]+\/)*([^\s"'`()\[\]{}<>:,;\/]+)\/?/g, "$1");
+    return t.replace(/(?<![\w.~\/-])\/(?:[^\s"'`()\[\]{}<>:,;\/]+\/+)*([^\s"'`()\[\]{}<>:,;\/]+)\/?/g, function (path, last) {
+      return keep && path.indexOf(keep) === 0 && !/\/\/|\/\.\./.test(path) ? path : last;
+    });
   }
   // The same for the helper's caps, in depth. A setup step's `command` is there to
   // be pasted into a shell, where the last part of a path (or of a D-Bus object,
@@ -1347,6 +1353,8 @@
   // js/custom_shortcuts_main.js stores and checks them and has them here as
   // {role: {name, cls, label}}. Per role: "off" in upstream's menu wins, then the own
   // key where the helper offers its class (caps.holdKeys.classes), then the menu.
+  // A helper that names keys of its own without asking anybody (niri,
+  // caps.holdKeys.defaults) has them count instead of the menu's.
   // A helper that does not say what it offers never gets one, and without one the
   // request is the same as ever.
   // GNOME (caps.holdKeys.confirm) keeps the keys itself and asks the user about every
@@ -1370,10 +1378,11 @@
       // A question is about these alone. A stored key that GNOME did not take for
       // another mode is not proposed with them: refused, it would stop the whole change.
       else if (k && Object.hasOwn(h.classes, k.cls)) { p.send = (S.wish && S.names[role]) || k.name; p.source = "own"; p.label = k.label; }
+      else if (h.confirm !== true && h.defaults && h.defaults[role]) { p.send = String(h.defaults[role]); p.source = "desktop"; p.label = p.send.toUpperCase(); }
     });
     // A menu that names a key the user gave to another mode: the own one keeps it.
     ROLES.forEach(function (role) {
-      if (out[role].source !== "dropdown") return;
+      if (out[role].source !== "dropdown" && !(out[role].source === "desktop" && h.confirm !== true)) return;
       var other = ROLES.filter(function (o) { return out[o].source === "own" && sameKey(out[o].send, out[role].send); })[0];
       if (!other) return;
       out[role].clash = out[other].label + " is your own key for " + { talk: "Speak", card: "Type", dictate: "Dictate" }[other];
@@ -1492,10 +1501,13 @@
   function holdKeysStatus() {
     var h = provides() ? holdCaps() : null, p = plan(), roles = {};
     ROLES.forEach(function (role) {
+      // A default of the helper's that is the user's own key for another mode: that key
+      // is named, also while Quick write is off.
+      var clash = h && p[role].source === "desktop" ? p[role].clash : "";
       var d = S.detail[role] || {}, r = p[role], live = S.bound.indexOf(role) >= 0, desk = !!h && h.confirm === true && r.source !== "off", own = r.source === "own";
-      roles[role] = { key: desk ? S.names[role] || (S.chosen[role] ? "" : own ? r.send : (h.defaults || {})[role] || "") : r.clash ? S.keys ? S.keys[ROLES.indexOf(role)] : "" : r.send,
-        label: desk && S.chosen[role] ? S.chosen[role].key : "", source: h || r.source === "off" ? r.source : "dropdown", bound: live, refused: S.refused[role] || "",
-        code: d.code || "", owner: d.owner || "", cost: d.cost || "", text: d.text || "", wish: d.wish || "", also: d.also || "" };
+      roles[role] = { key: desk ? S.names[role] || (S.chosen[role] ? "" : own ? r.send : (h.defaults || {})[role] || "") : clash ? String(h.defaults[role]) : r.clash ? S.keys ? S.keys[ROLES.indexOf(role)] : "" : r.send,
+        label: desk && S.chosen[role] ? S.chosen[role].key : "", source: h || r.source === "off" ? r.source : "dropdown", bound: live, refused: S.refused[role] || clash,
+        code: d.code || (clash ? "same-key" : ""), owner: d.owner || "", cost: d.cost || "", text: d.text || "", wish: d.wish || "", also: d.also || "" };
     });
     return { classes: h ? Object.assign({}, h.classes) : null, confirm: !!h && h.confirm === true, defaults: h && h.defaults ? Object.assign({}, h.defaults) : null, asking: asking(), paused: S.paused, roles: roles };
   }
@@ -2045,7 +2057,7 @@
     if (!provides()) return upstreamText;
     var bound = !!S.caps && S.bound.indexOf(role) >= 0, ok = bound && S.caps.keys === "modifier", k = ok && plan()[role];
     if (bound && !ok && holdCaps() && S.chosen[role] && S.chosen[role].hold) return S.chosen[role].key;
-    if (k && k.source === "own") return UPSTREAMS.indexOf(k.send) >= 0 ? k.send : k.label.replace(/ \+ /g, "+").replace(/Right|Left/g, function (w) { return w.toLowerCase(); });
+    if (k && (k.source === "own" || k.source === "desktop")) return UPSTREAMS.indexOf(k.send) >= 0 ? k.send : k.label.replace(/ \+ /g, "+").replace(/Right|Left/g, function (w) { return w.toLowerCase(); });
     if (!ok) once("hint:" + role, "no key hint for " + role + " on this desktop");
     return ok ? upstreamText : "";
   }

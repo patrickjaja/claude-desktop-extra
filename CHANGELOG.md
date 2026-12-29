@@ -2,6 +2,15 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-30
+
+### Quick write on niri (thanks @kevclark, #417)
+
+- **This package's Quick write runs on niri 26.12 or newer,** with Dictate, Speak and Type. One setup step: an `include` line in your niri configuration, which the panel shows ([details](docs/quick-write.md#quick-write-on-niri)).
+- **The hold keys there are F8, F9 and F7.** As a hold key, Ctrl, Shift or Alt takes away shortcuts with that key that other apps registered with niri, at every press and until those apps are restarted. You can still set such a key yourself.
+- **Limits:** while you hold a function key, only Escape and another Quick write key cancel. In XWayland apps Dictate copies the text instead of typing it. niri reads its configuration again at each dictation. Other apps lose F8, F9 and F7 while Quick write is on.
+- **Setup and keys say what is wrong:** the panel shows the include line with its full path, `claude-desktop --diagnose` names the missing line, and a default key that one of your own keys, a custom shortcut or Quick Entry already uses is named in its row and in the panel.
+
 ## 2026-12-29
 
 ### Custom models: TrustedRouter preset (vendor pull request by @jperla, #413, part of a listing campaign)

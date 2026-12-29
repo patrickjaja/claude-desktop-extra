@@ -117,7 +117,8 @@ The dispatch logic lives in checked-in JS under `js/`, embedded into `patches/li
 | GNOME 48 to 50 | yes | `gnome-portal-bridge` | upstream's, **choice** |
 | GNOME 51+ | no | `gnome-portal-bridge` | ours |
 | sway, Hyprland (0.56.2+, 0.57.2+), Umbriel 1.1.0+, Wayfire 0.10+ | no | `wlroots-bridge` | ours |
-| niri | no | built, switched off (`NIRI` in the adapter, `_diag_qw_niri` in the launcher: change both) | nobody |
+| niri 26.12+ | no | `wlroots-bridge`, hold keys F8/F9/F7 (`caps.holdKeys.defaults`), one include line in the user's niri configuration; switch: `NIRI` in the adapter, `_diag_qw_niri` in the launcher (change both) | ours |
+| niri 26.04 and older | no | refused by the helper: niri reports no key release | nobody |
 | X11 | yes | never started | upstream's |
 
 - The choice: `quickWriteRoute.<kde|gnome>` = `extra` / `anthropic` in `claude-desktop-extra.json(c)`, set in the Extra panel in Settings -> Desktop app, read once per run (restart). `CDB_QUICK_WRITE_WAYLAND=0` goes before it. Never two versions at a time. `--diagnose` decides the same way in shell (`_diag_quick_write`): change both sides together.

@@ -262,7 +262,7 @@
     var steps = arr(view.setup), actions = arr(view.actions), problems = arr(view.problems), help = arr(view.help), lines = arr(view.lines);
     // Everything but the steps counts towards the few lines shown at once.
     var room = Math.max(0, MAX_LINES - (view.intro ? 1 : 0) - problems.length - help.length);
-    var sig = JSON.stringify([view.desktop, view.intro, steps, actions, problems, lines, help, view.recheck, busy, result, showAll, failedStep, view.rollout, switchError, view.route, routeError, view.keysPage, view.resets, keyError]);
+    var sig = JSON.stringify([view.desktop, view.intro, steps, actions, problems, lines, help, view.recheck, busy, result, showAll, failedStep, view.rollout, switchError, view.route, routeError, view.keysPage, view.resets, view.resetKeys, keyError]);
     if (!panel) {
       panel = el("div", "cdb-qw-panel");
       panel.id = "cdb-qw-panel";
@@ -493,7 +493,7 @@
     }
     if (typeof window.__cdbExtraOpen === "function") add("keys", "Change the Quick write keys", function () { window.__cdbExtraOpen("shortcuts"); });
     if (typeof api.customShortcutsHoldBind === "function") arr(view.resets).forEach(function (role) {
-      add("reset-" + role, ROLE_NAMES[role] + ": use the key chosen here", function () { resetKey(role); });
+      add("reset-" + role, ROLE_NAMES[role] + ": use " + ((view.resetKeys || {})[role] || "the key chosen here"), function () { resetKey(role); });
     });
     if (row.firstChild) panel.appendChild(row);
     if (keyError) panel.appendChild(el("div", "cdb-qw-line cdb-qw-problem", keyError)).setAttribute("role", "status");

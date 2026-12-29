@@ -1,6 +1,6 @@
 # Quick write
 
-Hold a key in any app, speak, and Claude types the text at your cursor. Quick write is Anthropic's feature. This package adds its own version of the desktop side for Wayland, so that it also works on GNOME, KDE Plasma, sway, Hyprland, Umbriel and Wayfire. On GNOME and KDE Plasma Anthropic has a Wayland version too. Where both can run, [you choose](#choosing-the-version). Microphone, speech recognition and writing are Anthropic's in both.
+Hold a key in any app, speak, and Claude types the text at your cursor. Quick write is Anthropic's feature. This package adds its own version of the desktop side for Wayland, so that it also works on GNOME, KDE Plasma, sway, Hyprland, Umbriel, Wayfire and niri. On GNOME and KDE Plasma Anthropic has a Wayland version too. Where both can run, [you choose](#choosing-the-version). Microphone, speech recognition and writing are Anthropic's in both.
 
 In the settings this package's version is called **Claude Desktop Extra**.
 
@@ -11,6 +11,8 @@ Turn Quick write on in **Settings -> Desktop app -> Quick write -> Dictate anywh
 | Dictate | hold Right Ctrl | hold F8 | types what you say (optionally cleaned up) |
 | Speak ("Write for me") | hold Right Ctrl + Right Shift | hold F9 | a spoken request, which can rewrite the selected text |
 | Type ("Write for me") | hold Right Alt | hold F7 | a small card for a typed request |
+
+On niri this package's version also uses F8, F9 and F7 ([why](#quick-write-on-niri)).
 
 The keys are chosen in the same settings section, as on X11. With this package's version you can also use other keys, for example F8, Left Alt or, on KDE Plasma, Ctrl+Space: see [Your own keys](#your-own-keys).
 
@@ -28,11 +30,11 @@ The keys are chosen in the same settings section, as on X11. With this package's
 | Wayland: Hyprland 0.56.2 or newer 0.56 (`hyprland.conf` or Lua), 0.57.2 or newer 0.57 (Lua) | yes | no | this package's |
 | Wayland: Umbriel 1.1.0 or newer | [yes](#umbriel-and-wayfire) | no | this package's |
 | Wayland: Wayfire 0.10 or newer | [yes, after one step](#umbriel-and-wayfire) | no | this package's |
-| Wayland: niri, COSMIC, older GNOME versions, others | no | no | none |
+| Wayland: niri 26.12 or newer | [yes, after one step](#quick-write-on-niri) | no | this package's |
+| Wayland: COSMIC, older GNOME versions, others | no | no | none |
 
 - **Anthropic's version on Wayland** runs only when Anthropic has switched it on for your account, or you [switch it on early](#switching-anthropics-version-on-early).
 - **Anthropic's version on KDE** works through the desktop's portals. With Plasma's on-screen keyboard on, which is the default on Fedora, many dictations are cancelled or only copied, see [below](#after-a-change-on-kde). With the on-screen keyboard off, it typed into KDE and GTK apps in a test. This package's version is not affected by the on-screen keyboard.
-- **niri** is not switched on in this release. niri would have to read its configuration again each time you press a Quick write key, and that can take shortcuts away from other apps.
 - **Older distributions:** the helpers for KDE Plasma and GNOME need glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40).
 - **NixOS:** the flake's package runs the same helpers. Quick write itself was not tested there.
 - **X11 apps in a Wayland session** (XWayland) change nothing: the session counts as Wayland.
@@ -41,7 +43,7 @@ Only one version runs at a time. Claude decides once, when it starts.
 
 `claude-desktop --diagnose` has a **Quick write** section. It says who provides Quick write on your desktop, whether there is a choice and who made it, and why something is not available.
 
-**What was tested.** This package's version ran on GNOME 48.0, 48.7, 50.1 and 51.2, KDE Plasma 6.7.2 and 6.8.4, sway 1.12, Hyprland 0.56.2 and 0.57.2, Umbriel 1.1.0, and Wayfire 0.10.1 and 0.11.0, in containers, virtual machines and nested sessions with simulated key presses. GNOME 49 was not tested. With a signed-in account it was used on sway only: a recorded sentence, played as the microphone, was transcribed and typed. On the other desktops, with your own keys, and with a physical keyboard and microphone it has not been used with a signed-in account yet.
+**What was tested.** This package's version ran on GNOME 48.0, 48.7, 50.1 and 51.2, KDE Plasma 6.7.2 and 6.8.4, sway 1.12, Hyprland 0.56.2 and 0.57.2, Umbriel 1.1.0, Wayfire 0.10.1 and 0.11.0, and niri 26.12, in containers, virtual machines and nested sessions with simulated key presses. GNOME 49 was not tested. With a signed-in account it was used on sway, where a recorded sentence, played as the microphone, was transcribed and typed, and on real hardware with a physical keyboard and microphone on niri 26.12 (Dictate, Speak and Type into GNOME Text Editor) and GNOME 51.2 (Dictate and Speak). On the other desktops, and with your own keys, it has not been used with a signed-in account yet.
 
 ## Choosing the version
 
@@ -126,19 +128,20 @@ A card that asks something, for example with **Replace** or **Insert**, has the 
 
 These keys are for this package's version. On X11, and where you chose Anthropic's version, the rows show Anthropic's keys and cannot be changed: Anthropic offers only the ones in its own menus. A key of your own that is stored for another desktop is named there, and the `x` removes it.
 
-- Your own key counts instead of the one in Anthropic's menu. A rainbow star beside that menu says so. **Off** in the menu still turns the mode off.
+- Your own key counts instead of the one in Anthropic's menu. A rainbow star beside that menu says so. **Off** in the menu still turns the mode off. On niri the star is there without a key of your own as well: F8, F9 and F7 count there instead of the menus.
 - The keys are saved once per profile, for all desktops. Where a desktop cannot use a key, the default counts there and the row says so. The key stays saved for your other desktops until you remove it with the `x`, set another one, or use **Reset all shortcuts**. A combination recorded on GNOME is also used on KDE Plasma, where KDE can use it.
-- A key that another shortcut of Claude has is refused, and the old key stays. When your desktop or another app has the key, the row says so, with the owner where the desktop tells. On GNOME the old key then stays; elsewhere the mode has no key until you pick another one.
+- A key that another shortcut of Claude has is refused, and the old key stays. When your desktop or another app has the key, the row says so, with the owner where the desktop tells. On GNOME the old key then stays; elsewhere the mode has no key until you pick another one. If Quick Entry or a [custom shortcut](custom-shortcuts.md) already has F8, F9 or F7 on niri, the row and the panel say so: only one of the two works.
 
 | Desktop | Ctrl, Shift or Alt, left or right, or two of them | F1 to F10, Pause, Scroll Lock, Insert, Menu | Combinations such as Ctrl+Alt+D |
 |---|---|---|---|
 | sway, Hyprland | yes, apps still get them | yes, apps do not get the key | no |
 | KDE Plasma | yes, apps still get them | yes, apps do not get the key | yes, such as Ctrl+Space: hold it, let go to stop; apps do not get it |
+| niri | yes, apps still get them, but see [Quick write on niri](#quick-write-on-niri) | yes, apps do not get the key | no |
 | Umbriel, Wayfire | yes, but apps do not see the key pressed on its own; on Wayfire no pairs with Right Alt | yes, apps do not get the key; on Wayfire from 0.11 on | no |
 | GNOME | no, GNOME does not report their release | yes, apps do not get the key | yes: press to start, press again to stop |
 
 - "Apps do not get the key" holds while Quick write is on, in all apps.
-- F5, F11 and F12 are left to your apps. F13 to F24 work on sway, Hyprland and Wayfire 0.11, not on GNOME, KDE Plasma and Umbriel.
+- F5, F11 and F12 are left to your apps. F13 to F24 work on sway, Hyprland and Wayfire 0.11, not on GNOME, KDE Plasma and Umbriel. On niri those of them work that your keyboard layout does not use for something else: with the `us` layout F14 to F19, and the row says so for the others.
 - **Combinations on KDE Plasma** are Ctrl, Alt or Super, also together and with Shift, plus one more key: Ctrl+Space, Super+Space, Ctrl+Alt+A. Record one like any other key. Not possible: Shift with a digit or a sign, Ctrl+Alt+F1 to F12, and what apps need themselves, such as Ctrl+C or Ctrl+V. A combination ends when the first of its keys comes up. A KWin shortcut on the held Super, such as Super+Tab, ends the hold. The text is typed once Alt, Shift and Super are up. If one of them is still down about two seconds after the text is ready to be typed, nothing is typed: a card shows the text with a Copy button. With Alt or Super in the combination, wait until the text has been typed before you hold it again: a new hold during the typing can lose the text. With a letter key on a non-Latin keyboard layout, "Legacy X11 App Support" off and key repetition off, if you let go of Ctrl, Alt or Super first, the hold ends only after about two minutes.
 - A **left** Ctrl, Shift or Alt is also part of your normal shortcuts. If you hold it longer than a moment, Quick write starts; the next key cancels it.
 - **KDE Plasma up to 6.8.3:** if you type a letter while you hold a function key, the dictation ends there and is written. It is not cancelled. With a combination, a letter cancels when Ctrl or Alt is part of it and "Legacy X11 App Support" is on; otherwise, as with Super+Space, the text is written. Right after a quick tap of a combination, its key alone is swallowed once if you press it within about a second.
@@ -166,6 +169,31 @@ Both are served by this package's version only.
 - **Umbriel and Wayfire:** Claude notices a locked screen with swaylock, gtklock, waylock and hyprlock. With another locker, let go of the key before you lock.
 - On both, Escape goes to the app while you hold AltGr.
 - On both, it can take about five seconds until Claude notices that you changed a key binding in your configuration.
+
+## Quick write on niri
+
+Quick write needs niri 26.12 or newer (up to 26.04 niri does not report when a key is released).
+
+One setup step: add the line that the panel shows to the end of your niri configuration (`~/.config/niri/config.kdl`). For the user id 1000 it is:
+
+```kdl
+include optional=true "/run/user/1000/claude-quick-write/niri.kdl"
+```
+
+`/run/user/1000` is your `$XDG_RUNTIME_DIR`; write the path out, as the panel does. The file is Claude's and holds the key bindings while Quick write is on. niri notices the change by itself.
+
+**The hold keys are F8, F9 and F7,** not the keys in Anthropic's menus. To notice that you press another key while you hold Ctrl, Shift or Alt, Claude has to bind every other key with that modifier for the time of the hold, and niri then takes such a shortcut away from an app that registered it with `xx-hotkey-v1`, until that app is restarted. One press is enough, also a short tap or Right Ctrl+C: with Right Ctrl as the key, another app lost its Ctrl+J. With a function key no other key is bound during the hold, and such shortcuts stay. You can still set Ctrl, Shift or Alt under [your own keys](#your-own-keys) and accept that.
+
+Limits:
+
+- While you hold a function key, Escape cancels, and so does another Quick write key (F9 or F7 while you hold F8): nothing is written. Letters, Return, Ctrl, Shift, Alt and mouse buttons do not cancel. If your niri configuration binds Escape, your binding runs and the dictation goes on.
+- If Ctrl, Shift, Alt or Super is already down when you press F8, the combination goes to your app and no hold starts.
+- With Ctrl, Shift or Alt as the Quick write key, another key cancels, but not a mouse button or a key combination from your niri configuration.
+- In apps that run through XWayland, Dictate copies the text instead of typing it: niri reports the process of `xwayland-satellite` for their windows.
+- Above a fullscreen app only the card for Type is shown. The bar for Dictate and Speak and the draft that Speak shows are hidden there; a dictation is still written.
+- A click on the bar, or in the area around it (about 500 by 600 pixels), does not reach the app below.
+- **Other apps' shortcuts.** This is about shortcuts that an app registers with niri itself (`xx-hotkey-v1`), not about those in your niri configuration. An app's own F8, F9 or F7 is taken away while Quick write is on. A long answer card takes Page Up and Page Down, and a card that uses Ctrl+Return takes that. The app gets each of them back when it is restarted. Escape, Return and Tab without a modifier cannot be such shortcuts on niri.
+- Claude takes Escape for the time of every dictation, so niri reads its configuration again: twice per dictation, 4 to 6 times for Speak and Type, and four or five times per dictation with Ctrl, Shift or Alt as the key. With such a key, every other press of it, also in Ctrl+C, makes niri read it twice more. If your desktop shell shows a message each time, turn it off there.
 
 ## Anthropic's version on GNOME
 
@@ -195,7 +223,7 @@ The switch is saved per profile, for every desktop you use that profile on: swit
 
 ## How it works per desktop
 
-This and the following sections are about this package's version. Umbriel and Wayfire work like Hyprland in this table.
+This and the following sections are about this package's version. Umbriel, Wayfire and niri work like Hyprland in this table; on niri the key bindings and the window rule are in the file that your configuration includes.
 
 | | sway | Hyprland | KDE Plasma | GNOME |
 |---|---|---|---|---|
@@ -236,16 +264,16 @@ This lets Claude type into Qt apps, Firefox and VS Code, where the official X11 
 
 ## The "Extra" mark
 
-On GNOME, KDE Plasma, sway, Hyprland, Umbriel and Wayfire, a small rainbow **Extra** button sits beside the heading of the Quick write settings. It is not there on X11. Click it to open a panel with:
+On GNOME, KDE Plasma, sway, Hyprland, Umbriel, Wayfire and niri, a small rainbow **Extra** button sits beside the heading of the Quick write settings. It is not there on X11. Click it to open a panel with:
 
 - who provides Quick write, and the [choice](#choosing-the-version) where there is one,
 - the [switch for Anthropic's version](#switching-anthropics-version-on-early), where that one is in use and Anthropic has not switched it on for your account,
 - what differs on your desktop,
 - problems, such as a key that could not be set,
 - setup steps, with a command to copy where one exists, **Check again**, and a **Run** button where Claude can do the step for you after you confirm,
-- **Change the Quick write keys**, which opens [their page](#your-own-keys), and for each key of your own a button that goes back to the key in the menu (not on GNOME).
+- **Change the Quick write keys**, which opens [their page](#your-own-keys), and for each key of your own a button that goes back to the key in the menu, on niri to F8, F9 or F7 (not on GNOME).
 
-A dot on the button means a step is open, a key was refused, or Quick write is off. A rainbow star beside a key dropdown marks a menu that your own key replaces, or a key that does not work here; its tooltip names the key in use. Escape or a second click closes the panel.
+A dot on the button means a step is open, a key was refused, or Quick write is off. A rainbow star beside a key dropdown marks a menu that your own key replaces (on niri also F8, F9 or F7), or a key that does not work here; its tooltip names the key in use. Escape or a second click closes the panel.
 
 ## Setup steps
 
@@ -258,6 +286,7 @@ Most setups need none. These can appear; the ones for sway are in [Quick write o
 | KDE | install XWayland and log in again | no |
 | Wayfire | turn on the plugins Quick write needs | no |
 | Umbriel | fix the warnings about window rules in your configuration | no |
+| niri | add Claude's include line to your niri configuration | no |
 | GNOME | add the Quick write keys, when the dialog was closed without adding them | yes |
 | GNOME | choose other keys, when a key cannot be used | yes |
 | GNOME | allow the keyboard control GNOME asks for | yes |
@@ -283,7 +312,7 @@ Claude never types into a password field. If the cursor or the window changed wh
 - Nothing is typed while the screen is locked, and a Quick write that is running when it locks is discarded.
 - Anthropic's "tap twice to keep dictating" is not offered with this package's version: the helpers report held keys, not taps.
 
-More limits: [sway](#quick-write-on-sway), [GNOME](#quick-write-on-gnome), [Umbriel and Wayfire](#umbriel-and-wayfire), and those of [your own keys](#your-own-keys).
+More limits: [niri](#quick-write-on-niri), [sway](#quick-write-on-sway), [GNOME](#quick-write-on-gnome), [Umbriel and Wayfire](#umbriel-and-wayfire), and those of [your own keys](#your-own-keys).
 
 **Hyprland**
 
