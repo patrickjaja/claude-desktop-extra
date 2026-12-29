@@ -1636,6 +1636,7 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
     ["X11", { classes: null, st: { wayland: false, provided: false } }, { sessionType: "x11", desktop: "XFCE", prefs: { sableOtterDictateHold: "right-shift" } }, ["anthropic", /^Anthropic's version runs here\. Change its keys in Settings > Desktop app > Quick write\.$/, "Right Shift"]],
     ["KDE, Anthropic's chosen", { classes: null, st: { provided: false, upstream: true, choice: true } }, { desktop: "KDE" }, ["anthropic", /switch to Claude Desktop Extra's version there\.$/, "Right Ctrl"]],
     ["an older helper", { classes: null }, {}, ["extra", /cannot use other keys/, "Right Ctrl"]],
+    ["a helper that ended before it answered", { classes: null, st: { usable: null, offered: false, caps: null, reason: "wlroots-bridge ended (exit 1)" } }, {}, ["extra", /^The keys can be changed once Claude has looked at what this desktop can do\.$/, "Right Ctrl"]],
     ["a step to do first", { classes: null, st: { usable: false } }, {}, ["extra", /does not work here yet/, "Right Ctrl"]]
   ]) {
     const x = await open(o, main), s = (await x.call("hold-read")).holdKeys;

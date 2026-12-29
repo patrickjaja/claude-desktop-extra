@@ -1783,15 +1783,20 @@
       // Something for "Reset all" in here, also where the rows are read only.
       stored: HOLD_ROLES.some(function (role) { return holdStored(stored[role.id]); })
     };
+    // The helper's own keys (niri), and none can be held before its step is done.
+    var stepFirst = ours && enabled && !!hk.classes && !hk.confirm && !!hk.defaults && !!st.caps && st.caps.keys === "none" && stepForKeys(st);
     if (!ours && !theirs) { out.line = "Quick write is not available on this desktop." + (out.stored ? " Your own keys for other desktops are kept. Reset all shortcuts removes them." : ""); return out; }
     if (theirs) {
       out.line = "Anthropic's version runs here. Change its keys in " + HOLD_WHERE + "." +
         (st.choice ? " To use your own keys, switch to Claude Desktop Extra's version there." : "");
     } else if (!hk.classes) {
-      out.line = st.usable === false ? "Quick write does not work here yet, so its keys cannot be changed. " + HOLD_WHERE + " says what is missing."
+      // Refused and not offered: the section that would say why is not drawn there.
+      out.line = st.usable === false && st.offered === false && st.reason ? "Quick write does not work here, so its keys cannot be changed. " + dot((/^Quick write/.test(st.reason) ? "" : "Quick write is off: ") + st.reason)
+        : st.usable === false ? "Quick write does not work here yet, so its keys cannot be changed. " + HOLD_WHERE + " says what is missing."
         : !st.caps ? "The keys can be changed once Claude has looked at what this desktop can do."
           : "The helper for this desktop cannot use other keys. Change them in " + HOLD_WHERE + ".";
-    } else if (!enabled) out.line = "These keys count once Dictate anywhere is on in " + HOLD_WHERE + ".";
+    } else if (stepFirst) out.line = "These keys work once the step in " + HOLD_WHERE + " is done.";
+    else if (!enabled) out.line = "These keys count once Dictate anywhere is on in " + HOLD_WHERE + ".";
     else if (hk.confirm) out.line = desktop + " asks once, in a window of its own, for each change you apply. If a key does nothing, another " + desktop + " shortcut has it.";
 
     var live = 0, dead = 0;
@@ -1825,7 +1830,7 @@
       if (ours && hk.classes && !off && !draft) {
         if (mine.bad) notes.push("\"" + mine.bad + "\" in the settings file is no key that can be held, so " + (r.key === defName || !hk.confirm ? "the default" : label) + " counts.");
         else if (mine.key && !isOwn && !stuck) notes.push("Your key " + mine.key.label + " cannot be used on " + desktop + ", so " + (r.key === defName || !hk.confirm ? "the default " : "") + label + " counts here." + (never ? " " + dot(never) : ""));
-        if (unset) cost = "";
+        if (unset || stepFirst) cost = "";
         if (cost === "taken") notes.push("Apps do not get " + label + " while Quick write is on.");
         if (cost === "alone-taken") notes.push("Apps do not see " + label.replace(" + ", " or ") + " pressed on its own while Quick write is on." + (isOwn ? "" : aloneAdvice(role, p, hk)));
         if (cost === "toggle") notes.push("Press it to start, press it again to stop.");
@@ -1846,10 +1851,15 @@
           error = label + " is not set: the keys were not added in " + desktop + "'s window. " + (stepForKeys(st) ? "To add them, open the Extra panel in " + HOLD_WHERE + " and click Run." : HOLD_WHERE + " says what is missing.");
         } else if (r.refused && r.code !== "pending" && (!r.wish || unset) && !stuck) error = dot(r.refused.charAt(0).toUpperCase() + r.refused.slice(1)) + (!r.code ? " This can be temporary, so the key stays set." : /another key|use a/i.test(r.refused) ? "" : " Pick another key.");
       }
+      // The helper's own default: nobody chose it next to the other shortcut.
+      if (ours && enabled && !error && !draft && !hk.confirm && r.source === "desktop") error = holdDefaultClash(role.id, r.key);
       // A wish that did not become the key.
       if (ours && draft && r.wish && r.code && ["pending", "declined", "changed"].indexOf(r.code) < 0) error = dot(r.text || r.refused || (r.owner ? "It is taken by " + r.owner : ""));
       if (draft) out.dirty = true;
+      var preset = r.source === "desktop" && !hk.confirm;
       return {
+        // clash: another mode has this default as its own key. idle: nothing takes it now.
+        clash: preset && r.code === "same-key", idle: preset && !enabled,
         id: role.id, title: role.title, key: label || "Not set", isDefault: !off && !draft && !isOwn && (!r.label || r.key === defName), own: !!mine.key, draft: !!draft,
         locked: mine.locked, editable: out.editable && !mine.locked && !out.asking,
         // Something to go back from: an own key, also one that does not count here, or
@@ -1866,25 +1876,34 @@
   function holdRoleWith(accel) {
     var h = holdState(), found = "";
     if (!h || h.provider !== "extra" || !accel) return "";
-    h.rows.forEach(function (row) { var p = parseHoldKey(row.key); if (!found && row.key !== "Off" && p.ok && p.accel === accel) found = row.title; });
+    h.rows.forEach(function (row) { var p = parseHoldKey(row.key); if (!found && !row.clash && !row.idle && row.key !== "Off" && p.ok && p.accel === accel) found = row.title; });
     return found;
+  }
+
+  // What else of Claude's has this accelerator: a custom shortcut, upstream itself, "".
+  var ITSELF = "Claude itself (Quick Entry or dictation)";
+  function accelUser(accel, bindings) {
+    var act = ACTIONS.filter(function (a) { return bindings[a.id] && bindings[a.id].accelerator === accel; })[0];
+    return act ? act.title : upstreamKeys().some(function (k) { return k && k.canonical === accel; }) ? ITSELF : "";
+  }
+  // The same for a key that the desktop's helper chose (niri), as a sentence or "".
+  function holdDefaultClash(id, key) {
+    var p = parseHoldKey(key), cfg = readMergedConfig(), role = HOLD_ROLES.filter(function (x) { return x.id === id; })[0];
+    var user = role && p.ok && p.accel ? accelUser(p.accel, cfg.enabled ? cfg.bindings : {}) : "";
+    return user ? role.title + " is on " + p.label + ", which " + user + " uses too, so only one of them works. Change one of the two." : "";
   }
 
   function holdConflict(id, p, h, cfg) {
     for (var i = 0; i < h.rows.length; i++) {
       var row = h.rows[i];
-      if (row.id === id) continue;
+      if (row.id === id || row.clash) continue;
       if (row.key !== "Off") { if (parseHoldKey(row.key).name === p.name) return p.label + " is already the key for " + row.title + "."; continue; }
       // Turned off, but its own key counts again once it is on.
       var kept = cfg.holdKeys[row.id].key;
       if (kept && kept.name === p.name) return p.label + " is your own key for " + row.title + ", which is turned off now. Remove it there first.";
     }
-    if (!p.accel) return "";
-    for (var j = 0; j < ACTIONS.length; j++) {
-      if (cfg.bindings[ACTIONS[j].id].accelerator === p.accel) return p.label + " is already assigned to " + ACTIONS[j].title + ".";
-    }
-    if (upstreamKeys().some(function (k) { return k && k.canonical === p.accel; })) return p.label + " is already used by Claude itself (Quick Entry or dictation).";
-    return "";
+    var user = p.accel ? accelUser(p.accel, cfg.bindings) : "";
+    return user ? p.label + (user === ITSELF ? " is already used by " : " is already assigned to ") + user + "." : "";
   }
 
   function holdAsk(wish) {
@@ -2173,6 +2192,16 @@
     }
   };
 
+  // The keys of Quick write are only known once its helper has looked at the desktop.
+  // Opening the page asks it; a key recorded before the answer waits for it.
+  var bindNow = handlers["cdb-shortcuts:bind"];
+  handlers["cdb-shortcuts:bind"] = function (actionId, rawAccel) {
+    var p = parseAccelerator(rawAccel), h = p.ok && !p.empty ? holdState() : null, q = globalThis.__cdbQuickWrite;
+    function bind() { return bindNow(actionId, rawAccel); }
+    if (!h || h.provider !== "extra" || h.looked || typeof q.lookHoldKeys !== "function") return bind();
+    return Promise.resolve(q.lookHoldKeys()).then(bind, bind);
+  };
+
   try {
     if (_ipc) {
       Object.keys(handlers).forEach(function (ch) {
@@ -2255,6 +2284,8 @@
     holdKeys: ownHoldKeys,
     menuKeys: menuKeys,
     holdKeysChosen: storeChosenHoldKeys,
+    // For js/extra_settings_main.js.
+    holdDefaultClash: holdDefaultClash,
     _parseHoldKey: parseHoldKey,
     _parseAccelerator: parseAccelerator,
     _matchesInput: matchesInput,

@@ -1225,6 +1225,68 @@ async function main() {
     eq("an own key wins, also a modifier", [sets(o).dictate, role(o, "dictate").source], ["right-control", "own"]);
     const c = await world({ own: { dictate: F9 }, fake: hello }); await c.sync();
     eq("an own key that is another mode's default: the own one keeps it", [sets(c).dictate, sets(c).talk, /your own key for Dictate/.test(c.qw.status().refused.talk)], ["f9", "off", true]);
+    const clash = (x) => (({ key, source, refused, code }) => [key, source, refused, code])(role(x, "talk"));
+    eq("... its row names that key, not the one of the menu", clash(c), ["f9", "desktop", "F9 is your own key for Dictate", "same-key"]);
+    const p = await world({ own: { dictate: F9 }, menus: { talk: "right-control+right-shift", card: "right-option", dictate: "right-control" }, fake: hello, start: false }); await p.qw.lookHoldKeys();
+    eq("... with Quick write off as well", [clash(p), sets(p)], [["f9", "desktop", "F9 is your own key for Dictate", "same-key"], undefined]);
+    // A helper from before the defaults, and one that has them for one mode only.
+    const but = (defaults) => ({ hello: { ...hello.hello, caps: { ...hello.hello.caps, holdKeys: { ...HK, defaults } } } });
+    const old = await world({ own: {}, fake: but(null) }); await old.sync();
+    eq("an older helper without defaults: the menu's keys, as before", [sets(old), role(old, "dictate").source], [{ talk: "right-control+right-shift", card: "right-option", dictate: "right-control" }, "dropdown"]);
+    const some = await world({ own: {}, fake: but({ dictate: "f8" }) }); await some.sync();
+    eq("a default for one mode only: the menu's keys for the others", [sets(some), role(some, "dictate").source, role(some, "talk").source, some.qw.keyHint("talk", "T")], [{ talk: "right-control+right-shift", card: "right-option", dictate: "f8" }, "desktop", "dropdown", "T"]);
+
+    // What the real helper said on niri 26.12, before and after the include line is there.
+    const REAL = JSON.parse(readFileSync(join(here, "fixtures", "quick-write-niri-ready.json"), "utf8"));
+    const there = { ...REAL, caps: { ...REAL.caps, keys: "modifier", hud: "managed", setup: [] } };
+    const env = { SWAYSOCK: "", XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x", XDG_RUNTIME_DIR: "/run/user/1000", HOME: "/home/me" };
+    const LINE = 'include optional=true "/run/user/1000/claude-quick-write/niri.kdl"', step = REAL.caps.setup[0];
+    const more = " See /home/me/notes/niri.txt, /home/me/.config/niri/config.kdl, /run/user/1000/other/x.kdl, /run/user/1000/claude-quick-write/../bus and /run/user/1000/claude-quick-write//srv/bob/secret.";
+    const m = await world({ env, own: {}, fake: { hello: { ...REAL, caps: { ...REAL.caps, setup: [{ ...step, text: step.text + more }] } } } , start: false });
+    m.begin(m.qw.native(m.native)); await until(() => m.qw.status().usable === false && m.ops().includes("activate")); await m.sync();
+    const said = m.qw.status().caps.setup[0];
+    ok(said.text.includes(LINE) && said.command === step.command, "the include line is missing: the step has the line whole, in the text too", said);
+    ok(said.text.endsWith(" See ~/notes/niri.txt, ~/.config/niri/config.kdl, x.kdl, bus and secret."), "... every other path in it is shortened as ever", said.text);
+    eq("... nothing is bound, the section and the step are offered", [m.ops().includes("set-keys"), await m.qw.available(), m.qw.status().offered, role(m, "dictate").key, role(m, "dictate").bound], [false, true, true, "f8", false]);
+    const bare = await world({ env: { ...env, XDG_RUNTIME_DIR: undefined }, own: {}, fake: { hello: REAL }, start: false }); await bare.qw.available();
+    ok(bare.qw.status().caps.setup[0].text.includes('include optional=true "niri.kdl"'), "without XDG_RUNTIME_DIR no path is kept");
+    await m.kid.send({ set: { recheck: there.caps } }); await m.qw.recheck(); await until(() => m.ops().includes("set-keys")); await m.sync();
+    eq("... added: F8, F9 and F7 at once", [sets(m), m.qw.status().running], [{ talk: "f9", card: "f7", dictate: "f8" }, true]);
+
+    // With the real key storage.
+    const taken = "F8 is already used by your niri configuration (F8)";
+    const own = await world({ env, shortcuts: {}, fake: { hello: there, result: { "set-keys": { bound: ["talk", "card"], refused: { dictate: taken }, detail: { dictate: { code: "owned", owner: "niri: F8" } } } } } });
+    await until(() => own.qw.status().refused.dictate); let r = await own.rows();
+    eq("the user's niri configuration has F8: the row says so, the bar names no key for it", [r.dictate.key, r.dictate.isDefault, r.dictate.error, r.talk.error, own.qw.keyHint("dictate", "D"), own.qw.keyHint("talk", "T")], ["F8", true, taken + ". Pick another key.", "", "", "F9"]);
+    const twice = (key, by) => key + ", which " + by + " uses too, so only one of them works. Change one of the two.";
+    const both = await world({ env, shortcuts: { json: { customShortcuts: { enabled: true, bindings: { readAloud: { accelerator: "F8", scope: "app" } } } }, prefs: { quickEntryShortcut: { accelerator: "F7" } } }, fake: { hello: there } }); await both.sync();
+    r = await both.rows();
+    ok(/^Dictate is on F8, which .*[Rr]ead.* uses too, so only one of them works\. Change one of the two\.$/.test(r.dictate.error) && r.talk.error === "" && r.card.error === "Type is on " + twice("F7", "Claude itself (Quick Entry or dictation)"), "a custom shortcut or Quick Entry has the default key: the row says so", [r.dictate.error, r.talk.error, r.card.error]);
+    const quiet = await world({ env, shortcuts: { json: { customShortcuts: { enabled: false, bindings: { readAloud: { accelerator: "F8", scope: "app" } } } } }, fake: { hello: there } }); await quiet.sync();
+    eq("... not while Custom Shortcuts are off", (await quiet.rows()).dictate.error, "");
+    const first = await world({ env, shortcuts: {}, fake: { hello: there }, start: false });
+    eq("a custom shortcut on F8 before the helper was asked: it is asked first, then refused", [first.kids.length, (await first.call("bind", "readAloud", "F8")).error, first.kids.length], [0, '"F8" is your Quick write key for Dictate', 1]);
+    ok((await first.call("bind", "readAloud", "F6")).ok, "... another key is taken");
+    // Quick write was never turned on: nothing takes F8, so another shortcut can have it.
+    const never = await world({ env, shortcuts: { prefs: { sableOtterEnabled: false } }, fake: { hello: there }, start: false });
+    eq("Quick write off: a custom shortcut can have F8", [(await never.call("bind", "readAloud", "F8")).ok, (await never.rows()).dictate.error, /already the key for Speak/.test((await never.call("hold-bind", "dictate", "F9")).error)], [true, "", true]);
+    never.begin(never.qw.native(never.native)); await never.ready(); await never.sync();
+    ok(/^Dictate is on F8, which .* uses too, so only one of them works\./.test((await never.rows()).dictate.error), "... turned on later: the row says so", (await never.rows()).dictate.error);
+    // Speak has F8 as an own key, the default of Dictate.
+    const mine = await world({ env, shortcuts: { json: { customShortcuts: { holdKeys: { talk: "F8" } } } }, fake: { hello: there } }); await mine.sync();
+    eq("an own key that is another mode's default is that mode's no more: set again, for a third mode, as a custom shortcut", [(await mine.rows()).dictate.error, (await mine.call("hold-bind", "card", "F8")).error, (await mine.call("bind", "readAloud", "F8")).error, (await mine.call("hold-bind", "talk", "F8")).ok, mine.file()],
+      ["F8 is your own key for Speak. Pick another key.", "F8 is already the key for Speak.", '"F8" is your Quick write key for Speak', true, { talk: "F8" }]);
+    // The include line is missing: no key works yet, and the page says what does it.
+    const wait = async (json) => { const x = await world({ env, shortcuts: { json }, fake: { hello: REAL }, start: false }); x.begin(x.qw.native(x.native)); await until(() => x.qw.status().usable === false && x.ops().includes("activate")); await x.sync(); return x; };
+    for (const [label, json] of [["no own key", {}], ["only own keys", { customShortcuts: { holdKeys: { dictate: "F2", talk: "F3", card: "F4" } } }]]) {
+      const x = await wait(json), h = await x.hold();
+      eq("the include line is missing, " + label + ": the keys page says that the step comes first", [h.line, h.rows.some((q) => /Apps do not get/.test(q.note)), h.editable], ["These keys work once the step in Settings > Desktop app > Quick write is done.", false, true]);
+      await x.kid.send({ set: { recheck: there.caps } }); await x.qw.recheck(); await until(() => x.qw.status().running); await x.sync();
+      const g = await x.hold(); eq("... done: as usual", [g.line, g.rows.every((q) => /Apps do not get/.test(q.note))], ["", true]);
+    }
+    const why = "Quick write needs a newer niri than this one (26.04): up to version 26.04 niri cannot tell when a key is released";
+    const older = await world({ env, shortcuts: {}, fake: { hello: { ev: "unavailable", proto: 1, reason: why } }, start: false });
+    eq("niri 26.04: the keys page gives the reason, not a section that is not there", [(await older.hold()).line, older.qw.status().offered], ["Quick write does not work here, so its keys cannot be changed. " + why + ".", false]);
   });
 
   part("[H] hold keys of the user's own", async () => {

@@ -2988,7 +2988,9 @@
   // __cdbEx_QW_REST_MS. A step whose command cannot be shown exactly as it is
   // cannot be run at all.
   // Every text for the page goes through __cdbEx_qwText: no control or bidi
-  // characters, the home directory as "~", other absolute paths as their name.
+  // characters, the home directory as "~", other absolute paths as their name. The
+  // helper's own files in the runtime directory keep their path, as in the adapter:
+  // niri's setup step is a line that names one.
   var __cdbEx_QW_DESKTOPS = { sway: "sway", hyprland: "Hyprland", umbriel: "Umbriel", wayfire: "Wayfire", niri: "niri", kde: "KDE Plasma", gnome: "GNOME" };
   var __cdbEx_QW_BACKENDS = { "kwin-portal-bridge": "kde" };
   var __cdbEx_QW_ROLES = { dictate: "Dictate", talk: "Speak", card: "Type" };
@@ -3021,7 +3023,11 @@
     if (typeof v !== "string") return "";
     var t = v.slice(0, 4000).replace(new RegExp(__cdbEx_QW_UNSEEN + "+", "g"), " ").replace(/file:\/\/(?=\/)/g, "");
     __cdbEx_qwHomes().forEach(function (h) { t = t.replace(__cdbEx_qwHomeRe(h), "~"); });
-    return t.replace(/(^|[\s"'`(\[{<=:,;|>])\/(?:[^\s\/"'`()\[\]{}<>,;|]+\/)*([^\s\/"'`()\[\]{}<>,;|]+)\/?/g, "$1$2").trim().slice(0, 500);
+    var run = String(process.env.XDG_RUNTIME_DIR || "").replace(/\/+$/, ""), keep = run.charAt(0) === "/" ? run + "/claude-quick-write/" : "";
+    return t.replace(/(^|[\s"'`(\[{<=:,;|>])\/(?:[^\s\/"'`()\[\]{}<>,;|]+\/+)*([^\s\/"'`()\[\]{}<>,;|]+)\/?/g, function (all, before, last) {
+      var path = all.slice(before.length);
+      return before + (keep && path.indexOf(keep) === 0 && !/\/\/|\/\.\./.test(path) ? path : last);
+    }).trim().slice(0, 500);
   }
   // A command is shown and copied exactly as it is, or not at all: no blank,
   // over-long or home-path one, and no character that is not seen as what it is
@@ -3235,7 +3241,7 @@
     var q = globalThis.__cdbQuickWrite;
     var canRun = !!q && typeof q.runSetup === "function";
     var v = { ok: true, state: "unknown", icon: false, running: false, desktop: "", attention: "", intro: "", setup: [], actions: [], recheck: false,
-      problems: [], help: [], lines: [], marks: {}, keysPage: false, resets: [], own: "" };
+      problems: [], help: [], lines: [], marks: {}, keysPage: false, resets: [], resetKeys: {}, own: "" };
     st = __cdbEx_qwObj(st);
     if (!st) { v.state = "absent"; return v; }
     if (st.wayland === false) { v.state = "x11"; return v; }
@@ -3317,11 +3323,16 @@
     // The key GNOME's own dialog gave the role, and where to change it.
     var chosen = __cdbEx_qwObj(st.chosen) || {};
     var where = holds ? "To change it, open Settings > Extra > Custom Shortcuts." : id === "gnome" ? "To change it, open the Extra panel of this section." : (name || "Your desktop") + " sets this key in its own shortcut dialog.";
-    var refusals = 0, asks = false;
+    var refusals = 0, asks = false, same = [];
     Object.keys(__cdbEx_QW_ROLES).forEach(function (role) {
-      var t = __cdbEx_qwText(refused[role]), hk = (holds && __cdbEx_qwObj(holds[role])) || {};
-      // An own key counts instead of the menu, which keeps its Off.
-      if (hk.source === "own" && hold.confirm !== true) v.resets.push(role);
+      var hk = (holds && __cdbEx_qwObj(holds[role])) || {}, preset = hk.source === "desktop" && hold.confirm !== true;
+      var t = __cdbEx_qwText(refused[role]) || (preset ? __cdbEx_qwText(hk.refused) : "");
+      // An own key counts instead of the menu, which keeps its Off. Without it the menu's
+      // key counts, or the helper's (niri).
+      if (hk.source === "own" && hold.confirm !== true) {
+        v.resets.push(role);
+        if (hold.defaults && hold.defaults[role]) v.resetKeys[role] = __cdbEx_qwHoldName(hold.defaults[role]);
+      }
       if (t && hk.code === "pending") { asks = true; return; }
       if (t) {
         refusals++;
@@ -3333,14 +3344,18 @@
           (hk.code === "unchecked" ? __cdbEx_qwDot(__cdbEx_qwText(hk.text) || "This key could not be checked") + " " : "") + where;
       } else if (hk.source === "own") {
         v.marks[role] = "Your own key " + __cdbEx_qwHoldName(hk.key) + " is used instead of this one. Off still turns the mode off.";
-      } else if (hk.source === "desktop" && hold.confirm !== true) {
+      } else if (preset) {
+        // Nobody chose this key, so nothing refused it for another shortcut of Claude.
+        var user = "";
+        try { if (st.started === true) user = globalThis.__cdbCustomShortcuts.holdDefaultClash(role, hk.key); } catch (e) {}
+        if (user) same.push({ roles: [role], text: user });
         v.marks[role] = __cdbEx_qwHoldName(hk.key) + " is used instead of this one here. Off still turns the mode off. " + where;
       }
     });
     // Also for a moment while GNOME only gives back the keys it has stored: no window then.
     if (asks) v.problems.push((name || "Your desktop") + " has not given Quick write its keys yet, so none of them works. If it has a window open that asks for them, answer it.");
     // A key that two of them have: GNOME takes it and says nothing, and one stays dead.
-    var same = caps && caps.keys === "chord" ? __cdbEx_qwSameKeys(chosen) : [];
+    if (caps && caps.keys === "chord") same = __cdbEx_qwSameKeys(chosen);
     same.forEach(function (k) { v.problems.push(k.text); k.roles.forEach(function (role) { v.marks[role] = k.text; }); });
     // The square in GNOME's sharing symbol. The helper says it as a note.
     var stopped = !!caps && caps.paste === "stopped";

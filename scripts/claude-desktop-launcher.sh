@@ -3102,7 +3102,7 @@ _diag_quick_write() {
         return 0
     fi
     local ud="${1:-}" comp desk name='' label why='' bin env_var run kv='' x11 line reason keys own='' s nl
-    local key='' gv='' theirs='' ours='' def='' gone='' pref='' how='' now lock='' whose
+    local key='' gv='' theirs='' ours='' def='' gone='' pref='' how='' now lock='' whose need=''
     desk="$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
     label="${XDG_CURRENT_DESKTOP:-this Wayland desktop}"
     comp="$(_diag_qw_compositor)"
@@ -3244,11 +3244,15 @@ _diag_quick_write() {
             keys="$(_bridge_json_field "$line" keys || echo '(missing)')"
             # What Quick write cannot start without (the adapter's NEEDS).
             reason=''
+            # niri without the include line: no key of any kind can be held.
+            [[ "$keys" == none && "$line" == *'"niri-include"'* ]] && need=1
             # KDE that passes no keys on: a function key of the user's own can be held, and
             # the helper says so once the app has set it (tryOwn()).
-            [[ "$keys" == none && "$name" != gnome-portal-bridge ]] && own="$(_diag_qw_own_keys "$ud" "$line")"
+            [[ "$keys" == none && "$name" != gnome-portal-bridge && -z "$need" ]] && own="$(_diag_qw_own_keys "$ud" "$line")"
             if [[ "$(_bridge_json_field "$line" proto || true)" != 1 ]]; then
                 reason="$name speaks another protocol version"
+            elif [[ -n "$need" ]]; then
+                reason='a line is missing in your niri configuration, the open setup step below shows it'
             elif [[ "$keys" == none && "$name" == gnome-portal-bridge && "$line" == *'"gnome-bind-keys"'* ]]; then
                 # notAdded() in the adapter.
                 if [[ "$line" == *'"Add the Quick write keys'* ]]; then reason="the keys were not added in GNOME's window"

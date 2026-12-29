@@ -4,7 +4,8 @@
   // Upstream's Quick write (internal name sableOtter) talks to ONE native
   // object, @ant/claude-native, whose sableOtter* half is an X11 client, and
   // cannot serve a Wayland session. Where this module has a bridge for the
-  // desktop (provides(): sway, Hyprland, Umbriel, Wayfire, KDE Plasma 6.6+, GNOME 48+) it supplies
+  // desktop (provides(): sway, Hyprland, Umbriel, Wayfire, niri 26.12+, KDE Plasma 6.6+,
+  // GNOME 48+) it supplies
   // that object instead (native()): the X11-bound calls go to one long-lived
   // bridge child, `<bridge> quick-write` (one JSON object per line, protocol
   // version 1); microphone, announcements and the screen-reader check stay
@@ -96,12 +97,16 @@
   function flush() { var q = queue; queue = null; for (var i = 0; q && i < q.length; i++) emit(q[i]); }
   // The one sanitiser: no path of the user's leaves this module, neither into the
   // log nor into status(). The home directory becomes ~, any other absolute path
-  // its last part.
+  // its last part. Except the helper's own files in the runtime directory: niri's
+  // setup step is a line with such a path, and cut short it includes nothing.
   function home() { return String(process.env.HOME || "").replace(/\/+$/, ""); }
   function clean(t) {
+    var run = String(process.env.XDG_RUNTIME_DIR || "").replace(/\/+$/, ""), keep = run[0] === "/" ? run + "/claude-quick-write/" : "";
     t = String(t).replace(/file:\/\//g, "");
     if (home()) t = t.replace(new RegExp(home().replace(/[^\w\/]/g, "\\$&") + "(?![\\w-])", "g"), "~");
-    return t.replace(/(?<![\w.~\/-])\/(?:[^\s"'`()\[\]{}<>:,;\/]+\/)*([^\s"'`()\[\]{}<>:,;\/]+)\/?/g, "$1");
+    return t.replace(/(?<![\w.~\/-])\/(?:[^\s"'`()\[\]{}<>:,;\/]+\/+)*([^\s"'`()\[\]{}<>:,;\/]+)\/?/g, function (path, last) {
+      return keep && path.indexOf(keep) === 0 && !/\/\/|\/\.\./.test(path) ? path : last;
+    });
   }
   // The same for the helper's caps, in depth. A setup step's `command` is there to
   // be pasted into a shell, where the last part of a path (or of a D-Bus object,
@@ -1496,10 +1501,13 @@
   function holdKeysStatus() {
     var h = provides() ? holdCaps() : null, p = plan(), roles = {};
     ROLES.forEach(function (role) {
+      // A default of the helper's that is the user's own key for another mode: that key
+      // is named, also while Quick write is off.
+      var clash = h && p[role].source === "desktop" ? p[role].clash : "";
       var d = S.detail[role] || {}, r = p[role], live = S.bound.indexOf(role) >= 0, desk = !!h && h.confirm === true && r.source !== "off", own = r.source === "own";
-      roles[role] = { key: desk ? S.names[role] || (S.chosen[role] ? "" : own ? r.send : (h.defaults || {})[role] || "") : r.clash ? S.keys ? S.keys[ROLES.indexOf(role)] : "" : r.send,
-        label: desk && S.chosen[role] ? S.chosen[role].key : "", source: h || r.source === "off" ? r.source : "dropdown", bound: live, refused: S.refused[role] || "",
-        code: d.code || "", owner: d.owner || "", cost: d.cost || "", text: d.text || "", wish: d.wish || "", also: d.also || "" };
+      roles[role] = { key: desk ? S.names[role] || (S.chosen[role] ? "" : own ? r.send : (h.defaults || {})[role] || "") : clash ? String(h.defaults[role]) : r.clash ? S.keys ? S.keys[ROLES.indexOf(role)] : "" : r.send,
+        label: desk && S.chosen[role] ? S.chosen[role].key : "", source: h || r.source === "off" ? r.source : "dropdown", bound: live, refused: S.refused[role] || clash,
+        code: d.code || (clash ? "same-key" : ""), owner: d.owner || "", cost: d.cost || "", text: d.text || "", wish: d.wish || "", also: d.also || "" };
     });
     return { classes: h ? Object.assign({}, h.classes) : null, confirm: !!h && h.confirm === true, defaults: h && h.defaults ? Object.assign({}, h.defaults) : null, asking: asking(), paused: S.paused, roles: roles };
   }

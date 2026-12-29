@@ -104,6 +104,10 @@ const STEPS = [{ id: "xwayland-keys", text: "Let Plasma pass modifier keys to X1
   { id: "remote-interaction", text: "Turn on Allow Remote Interaction when asked.", run: false }];
 const hold = (roles = {}, classes = { "right-modifier": "shared", function: "taken" }, confirm = false) => ({ classes, confirm, defaults: null, asking: false, paused: false,
   roles: Object.fromEntries(["dictate", "talk", "card"].map((r) => [r, { key: "right-control", source: confirm ? "desktop" : "dropdown", refused: "", code: "", ...roles[r] }])) });
+// What the real helper says on niri 26.12 while its include line is missing, and with it.
+const NIRI = JSON.parse(readFileSync(join(ROOT, "scripts/tests/linux/fixtures/quick-write-niri-ready.json"), "utf8")).caps;
+const niri = (roles = {}, o = {}) => st({ desktop: "niri", caps: { ...NIRI, keys: "modifier", hud: "managed", setup: [], notes: [] }, ...o,
+  holdKeys: { ...hold(Object.fromEntries(Object.entries(NIRI.holdKeys.defaults).map(([r, key]) => [r, { key, source: "desktop", ...roles[r] }])), NIRI.holdKeys.classes), defaults: NIRI.holdKeys.defaults } });
 const CASES = {
   x11: st({ wayland: false, backend: "", running: false, caps: null }),
   bare: st({}),
@@ -135,7 +139,11 @@ const CASES = {
   gnomeOwn: st({ ...GNOME, chosen: { dictate: { key: "F2", hold: true }, talk: { key: "F9", hold: true }, card: { key: "F7", hold: true } }, holdKeys: hold({ dictate: { source: "own", key: "f2" } }, { function: "taken" }, true), caps: caps({ keys: "chord", hud: "host" }) }),
   gnomeUnread: st({ ...GNOME, chosen: { dictate: { key: "F8", hold: true } }, holdKeys: hold({ dictate: { source: "desktop", key: "f8", code: "unchecked", text: "GNOME's own shortcuts could not be checked. If this key does nothing, one of them has it." } }, { function: "taken" }, true), caps: caps({ keys: "chord", hud: "host" }) }),
   ownKey: st({ holdKeys: hold({ dictate: { source: "own", key: "f8" }, talk: { source: "own", key: "f9" } }), refused: { talk: 'F9 is already used by your Hyprland configuration ("x" in the submap "resize")' } }),
-  niriKeys: st({ desktop: "niri", holdKeys: hold({ dictate: { source: "desktop", key: "f8" } }) }),
+  niriKeys: niri(),
+  niriStep: niri({}, { usable: false, offered: true, running: false, reason: "this desktop cannot report a held key", caps: NIRI }),
+  niriOwn: niri({ dictate: { source: "own", key: "right-control" } }),
+  // Speak's default is the user's own key for Dictate; Quick write is off.
+  niriClash: niri({ dictate: { source: "own", key: "f9" }, talk: { refused: "F9 is your own key for Dictate", code: "same-key" } }, { started: false, running: false }),
   wayfire: st({ desktop: "wayfire", holdKeys: hold({}, { "right-modifier": "alone-taken" }), caps: caps({ notes: ["Apps do not notice the key alone.", "Second."] }) }),
   refused: st({ ...KDE, refused: { card: "Right Alt is already used", bogus: "x" } }),
   error: st({ ...KDE, error: "the key watcher restarted" }),
@@ -158,7 +166,7 @@ await runSuite(async () => {
   r.section("[bridge] status and recheck through the real bridge into the real handlers");
   const views = {};
   for (const [name, s] of Object.entries(CASES)) {
-    const g = rig({ registered: /^gnome|^niri|^own/.test(name) ? [] : null, qw: { status: () => s, runSetup: async () => ({}) } });
+    const g = rig({ registered: /^gnome|^niri|^own/.test(name) ? [] : null, env: /^niri/.test(name) ? { XDG_RUNTIME_DIR: "/run/user/1000" } : {}, qw: { status: () => s, runSetup: async () => ({}) } });
     views[name] = plain(await g.api.quickWriteStatus());
   }
   const v = views;
@@ -213,6 +221,26 @@ await runSuite(async () => {
   r.ok(v.nokeys.state === "unavailable" && /held key/.test(v.nokeys.problems[0]), "no hold key: unavailable");
   r.ok(v.niriKeys.marks.dictate.startsWith("F8 is used instead of this one here. Off still turns the mode off.") && v.niriKeys.resets.length === 0 && !v.niriKeys.problems.length,
     "niri's own function keys are marked beside the menus", v.niriKeys.marks);
+  r.ok(v.niriStep.setup.length === 1 && v.niriStep.setup[0].text === NIRI.setup[0].text && v.niriStep.setup[0].text.includes('include optional=true "/run/user/1000/claude-quick-write/niri.kdl"') && v.niriStep.setup[0].command === NIRI.setup[0].command && !v.niriStep.setup[0].run && !v.niriStep.problems.length,
+    "niri, the include line is missing: the step shows the line with its whole path", JSON.stringify(v.niriStep.setup));
+  {
+    const text = 'Add "/run/user/1000/claude-quick-write/niri.kdl", not /run/user/1000/claude-quick-write/../bus, /run/user/1000/claude-quick-write//srv/bob/secret, /run/user/1000/x/y.kdl or /home/ann/a/b.kdl.';
+    const at = async (XDG_RUNTIME_DIR) => (await rig({ home: "/home/ann", env: { XDG_RUNTIME_DIR }, qw: { status: () => st({ desktop: "niri", caps: caps({ setup: [{ id: "a", text }] }) }) } }).api.quickWriteStatus()).setup[0].text;
+    r.ok(await at("/run/user/1000") === 'Add "/run/user/1000/claude-quick-write/niri.kdl", not bus, secret, y.kdl or ~/a/b.kdl.' && await at("/run/user/1000/") === await at("/run/user/1000"), "... no other path is kept", await at("/run/user/1000"));
+    for (const d of [undefined, "", "/", "run/user/1000", "/run/user/2"]) r.ok(await at(d) === 'Add "niri.kdl", not bus, secret, y.kdl or ~/a/b.kdl.', "... none with XDG_RUNTIME_DIR " + JSON.stringify(d), await at(d));
+  }
+  r.ok(v.niriOwn.marks.dictate === "Your own key Right Ctrl is used instead of this one. Off still turns the mode off." && v.niriOwn.resets.join() === "dictate" && JSON.stringify(v.niriOwn.resetKeys) === '{"dictate":"F8"}' && !Object.keys(v.ownKey.resetKeys).length,
+    "niri, an own key: without it the helper's key counts, and it is named", JSON.stringify([v.niriOwn.marks, v.niriOwn.resetKeys]));
+  r.ok(v.niriClash.marks.talk === "This key does not work here: F9 is your own key for Dictate." && v.niriClash.problems.join() === "Speak key does not work: F9 is your own key for Dictate." && /^F7 is used/.test(v.niriClash.marks.card), "niri, a default that is an own key of another mode: the mark names the key, also with Quick write off", JSON.stringify(v.niriClash));
+  {
+    // Another shortcut of Claude's on a default key, in the real settings files.
+    const files = { json: JSON.stringify({ customShortcuts: { enabled: true, bindings: { cancelQuickWrite: { accelerator: "F8", scope: "global" } } } }), config: JSON.stringify({ preferences: { quickEntryShortcut: { accelerator: "F7" } } }) };
+    const g = rig({ registered: [], gb: true, files, qw: { status: () => niri() } }), x = plain(await g.api.quickWriteStatus());
+    const y = plain(await rig({ registered: [], gb: true, files, qw: { status: () => niri({}, { started: false, running: false }) } }).api.quickWriteStatus());
+    r.ok(x.problems.join("|") === "Dictate is on F8, which Cancel Quick write uses too, so only one of them works. Change one of the two.|Type is on F7, which Claude itself (Quick Entry or dictation) uses too, so only one of them works. Change one of the two." && x.marks.dictate === x.problems[0] && /^F9 is used/.test(x.marks.talk) && x.attention === "A key does not work here.",
+      "niri, another shortcut of Claude has a default key: a problem line, the mark and the dot", JSON.stringify([x.problems, x.marks]));
+    r.ok(!y.problems.length && !y.attention, "... nothing while Quick write is off", JSON.stringify(y.problems));
+  }
   r.ok(v.ownKey.marks.dictate === "Your own key F8 is used instead of this one. Off still turns the mode off." && v.ownKey.marks.talk === 'This key does not work here: F9 is already used by your Hyprland configuration ("x" in the submap "resize").'  && !v.ownKey.marks.card && v.ownKey.keysPage === true && v.ownKey.resets.join() === "dictate,talk",
     "own keys: the menu's star names the key that counts, a refused one says so, both can be given up", JSON.stringify([v.ownKey.marks, v.ownKey.resets]));
   r.ok(v.gnomeAsks.problems.join() === "GNOME has not given Quick write its keys yet, so none of them works. If it has a window open that asks for them, answer it." && v.gnomeAsks.attention === "Waiting for GNOME to set the keys." && !v.gnomeAsks.actions.length && v.gnomeAsks.keysPage && !Object.keys(v.gnomeAsks.marks).length, "GNOME asks: said once, not as three broken keys; the helper's own button gives way to the page", JSON.stringify(v.gnomeAsks));
@@ -221,7 +249,7 @@ await runSuite(async () => {
   r.ok(v.wayfire.desktop === "Wayfire" && v.wayfire.lines.join("|") === "Apps do not notice the key alone.|If you need one of these keys on its own, set another key for every mode that uses it, in Settings > Extra > Custom Shortcuts. Right Ctrl is used by Dictate and by Speak unless you changed them.|Second.", "Umbriel, Wayfire: the way out right after the limit", JSON.stringify(v.wayfire.lines));
   r.ok(v.sway.keysPage === false && !v.sway.resets.length, "a helper without own keys: no button");
   const dots = Object.keys(v).filter((k) => v[k].attention).sort().join();
-  r.ok(dots === "blocked,dead,gnomeAsks,gnomeBar,gnomeFailed,gnomeKeys,gnomeNoX,gnomeSame,gnomeStopped,kdeStep,nokeys,notnow,oneStep,ownKey,refused,unavailable,unlisted" && v.kdeStep.attention === "A step is needed on this desktop." && v.refused.attention === "A key does not work here." && v.dead.attention === "Quick write is off here.",
+  r.ok(dots === "blocked,dead,gnomeAsks,gnomeBar,gnomeFailed,gnomeKeys,gnomeNoX,gnomeSame,gnomeStopped,kdeStep,niriClash,niriStep,nokeys,notnow,oneStep,ownKey,refused,unavailable,unlisted" && v.kdeStep.attention === "A step is needed on this desktop." && v.refused.attention === "A key does not work here." && v.dead.attention === "Quick write is off here.",
     "the attention reason: an open step, a refused key, off - and nothing else", dots);
   r.ok(Object.values(v).every((x) => !/\u2014|\bI\b/.test(JSON.stringify([said(x), x.marks, x.attention]))), "no em dash and no \"I\" in any sentence");
   const absent = rig();
@@ -919,12 +947,18 @@ function pageMain() {
     t = await scene(V.ownKey); t.head().click(); t.btn("Speak: use the key chosen here").click(); await sleep(20);
     t.finish({ ok: false, error: "set in claude-desktop-extra.jsonc" }); await sleep(40);
     ok(/This could not be changed: set in claude-desktop-extra\.jsonc/.test(t.panel().textContent), "a refusal is said");
+    t = await scene(V.niriOwn); t.head().click();
+    ok(!t.btn("Dictate: use the key chosen here") && !!t.btn("Dictate: use F8"), "niri: the button names the key that counts then, not the menu's");
+    t.btn("Dictate: use F8").click(); await sleep(20);
+    ok(JSON.stringify(t.keys) === '[["dictate",""]]', "... and takes the own key back", JSON.stringify(t.keys));
+    t = await scene(V.niriStep); t.head().click();
+    ok(t.panel().textContent.indexOf('include optional=true "/run/user/1000/claude-quick-write/niri.kdl"') > 0, "niri: the panel shows the include line whole");
     // --- never open without a click, dot in exactly three kinds of state
     for (var name of Object.keys(V)) {
       if (!V[name].icon || /^(run|recheck|rollout|route)/.test(name)) continue;
       t = await scene(V[name]); await sleep(50);
       var hd = t.head(), dot = hd && t.w.getComputedStyle(hd.querySelector(".cdb-qw-dot")).display !== "none";
-      var want = /^(blocked|dead|gnomeAsks|gnomeBar|gnomeFailed|gnomeKeys|gnomeNoX|gnomeSame|gnomeStopped|kdeStep|nokeys|notnow|oneStep|ownKey|refused)$/.test(name);
+      var want = /^(blocked|dead|gnomeAsks|gnomeBar|gnomeFailed|gnomeKeys|gnomeNoX|gnomeSame|gnomeStopped|kdeStep|niriClash|niriStep|nokeys|notnow|oneStep|ownKey|refused)$/.test(name);
       ok(!!hd && !t.d.querySelector("[data-tip],[data-cdb-qw][title]"), name + ": no mark of ours carries data-tip or title (claude.ai or the browser would draw a second tooltip)");
       ok(!!hd && !t.panel() && dot === want, name + ": closed until clicked, " + (want ? "dot" : "no dot"), !!hd + " " + !!t.panel() + " " + dot);
       if (want) ok(hd.getAttribute("data-cdb-qw-tip") === V[name].attention && hd.getAttribute("aria-label").indexOf(V[name].attention + " ") === 0, name + ": tooltip and label start with the reason");
