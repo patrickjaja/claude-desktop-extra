@@ -59,8 +59,62 @@ jobs:
       version: ${{ needs.resolve.outputs.version }}
       pkgrel: ${{ needs.resolve.outputs.pkgrel }}
 
+  # Gentoo is tested here and not in the shared workflow, so never after a
+  # release: the package is a third party's ebuild (overlay hossie) that
+  # follows our releases by up to a day. An older version passes only while it
+  # is at least the newest release that is more than 3 days old. The report
+  # finds this job by its name.
+  gentoo:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: verify-install-channels (gentoo, gentoo/stage3:latest)
+    steps:
+      - name: Checkout repository (latest master, README as published)
+        uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+
+      - name: Use public DNS when the runner cannot resolve Ubuntu's mirrors
+        run: bash scripts/ci-dns-fallback.sh
+
+      - name: Oldest version the overlay may still deliver
+        id: oldest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          PKGREL: ${{ needs.resolve.outputs.pkgrel }}
+        run: |
+          OUT=$(bash .github/scripts/weekly-install-test.sh oldest-ok)
+          echo "$OUT"
+          echo "$OUT" >> "$GITHUB_OUTPUT"
+
+      # Two attempts for mirror hiccups. The step's own limit is below the
+      # job's, so a hang ends as a failure (reported), not as a cancelled job.
+      - name: Install from the Gentoo overlay
+        timeout-minutes: 28
+        env:
+          OLDEST_OK: ${{ steps.oldest.outputs.oldest_ok }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          PKGREL: ${{ needs.resolve.outputs.pkgrel }}
+        run: |
+          for i in 1 2; do
+            if docker run --rm -e OLDEST_OK \
+                -v "$PWD/scripts:/s:ro" -v "$PWD/README.md:/README.md:ro" \
+                gentoo/stage3:latest bash /s/verify-install-channel.sh gentoo "$VERSION" "$PKGREL" /README.md; then
+              exit 0
+            fi
+            [ "$i" = 2 ] && break
+            echo "Attempt $i/2 failed, retrying in 120s..."
+            sleep 120
+          done
+          echo "::error::gentoo did not install ${VERSION}-${PKGREL} with the README commands"
+          exit 1
+
   report:
-    needs: [resolve, verify]
+    needs: [resolve, verify, gentoo]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -83,4 +137,5 @@ jobs:
           PKGREL: ${{ needs.resolve.outputs.pkgrel }}
           RESOLVE_RESULT: ${{ needs.resolve.result }}
           VERIFY_RESULT: ${{ needs.verify.result }}
+          GENTOO_RESULT: ${{ needs.gentoo.result }}
         run: bash .github/scripts/weekly-install-test.sh report

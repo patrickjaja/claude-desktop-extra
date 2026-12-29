@@ -16,7 +16,8 @@
 # Three sub-patches:
 #   A. inject js/keep_awake_inhibit.js (globalThis.__cdbKeepAwake) after the
 #      stub's "use strict". When neither service has an owner, it holds a
-#      `systemd-inhibit --what=idle --mode=block` lock while keep-awake is on
+#      `systemd-inhibit --what=idle --mode=block` lock while keep-awake is on,
+#      or the same through `elogind-inhibit` where systemd-inhibit is not there
 #      (idle, matching upstream's idle-sleep-only promise; honored by logind
 #      IdleAction and hypridle, not by plain swayidle timeouts).
 #   B. wrap the start call: UV=globalThis.__cdbKeepAwake.start(<start call>)

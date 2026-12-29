@@ -13,8 +13,8 @@
 #                              :["qemu-system-x86","ovmf"],
 #     ...t.virtiofsdPath?[]:["virtiofsd"]].join(" ")
 #
-# so Fedora, RHEL, Arch, openSUSE and NixOS users are told to run apt. The
-# string is a plain ICU argument built in the main bundle (the settings SPA only
+# so Fedora, RHEL, Arch, openSUSE, Gentoo and NixOS users are told to run apt.
+# The string is a plain ICU argument built in the main bundle (the settings SPA only
 # shows the ready-made reason), so wrapping that one expression is enough:
 #
 #   installCommand:(function(u){...})([...].join(" "))
@@ -33,6 +33,10 @@
 #                (aarch64: qemu-system-aarch64 edk2-aarch64)
 #   openSUSE     sudo zypper install qemu-x86 qemu-ovmf-x86_64 [virtiofsd]
 #                (aarch64: qemu-arm qemu-uefi-aarch64)
+#   Gentoo       sudo emerge --ask app-emulation/qemu [app-emulation/virtiofsd]
+#                (x86_64 only; qemu pulls the UEFI firmware itself. aarch64 keeps
+#                 upstream's text: Gentoo has no AAVMF-named raw image there, so
+#                 the firmware probe finds nothing whatever is installed)
 #   NixOS        no command: "add qemu, OVMF[, virtiofsd] to environment.systemPackages"
 #
 # virtiofsd is listed exactly when upstream's string lists it. Never throws
@@ -65,12 +69,13 @@ const WRAPPER* =
   "x===\"fedora\"?\"fed\":" &
   "x===\"arch\"||x===\"manjaro\"||x===\"endeavouros\"?\"arch\":" &
   "x===\"suse\"||x===\"sles\"||x.indexOf(\"opensuse\")===0?\"suse\":" &
-  "x===\"nixos\"?\"nix\":\"\"}" &
+  "x===\"gentoo\"?\"gentoo\":" & "x===\"nixos\"?\"nix\":\"\"}" &
   "var m=process.arch===\"arm64\",v=/ virtiofsd$/.test(u),z=v?\" virtiofsd\":\"\";" &
   "return f===\"fed\"?\"sudo dnf install \"+(m?\"qemu-system-aarch64 edk2-aarch64\":\"qemu-system-x86 edk2-ovmf\")+z:" &
   "f===\"rhel\"?\"sudo dnf install \"+(m?\"qemu-kvm edk2-aarch64\":\"qemu-kvm edk2-ovmf\")+z:" &
   "f===\"arch\"?\"sudo pacman -S \"+(m?\"qemu-system-aarch64 edk2-aarch64\":\"qemu-system-x86 edk2-ovmf\")+z:" &
   "f===\"suse\"?\"sudo zypper install \"+(m?\"qemu-arm qemu-uefi-aarch64\":\"qemu-x86 qemu-ovmf-x86_64\")+z:" &
+  "f===\"gentoo\"&&!m?\"sudo emerge --ask app-emulation/qemu\"+(v?\" app-emulation/virtiofsd\":\"\"):" &
   "f===\"nix\"?\"add qemu, OVMF\"+(v?\", virtiofsd\":\"\")+\" to environment.systemPackages\":u}catch(e){return u}})"
 
 let reOld* = re2(

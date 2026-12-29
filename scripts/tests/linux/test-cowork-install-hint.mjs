@@ -5,7 +5,7 @@
 // ---------------
 // Upstream builds the command in the main bundle with no distro detection
 // ("sudo apt install qemu-system-x86 ovmf [virtiofsd]", arm64: qemu-system-arm
-// qemu-efi-aarch64), so Fedora/RHEL/Arch/openSUSE/NixOS users are told to run
+// qemu-efi-aarch64), so Fedora/RHEL/Arch/openSUSE/Gentoo/NixOS users are told to run
 // apt. patches/linux/fix_cowork_install_hint_linux wraps that one expression.
 //
 // This harness takes the REAL chunk of the extracted upstream bundle that holds
@@ -150,6 +150,8 @@ try {
     manjaro: "NAME=\"Manjaro Linux\"\nID=manjaro\nID_LIKE=arch\n",
     tumbleweed: 'NAME="openSUSE Tumbleweed"\nID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n',
     nixos: "NAME=NixOS\nID=nixos\n",
+    gentoo: 'NAME=Gentoo\nID=gentoo\nPRETTY_NAME="Gentoo Linux"\n',
+    gentooDerivative: 'NAME="Foo"\nID=foogen\nID_LIKE="gentoo"\n',
     unknown: "NAME=Foo\nID=foolinux\n",
     // Image-based Fedora: dnf cannot install into the read-only base, so
     // upstream's text stays (rpm-ostree writes OSTREE_VERSION into os-release).
@@ -166,6 +168,8 @@ try {
   const apt = (arch, v) =>
     "sudo apt install " + (arch === "arm64" ? "qemu-system-arm qemu-efi-aarch64" : "qemu-system-x86 ovmf") + (v ? "" : " virtiofsd");
   const dnf = (arch, v) => (pk) => `sudo dnf install ${pk[arch === "arm64" ? 1 : 0]}${v ? "" : " virtiofsd"}`;
+  // x86_64 only: Gentoo has no AAVMF-named firmware image on aarch64.
+  const emerge = (a, v) => (a === "arm64" ? apt(a, v) : `sudo emerge --ask app-emulation/qemu${v ? "" : " app-emulation/virtiofsd"}`);
   const EXP = {
     debian: (a, v) => apt(a, v),
     ubuntu: (a, v) => apt(a, v),
@@ -176,6 +180,8 @@ try {
     manjaro: (a, v) => `sudo pacman -S ${a === "arm64" ? "qemu-system-aarch64 edk2-aarch64" : "qemu-system-x86 edk2-ovmf"}${v ? "" : " virtiofsd"}`,
     tumbleweed: (a, v) => `sudo zypper install ${a === "arm64" ? "qemu-arm qemu-uefi-aarch64" : "qemu-x86 qemu-ovmf-x86_64"}${v ? "" : " virtiofsd"}`,
     nixos: (a, v) => `add qemu, OVMF${v ? "" : ", virtiofsd"} to environment.systemPackages`,
+    gentoo: emerge,
+    gentooDerivative: emerge,
     unknown: (a, v) => apt(a, v),
     silverblue: (a, v) => apt(a, v),
     kinoite: (a, v) => apt(a, v),
@@ -198,7 +204,8 @@ try {
         check(`original ${label} is the apt string`, orig, apt(arch, virtiofs));
         const got = evalExpr(pExpr, { osRelease, arch, virtiofs });
         check(label, got, EXP[row](arch, virtiofs));
-        if (["debian", "ubuntu", "unknown", "garbage", "empty", "missing", "silverblue", "kinoite", "bazzite"].includes(row)) {
+        if (["debian", "ubuntu", "unknown", "garbage", "empty", "missing", "silverblue", "kinoite", "bazzite"].includes(row)
+              || (row.startsWith("gentoo") && arch === "arm64")) {
           check(`${label} equals upstream byte for byte`, got, orig);
         }
         n++;

@@ -266,6 +266,13 @@ if (!patchBin) {
   check("upstream's single-candidate call is gone", patched.includes("QUn([GUn],"), false);
   check("upstream's /usr/bin constant is kept", patched.includes('"/usr/bin/qemu-system-x86_64"'), true);
 
+  // The x64 firmware candidates of the app and of --diagnose: same paths, same
+  // order (their first hit has to be the same file).
+  const fwJs = JSON.stringify([...(/:(\[[^\]]*\]:\[\]\),"\/usr\/share\/edk2[^\]]*)\]/.exec(patched)?.[1] ?? "").matchAll(/"(\/usr\/share\/[^"]+)"/g)].map((m) => m[1]));
+  const fwSh = JSON.stringify((/_fw_candidates\+=\((\/usr\/share\/edk2[^)]*)\)/.exec(launcherSrc)?.[1] ?? "").split(" "));
+  check("--diagnose lists the patched firmware candidates in the same order", fwSh, fwJs);
+  check("Gentoo's firmware is a candidate", fwJs.includes('"/usr/share/edk2/OvmfX64/OVMF_CODE.fd"'), true);
+
   console.log("\nQ5: patched probe order (real fs, scratch dirs)");
   const src = patched
     .replace('"/usr/bin/qemu-system-x86_64"', JSON.stringify(usrBinX))

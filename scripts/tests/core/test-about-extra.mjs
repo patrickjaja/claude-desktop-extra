@@ -181,13 +181,14 @@ function bootSandbox({ platform = "linux", releaseJson = undefined, appVersion =
   };
 }
 
-// 5 formats + -N tag check
+// 6 formats + -N tag check
 const formatCases = [
   ["pacman", "pacman", "v18.35363.2"],
   ["deb", "deb", "v18.35363.2-2"],
   ["rpm", "RPM", "v18.35363.2"],
   ["appimage", "AppImage", "v18.35363.2"],
   ["nix", "Nix", "v18.35363.2-3"],
+  ["gentoo", "Gentoo", "v18.35363.2"],
 ];
 for (const [fmt, label, tag] of formatCases) {
   const sb = bootSandbox({ releaseJson: { tag, format: fmt } });

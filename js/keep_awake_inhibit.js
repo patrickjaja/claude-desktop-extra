@@ -15,7 +15,9 @@
 
    What: when neither name has an owner, hold
        systemd-inhibit --what=idle --who=Claude --why=... --mode=block cat
-   for as long as upstream's blocker is active. Where a native service exists,
+   for as long as upstream's blocker is active, or elogind-inhibit with the same
+   arguments where systemd-inhibit is not there (elogind: logind without
+   systemd, for example on OpenRC). Where a native service exists,
    nothing is added, so upstream's behavior there is unchanged.
 
    Idle, not sleep: upstream only promises to prevent IDLE sleep (manual
@@ -27,7 +29,7 @@
 
    Leak-proofing: the inhibitor's command is `cat` reading a pipe from this
    process. Any exit of the app - stop(), quit, crash, SIGKILL - closes the
-   pipe, `cat` sees EOF, systemd-inhibit exits and logind drops the lock.
+   pipe, `cat` sees EOF, the inhibit tool exits and logind drops the lock.
    stop() and the quit hooks also kill it explicitly.
 
    Diagnostics go to __cdbDiag (claude-patches.log); console output is discarded
@@ -153,9 +155,9 @@
         wanted = true;
         var g = ++gen;
         hookQuit();
-        var bin = which("systemd-inhibit");
+        var bin = which("systemd-inhibit") || which("elogind-inhibit");
         if (!bin) {
-          diag("systemd-inhibit not on PATH; relying on powerSaveBlocker only");
+          diag("neither systemd-inhibit nor elogind-inhibit is on PATH; relying on powerSaveBlocker only");
           return id;
         }
         nativeService().then(function (svc) {

@@ -1877,6 +1877,133 @@ safe("D17", () => {
   check("X11 session: x11-bridge only, no probe", `${r.used} ${r.notes.length}`, "x11-bridge 0");
 });
 
+// ---------------------------------------------------------------- D18
+// Shared libraries the loader cannot find stop the app before its first log
+// line, so --diagnose asks ldd. An ldd that is absent or fails says nothing
+// about the app: no problem then.
+console.log("D18: shared libraries of the Electron binary and the native module");
+const NODE_REL = join("resources", "app.asar.unpacked", "node_modules", "@ant", "claude-native", "claude-native-binding.node");
+const lddFake = (path, app, node, rc = 0) => writeExe(path,
+  `#!/bin/sh\ncase "$1" in *.node) printf '${node}';; *) printf '${app}';; esac\nexit ${rc}\n`);
+const LDD_OK = "\\tlibc.so.6 => /usr/lib/libc.so.6 (0x00007f)\\n";
+const LDD_APP = LDD_OK + "\\tlibnspr4.so => not found\\n\\tlibnss3.so => not found\\n\\tlibnspr4.so => not found\\n";
+const LDD_NODE = "\\tlibpipewire-0.3.so.0 => not found\\n" + LDD_OK;
+const APP_PROBLEM = "the app cannot start: 2 shared libraries are missing (first: libnspr4.so) - install the packages that provide them";
+const NODE_PROBLEM = "the app's native module (claude-native-binding.node) cannot load: 1 shared library is missing (first: libpipewire-0.3.so.0) - install the packages that provide them";
+safe("D18", () => {
+  const root = join(scratch, "d18");
+  const electron = fakeTree(join(root, "tree"), {});
+  mkdirSync(dirname(join(root, "tree", NODE_REL)), { recursive: true });
+  writeFileSync(join(root, "tree", NODE_REL), "node");
+  const libs = (dirs, env = {}, bin = electron) => {
+    const r = runFns(["_canonical_electron_bin", "_diag_which_in", "_diag_shared_libs"],
+      `APP_ID=claude; ELECTRON_BIN='${bin}'; _diag_problems=(); _diag_shared_libs '${dirs}'; printf 'P=%s\\n' "\${_diag_problems[@]:-}"`,
+      { PATH: coreBin, HOME: join(root, "home"), ...env });
+    if (r.status !== 0) console.log(r.err);
+    return r.out;
+  };
+  // dirname is not among the shared core tools.
+  const dn = (spawnSync("sh", ["-c", "command -v dirname"], { encoding: "utf8" }).stdout || "").trim();
+  writeExe(join(coreBin, "dirname"), `#!/bin/sh\nexec ${dn} "$@"\n`);
+  lddFake(join(root, "clean", "ldd"), LDD_OK, LDD_OK);
+  lddFake(join(root, "bad", "ldd"), LDD_APP, LDD_NODE);
+  lddFake(join(root, "fail", "ldd"), LDD_APP, LDD_NODE, 1);
+  const line = (what, s) => `shared libraries of ${what} = ${s}`;
+  const both = (s) => `${line("claude", s)}\n${line("claude-native-binding.node", s)}\nP=`;
+  check("everything resolves: said, no problem", libs(join(root, "clean")), both("all shared libraries resolve"));
+  check("unresolved sonames: listed once each, one problem per file", libs(join(root, "bad")), [
+    line("claude", "NOT FOUND: libnspr4.so libnss3.so"),
+    line("claude-native-binding.node", "NOT FOUND: libpipewire-0.3.so.0"),
+    `P=${APP_PROBLEM}`, `P=${NODE_PROBLEM}`].join("\n"));
+  check("no ldd: not checked, no problem", libs(join(root, "none")), "shared libraries = not checked (no ldd)\nP=");
+  check("ldd fails: not checked, no problem", libs(join(root, "fail")), both(`not checked (${root}/fail/ldd failed, exit 1)`));
+  check("ldd only on PATH is used", libs(join(root, "none"), { PATH: `${root}/bad:${coreBin}` }).includes(`P=${APP_PROBLEM}`), true);
+  check("the system's ldd wins over one on PATH", libs(join(root, "clean"), { PATH: `${root}/bad:${coreBin}` }), both("all shared libraries resolve"));
+  check("the second folder of the list is searched", libs(`${root}/none:${root}/bad`).includes(`P=${APP_PROBLEM}`), true);
+  check("no Electron binary: not checked", libs(join(root, "bad"), {}, ""), "shared libraries = not checked (no Electron binary)\nP=");
+  // A profile's copy may be stale here (--diagnose does not refresh it): its source tree is asked.
+  const home = join(root, "home");
+  const copy = join(home, ".local", "lib", "claude-desktop", "claude-work");
+  writeExe(copy, "#!/bin/sh\n");
+  writeExe(join(root, "bycopy", "ldd"), `#!/bin/sh\ncase "$1" in "${home}"/*) printf '${LDD_APP}';; *) printf '${LDD_OK}';; esac\n`);
+  check("a profile's copy: its source tree is checked", libs(join(root, "bycopy"), { CLAUDE_ELECTRON: electron }, copy), both("all shared libraries resolve"));
+  // Nix: the binary lives in the store.
+  const nixCore = join(root, "nixcore");
+  writeExe(join(nixCore, "readlink"), "#!/bin/sh\necho /nix/store/x-claude/lib/claude-desktop/claude\n");
+  check("Nix store: not checked, with the reason", libs(join(root, "bad"), { PATH: `${nixCore}:${coreBin}` }),
+    "shared libraries = not checked (Nix package: the store paths fix them)\nP=");
+
+  // glibc's ldd reports a library that is too old on stderr and exits 0.
+  const stderrLdd = (dir, app) => writeExe(join(root, dir, "ldd"),
+    `#!/bin/sh\ncase "$1" in *.node) printf '${LDD_OK}';; *) printf '${LDD_OK}'; cat >&2 <<'EOF'\n${app}\nEOF\n;; esac\n`);
+  const tooOld = (v) => `/app/claude: /usr/lib64/libc.so.6: version \`${v}' not found (required by /app/claude)`;
+  stderrLdd("old", `${tooOld("GLIBC_2.38")}\n${tooOld("GLIBC_2.38")}`);
+  check("too old on stderr, exit 0: line and problem", libs(join(root, "old")), [
+    line("claude", "TOO OLD: libc.so.6 (GLIBC_2.38)"),
+    line("claude-native-binding.node", "all shared libraries resolve"),
+    "P=the app cannot start: the system's library is older than the app needs (first: libc.so.6 (GLIBC_2.38)) - update the package of each library that is too old"].join("\n"));
+  writeExe(join(root, "mixed", "ldd"),
+    `#!/bin/sh\nprintf '\\tlibnss3.so => not found\\n'\ncat >&2 <<'EOF'\n${tooOld("GLIBC_2.38")}\nEOF\n`);
+  check("missing and too old: both kinds named", libs(join(root, "mixed")).split("\n").filter((l) => /claude =|cannot start/.test(l)).join("\n"), [
+    line("claude", "NOT FOUND: libnss3.so; TOO OLD: libc.so.6 (GLIBC_2.38)"),
+    "P=the app cannot start: 1 shared library is missing (first: libnss3.so) and the system's library is older than the app needs (first: libc.so.6 (GLIBC_2.38)) - install the packages that provide them, and update the package of each library that is too old"].join("\n"));
+  stderrLdd("noise", "ldd: warning: you do not have execution permission for `/app/claude'");
+  check("another warning on stderr, exit 0: all resolve, no problem", libs(join(root, "noise")), both("all shared libraries resolve"));
+
+  // The whole report, with the literal folders of a launcher copy pointed at the fakes.
+  const LIT = "_diag_shared_libs /usr/bin:/bin:/usr/sbin:/sbin\n";
+  const PDB = "_diag_portage_pkg /var/db/pkg ";
+  check("literals are where expected", [LIT, PDB].map((l) => launcherSrc.split(l).length - 1).join(), "1,1");
+  const db = join(root, "pkgdb");
+  const full = (lddDir) => {
+    const copyPath = join(root, "launcher.sh");
+    writeFileSync(copyPath, launcherSrc.replace(LIT, `_diag_shared_libs ${lddDir}\n`)
+      .replace("pacman -Q claude-desktop-extra", "false").replace("pacman -Q claude-desktop-bin", "false")
+      .replaceAll("dpkg-query -W", "false").replaceAll("_diag_has_rpmdb &&", "false &&")
+      .replace(PDB, `_diag_portage_pkg ${db} `));
+    return spawnSync(BASH, [copyPath, "--diagnose"], {
+      env: { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_ELECTRON: electron, XDG_RUNTIME_DIR: join(root, "run"),
+             XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-9", XDG_CURRENT_DESKTOP: "sway" },
+      encoding: "utf8", timeout: 90000,
+    });
+  };
+  let r = full(join(root, "bad"));
+  let probs = (r.stdout || "").split("--- Problems found ---")[1] || "";
+  check("full report: exit status", r.status, 0);
+  check("full report: both sentences under Problems found", probs.includes(`- ${APP_PROBLEM}\n`) && probs.includes(`- ${NODE_PROBLEM}\n`), true);
+  check("full report: no package database -> the fallback line", /^package = \(no system package: AppImage\/Nix\/manual\)$/m.test(r.stdout || ""), true);
+  mkdirSync(join(db, "app-misc", "claude-desktop-extra-20.3155.2"), { recursive: true });
+  r = full(join(root, "clean"));
+  probs = (r.stdout || "").split("--- Problems found ---")[1] || "";
+  check("full report, clean ldd: no library problem", `${r.status} ${/shared librar/.test(probs)}`, "0 false");
+  check("full report: Portage package", /^package = (.*)$/m.exec(r.stdout || "")?.[1], "app-misc/claude-desktop-extra-20.3155.2 (Portage)");
+});
+
+// ---------------------------------------------------------------- D19
+console.log("D19: Portage's package database, and the inhibit tool of elogind");
+safe("D19", () => {
+  const db = join(scratch, "d19", "pkg");
+  const pkg = () => runFns(["_diag_portage_pkg"], `_diag_portage_pkg '${db}' || echo none`, { PATH: coreBin }).out;
+  check("no database", pkg(), "none");
+  mkdirSync(join(db, "app-misc", "claude-desktop-extra-themes-1.0"), { recursive: true });
+  mkdirSync(join(db, "app-misc", "-MERGING-claude-desktop-extra-20.3155.2"), { recursive: true });
+  check("other names do not match", pkg(), "none");
+  mkdirSync(join(db, "app-misc", "claude-desktop-extra-20.3155.1_p5"), { recursive: true });
+  check("a re-release version", pkg(), "app-misc/claude-desktop-extra-20.3155.1_p5 (Portage)");
+
+  // The block of --diagnose itself, cut from the launcher.
+  const block = /^ {8}local _hc_inhibit=[\s\S]*?elogind-inhibit\)'\n/m.exec(launcherSrc)?.[0];
+  check("inhibit block found", !!block, true);
+  const both = join(scratch, "d19", "both"), elogind = join(scratch, "d19", "elogind");
+  for (const p of [join(both, "systemd-inhibit"), join(both, "elogind-inhibit"), join(elogind, "elogind-inhibit")]) writeExe(p, "#!/bin/sh\n");
+  const inh = (dir) => runFns(["_diag_cap"], `f() {\n${block}}\n_diag_problems=(); f; printf 'P=%s\\n' "\${_diag_problems[@]:-}"`,
+    { PATH: `${dir}:${coreBin}` }).out;
+  check("only elogind-inhibit: found and named", /^\[ok\] +elogind-inhibit = .*\/elogind\/elogind-inhibit - .*\nP=$/.test(inh(elogind)), true);
+  check("both: systemd-inhibit, as the app", inh(both).startsWith(`[ok]   systemd-inhibit = ${both}/systemd-inhibit`), true);
+  check("neither: one problem that names both", inh(join(scratch, "d19", "none")).endsWith(
+    'P=systemd-inhibit missing: "Keep computer awake" does nothing on this session (needs systemd-inhibit or elogind-inhibit)'), true);
+});
+
 rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${failures.length} failed`);
 if (failures.length) {

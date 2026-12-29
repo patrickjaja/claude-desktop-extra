@@ -30,7 +30,8 @@
     deb: "deb",
     rpm: "RPM",
     appimage: "AppImage",
-    nix: "Nix"
+    nix: "Nix",
+    gentoo: "Gentoo"
   };
   var TAG_RE = /^v(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/;
 

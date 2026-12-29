@@ -3,7 +3,7 @@
  * Upstream's Linux updater polls Anthropic's apt repo (30 s after start, then
  * hourly) and shows "Update available" whenever that repo has a newer
  * claude-desktop than app.getVersion(). Our users update from OUR packages
- * (pacman repo / AUR, our apt + dnf repos, AppImage, Nix), which trail
+ * (pacman repo / AUR, our apt + dnf repos, AppImage, Nix) or a Gentoo overlay, which trail
  * Anthropic's apt, and our patch releases (v3.1623.1-2) never show up because
  * app.getVersion() only knows 3.1623.1. The SPA's click on the button opens
  * https://code.claude.com/docs/<locale>/desktop-linux#update, which is
@@ -43,7 +43,7 @@
   /*__cdb_update_own_releases_v1__*/
   var API = "https://api.github.com/repos/patrickjaja/claude-desktop-extra/releases/latest";
   var README = "https://github.com/patrickjaja/claude-desktop-extra";
-  var FORMATS = ["pacman", "deb", "rpm", "appimage", "nix"];
+  var FORMATS = ["pacman", "deb", "rpm", "appimage", "nix", "gentoo"];
   var TAG_RE = /^v(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/;
   var DOCS_RE = /^https:\/\/code\.claude\.com\/docs\/(?:[A-Za-z-]+\/)?desktop-linux#update$/;
   var installedCache = null;

@@ -374,6 +374,12 @@ jobs:
           sudo apt-get install -y -qq libarchive-tools  # bsdtar
           bash scripts/tests/ci/test-check-arch-depends.sh
 
+      - name: Offline test of the Gentoo install channel check
+        run: bash scripts/tests/ci/test-verify-install-channel-gentoo.sh
+
+      - name: Offline test of the weekly install test report
+        run: bash scripts/tests/ci/test-weekly-install-test.sh
+
       - name: Validate .desktop files
         run: |
           sudo apt-get install -y desktop-file-utils

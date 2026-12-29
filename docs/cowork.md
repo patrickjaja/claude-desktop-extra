@@ -36,6 +36,7 @@ The local backend is the **official native Cowork VM backend** bundled inside th
 # Fedora:        sudo dnf install qemu-system-x86 edk2-ovmf virtiofsd          # aarch64: qemu-system-aarch64 edk2-aarch64
 # RHEL 9 / Rocky / Alma: sudo dnf install qemu-kvm edk2-ovmf virtiofsd
 # Debian/Ubuntu: sudo apt install qemu-system-x86 ovmf virtiofsd               # arm64: qemu-system-arm qemu-efi-aarch64 · Ubuntu 22.04: no virtiofsd pkg needed (bundled copy is used)
+# Gentoo:        sudo emerge --ask app-emulation/qemu app-emulation/virtiofsd  # x86_64 only; with the hossie overlay the cowork USE flag does the same
 ```
 
 **2. Give your user access to `/dev/kvm` and `/dev/vhost-vsock`.** Pick one:
@@ -73,14 +74,14 @@ Nothing to install and no KVM needed. Sign in with a claude.ai account and open 
 Run **`claude-desktop --diagnose`** first - the "Local Cowork VM" section is a full capability probe (KVM, vhost_vsock, QEMU, firmware, virtiofsd) and tells you exactly which piece is missing; "Cloud Cowork device key" covers the TPM. Common popups and their fixes:
 
 - **"Download failed" / clicking Download does nothing** - almost always missing KVM access (Settings -> Extra -> Cowork (Linux) -> Enable KVM access, then restart the app; or `sudo usermod -aG kvm "$USER"` and re-login), or on AppImage/Nix missing firmware or system virtiofsd.
-- **"Virtualization isn't fully set up" / "Cowork requires QEMU. Install it with …"** - QEMU, OVMF firmware, or virtiofsd is missing. The popup's `apt` command is upstream's and only correct on Debian/Ubuntu - use your distro's command from [step 1 above](#local-cowork-vm-setup) instead.
+- **"Virtualization isn't fully set up" / "Cowork requires QEMU. Install it with …"** - QEMU, OVMF firmware, or virtiofsd is missing. The popup names your distro's own command on Debian/Ubuntu, Fedora, the RHEL family, Arch, openSUSE and Gentoo (x86_64), and the packages to add on NixOS; on other distros, on image-based Fedora variants and on Gentoo aarch64 it shows upstream's `apt` command - use [step 1 above](#local-cowork-vm-setup) there.
 - **"Cowork requires the vhost_vsock kernel module"** - on systemd distros this normally never appears: systemd pre-creates `/dev/vhost-vsock` at boot (static device node) and the kernel auto-loads the module the moment QEMU opens it. If you do see it, you are on a non-systemd init (Artix, Void), inside a container, or on a kernel built without the module - load it with `sudo modprobe vhost_vsock` and persist it (`echo vhost_vsock | sudo tee /etc/modules-load.d/vhost_vsock.conf`, or your init's equivalent).
 - **No "run on your computer" option in Cowork** - the app found the local VM unsupported (no `/dev/kvm` or `/dev/vhost-vsock` access, or QEMU, firmware or virtiofsd missing) and offers cloud Cowork only. Fix the item the Local Cowork VM section of Settings -> Extra -> Cowork (Linux) or `--diagnose` names, then restart the app: it probes once at start.
 - **Dispatch stops responding or behaves oddly** - the Dispatch conversation keeps its state (including past errors) across restarts, so a broken session stays broken. Reset it: open the **⋮** menu next to the Dispatch title and click **Delete conversation**, then send your request again in the fresh conversation.
 
   ![Reset Dispatch: ⋮ menu, then Delete conversation](dispatch/reset-dispatch-conversation.png)
 
-No symlinks or manual path configuration are needed: the capability probe searches the distro-native firmware and virtiofsd locations (`/usr/share/edk2/x64/OVMF_CODE.4m.fd`, `/usr/lib/virtiofsd`, …) out of the box. Custom locations can be set via `CLAUDE_OVMF_CODE_PATH` / `CLAUDE_VIRTIOFSD_PATH` (see above).
+No symlinks or manual path configuration are needed: the capability probe searches the distro-native firmware and virtiofsd locations (`/usr/share/edk2/x64/OVMF_CODE.4m.fd` on Arch, `/usr/share/edk2/OvmfX64/OVMF_CODE.fd` on Gentoo, `/usr/lib/virtiofsd`, …) out of the box. Custom locations can be set via `CLAUDE_OVMF_CODE_PATH` / `CLAUDE_VIRTIOFSD_PATH` (see above).
 
 **CoworkSpaces** are stored locally per account under `~/.config/Claude/local-agent-mode-sessions/` (see [Known Limitations](../README.md#known-limitations)).
 

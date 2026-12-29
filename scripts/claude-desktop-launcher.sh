@@ -1998,6 +1998,87 @@ _diag_has_rpmdb() {
     [[ -n "$db" && -d "$db" ]]
 }
 
+# The Portage package that installed us, read from its installed-package database
+# ($1), one directory per package: <category>/<name>-<version>. An unmatched glob
+# stays a literal word, which the -d test skips.
+_diag_portage_pkg() {
+    local d
+    for d in "$1"/*/claude-desktop-extra-[0-9]*; do
+        [[ -d "$d" ]] || continue
+        echo "${d#"$1"/} (Portage)"
+        return 0
+    done
+    return 1
+}
+
+# Do the shared libraries of the app resolve, in a new enough version? One line
+# for the Electron binary and one for upstream's native module. glibc's ldd
+# reports a too old library on stderr ("version `X' not found (required by ...)")
+# and still exits 0. ldd runs in this environment, which is
+# the one the app gets: the launcher and the AppImage set no LD_LIBRARY_PATH, and
+# libffmpeg.so is found through the binary's own RPATH.
+#   $1 = system folders searched for ldd before PATH: an ldd from another
+#        toolchain (Nix profile, conda) asks its own loader, not the system's.
+# Not checked on Nix: the store paths fix the libraries, and the ldd of the
+# system may belong to another glibc than the package.
+_diag_shared_libs() {
+    local bin="$ELECTRON_BIN" ldd='' f out rc line so ver noun list why fix
+    if [[ -z "$bin" ]]; then
+        echo 'shared libraries = not checked (no Electron binary)'; return 0
+    fi
+    # A profile's copy is refreshed from its source tree on the next launch.
+    [[ "$bin" != "$HOME/.local/lib/claude-desktop/"* ]] || bin="$(_canonical_electron_bin || echo "$bin")"
+    if [[ "$(readlink -f "$bin" 2>/dev/null || true)" == /nix/store/* ]]; then
+        echo 'shared libraries = not checked (Nix package: the store paths fix them)'; return 0
+    fi
+    ldd="$(_diag_which_in ldd "$1" || command -v ldd 2>/dev/null || true)"
+    if [[ -z "$ldd" ]]; then
+        echo 'shared libraries = not checked (no ldd)'; return 0
+    fi
+    for f in "$bin" "$(dirname "$bin")/resources/app.asar.unpacked/node_modules/@ant/claude-native/claude-native-binding.node"; do
+        if [[ ! -r "$f" ]]; then
+            echo "shared libraries of ${f##*/} = not checked (no readable file at $f)"; continue
+        fi
+        rc=0
+        out="$(timeout -k 1 10 "$ldd" "$f" 2>&1 </dev/null)" || rc=$?
+        if [[ "$rc" != 0 ]]; then
+            echo "shared libraries of ${f##*/} = not checked ($ldd failed, exit $rc)"; continue
+        fi
+        local -a miss=() old=()
+        while IFS= read -r line; do
+            if [[ "$line" == *' => not found'* ]]; then
+                so="${line%% => *}"; so="${so##*[[:space:]]}"
+                [[ " ${miss[*]-} " == *" $so "* ]] || miss+=("$so")
+            elif [[ "$line" == *': version '*' not found (required by '* ]]; then
+                so="${line%%: version *}"; so="${so##*: }"; so="${so##*/}"
+                ver="${line#*: version }"; ver="${ver%% not found*}"; ver="${ver#?}"; ver="${ver%?}"
+                [[ " ${old[*]-} " == *" $so ($ver) "* ]] || old+=("$so ($ver)")
+            fi
+        done <<<"$out"
+        if (( ${#miss[@]} == 0 && ${#old[@]} == 0 )); then
+            echo "shared libraries of ${f##*/} = all shared libraries resolve"; continue
+        fi
+        list=''; why=''; fix=''
+        if (( ${#miss[@]} > 0 )); then
+            list="NOT FOUND: ${miss[*]}"
+            noun='shared libraries are'; (( ${#miss[@]} > 1 )) || noun='shared library is'
+            why="${#miss[@]} $noun missing (first: ${miss[0]})"
+            fix='install the packages that provide them'
+        fi
+        if (( ${#old[@]} > 0 )); then
+            list+="${list:+; }TOO OLD: ${old[*]}"
+            why+="${why:+ and }the system's library is older than the app needs (first: ${old[0]})"
+            fix+="${fix:+, and }update the package of each library that is too old"
+        fi
+        echo "shared libraries of ${f##*/} = $list"
+        if [[ "$f" == "$bin" ]]; then
+            _diag_problems+=("the app cannot start: $why - $fix")
+        else
+            _diag_problems+=("the app's native module (${f##*/}) cannot load: $why - $fix")
+        fi
+    done
+}
+
 # True when $1 is an ELF file built for another CPU than this one. The exec
 # error text is not usable for this: execvp retries ENOEXEC through /bin/sh,
 # and dash (Debian/Ubuntu) prints a different message than bash.
@@ -3281,6 +3362,7 @@ _diagnose() {
             echo "electron version file = (missing at $_vfile; parsed major=$electron_major)"
         fi
     fi
+    _diag_shared_libs /usr/bin:/bin:/usr/sbin:/sbin
     echo "systemd-run = $(command -v systemd-run || echo '(missing)')"
     if [[ -n "${XDG_RUNTIME_DIR:-}" && -S "${XDG_RUNTIME_DIR}/systemd/private" ]]; then
         echo "systemd user socket = ${XDG_RUNTIME_DIR}/systemd/private (present)"
@@ -3489,6 +3571,7 @@ _diagnose() {
         || dpkg-query -W -f='claude-desktop-bin ${Version}\n' claude-desktop-bin 2>/dev/null \
         || { _diag_has_rpmdb && rpm -q claude-desktop-extra 2>/dev/null; } \
         || { _diag_has_rpmdb && rpm -q claude-desktop-bin 2>/dev/null; } \
+        || _diag_portage_pkg /var/db/pkg \
         || echo '(no system package: AppImage/Nix/manual)')"
     echo "package = $_cu_pkg"
     _cu_res="$(dirname "$ELECTRON_BIN")/resources"
@@ -3688,12 +3771,12 @@ _diagnose() {
     if [[ $_arch == arm64 ]]; then
         _fw_candidates+=(/usr/share/AAVMF/AAVMF_CODE.fd)
     else
-        _fw_candidates+=(/usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2/x64/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd)
+        _fw_candidates+=(/usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2/x64/OVMF_CODE.fd /usr/share/edk2/OvmfX64/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd)
     fi
     for _c in "${_fw_candidates[@]}"; do
         if [[ -r $_c ]]; then _fw="$_c"; break; fi
     done
-    echo "firmwarePath = ${_fw:-NOT FOUND (install edk2-ovmf / ovmf, or set CLAUDE_OVMF_CODE_PATH)}"
+    echo "firmwarePath = ${_fw:-NOT FOUND (install edk2-ovmf / ovmf / sys-firmware/edk2-bin, or set CLAUDE_OVMF_CODE_PATH)}"
     if [[ -n $_fw ]]; then
         local _vars="${_fw/OVMF_CODE/OVMF_VARS}"; _vars="${_vars/AAVMF_CODE/AAVMF_VARS}"
         echo "  -> derived VARS = $_vars ($([[ -r $_vars ]] && echo present || echo MISSING))"
@@ -3777,9 +3860,11 @@ _diagnose() {
     if [[ -n "$_hc_native" ]]; then
         echo "[--]   systemd-inhibit = not needed: $_hc_native handles \"Keep computer awake\""
     else
-        _diag_cap path systemd-inhibit '' 1 \
+        local _hc_inhibit=systemd-inhibit
+        command -v systemd-inhibit &>/dev/null || ! command -v elogind-inhibit &>/dev/null || _hc_inhibit=elogind-inhibit
+        _diag_cap path "$_hc_inhibit" '' 1 \
             'logind idle inhibitor for "Keep computer awake" (no org.gnome.SessionManager / org.freedesktop.PowerManagement on this bus)' \
-            '"Keep computer awake" does nothing on this session (needs systemd-logind)'
+            '"Keep computer awake" does nothing on this session (needs systemd-inhibit or elogind-inhibit)'
     fi
     # Tray host (js/tray_host_probe.js asks the same question).
     _hc_owner="$(_diag_bus_owner session org.kde.StatusNotifierWatcher)"

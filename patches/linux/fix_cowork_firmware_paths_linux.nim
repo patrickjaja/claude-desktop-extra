@@ -3,7 +3,7 @@
 #
 # Make the Cowork VM capability probe find OVMF firmware + virtiofsd on the
 # distros Anthropic's official Debian .deb does not target (Arch, Fedora/RHEL,
-# openSUSE, NixOS, ...).
+# openSUSE, NixOS, Gentoo, ...).
 #
 # The official build hard-codes DEBIAN-ONLY firmware paths. The capability probe
 # builds {qemuPath, firmwarePath, virtiofsdPath, ...} and the support determiner
@@ -78,7 +78,8 @@ proc apply*(input: string): string =
   # candidate is only usable if (a) the CODE file exists on that distro AND
   # (b) a sibling file with "OVMF_CODE" -> "OVMF_VARS" in its name also exists.
   # Every path below satisfies both (verified: Arch live box; Fedora/RHEL via
-  # edk2-ovmf package file-list). Distros whose firmware is named "*-code.bin"
+  # edk2-ovmf package file-list; Gentoo stage3 container). Distros whose
+  # firmware is named "*-code.bin"
   # (openSUSE: /usr/share/qemu/ovmf-x86_64-code.bin) or "edk2-x86_64-code.fd"
   # (generic qemu symlinks) are deliberately NOT added: the OVMF_CODE->OVMF_VARS
   # replace would not yield their real VARS filename, so they'd resolve as
@@ -89,13 +90,16 @@ proc apply*(input: string): string =
       # Fedora 40+/RHEL 9+ (edk2-ovmf; VARS: OVMF_VARS.fd)
     "\"/usr/share/edk2/x64/OVMF_CODE.4m.fd\"," &
       # Arch (edk2-ovmf; VARS: OVMF_VARS.4m.fd)
-    "\"/usr/share/edk2/x64/OVMF_CODE.fd\"," # Arch alt/older name if present
+    "\"/usr/share/edk2/x64/OVMF_CODE.fd\"," & # Arch alt/older name if present
+    "\"/usr/share/edk2/OvmfX64/OVMF_CODE.fd\","
+    # Gentoo (sys-firmware/edk2-bin or edk2; VARS: OVMF_VARS.fd)
 
   # aarch64 needs NO additions: the Debian path the app already checks,
   # /usr/share/AAVMF/AAVMF_CODE.fd (+ AAVMF_VARS.fd), is ALSO the canonical
   # path on Fedora/RHEL (edk2-aarch64) and Arch (edk2-aarch64). Only openSUSE
   # differs (aavmf-aarch64-code.bin), which has the same "-code.bin" VARS-replace
-  # problem as its x86_64 firmware and is left as the same known gap.
+  # problem as its x86_64 firmware and is left as the same known gap. Gentoo's
+  # aarch64 firmware is a QEMU_EFI.qcow2 with no AAVMF-named raw image: not covered.
 
   # Additional virtiofsd system-path candidates. The app checks
   # /usr/libexec/virtiofsd (Fedora/RHEL/openSUSE) and /usr/bin/virtiofsd. NOTE

@@ -2,6 +2,21 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-29
+
+### Gentoo in the README (thanks @daugustin, #414)
+
+- **Gentoo is listed as an install method:** `app-misc/claude-desktop-extra` from the hossie overlay, an ebuild that repackages this project's release tarball (x86_64). README -> Gentoo has the setup steps. The overlay is maintained by its author, not by this project.
+
+### Gentoo and OpenRC
+
+- **The local Cowork VM finds Gentoo's UEFI firmware** (`/usr/share/edk2/OvmfX64/OVMF_CODE.fd`) without `CLAUDE_OVMF_CODE_PATH`.
+- **"Cowork requires QEMU" names `emerge` on Gentoo** (x86_64) instead of `apt`.
+- **"Keep computer awake" works with elogind** (`elogind-inhibit`) on desktops without systemd, for example sway or Hyprland on OpenRC. logind's IdleAction and hypridle honor the lock; plain `swayidle` timeouts do not.
+- **`claude-desktop --diagnose` lists shared libraries the app cannot load** under Problems found, and names a Portage install in its package line.
+- **The "Update available" link and Help -> About know a Gentoo install** when the package's release stamp says `"format":"gentoo"`.
+- **The weekly install test also installs from the Gentoo overlay** with the README's own commands (not after a release: the overlay follows one by up to a day).
+
 ## 2026-12-27
 
 ### Dictation waveform on native Wayland (#408)

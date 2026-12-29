@@ -407,7 +407,12 @@ try {
   }
 
   console.log("\n[7] the docs URL opens README #install-<format>; other URLs pass through");
-  for (const format of ["pacman", "deb", "rpm", "appimage", "nix"]) {
+  // The list the module itself accepts; each one needs its README section.
+  const formats = JSON.parse(/var FORMATS = (\[[^\]]*\]);/.exec(readFileSync(join(repo, "js", "update_check_own_releases.js"), "utf8"))[1]);
+  check("formats", formats.join(","), "pacman,deb,rpm,appimage,nix,gentoo");
+  const readme = readFileSync(join(repo, "README.md"), "utf8");
+  for (const format of formats) {
+    check(`README.md has the anchor install-${format}`, readme.includes(`id="install-${format}"`), true);
     const c = load(patched, { stamp: { tag: "v3.1623.1", format }, remote: "v3.1623.1-2" });
     await c.start();
     // Before any poll: the hook is installed by the updater init (sub-patch C).

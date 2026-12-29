@@ -11,12 +11,13 @@
 // holds `systemd-inhibit --what=idle --mode=block cat` in that case.
 //
 // This harness runs the real helper source in child node processes, with fake
-// `systemd-inhibit` and `busctl` on a sandboxed PATH, and asserts:
+// `systemd-inhibit`, `elogind-inhibit` and `busctl` on a sandboxed PATH, and asserts:
 //   - start spawns one inhibitor with the right arguments; stop kills it
 //   - double start spawns once; start/stop/start leaves exactly one
 //   - app "will-quit", process exit and SIGKILL of the app all release it
 //   - an owned native service (GNOME / fd.o PowerManagement) means no spawn
-//   - no systemd-inhibit on PATH means no spawn and no throw
+//   - only elogind-inhibit on PATH (OpenRC) means that one, same arguments;
+//     with both, systemd-inhibit wins; with neither, no spawn and no throw
 //   - no busctl means the inhibitor is still taken
 //   - stop during the async probe means no spawn
 //   - start() returns upstream's blocker id unchanged
@@ -60,18 +61,19 @@ const scratch = join(tmpdir(), `cdb-keep-awake-${process.pid}`);
 rmSync(scratch, { recursive: true, force: true });
 const toolsDir = join(scratch, "tools");
 const inhibitDir = join(scratch, "inhibit");
+const elogindDir = join(scratch, "elogind");
 const busctlDir = join(scratch, "busctl");
-for (const d of [toolsDir, inhibitDir, busctlDir]) mkdirSync(d, { recursive: true });
+for (const d of [toolsDir, inhibitDir, elogindDir, busctlDir]) mkdirSync(d, { recursive: true });
 for (const t of ["cat", "sleep"]) {
   const p = spawnSync("sh", ["-c", `command -v ${t}`], { encoding: "utf8" }).stdout.trim();
   symlinkSync(p, join(toolsDir, t));
 }
 const bash = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim();
 
-// Fake systemd-inhibit: log argv, then exec the trailing command (after the
+// Fake systemd-inhibit / elogind-inhibit: log argv, then exec the trailing command (after the
 // --options) like the real one runs it, so `cat` blocks on our stdin pipe.
-writeFileSync(
-  join(inhibitDir, "systemd-inhibit"),
+for (const p of [join(inhibitDir, "systemd-inhibit"), join(elogindDir, "elogind-inhibit")]) writeFileSync(
+  p,
   `#!${bash}
 printf '%s\\n' "$*" >> "$FAKE_LOG"
 while [ $# -gt 0 ] && [ "\${1#--}" != "$1" ]; do shift; done
@@ -88,6 +90,7 @@ if [ "$name" = "$FAKE_NATIVE" ]; then echo "b true"; else echo "b false"; fi
 `
 );
 chmodSync(join(inhibitDir, "systemd-inhibit"), 0o755);
+chmodSync(join(elogindDir, "elogind-inhibit"), 0o755);
 chmodSync(join(busctlDir, "busctl"), 0o755);
 
 // Driver: loads a JS file (the helper, or a patched fixture) with a fake
@@ -229,8 +232,25 @@ for (const native of ["org.gnome.SessionManager", "org.freedesktop.PowerManageme
 }
 {
   const r = run("probe", { path: [busctlDir, toolsDir].join(":"), noprobe: "1" });
-  check("no systemd-inhibit on PATH -> no spawn, no throw", r.status === 0 && r.spawns.length === 0 && r.pid === null, JSON.stringify(r));
-  check("missing systemd-inhibit logged", (r.logs || []).some((l) => l.includes("not on PATH")));
+  check("neither inhibit tool on PATH -> no spawn, no throw", r.status === 0 && r.spawns.length === 0 && r.pid === null, JSON.stringify(r));
+  check("missing tools logged", (r.logs || []).some((l) => l.includes("neither systemd-inhibit nor elogind-inhibit is on PATH")));
+}
+// The log names the binary that holds the lock.
+const heldVia = (r) => ((r.logs || []).map((l) => /inhibitor held via (\S+) /.exec(l)).find(Boolean) || [])[1];
+for (const [label, path] of [["with busctl", [elogindDir, busctlDir, toolsDir]], ["no busctl (OpenRC)", [elogindDir, toolsDir]]]) {
+  const r = run("basic", { path: path.join(":") });
+  check(`only elogind-inhibit, ${label} -> spawned once`, r.spawns.length === 1 && !!r.pidAfterStart, JSON.stringify(r));
+  check(`only elogind-inhibit, ${label}: same arguments`, r.spawns[0] === EXPECTED_ARGS, r.spawns[0]);
+  check(`only elogind-inhibit, ${label}: named in the log`, heldVia(r) === join(elogindDir, "elogind-inhibit"), heldVia(r));
+  check(`only elogind-inhibit, ${label}: stop kills it`, r.pidAfterStop === null && gone(r.pidAfterStart));
+}
+{
+  const r = run("probe", { path: [elogindDir, ALL].join(":") });
+  check("both tools on PATH -> systemd-inhibit, once", r.spawns.length === 1 && heldVia(r) === join(inhibitDir, "systemd-inhibit"), JSON.stringify(r));
+}
+{
+  const r = run("probe", { path: [elogindDir, busctlDir, toolsDir].join(":"), native: "org.gnome.SessionManager" });
+  check("elogind-inhibit with a native service -> no inhibitor", r.spawns.length === 0 && r.pid === null, JSON.stringify(r));
 }
 {
   const r = run("probe", { path: [inhibitDir, toolsDir].join(":") });
