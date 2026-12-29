@@ -1989,7 +1989,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   rmSync(dir, { recursive: true, force: true });
 }
 
-// --- a preset's fixed headers and public model list (TrustedRouter) ------------------
+// --- a preset's public model list, and no header of its own (TrustedRouter) -----------
 {
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
   switchOn(dir);
@@ -2035,20 +2035,21 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ id: "msg" }), { status: 200 }));
   await h["cdb-cm:provider-test"](okSenderEv, "tr");
   ok(sandbox.__fetchCalls[0].url === "https://api.trustedrouter.com/v1/messages" && sandbox.__fetchCalls[0].init.headers["x-api-key"] === "sk-tr-1234567890" &&
-     sandbox.__fetchCalls[0].init.headers["X-Title"] === "claude-desktop-extra", "a Messages request carries the key and the preset's X-Title");
-  ok(routes().providers[0].headers["X-Title"] === "claude-desktop-extra", "the preset's X-Title reaches the gateway's routes");
-  // Another provider, and this one moved to another host, get none of it.
+     Object.keys(sandbox.__fetchCalls[0].init.headers).sort().join() === "anthropic-version,content-type,x-api-key",
+     "a Messages request carries the key and no header of the preset: " + Object.keys(sandbox.__fetchCalls[0].init.headers).join());
+  ok(!routes().providers[0].headers, "the preset gives the gateway's routes no header");
+  // Nor does another provider, or this one moved to another host.
   await h["cdb-cm:provider-set"](okSenderEv, { id: "or", baseUrl: "https://openrouter.ai/api", apiKey: "sk-or-1234567890", preset: "openrouter" });
   await h["cdb-cm:model-set"](okSenderEv, "or", { id: "m1" });
   await h["cdb-cm:provider-set"](okSenderEv, { id: "tr", baseUrl: "https://gw.example", apiKey: "sk-gw-1234567890", modelsUrl: "" });
-  ok(routes().providers.length === 2 && routes().providers.every((p) => !p.headers), "no other provider or host gets the header: " + JSON.stringify(routes().providers.map((p) => [p.id, p.headers])));
+  ok(routes().providers.length === 2 && routes().providers.every((p) => !p.headers), "no other provider or host gets a header: " + JSON.stringify(routes().providers.map((p) => [p.id, p.headers])));
   rmSync(dir, { recursive: true, force: true });
 }
 {
-  // Hand-written in the .jsonc: `headers` replaces the preset's; the preset named on another host gives neither its header nor its keyless list.
+  // Hand-written in the .jsonc: `headers` of the file is sent; the preset named on another host does not give its keyless list.
   const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), `{ "customModels": { "enabled": true, "providers": [
-    { "id": "quiet", "baseUrl": "https://api.trustedrouter.com", "apiKey": "sk-tr-1234567890", "preset": "trustedrouter", "headers": {}, "models": [{ "id": "m1" }] },
+    { "id": "quiet", "baseUrl": "https://api.trustedrouter.com", "apiKey": "sk-tr-1234567890", "preset": "trustedrouter", "headers": { "X-Title": "file-title" }, "models": [{ "id": "m1" }] },
     { "id": "moved", "baseUrl": "https://gw.example", "apiKey": "sk-gw-1234567890", "preset": "trustedrouter", "models": [{ "id": "m2" }] }] } }`);
   const { h, sandbox } = load(dir);
   sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ data: [{ id: "m1" }] }), { status: 200 }));
@@ -2059,7 +2060,8 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const models = Object.fromEntries((await h["cdb-cm:config-read"](okSenderEv)).providers.map((p) => [p.id, p]));
   ok(models.quiet.models[0].vision === false && models.moved.models[0].vision === true && models.moved.visionOnly === "", "the preset's word on images holds on its own host only");
   const calls = sandbox.__fetchCalls;
-  ok(calls.length === 4 && calls.every((c) => !("X-Title" in c.init.headers)), "an empty headers object and another host both leave X-Title out");
+  ok(calls.length === 4 && calls.every((c, i) => c.init.headers["X-Title"] === (i < 2 ? "file-title" : undefined)),
+     "a header of the file reaches its own provider's requests alone: " + JSON.stringify(calls.map((c) => Object.keys(c.init.headers))));
   ok(!("x-api-key" in calls[1].init.headers) && calls[3].url === "https://gw.example/v1/models" && calls[3].init.headers["x-api-key"] === "sk-gw-1234567890",
      "only the preset's own host is listed without the key: " + JSON.stringify([calls[1].url, calls[3].url]));
   rmSync(dir, { recursive: true, force: true });
@@ -2074,7 +2076,7 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
     { id: "tr", baseUrl: "https://api.trustedrouter.com", apiKey: "sk-tr-1234567890", preset: "trustedrouter", extraBody: own, models: [{ id: "m1" }] }] } }));
   // __proto__ as a key of the file's own text, which JSON.parse keeps as one.
   writeFileSync(join(dir, "claude-desktop-extra.jsonc"), `{ "customModels": { "providers": [
-    { "id": "mixed", "baseUrl": "https://gw1.example", "apiKey": "sk-1234567890", "models": [{ "id": "m2" }],
+    { "id": "mixed", "baseUrl": "https://gw1.example", "apiKey": "sk-1234567890", "models": [{ "id": "m2" }], "headers": { "X-Org": "acme-team" },
       "extraBody": { "model": "evil", "output_config": {}, "__proto__": { "a": 1 }, "": 1, "${"k".repeat(65)}": 1, "zdr": true, "toString": "x" } },
     { "id": "big", "baseUrl": "https://gw2.example", "apiKey": "sk-1234567890", "models": [{ "id": "m3" }], "extraBody": { "note": "${"\u00e9".repeat(2100)}", "zdr": true } },
     { "id": "text", "baseUrl": "https://gw3.example", "apiKey": "sk-1234567890", "models": [{ "id": "m4" }], "extraBody": "provider" },
@@ -2095,9 +2097,10 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   ok(!("extraBody" in route("text")) && diag.some((l) => /provider text: extraBody must be an object/.test(l)), "a non-object is refused");
   ok(!("extraBody" in route("none")), "nothing left means no extraBody");
   ok(route("own").native === true && !("extraBody" in route("own")) && diag.some((l) => /provider own: extraBody is not used on Anthropic's own API/.test(l)), "never on Anthropic's own API");
-  ok(same(card("tr").headerNames, ["X-Title"]) && same(card("tr").extraBody, ["provider"]) && same(card("none").headerNames, []) && same(card("none").extraBody, []),
+  ok(route("mixed").headers["X-Org"] === "acme-team" && !route("tr").headers, "a header of the file reaches the gateway's routes, the preset adds none");
+  ok(same(card("mixed").headerNames, ["X-Org"]) && same(card("tr").headerNames, []) && same(card("tr").extraBody, ["provider"]) && same(card("none").headerNames, []) && same(card("none").extraBody, []),
      "the page gets the names of the extra headers and body fields");
-  ok(!/byok/.test(JSON.stringify(r)) && !/"claude-desktop-extra"/.test(JSON.stringify(r.providers)), "and no value of either");
+  ok(!/byok/.test(JSON.stringify(r)) && !/acme-team/.test(JSON.stringify(r.providers)), "and no value of either");
   // The app's own Messages requests: test and detect.
   const sent = () => sandbox.__fetchCalls.map((c) => JSON.parse(c.init.body));
   await h["cdb-cm:provider-test"](okSenderEv, "tr");

@@ -496,10 +496,6 @@
             typeof v === "string" && HEADER_NAME_RE.test(k) && !/[^\t\x20-\x7e\x80-\xff]/.test(v)) p.headers[k] = v;
         else warnOnce("hdr" + id + k, "provider " + id + ": header " + JSON.stringify(k) + " is not a valid HTTP header - not sent");
       });
-    } else if (pr && pr.headers && sameOrigin(pr.baseUrl, baseUrl)) {
-      // Absent: the preset's, on the preset's own host only.
-      p.headers = Object.assign(Object.create(null), pr.headers);
-      p.headersFromPreset = true;
     }
     // Optional header name carrying a stable per-conversation session id
     // (e.g. x-opencode-session). Inherited from the preset only when omitted.
@@ -2940,12 +2936,12 @@
     // TrustedRouter: a gateway in front of hundreds of models, addressed as
     // vendor/model, Anthropic-compatible /v1/messages. Its model list is
     // public and carries each model's context length; the query leaves out
-    // the image, audio and embedding models. X-Title names the app. Image
-    // blocks reach only the Claude models there (visionOnly): for the others
-    // they are refused or, next to a tool result, dropped without a word.
+    // the image, audio and embedding models. Image blocks reach only the
+    // Claude models there (visionOnly): for the others they are refused or,
+    // next to a tool result, dropped without a word.
     { id: "trustedrouter", label: "TrustedRouter", baseUrl: "https://api.trustedrouter.com",
       modelsUrl: "https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact", publicModels: true,
-      headers: { "X-Title": "claude-desktop-extra" }, visionOnly: "^anthropic/", keyHint: "sk-tr-... from trustedrouter.com/console/api-keys" },
+      visionOnly: "^anthropic/", keyHint: "sk-tr-... from trustedrouter.com/console/api-keys" },
     // The catch-all stays last, after the named providers (alphabetical).
     { id: "gateway", label: "Anthropic-compatible gateway (LiteLLM...)", baseUrl: "",
       keyHint: "the gateway's key" }
@@ -3494,12 +3490,11 @@
   // Provider text on its way to the page. A provider may quote the request in
   // its error, so what the page must never see is hidden first, then the text
   // is cut: the key, the header values of the user's file (and the token of a
-  // "Bearer <token>"; a preset's are public) and every string or number in
-  // extraBody. Shorter than 4 characters is no secret, and hiding it would
-  // blank ordinary words.
+  // "Bearer <token>") and every string or number in extraBody. Shorter than
+  // 4 characters is no secret, and hiding it would blank ordinary words.
   function pageText(p, text, max) {
     var secrets = [effectiveKey(p), p.apiKey];
-    if (!p.headersFromPreset) Object.keys(p.headers || {}).forEach(function (k) {
+    Object.keys(p.headers || {}).forEach(function (k) {
       secrets.push(p.headers[k]);
       String(p.headers[k]).split(/\s+/).forEach(function (w) { if (w.length >= 8) secrets.push(w); });
     });

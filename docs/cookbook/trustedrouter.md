@@ -1,6 +1,6 @@
 # TrustedRouter: Claude and open models through one key
 
-[TrustedRouter](https://trustedrouter.com) is a model gateway with an Anthropic-compatible Messages API: one key reaches Claude, GPT, DeepSeek, GLM, Kimi, Qwen and several hundred other models, addressed as `vendor/model`. Its gateways run in attested confidential-computing environments; what that covers is on its [trust page](https://trustedrouter.com/trust). This recipe sets it up in Claude Desktop on Linux in three ways.
+[TrustedRouter](https://trustedrouter.com) is a model gateway with an Anthropic-compatible Messages API: one key reaches Claude, GPT, DeepSeek, GLM, Kimi, Qwen and several hundred other models, addressed as `vendor/model`. TrustedRouter states that its gateways run in attested confidential-computing environments ([trust page](https://trustedrouter.com/trust)). That covers the gateway: the model provider behind a route still receives the prompt ([who can see your data](https://trustedrouter.com/who-can-see-your-data)). This recipe sets it up in Claude Desktop on Linux in three ways.
 
 ![Code tab model picker with TrustedRouter models listed after Claude's](img/trustedrouter-code-picker.png)
 
@@ -46,7 +46,6 @@ Good to know:
 - **Nothing to tune per model.** Models differ in what they accept: a thinking budget, adaptive thinking or only an effort, an output limit, a tool limit, stricter tool schemas. When a provider refuses a request for a model, the app's forwarder sends it again in a form the model takes. A correction that was needed on two requests is remembered, so later requests go out once; a limit the provider states as a number is remembered at once. `custom-models.log` has a line for each step ([how it works](../custom-models.md#when-a-provider-refuses-a-request)).
 - **Prompt caching works for Claude models:** turns after the first read the prompt from TrustedRouter's cache.
 - **Images reach Claude models only.** TrustedRouter's Messages API takes image blocks for no other model, so those get a placeholder line instead of the image.
-- **What is sent.** Requests to TrustedRouter carry `X-Title: claude-desktop-extra`, which names the app in TrustedRouter's statistics. The provider card says so; `"headers": {}` in the config file turns it off ([details](../custom-models.md#what-reaches-the-provider)).
 
 Details: [custom models](../custom-models.md).
 

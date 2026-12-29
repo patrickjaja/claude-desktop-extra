@@ -4,9 +4,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-29
 
-### Custom models: TrustedRouter preset (thanks @jperla, #413)
+### Custom models: TrustedRouter preset (vendor pull request by @jperla, #413, part of a listing campaign)
 
-- **Add a provider** offers **TrustedRouter**: base URL `https://api.trustedrouter.com`, with **Fetch models** reading its public model list, context sizes included, without the key. Requests to it carry `X-Title: claude-desktop-extra` ([details](docs/custom-models.md#what-reaches-the-provider)).
+- **Not an endorsement.** This entry was proposed by the vendor, whose account sent the same pull request to several hundred projects within a few days. It is listed because it was tested here with real Code sessions and works. README and the landing page name no single gateway besides OpenRouter, and the entry sends no header that names this app to the vendor.
+- **Add a provider** offers **TrustedRouter**: base URL `https://api.trustedrouter.com`, with **Fetch models** reading its public model list, context sizes included, without the key.
 - **Recipe:** [docs/cookbook/trustedrouter.md](docs/cookbook/trustedrouter.md) covers the Code tab next to a Claude subscription, Chat, Cowork and Code without a claude.ai login (3P mode), and billing through your own provider key (BYOK), with the models that were tested.
 - **Images go to Claude models only on TrustedRouter,** because its Messages API takes image blocks for no other model. Other models get the placeholder line; ticking **Images** on a model overrides it.
 

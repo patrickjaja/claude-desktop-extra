@@ -1050,10 +1050,13 @@ const REPLAY = {
   const GLM = "claude-z-ai-glm", GEMINI = "claude-google-gemini-3-5-flash-lite", GPT = "claude-openai-gpt-5-4-mini", HAIKU5 = "claude-relay-haiku-5-5", HAIKU4 = "claude-relay-haiku-4-5", KIMI = "claude-moonshotai-kimi";
   const gw = await mk(() => cur);
   // Answers in order, or `rules`: a provider that refuses by them (see provider()).
-  const run = async (model, answers, extra, rules) => {
+  // `deep`: JSON text that goes into the body in place of the string DEEP.
+  const DEEP = "@deep@";
+  const run = async (model, answers, extra, rules, deep) => {
     prov.reset(); gw.logs.length = 0; prov.queue.push(...answers);
     if (rules) prov.fallback = provider(rules);
-    const res = await msg(gw, Object.assign({ model, max_tokens: 4000, messages: [{ role: "user", content: "go" }] }, extra));
+    const body = Object.assign({ model, max_tokens: 4000, messages: [{ role: "user", content: "go" }] }, extra);
+    const res = await msg(gw, deep === undefined ? body : JSON.stringify(body).replace(JSON.stringify(DEEP), () => deep));
     return { res, status: res.status, sent: prov.calls.map((c) => c.json()), learned: gw.logs.filter((l) => /kept until the routes change$/.test(l)).map((l) => l.replace(/ \(untick.*\)/, "").replace(/(tr|own)\/[^\s:,]+/, "M").replace(", kept until the routes change", "")).join("; ") };
   };
   const play = (model, rules, extra) => run(model, [], extra, rules);
@@ -1397,7 +1400,7 @@ const REPLAY = {
   x = await run(fresh(), [], { tools: [props({ tuple, sealed })] });
   ok(S(schema(x.sent[0]).properties) === S({ tuple, sealed }), "an array described another way gets no items");
 
-  // However deep a schema is nested, the request goes out: rewritten down to 200 levels, or as it came.
+  // However deep a schema is nested, rewriting it does not throw: rewritten down to 200 levels, or left as it came.
   const nested = (n, last) => { let v = last; for (let i = 0; i < n; i++) v = { type: "object", properties: { a: v } }; return v; };
   const reach = (v, n) => { for (let i = 0; i < n; i++) v = v.properties.a; return v; };
   const clean1 = (tools, strictSchemas) => { let failed = 0, lost = 0; const out = gw.internals.sanitize({ messages: [], tools }, { model: { id: "m" }, provider: { id: "p" } }, { strictSchemas, schemaFailed: () => failed++, schemaLost: () => lost++ }); return { failed, lost, schemas: out.tools.map((t) => t.input_schema) }; };
@@ -1415,10 +1418,22 @@ const REPLAY = {
   ok(cutOff.lost === 1 && !cutOff.schemas[0].anyOf && Object.keys(cutOff.schemas[0].properties).length === 200, "branches nested as deep are followed for 200 levels");
   // Through the forwarder, also with a block in the history that makes the serialiser take its slow way.
   const slowWay = [{ role: "user", content: "q" }, { role: "assistant", content: [{ type: "server_tool_use", id: "s1", name: "web_search", input: {}, cache_control: { type: "ephemeral" } }] }, { role: "user", content: "z" }];
-  for (const messages of [[{ role: "user", content: "go" }], slowWay]) {
-    x = await run(fresh(), [no("max_tokens is too large: 4000. This model supports at most 1500 completion tokens, whereas you provided 4000."), fine()], { messages, tools: [tool(nested(5000, JSON.parse(LEAF)), "deep"), plain] });
-    ok(x.status === 200 && x.sent.length === 2 && x.sent.every((b) => b.model && b.messages.length === messages.length && S(reach(schema(b), 5000)) === LEAF && S(b.tools[1].input_schema.properties.list) === S({ type: "array", items: {} })), "sent through the forwarder, retry included: " + x.status);
-    ok(gw.logs.filter((l) => /could not be rewritten/.test(l)).length === 1 && gw.logs.some((l) => /^1 tool schema\(s\) for tr\/n\d+ could not be rewritten and go out as they are$/.test(l)), "with one line in the log, without the schema");
+  // How deep JSON.stringify can go depends on the runtime, so the test builds deep
+  // bodies as text and accepts both outcomes at 5000 levels.
+  const deepText = (n) => '{"type":"object","properties":{"a":'.repeat(n) + LEAF + "}}".repeat(n);
+  const through = (messages, n) => run(fresh(), [no("max_tokens is too large: 4000. This model supports at most 1500 completion tokens, whereas you provided 4000."), fine()], { messages, tools: [tool(DEEP, "deep"), plain] }, undefined, deepText(n));
+  const arrived = (x, messages, n) => x.status === 200 && x.sent.length === 2 && x.sent.every((b) => b.model && b.messages.length === messages.length && S(reach(schema(b), n)) === LEAF && S(b.tools[1].input_schema.properties.list) === S({ type: "array", items: {} }));
+  const unrewritten = () => gw.logs.filter((l) => /could not be rewritten/.test(l));
+  for (const [way, messages] of [["plain history", [{ role: "user", content: "go" }]], ["slow way history", slowWay]]) {
+    x = await through(messages, 1000);
+    ok(arrived(x, messages, 1000), "1000 levels, " + way + ": sent through the forwarder, retry included: " + x.status);
+    ok(unrewritten().length === 0, "1000 levels, " + way + ": no line about a schema that could not be rewritten");
+    x = await through(messages, 5000);
+    const clean = x.status === 400 && x.res.headers["x-should-retry"] === "false" && /could not be sent/.test(said(x)) && x.sent.length === 0;
+    ok(clean || arrived(x, messages, 5000), "5000 levels, " + way + ": " + (x.status === 200 ? "sent intact (200)" : "clean error (" + x.status + ")"));
+    ok(unrewritten().length === 1 && /^1 tool schema\(s\) for tr\/n\d+ could not be rewritten and go out as they are$/.test(unrewritten()[0]), "5000 levels, " + way + ": one line in the log, without the schema");
+    x = await run(fresh(), [fine()]);
+    ok(x.status === 200 && x.sent.length === 1, "5000 levels, " + way + ": the next request goes through");
   }
   const broken = { type: "object", get properties() { throw new Error("no"); } };
   let failures = 0;
