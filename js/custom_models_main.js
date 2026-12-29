@@ -480,6 +480,9 @@
             typeof v === "string" && HEADER_NAME_RE.test(k) && !/[^\t\x20-\x7e\x80-\xff]/.test(v)) p.headers[k] = v;
         else warnOnce("hdr" + id + k, "provider " + id + ": header " + JSON.stringify(k) + " is not a valid HTTP header - not sent");
       });
+    } else if (pr && pr.headers && sameOrigin(pr.baseUrl, baseUrl)) {
+      // Absent: the preset's, on the preset's own host only.
+      p.headers = Object.assign(Object.create(null), pr.headers);
     }
     // Optional header name carrying a stable per-conversation session id
     // (e.g. x-opencode-session). Inherited from the preset only when omitted.
@@ -2886,6 +2889,13 @@
       modelsUrl: "https://eu.gw.opper.ai/v1/models", keyHint: "from platform.opper.ai/settings/api-keys" },
     { id: "qwen", label: "Qwen (DashScope)", baseUrl: "https://dashscope.aliyuncs.com/apps/anthropic",
       modelsUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1/models", keyHint: "sk-... from DashScope" },
+    // TrustedRouter: a gateway in front of hundreds of models, addressed as
+    // vendor/model, Anthropic-compatible /v1/messages. Its model list is
+    // public and carries each model's context length; the query leaves out
+    // the image, audio and embedding models. X-Title names the app.
+    { id: "trustedrouter", label: "TrustedRouter", baseUrl: "https://api.trustedrouter.com",
+      modelsUrl: "https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact", publicModels: true,
+      headers: { "X-Title": "claude-desktop-extra" }, keyHint: "sk-tr-... from trustedrouter.com/console/api-keys" },
     // The catch-all stays last, after the named providers (alphabetical).
     { id: "gateway", label: "Anthropic-compatible gateway (LiteLLM...)", baseUrl: "",
       keyHint: "the gateway's key" }
@@ -3519,7 +3529,8 @@
     // answers in that shape: 20 per page, ids prefixed, no context length).
     // Anthropic's own endpoint and gateways proxying it need the second.
     var base = { "accept": "application/json" };
-    var useKey = effectiveKey(p);
+    // A preset whose host lists its models publicly is read without the key.
+    var useKey = pr && pr.publicModels && sameOrigin(pr.baseUrl, p.baseUrl) ? "" : effectiveKey(p);
     if (useKey) { base["x-api-key"] = useKey; base.authorization = "Bearer " + useKey; }
     withProviderHeaders(p, base);
     var headerSets = [base, Object.assign({}, base, { "anthropic-version": "2023-06-01" })];
