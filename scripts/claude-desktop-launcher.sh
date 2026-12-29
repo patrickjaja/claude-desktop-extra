@@ -2979,8 +2979,8 @@ _diag_device_key() {
 # Is sway served in this release? Empty refuses it. The same switch as
 # SWAY in js/quick_write_wayland.js.
 _diag_qw_sway=1
-# The same for niri, NIRI in js/quick_write_wayland.js: off.
-_diag_qw_niri=
+# The same for niri, NIRI in js/quick_write_wayland.js.
+_diag_qw_niri=1
 
 # Which compositor without a desktop of KDE's or GNOME's this session has, or nothing:
 # compositor() in js/quick_write_wayland.js, the same order. One whose socket belongs to

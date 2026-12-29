@@ -3333,6 +3333,8 @@
           (hk.code === "unchecked" ? __cdbEx_qwDot(__cdbEx_qwText(hk.text) || "This key could not be checked") + " " : "") + where;
       } else if (hk.source === "own") {
         v.marks[role] = "Your own key " + __cdbEx_qwHoldName(hk.key) + " is used instead of this one. Off still turns the mode off.";
+      } else if (hk.source === "desktop" && hold.confirm !== true) {
+        v.marks[role] = __cdbEx_qwHoldName(hk.key) + " is used instead of this one here. Off still turns the mode off. " + where;
       }
     });
     // Also for a moment while GNOME only gives back the keys it has stored: no window then.

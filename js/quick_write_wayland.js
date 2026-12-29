@@ -65,10 +65,11 @@
   // starts. scripts/claude-desktop-launcher.sh has the same switch
   // (_diag_qw_sway) for --diagnose.
   var SWAY = true;
-  // Is niri served in this release? wlroots-bridge can, but niri rereads its
-  // configuration at every press of a hold key, which can take a shortcut away
-  // that another app registered. The launcher's switch is _diag_qw_niri.
-  var NIRI = false;
+  // Is niri served in this release? false refuses it before any process starts.
+  // Its hold keys are function keys unless the user chooses others: with Ctrl,
+  // Shift or Alt, niri can take a shortcut away that another app registered. The
+  // launcher's switch is _diag_qw_niri.
+  var NIRI = true;
   var NO_NIRI = "Quick write on niri is not switched on in this build yet";
   // --diagnose says it with the cause (_diag_bridge_runs in the launcher).
   var NIXOS = ". On NixOS, install Claude Desktop Extra from its own flake: that package makes the helper run there";
@@ -1347,6 +1348,8 @@
   // js/custom_shortcuts_main.js stores and checks them and has them here as
   // {role: {name, cls, label}}. Per role: "off" in upstream's menu wins, then the own
   // key where the helper offers its class (caps.holdKeys.classes), then the menu.
+  // A helper that names keys of its own without asking anybody (niri,
+  // caps.holdKeys.defaults) has them count instead of the menu's.
   // A helper that does not say what it offers never gets one, and without one the
   // request is the same as ever.
   // GNOME (caps.holdKeys.confirm) keeps the keys itself and asks the user about every
@@ -1370,10 +1373,11 @@
       // A question is about these alone. A stored key that GNOME did not take for
       // another mode is not proposed with them: refused, it would stop the whole change.
       else if (k && Object.hasOwn(h.classes, k.cls)) { p.send = (S.wish && S.names[role]) || k.name; p.source = "own"; p.label = k.label; }
+      else if (h.confirm !== true && h.defaults && h.defaults[role]) { p.send = String(h.defaults[role]); p.source = "desktop"; p.label = p.send.toUpperCase(); }
     });
     // A menu that names a key the user gave to another mode: the own one keeps it.
     ROLES.forEach(function (role) {
-      if (out[role].source !== "dropdown") return;
+      if (out[role].source !== "dropdown" && !(out[role].source === "desktop" && h.confirm !== true)) return;
       var other = ROLES.filter(function (o) { return out[o].source === "own" && sameKey(out[o].send, out[role].send); })[0];
       if (!other) return;
       out[role].clash = out[other].label + " is your own key for " + { talk: "Speak", card: "Type", dictate: "Dictate" }[other];
@@ -2045,7 +2049,7 @@
     if (!provides()) return upstreamText;
     var bound = !!S.caps && S.bound.indexOf(role) >= 0, ok = bound && S.caps.keys === "modifier", k = ok && plan()[role];
     if (bound && !ok && holdCaps() && S.chosen[role] && S.chosen[role].hold) return S.chosen[role].key;
-    if (k && k.source === "own") return UPSTREAMS.indexOf(k.send) >= 0 ? k.send : k.label.replace(/ \+ /g, "+").replace(/Right|Left/g, function (w) { return w.toLowerCase(); });
+    if (k && (k.source === "own" || k.source === "desktop")) return UPSTREAMS.indexOf(k.send) >= 0 ? k.send : k.label.replace(/ \+ /g, "+").replace(/Right|Left/g, function (w) { return w.toLowerCase(); });
     if (!ok) once("hint:" + role, "no key hint for " + role + " on this desktop");
     return ok ? upstreamText : "";
   }

@@ -52,7 +52,8 @@ It cancels at every stage: while you speak, while Claude cleans up or writes, an
 | Wayfire | Add the two lines below: Wayfire gives apps no Global keys |
 | GNOME Wayland, with [this package's version](quick-write.md#quick-write-on-gnome) or [Anthropic's](quick-write.md#anthropics-version-on-gnome) | Best: [bind the command in GNOME](#global-keys-on-gnome-wayland). GNOME 48 or newer can also take a key from the settings row. Do not use a key that Quick write has already (F7, F8 and F9 unless you changed them): GNOME says nothing, and only one of the two works |
 | Any of these Wayland desktops with `CLAUDE_USE_XWAYLAND=1` | Bind the command in the desktop: a Global key fires only while an X11 window has the focus |
-| niri, COSMIC, others | Nothing: [Quick write is not available there](quick-write.md#where-it-works), and the action does nothing |
+| niri | Bind the command in your niri configuration (not tried) |
+| COSMIC, others | Nothing: [Quick write is not available there](quick-write.md#where-it-works), and the action does nothing |
 
 **sway** (`~/.config/sway/config`):
 
@@ -91,7 +92,7 @@ The command needs **Enable custom shortcuts** to be on, but no key in the settin
 
 Three rows, Dictate, Speak and Type, for the keys you hold in Claude Desktop Extra's version of Quick write. What each desktop can use, and the limits, are in [Your own keys](quick-write.md#your-own-keys).
 
-- **No switch.** Quick write always has a key and is turned on in its own settings, so **Enable custom shortcuts** has no effect here. If you set nothing, the keys chosen in Anthropic's menus count, or F8, F9 and F7 on GNOME.
+- **No switch.** Quick write always has a key and is turned on in its own settings, so **Enable custom shortcuts** has no effect here. If you set nothing, the keys chosen in Anthropic's menus count, or F8, F9 and F7 on GNOME and niri.
 - **Recording:** click a row, press the key and let go. It takes one key, also `Ctrl`, `Shift` or `Alt` alone, or two of those, and tells left from right. KDE Plasma also takes combinations such as `Ctrl+Space`. GNOME takes function keys and combinations only. `Escape` cancels, `Backspace` or the `×` goes back to the default. While you record, Quick write gives its keys back, so that you can also record the key in use.
 - **Read only** on X11 and where Anthropic's version runs: the rows show the keys of Anthropic's menus. A key of your own that is stored for another desktop can be removed there.
 - **Conflicts:** a key of another mode, of a custom shortcut, of Quick Entry or of Claude's dictation is refused, and a custom shortcut cannot take a Quick write key. A key that your desktop or another app has is reported in the row, where the desktop tells. On Hyprland with an `hyprland.conf` that includes a binding inside a submap, for example: F8 is already used by your Hyprland configuration ("x" in the submap "resize"). Pick another key.

@@ -135,6 +135,7 @@ const CASES = {
   gnomeOwn: st({ ...GNOME, chosen: { dictate: { key: "F2", hold: true }, talk: { key: "F9", hold: true }, card: { key: "F7", hold: true } }, holdKeys: hold({ dictate: { source: "own", key: "f2" } }, { function: "taken" }, true), caps: caps({ keys: "chord", hud: "host" }) }),
   gnomeUnread: st({ ...GNOME, chosen: { dictate: { key: "F8", hold: true } }, holdKeys: hold({ dictate: { source: "desktop", key: "f8", code: "unchecked", text: "GNOME's own shortcuts could not be checked. If this key does nothing, one of them has it." } }, { function: "taken" }, true), caps: caps({ keys: "chord", hud: "host" }) }),
   ownKey: st({ holdKeys: hold({ dictate: { source: "own", key: "f8" }, talk: { source: "own", key: "f9" } }), refused: { talk: 'F9 is already used by your Hyprland configuration ("x" in the submap "resize")' } }),
+  niriKeys: st({ desktop: "niri", holdKeys: hold({ dictate: { source: "desktop", key: "f8" } }) }),
   wayfire: st({ desktop: "wayfire", holdKeys: hold({}, { "right-modifier": "alone-taken" }), caps: caps({ notes: ["Apps do not notice the key alone.", "Second."] }) }),
   refused: st({ ...KDE, refused: { card: "Right Alt is already used", bogus: "x" } }),
   error: st({ ...KDE, error: "the key watcher restarted" }),
@@ -157,7 +158,7 @@ await runSuite(async () => {
   r.section("[bridge] status and recheck through the real bridge into the real handlers");
   const views = {};
   for (const [name, s] of Object.entries(CASES)) {
-    const g = rig({ registered: /^gnome|^own/.test(name) ? [] : null, qw: { status: () => s, runSetup: async () => ({}) } });
+    const g = rig({ registered: /^gnome|^niri|^own/.test(name) ? [] : null, qw: { status: () => s, runSetup: async () => ({}) } });
     views[name] = plain(await g.api.quickWriteStatus());
   }
   const v = views;
@@ -210,6 +211,8 @@ await runSuite(async () => {
   r.ok(v.notnow.state === "unavailable" && v.notnow.recheck && v.notnow.problems[0] === "Quick write is off: the Quick write keys cannot be set right now." && /tries again when you open these settings/.test(v.notnow.help[0]) &&
     !/serves it on/.test(JSON.stringify(v.notnow)) && /did not take the key/.test(v.notnow.marks.dictate), "keys refused for now: the reason, that it is tried again, no list of other desktops", JSON.stringify(v.notnow));
   r.ok(v.nokeys.state === "unavailable" && /held key/.test(v.nokeys.problems[0]), "no hold key: unavailable");
+  r.ok(v.niriKeys.marks.dictate.startsWith("F8 is used instead of this one here. Off still turns the mode off.") && v.niriKeys.resets.length === 0 && !v.niriKeys.problems.length,
+    "niri's own function keys are marked beside the menus", v.niriKeys.marks);
   r.ok(v.ownKey.marks.dictate === "Your own key F8 is used instead of this one. Off still turns the mode off." && v.ownKey.marks.talk === 'This key does not work here: F9 is already used by your Hyprland configuration ("x" in the submap "resize").'  && !v.ownKey.marks.card && v.ownKey.keysPage === true && v.ownKey.resets.join() === "dictate,talk",
     "own keys: the menu's star names the key that counts, a refused one says so, both can be given up", JSON.stringify([v.ownKey.marks, v.ownKey.resets]));
   r.ok(v.gnomeAsks.problems.join() === "GNOME has not given Quick write its keys yet, so none of them works. If it has a window open that asks for them, answer it." && v.gnomeAsks.attention === "Waiting for GNOME to set the keys." && !v.gnomeAsks.actions.length && v.gnomeAsks.keysPage && !Object.keys(v.gnomeAsks.marks).length, "GNOME asks: said once, not as three broken keys; the helper's own button gives way to the page", JSON.stringify(v.gnomeAsks));

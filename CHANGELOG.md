@@ -4,6 +4,12 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-29
 
+### Quick write on niri
+
+- **This package's Quick write runs on niri 26.12 or newer,** after one line in your niri configuration ([details](docs/quick-write.md#quick-write-on-niri)).
+- **The hold keys there are F8, F9 and F7.** Holding Ctrl, Shift or Alt would take away shortcuts that other apps registered with niri.
+- **In XWayland apps** the text is copied instead of typed.
+
 ### Custom models: TrustedRouter preset (vendor pull request by @jperla, #413, part of a listing campaign)
 
 - **Not an endorsement.** This entry was proposed by the vendor, whose account sent the same pull request to several hundred projects within a few days. It is listed because it was tested here with real Code sessions and works. README and the landing page name no single gateway besides OpenRouter, and the entry sends no header that names this app to the vendor.

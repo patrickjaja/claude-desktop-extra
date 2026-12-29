@@ -1501,14 +1501,14 @@ safe("QW", () => {
   }
   r = run(tree({}), { ...KDE, KV: "6.7.2", CDB_QUICK_WRITE_WAYLAND: "0" });
   check("qw switched off: what is left is Anthropic's, a missing bridge is no problem then", /provider = Anthropic\n[\s\S]*switched off by CDB_QUICK_WRITE_WAYLAND=0: this package adds no Quick write here[\s\S]*\nP=\n$/.test(r.out), true);
-  // niri: the adapter refuses it by name, before any bridge is started.
+  // niri with its switch off: refused by name, before any bridge is started.
   rmSync(argsFile, { force: true });
-  r = run(wl(`echo "$*" >'${argsFile}'\n${say(caps())}`), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" });
+  r = run(wl(`echo "$*" >'${argsFile}'\n${say(caps())}`), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, undefined, "_diag_qw_niri=");
   const niri = readFileSync(join(repo, "js", "quick_write_wayland.js"), "utf8").match(/NO_NIRI = "([^"]*)"/)[1];
   check("qw niri: refused with the app's reason, no helper started", [r.out.includes(`desktop = niri\nprovider = nobody\n`), r.out.includes(`not available: ${niri}\nP=\n`), existsSync(argsFile)].join(), "true,true,false");
-  check("qw niri switch: off by default, as in the app", [launcherSrc.match(/^_diag_qw_niri=.*$/gm).join(), /^ {2}var NIRI = false;$/m.test(readFileSync(join(repo, "js", "quick_write_wayland.js"), "utf8"))].join(), "_diag_qw_niri=,true");
-  r = run(wl(say(caps({ keys: "none" }))), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, undefined, "_diag_qw_niri=1");
-  check("qw niri switched on: the helper is asked", r.out.includes("desktop = niri, served by wlroots-bridge\n"), true);
+  check("qw niri switch: on by default, as in the app", [launcherSrc.match(/^_diag_qw_niri=.*$/gm).join(), /^ {2}var NIRI = true;$/m.test(readFileSync(join(repo, "js", "quick_write_wayland.js"), "utf8"))].join(), "_diag_qw_niri=1,true");
+  r = run(wl(say(caps({ keys: "none" }))), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" });
+  check("qw niri: the helper is asked", r.out.includes("desktop = niri, served by wlroots-bridge\n"), true);
   // Umbriel, Wayfire: the sockets decide in the adapter's order (its test, [1a]).
   {
     const dir = join(root, "run"); mkdirSync(dir, { recursive: true });
@@ -1522,7 +1522,7 @@ safe("QW", () => {
       ["Wayfire without its plugins", { WAYFIRE_CONFIG_FILE: "/x" }, "Wayfire, served by wlroots-bridge"],
       ["Wayfire by name", { XDG_CURRENT_DESKTOP: "Wayfire:wlroots" }, "Wayfire, served by wlroots-bridge"],
       ["Hyprland from a Wayfire terminal", { WAYFIRE_CONFIG_FILE: "/x", HYPRLAND_INSTANCE_SIGNATURE: "x" }, "Hyprland, served by wlroots-bridge"],
-      ["niri from a sway terminal", { NIRI_SOCKET: ni, SWAYSOCK: "/x" }, "niri"],
+      ["niri from a sway terminal", { NIRI_SOCKET: ni, SWAYSOCK: "/x" }, "niri, served by wlroots-bridge"],
     ]) {
       r = run(el, { ...none, ...env });
       check(`qw ${label}`, [r.status, r.out.match(/^desktop = (.*)$/m)?.[1], r.out.includes("choice = none")].join("|"), `0|${want}|true`);
