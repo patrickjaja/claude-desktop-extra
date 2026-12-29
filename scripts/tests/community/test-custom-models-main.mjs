@@ -1484,6 +1484,9 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   const tr = r.presets.find((x) => x.id === "trustedrouter");
   ok(tr && tr.baseUrl === "https://api.trustedrouter.com" && new URL(tr.modelsUrl).origin === tr.baseUrl && new URL(tr.modelsUrl).pathname === "/v1/models",
      "the TrustedRouter preset: its model list on the same host");
+  const mart = r.presets.find((x) => x.id === "martllm");
+  ok(mart && mart.baseUrl === "https://api.martllm.com" && mart.publicModels === true && new URL(mart.modelsUrl).origin === mart.baseUrl &&
+     new URL(mart.modelsUrl).pathname === "/v1/models", "the MartLLM preset: its public model list on the same host");
   const oc = r.presets.find((x) => x.id === "opencode");
   const ocGo = r.presets.find((x) => x.id === "opencode-go");
   ok(oc && oc.label === "OpenCode Console (Zen)" && oc.baseUrl === "https://opencode.ai/inference/anthropic" &&

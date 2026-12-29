@@ -4,6 +4,10 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-29
 
+### Custom models: MartLLM preset
+
+- **Add a provider** offers **MartLLM**: base URL `https://api.martllm.com` (Anthropic Messages API, one prepaid key for DeepSeek, Qwen, GLM, Kimi, Gemini and other models; no Claude models), with **Fetch models** reading its public model list without the key. The list gives each model's context size and whether it takes images, so a text-only model starts with **Images** off. Keys: [martllm.com](https://martllm.com/signup?ref=agent:claude-desktop-extra&next=/dashboard/keys).
+
 ### Custom models: TrustedRouter preset (thanks @jperla, #413)
 
 - **Add a provider** offers **TrustedRouter**: base URL `https://api.trustedrouter.com`, with **Fetch models** reading its public model list, context sizes included, without the key. Requests to it carry `X-Title: claude-desktop-extra` ([details](docs/custom-models.md#what-reaches-the-provider)).

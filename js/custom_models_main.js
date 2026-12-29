@@ -2903,6 +2903,14 @@
       keyHint: "from open.bigmodel.cn" },
     { id: "kimi", label: "Kimi (Moonshot, international)", baseUrl: "https://api.moonshot.ai/anthropic",
       modelsUrl: "https://api.moonshot.ai/v1/models", keyHint: "sk-... from platform.moonshot.ai" },
+    // MartLLM: one prepaid key for hundreds of chat models (DeepSeek, Qwen,
+    // GLM, Kimi, Gemini...), addressed as vendor/model, Anthropic-compatible
+    // /v1/messages (the endpoint its Claude Code guide uses). It serves no
+    // Claude models. Its /v1/models is public and gives each model's
+    // context_length and architecture.input_modalities, so Fetch models sets
+    // the window and turns images off for a text-only model.
+    { id: "martllm", label: "MartLLM", baseUrl: "https://api.martllm.com",
+      modelsUrl: "https://api.martllm.com/v1/models", publicModels: true, keyHint: "mart_... from martllm.com/dashboard/keys" },
     { id: "minimax", label: "MiniMax (international)", baseUrl: "https://api.minimax.io/anthropic",
       keyHint: "from platform.minimax.io" },
     // OpenCode Console (Zen pay-as-you-go) and OpenCode Go (subscription):
