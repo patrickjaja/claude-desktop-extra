@@ -869,7 +869,7 @@
       note: "The key that turns 3P on. Clearing it leaves a config with no inference block, which boots 1P." },
     { key: "inferenceModels", kind: "models", group: "connection", scope: "3p",
       label: "Model list",
-      note: "One model id per line, first is the default. Append [1m] for the 1M-token context window." },
+      note: "One model id per line, first is the default. Append [1m] for the 1M-token context window. A line can be a JSON object instead: {\"name\": \"...\", \"labelOverride\": \"...\", \"behavesAs\": \"claude-3-7-sonnet\"}. labelOverride is the name in the picker. behavesAs names the Claude model whose request profile the app uses for a gateway model that is not Claude; with claude-3-7-sonnet or older the app sends no reasoning setting, which OpenAI's GPT-4o and GPT-5.4 models need." },
     { key: "modelDiscoveryEnabled", kind: "bool", group: "connection", scope: "3p",
       label: "Model discovery", note: "Pull the model list from the provider instead of the list above." },
     { key: "modelPrefer1mContext", kind: "bool", group: "connection", scope: "3p",

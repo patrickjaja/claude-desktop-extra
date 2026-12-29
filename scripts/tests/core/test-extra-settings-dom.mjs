@@ -3797,6 +3797,19 @@ async function modelsPanel(modelsItem) {
     const toastEl = document.querySelector(".cdbx-toast");
     ok(!!toastEl && /stored key was cleared: paste the key again/.test(toastEl.textContent) && /cdbx-toast-bad/.test(toastEl.className),
        "a key cleared by a host change is announced: " + (toastEl && toastEl.textContent));
+    // The same save with what else was cleared.
+    for (const [flags, said] of [[{ headersCleared: true, extraBodyCleared: true }, "the custom headers and the extra body fields were cleared (add them again in the config file)"],
+      [{ extraBodyCleared: true }, "so the extra body fields were cleared (add them again in the config file)"],
+      [{ keyCleared: true, headersCleared: true }, "the stored key and the custom headers were cleared: paste the key again"]]) {
+      window.__cmConfig = Object.assign({}, cfg, flags);
+      const c = panel.querySelectorAll(".cdbx-models-card")[0];
+      Array.from(c.querySelectorAll(".cdbx-row-aside button")).find((b) => b.textContent === "edit").click();
+      await sleep(30);
+      Array.from(c.querySelectorAll(".cdbx-models-form button")).find((b) => b.textContent === "Save").click();
+      await sleep(60);
+      const t = document.querySelector(".cdbx-toast");
+      ok(!!t && t.textContent.indexOf(said) !== -1, "a host change names what it cleared: " + (t && t.textContent));
+    }
     window.__cmConfig = cfg;
     await sleep(20);
   }
@@ -4017,6 +4030,48 @@ async function modelsPanel(modelsItem) {
     rm.click();
     await sleep(40);
     ok(window.__cmWrites.indexOf("provider-delete:deepseek") >= 0, "the second click deletes");
+  }
+
+  // What else a provider's requests carry is said on its card, by name.
+  {
+    const saved = window.__cmConfig;
+    const base = saved.providers[0];
+    const withSent = (id, headerNames, extraBody) => Object.assign({}, base, { id, headerNames, extraBody });
+    window.__cmConfig = Object.assign({}, saved, { providers: [withSent("sent-both", ["X-Title"], ["provider"]),
+      withSent("sent-many", ["X-Title", "X-Org"], ["provider", "<b>models</b>"]), withSent("sent-head", ["X-Title"], []),
+      withSent("sent-body", [], ["provider"]), withSent("sent-none", [], []), withSent("sent-old", undefined, undefined)] });
+    modelsItem.click();
+    await sleep(120);
+    const notes = {};
+    document.querySelectorAll(".cdbx-panel .cdbx-models-card").forEach((c) => {
+      notes[c.querySelector(".cdbx-id").textContent] = Array.from(c.querySelectorAll(".cdbx-models-sent"));
+    });
+    const textOf = (id) => (notes[id] || []).map((n) => n.textContent).join("|");
+    ok(textOf("sent-both") === "Also sent to this provider: header X-Title with every request; body field provider with every model request.", "a card names the extra header and body field: " + textOf("sent-both"));
+    ok(textOf("sent-many") === "Also sent to this provider: headers X-Title, X-Org with every request; body fields provider, <b>models</b> with every model request." &&
+       notes["sent-many"][0].children.length === 0, "several are listed in the plural, as text: " + textOf("sent-many"));
+    ok(textOf("sent-head") === "Also sent to this provider: header X-Title with every request." &&
+       textOf("sent-body") === "Also sent to this provider: body field provider with every model request.", "an empty half is left out");
+    ok(!!notes["sent-none"] && notes["sent-none"].length === 0 && !!notes["sent-old"] && notes["sent-old"].length === 0, "no line when nothing is added");
+    // A new model's Images box follows the id where the preset says which ids take images, until it is ticked by hand.
+    window.__cmConfig = Object.assign({}, saved, { providers: [Object.assign({}, base, { id: "see", visionOnly: "^anthropic/" }), Object.assign({}, base, { id: "all", visionOnly: "" })] });
+    modelsItem.click();
+    await sleep(120);
+    const newForm = async (i) => {
+      const c = document.querySelectorAll(".cdbx-panel .cdbx-models-card")[i];
+      c.querySelector(".cdbx-models-add").click();
+      await sleep(30);
+      const f = c.querySelector(".cdbx-models-form-model-new");
+      return { box: fieldControl(f, "Images"), type: (v) => { const el = fieldControl(f, "Model id"); el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); } };
+    };
+    const nf = await newForm(0), seenBoxes = [nf.box.checked];
+    for (const id of ["z-ai/glm", "anthropic/claude-haiku-5.5", "openai/gpt"]) { nf.type(id); seenBoxes.push(nf.box.checked); }
+    nf.box.click(); nf.type("z-ai/glm"); seenBoxes.push(nf.box.checked);
+    ok(seenBoxes.join() === "true,false,true,false,true", "the Images box follows the model id until it is ticked: " + seenBoxes);
+    const nf2 = await newForm(1);
+    nf2.type("z-ai/glm");
+    ok(nf2.box.checked === true, "and stays ticked for a provider without such a rule");
+    window.__cmConfig = saved;
   }
 
   // A keyless provider's card: "not needed" instead of MISSING, the warning

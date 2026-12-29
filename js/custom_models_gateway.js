@@ -21,7 +21,9 @@
  *   globalThis.__cdbCmGateway.create(opts) -> gateway
  *   opts:
  *     getRoutes()     -> routes WITH keys, called once per inspected request
- *                        (shape below); keys are never cached beyond the request
+ *                        (shape below); keys are never cached beyond the request.
+ *                        Return the same object while nothing changed: what the
+ *                        gateway learned about a model lasts as long as it does
  *     upstream        fixed origin for the forward hop, default
  *                     "https://api.anthropic.com"; never taken from a request
  *     socketDir       POSIX: directory for the socket (created 0700, refused
@@ -77,6 +79,8 @@
  *       noKey?: true,                      the endpoint needs no key
  *       native?: true,                     Anthropic's own API on an API key
  *       headers?: { name: value },  sessionHeader?: string,  userAgent?: string,
+ *       extraBody?: { field: value },      added to each Messages request body
+ *                                          (never on a native provider)
  *       stripBillingHeader?: true,  effort?: [levels],  effortMap?: { level: value },
  *       webSearch?: string,                legacy per-provider web-search model
  *       models: [{ id, alias?, vision?, thinking?, webSearch?, window?: number }]
@@ -219,6 +223,37 @@
   // documented subset of the Messages API is forwarded.
   function textBlock(text) { return { type: "text", text: text }; }
 
+  // Tool ids. A provider gets its history's ids as they are: they may carry
+  // state (Gemini's thought signature, "::gts::" through TrustedRouter and
+  // "__thought__" through LiteLLM) or be the provider's own format. Rewritten are
+  // - for Anthropic, always, those its documented pattern refuses (toolId);
+  // - for a model that refused one, those outside the pattern and length that
+  //   Claude and OpenAI models take (m.cleanIds);
+  // - for a Gemini that refused the thought signature, those that carry none:
+  //   they get the value with which Google skips the check (m.skipSignatures).
+  // The same id always gives the same replacement, made from the original one,
+  // so call and result still match.
+  var ANTHROPIC_ID_RE = /^[a-zA-Z0-9_-]+$/;
+  var CLEAN_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+  function idHash(id) { return crypto.createHash("sha256").update(id, "utf8").digest("hex").slice(0, 24); }
+  function foreignToolId(id) { return typeof id === "string" && !ANTHROPIC_ID_RE.test(id); }
+  function toolId(id) { return foreignToolId(id) ? "toolu_" + idHash(id) : id; }
+  function isGemini(m) { return /(^|\/)gemini/i.test(m.id); }
+  function hasThoughtSignature(id) { return typeof id === "string" && /::gts::|__thought__/.test(id); }
+  function toolIdFor(id, m) {
+    if (typeof id !== "string") return id;
+    if (isGemini(m)) {
+      if (hasThoughtSignature(id)) return id;
+      if (m.skipSignatures === true) return "call_" + idHash(id) + "::gts::skip_thought_signature_validator";
+    }
+    return m.cleanIds === true && !CLEAN_ID_RE.test(id) ? "toolu_" + idHash(id) : id;
+  }
+  // A router's own encrypted reasoning: "<router>.reasoning:...", where <router> is
+  // a label of its host name (openrouter.reasoning: at openrouter.ai).
+  function ownReasoning(data, p) {
+    var r = typeof data === "string" ? /^([\w-]{1,64})\.reasoning:/.exec(data) : null;
+    try { return !!r && new URL(providerBase(p)).hostname.split(".").indexOf(r[1].toLowerCase()) !== -1; } catch (e) { return false; }
+  }
   function cleanBlock(b, m, stripThinking) {
     if (typeof b === "string") return [textBlock(b)];
     if (!b || typeof b !== "object") return [];
@@ -229,9 +264,9 @@
         if (m.vision !== false) return [{ type: "image", source: b.source }];
         return [textBlock("[image omitted: " + m.id + " has no vision]")];
       case "tool_use":
-        return [{ type: "tool_use", id: b.id, name: b.name, input: b.input == null ? {} : b.input }];
+        return [{ type: "tool_use", id: toolIdFor(b.id, m), name: b.name, input: b.input == null ? {} : b.input }];
       case "tool_result": {
-        var out = { type: "tool_result", tool_use_id: b.tool_use_id };
+        var out = { type: "tool_result", tool_use_id: toolIdFor(b.tool_use_id, m) };
         if (b.is_error) out.is_error = true;
         if (typeof b.content === "string") out.content = b.content;
         else if (Array.isArray(b.content)) {
@@ -243,22 +278,65 @@
       }
       case "thinking":
         return stripThinking ? [] : [b];
-      case "redacted_thinking":
-        return [];
+      // Encrypted reasoning. A router gets its own back (OpenRouter's for OpenAI,
+      // Grok and Gemini models): without it the model reasons again on every
+      // turn. It means nothing to any other provider.
+      case "redacted_thinking": {
+        if (stripThinking || !ownReasoning(b.data, m.provider)) return [];
+        var sealed = Object.assign({}, b);
+        delete sealed.cache_control;
+        return [sealed];
+      }
       case "document": {
         var src = b.source || {};
         if (src.type === "text" && typeof src.data === "string") return [textBlock(src.data)];
         return [textBlock("[document omitted: " + (b.title || src.media_type || "unsupported") + "]")];
       }
       case "server_tool_use":
-      case "web_search_tool_result":
-        return [b];
+      case "web_search_tool_result": {
+        // A copy: the cache marker is decided by cleanMessages.
+        var server = Object.assign({}, b);
+        delete server.cache_control;
+        return [server];
+      }
       default:
         return [];
     }
   }
 
-  function cleanMessages(messages, m, stripThinking) {
+  // The CLI's cache marker, or null: only the documented shape is passed on.
+  function cacheMarker(b, keep) {
+    var c = keep && b ? b.cache_control : null;
+    if (!c || typeof c !== "object" || c.type !== "ephemeral") return null;
+    if (c.ttl !== undefined && c.ttl !== "5m" && c.ttl !== "1h") return null;
+    return c.ttl === undefined ? { type: "ephemeral" } : { type: "ephemeral", ttl: c.ttl };
+  }
+  // out is a block of ours, never the CLI's own object - but for a thinking
+  // block, which goes out as it came.
+  function withMarker(out, b, keep) {
+    var c = cacheMarker(b, keep);
+    if (c && out.type !== "thinking" && out.type !== "redacted_thinking") out.cache_control = c;
+    return out;
+  }
+  // Tool results first, in the order of the calls they answer: some models
+  // (MiniMax, Gemini Flash Lite) match them by position. Results without a
+  // call keep their order after them, everything else follows. A cache marker on
+  // the last result stays on whichever is last now.
+  function sortToolResults(content, calls) {
+    var results = content.filter(function (b) { return b.type === "tool_result"; });
+    if (!results.length) return content;
+    var at = Object.create(null);
+    calls.forEach(function (b, i) { if (b.type === "tool_use" && at[b.id] === undefined) at[b.id] = i; });
+    var place = function (b) { return at[b.tool_use_id] === undefined ? calls.length : at[b.tool_use_id]; };
+    var last = results[results.length - 1], marker = last.cache_control;
+    results.sort(function (a, b) { return place(a) - place(b); });
+    if (marker && results[results.length - 1] !== last) {
+      delete last.cache_control;
+      results[results.length - 1].cache_control = marker;
+    }
+    return results.concat(content.filter(function (b) { return b.type !== "tool_result"; }));
+  }
+  function cleanMessages(messages, m, stripThinking, keepMarkers) {
     if (!Array.isArray(messages)) return [];
     var out = [];
     messages.forEach(function (msg) {
@@ -267,18 +345,25 @@
       if (typeof content === "string") content = [textBlock(content)];
       else if (Array.isArray(content)) {
         var flat = [];
-        content.forEach(function (b) { flat.push.apply(flat, cleanBlock(b, m, stripThinking)); });
+        content.forEach(function (b) {
+          var clean = cleanBlock(b, m, stripThinking);
+          if (clean.length) withMarker(clean[clean.length - 1], b, keepMarkers);
+          flat.push.apply(flat, clean);
+        });
         content = flat;
       } else content = [];
       // Mid-conversation system messages are folded into user text.
       var role = msg.role === "assistant" ? "assistant" : "user";
       if (msg.role === "system") {
-        content = content.map(function (b) { return b.type === "text" ? textBlock("[system] " + b.text) : b; });
+        content = content.map(function (b) { return b.type === "text" ? withMarker(textBlock("[system] " + b.text), b, keepMarkers) : b; });
       }
       if (!content.length) content = [textBlock("(untransferable content omitted)")];
       var prev = out[out.length - 1];
       if (prev && prev.role === role) prev.content.push.apply(prev.content, content);
       else out.push({ role: role, content: content });
+    });
+    out.forEach(function (msg, i) {
+      if (msg.role === "user") msg.content = sortToolResults(msg.content, i ? out[i - 1].content : []);
     });
     return out;
   }
@@ -304,8 +389,88 @@
   // The CLI's model check sends max_tokens: 1; some upstreams refuse < 16.
   var MIN_MAX_TOKENS = 16;
 
-  function effortRefused(text) {
-    return /effort/i.test(text) && !/thinking options type cannot be disabled/i.test(text);
+  // What a refusal is about: topics, not anybody's sentence. A topic alone changes
+  // nothing for good - see the steps in routeCustom - so a pattern may be wide; it
+  // is narrowed only where a wrong guess would cost the user something.
+  // The first two are also in js/custom_models_main.js (a test compares).
+  var THINKING_RE = /thinking|adaptive|reasoning(?!.?effort)/i;
+  var EFFORT_RE = /effort/i;
+  var TOPIC = {
+    outputTokens: /max_(?:\w{1,20}_)?tokens|(?:output|completion|generated|new|maximum) tokens/i,
+    // The number of tools, not one of them (tools[3], tools.3).
+    toolCount: /\btools\b(?![\[.]\d)|function declarations/i,
+    // The word, not the max of max_tokens.
+    limit: /\bmax(?:imum)?\b|limit|at most|up to|exceed|too (?:many|long)|(?:more|greater|less|lower) than|between|range|<=/i,
+    image: /\bimage|\bvision\b/i,
+    toolId: /(?:tool|call)\w{0,12}(?:\W{1,3}\w{1,10}){0,2}[\W_]{1,3}id(?:s|entifiers?)?\b/i,
+    // "Invalid argument" and nothing after it names no cause: a schema, so far.
+    schema: /schema|function_?declaration|\btools?\W{0,3}\d|invalid argument\W*$/i,
+    markers: /cache.?control|\bttl\b/i,
+    signature: /signature/i,
+    toolChoice: /tool.?choice/i
+  };
+  // Not that topic after all. About the prompt, the thinking budget or money:
+  var NOT_OUTPUT_RE = /context|\binputs?\b|prompt|budget|credit|afford/i;
+  // and about a tool's text or name, or the size of all.
+  var NOT_COUNT_RE = /\bnames?\b|character|token|schema|propert|\bsize|byte|\b[kmg]i?b\b/i;
+  // About this request or its history, not about the model.
+  var HISTORY_RE = /signature|tool_choice|must be passed back|reasoning_content|(?:messages|input|contents?|parts)(?:\.|\[)\d/i;
+  // A 403 that refuses a named part of the request; any other means the key.
+  // The name of that part ("" when it cannot be told), or null.
+  var NOT_TAKEN = "(?:not (?:allowed|permitted|supported)|unsupported|unknown|unrecognized|invalid)";
+  var PARAMETER_RE = new RegExp(NOT_TAKEN + " (?:request )?(?:parameter|field|argument)s?\\b|" +
+    "\\b(?:parameter|field|argument)s?(?:\\W{1,4}([\\w.\\[\\]-]{1,64}))?\\W{1,4}(?:is |are )?" + NOT_TAKEN + "\\b", "i");
+  function refusedParameter(said) {
+    var r = /api.?key/i.test(said) ? null : PARAMETER_RE.exec(said);
+    return r && (r[1] || (/^\W{1,4}([\w.\[\]-]{1,64})/.exec(said.slice(r.index + r[0].length)) || ["", ""])[1]);
+  }
+  // The limit a refusal states: the largest number in it below what was sent.
+  // Not one that is part of a name, a date or a version, nor an error code in
+  // parentheses at the end. `min`: smaller ones are
+  // status codes or positions, never such a limit.
+  var MIN_OUTPUT_LIMIT = 1024;
+  var MIN_TOOL_LIMIT = 8;
+  function statedLimit(said, below, min) {
+    return (said.replace(/\(\s*(?:code\W*)?\d+\s*\)\W*$/i, "").match(/(?<![\w.\-])(?:\d{1,3}(?:,\d{3})+|\d{1,9})(?!\w|[.\-]\d)/g) || []).reduce(function (best, t) {
+      var n = Number(t.replace(/,/g, ""));
+      return n >= min && n < below && n > best ? n : best;
+    }, 0);
+  }
+  // A refusal without what differs between two answers of the same kind: the ids
+  // of the request and the time.
+  function withoutIds(said) {
+    return said.replace(/\d{4}-\d\d-\d\d[T ][\d:.,]+/g, "#").replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "#")
+      .replace(/[A-Za-z0-9]{8,}/g, function (t) { return /\d/.test(t) ? "#" : t; });
+  }
+  // About one request, not the model: a cache marker refused with a count or a
+  // length (a number that is not a position), thinking or effort next to a
+  // sampling parameter or max_tokens, a form of thinking that does not go with the
+  // conversation. Cured for that request, never remembered. (Not any "turn":
+  // OpenAI's refusal of thinking next to tools speaks of tool turns.)
+  function aboutRequest(option, said) {
+    if (option === "noMarkers") return /(?<![\w.\-\[])\d{1,9}(?![\w\]]|[.\-]\d)/.test(said);
+    if (option === "thinkMode" && /\b(?:messages?|history|blocks?)\b(?!\\?")|\b(?:assistant|user|previous|last|final) turns?\b/i.test(said)) return true;
+    return (option === "thinkMode" || option === "noEffort") && /temperature|top_[pk]\b|max_tokens/i.test(said);
+  }
+  // The provider's own sentence. The body also repeats the upstream's answer
+  // (metadata.raw), which can match by accident; it is read only where the
+  // message says nothing (OpenRouter's "Provider returned error", with the
+  // metadata inside the error or next to it). Google wraps the object in an array. Cut: the rules run on the main process, and an error
+  // body may be megabytes long.
+  var SAID_MAX = 16 * 1024;
+  function errorMessage(text, inner) {
+    var said = "";
+    try {
+      var j = JSON.parse(text);
+      if (Array.isArray(j)) j = j[0];
+      var e = j && (j.error || j);
+      said = typeof e === "string" ? e : e && typeof e.message === "string" ? e.message : "";
+      if (!inner && /^provider returned error\.?$/i.test(said.trim())) {
+        var raw = [e.metadata, j.metadata].map(function (x) { return x && x.raw; }).filter(function (x) { return typeof x === "string" && x; })[0];
+        if (raw) return errorMessage(raw, true);
+      }
+    } catch (x) {}
+    return (said || text).slice(0, SAID_MAX);
   }
 
   var WEB_SEARCH_KEYS = ["max_uses", "allowed_domains", "blocked_domains", "user_location"];
@@ -333,8 +498,12 @@
     return out;
   }
   var SCHEMA_DATA_KEYS = { "default": 1, "const": 1, "enum": 1, "examples": 1 };
-  function portableSchema(v) {
-    if (Array.isArray(v)) return v.map(portableSchema);
+  // Below this a schema is passed on as it is: the walks here are recursive.
+  var SCHEMA_DEPTH_MAX = 200;
+  function portableSchema(v, depth) {
+    depth = depth || 0;
+    if (depth > SCHEMA_DEPTH_MAX) return v;
+    if (Array.isArray(v)) return v.map(function (x) { return portableSchema(x, depth + 1); });
     if (!v || typeof v !== "object") return v;
     var o = Object.create(null);
     Object.keys(v).forEach(function (k) {
@@ -343,21 +512,311 @@
       else if (k === "pattern" && typeof x === "string") o[k] = portableRegex(x);
       else if (k === "patternProperties" && x && typeof x === "object" && !Array.isArray(x)) {
         o[k] = Object.create(null);
-        Object.keys(x).forEach(function (re) { o[k][portableRegex(re)] = portableSchema(x[re]); });
-      } else o[k] = portableSchema(x);
+        Object.keys(x).forEach(function (re) { o[k][portableRegex(re)] = portableSchema(x[re], depth + 1); });
+      } else o[k] = portableSchema(x, depth + 1);
     });
     return o;
   }
 
-  // Claude models whose Messages API takes adaptive thinking + effort instead
-  // of budget_tokens (bare or gateway-prefixed/dotted/tagged ids).
-  function adaptiveClaude(rawId) {
+  // Tool schemas for validators that want more than JSON Schema does. Always:
+  // `items` on an array, a `type` on an enum whose values share one - both mean
+  // the same as before. After a refusal, in two levels. 1 is about structure: a
+  // type list becomes anyOf, the top level a plain object, and the keywords for
+  // the size of a collection go, with those the refusal names. 2 drops what a
+  // validator might not know besides, and writes enum values as strings (other
+  // enums go). What is dropped is meant to allow more: a oneOf whose branches lost
+  // something becomes anyOf, a not / if / contains that did goes as a whole.
+  var SCHEMA_MAPS = { properties: 1, patternProperties: 1, "$defs": 1, definitions: 1, dependentSchemas: 1 };
+  var SCHEMA_CHILDREN = { items: 1, prefixItems: 1, additionalItems: 1, additionalProperties: 1, contains: 1, propertyNames: 1,
+    unevaluatedItems: 1, unevaluatedProperties: 1, not: 1, "if": 1, then: 1, "else": 1, anyOf: 1, oneOf: 1, allOf: 1 };
+  var SCHEMA_SIZES = ["maxItems", "minItems", "uniqueItems", "maxProperties", "minProperties"];
+  var SCHEMA_LOSSY = ["minLength", "maxLength", "pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+    "additionalProperties", "patternProperties", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "additionalItems",
+    "prefixItems", "contains", "minContains", "maxContains", "not", "if", "then", "else", "dependentSchemas", "dependentRequired", "default", "examples",
+    "$schema", "$id", "$comment", "readOnly", "writeOnly", "deprecated"];
+  // Keywords that go together: one means nothing, or something else, alone.
+  var SCHEMA_UNITS = [["if", "then", "else"], ["contains", "minContains", "maxContains"], ["not"]];
+  // The keywords of the rewrite a refusal names. One that is an English word as
+  // well counts in quotes only. None where it is about the top level, which level 1
+  // rebuilds anyway.
+  function namedKeywords(said) {
+    return /top.?level/i.test(said) ? [] : SCHEMA_LOSSY.concat("oneOf").filter(function (k) {
+      var word = k.replace("$", "\\$");
+      return new RegExp(/[A-Z$]|^(?:pattern|format)$/.test(k) ? "(?<![\\w$])" + word + "(?!\\w)" : "[\x22\x27\x60]" + word + "[\\\\\x22\x27\x60]").test(said);
+    });
+  }
+  var TYPE_KEYS = {
+    array: ["items", "prefixItems", "contains", "minContains", "maxContains", "minItems", "maxItems", "uniqueItems"],
+    object: ["properties", "required", "additionalProperties", "patternProperties", "propertyNames", "minProperties", "maxProperties"],
+    string: ["minLength", "maxLength", "pattern", "format"],
+    integer: ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"],
+    number: ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"]
+  };
+  function valueType(v) {
+    return v === null ? "null" : Array.isArray(v) ? "array" : typeof v === "number" ? (Number.isInteger(v) ? "integer" : "number") : typeof v;
+  }
+  function ofType(v, type) { var t = valueType(v); return t === type || (type === "number" && t === "integer"); }
+  function sharedType(values) {
+    return ["string", "integer", "number", "boolean"].filter(function (t) {
+      return values.length > 0 && values.every(function (v) { return ofType(v, t); });
+    })[0];
+  }
+  function textEnum(o) {
+    if (!Array.isArray(o.enum)) return;
+    if (o.type === "string" && o.enum.every(function (v) { return typeof v === "string" || v === null; })) return;
+    if ((o.type === "integer" || o.type === "number") && o.enum.every(function (v) { return typeof v === "number"; })) o.enum = o.enum.map(String);
+    else delete o.enum;
+  }
+  function typeListAsAnyOf(o, level) {
+    var types = o.type.filter(function (t) { return typeof t === "string"; });
+    if (types.length > 1 && Array.isArray(o.anyOf)) {
+      // Both must hold: each branch without a type of its own gets each of them.
+      o.anyOf = [].concat.apply([], o.anyOf.map(function (b) {
+        if (!b || typeof b !== "object" || b.type !== undefined) return [b];
+        return types.map(function (t) { return Object.assign(Object.create(null), { type: t }, b); });
+      }));
+      delete o.type;
+      if (level > 1) textEnum(o);
+      return;
+    }
+    var branches = [];
+    types.forEach(function (t) {
+      var b = Object.assign(Object.create(null), { type: t });
+      (TYPE_KEYS[t] || []).forEach(function (k) { if (o[k] !== undefined) b[k] = o[k]; });
+      if (Array.isArray(o.enum)) {
+        b.enum = o.enum.filter(function (v) { return ofType(v, t); });
+        if (!b.enum.length) return;
+        if (t === "null") delete b.enum;
+      }
+      if (level > 1) textEnum(b);
+      branches.push(b);
+    });
+    delete o.type;
+    delete o.enum;
+    Object.keys(TYPE_KEYS).forEach(function (t) { TYPE_KEYS[t].forEach(function (k) { delete o[k]; }); });
+    if (branches.length === 1) Object.assign(o, branches[0]);
+    else if (branches.length) o.anyOf = branches;
+  }
+  // strict: { level, drop: the keywords to drop, dropped: how many were }.
+  function toolSchema(v, strict, depth) {
+    depth = depth || 0;
+    if (depth > SCHEMA_DEPTH_MAX) return v;
+    if (Array.isArray(v)) return v.map(function (x) { return toolSchema(x, strict, depth + 1); });
+    if (!v || typeof v !== "object") return v;
+    var o = Object.create(null), level = strict.level, loose = Object.create(null);
+    Object.keys(v).forEach(function (k) {
+      var x = v[k], before = strict.dropped;
+      if (SCHEMA_MAPS[k] === 1 && x && typeof x === "object" && !Array.isArray(x)) {
+        o[k] = Object.create(null);
+        Object.keys(x).forEach(function (name) { o[k][name] = toolSchema(x[name], strict, depth + 1); });
+      } else o[k] = SCHEMA_CHILDREN[k] === 1 ? toolSchema(x, strict, depth + 1) : x;
+      if (strict.dropped !== before) loose[k] = 1;
+    });
+    if ((o.type === "array" || (Array.isArray(o.type) && o.type.indexOf("array") !== -1)) && o.items === undefined &&
+        (level > 0 || (o.prefixItems === undefined && o.unevaluatedItems === undefined))) o.items = {};
+    if (level > 1 && o.const !== undefined) {
+      if (o.enum === undefined) o.enum = [o.const];
+      delete o.const;
+    }
+    if (Array.isArray(o.enum) && o.type === undefined) {
+      var t = sharedType(o.enum);
+      if (t) o.type = t;
+    }
+    if (level > 0) {
+      var gone = Object.create(null), drop = function (k) { if (o[k] !== undefined) { delete o[k]; gone[k] = 1; strict.dropped++; } };
+      // What a reference leads to may lose something too.
+      if (o.$ref !== undefined) strict.dropped++;
+      strict.drop.forEach(function (k) { if (k !== "oneOf") drop(k); });
+      SCHEMA_UNITS.forEach(function (unit) {
+        if (unit.some(function (k) { return strict.drop.indexOf(k) !== -1; }) || loose[unit[0]]) unit.forEach(drop);
+      });
+      // Keywords about "the rest" would now also hold for what a dropped one covered.
+      if (gone.prefixItems && o.items !== undefined) o.items = {};
+      if (gone.patternProperties) drop("additionalProperties");
+      if (gone.prefixItems || gone.patternProperties || gone.if || gone.contains) ["unevaluatedItems", "unevaluatedProperties"].forEach(drop);
+      if (Array.isArray(o.type)) typeListAsAnyOf(o, level);
+      else if (level > 1) textEnum(o);
+      if (Array.isArray(o.oneOf) && (level > 1 || loose.oneOf || strict.drop.indexOf("oneOf") !== -1)) {
+        if (o.anyOf === undefined) o.anyOf = o.oneOf;
+        else o.allOf = (Array.isArray(o.allOf) ? o.allOf : []).concat({ anyOf: o.oneOf });
+        drop("oneOf");
+      }
+    }
+    return o;
+  }
+  // What a local reference (#/...) points to, or undefined.
+  function pointed(root, ref) {
+    if (typeof ref !== "string" || ref.indexOf("#/") !== 0) return undefined;
+    try {
+      return ref.slice(2).split("/").reduce(function (at, k) {
+        k = decodeURIComponent(k).replace(/~1/g, "/").replace(/~0/g, "~");
+        return at && typeof at === "object" && Object.prototype.hasOwnProperty.call(at, k) ? at[k] : undefined;
+      }, root);
+    } catch (e) { return undefined; }
+  }
+  // The definition it points to (#/$defs/A), or undefined.
+  function localRef(root, ref) { return /^#\/(?:\$defs|definitions)\/./.test(ref) ? pointed(root, ref) : undefined; }
+  // Some take only a plain object at the top: the properties of the branches
+  // move up, so the model still knows them. One that differs between
+  // the branches of an anyOf / oneOf (a discriminator) keeps every form. A branch
+  // that points to a definition of the schema is followed; what cannot be (a
+  // reference elsewhere or in a circle, too many or too deep) is left out and
+  // reported: a vaguer tool is better than a refused request. `required` keeps
+  // what every variant requires; what only some do is said in a sentence for the
+  // tool's description (on.note), or the model leaves such a field out.
+  // A circle ends at the depth limit, or at this many branches.
+  var BRANCHES_MAX = 1000;
+  var VARIANTS_NOTE_MAX = 500;
+  // ' Variants: kind "email" requires address; kind "sms" requires number.' - from
+  // property names and const / single enum values only, never the schema's texts.
+  // variants: [{ props, required } | null], known: the fields required anyway.
+  function variantsNote(variants, known, max) {
+    var fixed = function (v, n) {
+      var x = v.props[n], value = x && typeof x === "object" ? (x.const !== undefined ? x.const : Array.isArray(x.enum) && x.enum.length === 1 ? x.enum[0] : undefined) : undefined;
+      return (typeof value === "string" && value.length <= 40) || typeof value === "number" || typeof value === "boolean" ? JSON.stringify(value) : "";
+    };
+    var real = variants.filter(Boolean);
+    var tag = real.length < 2 ? undefined : Object.keys(real[0].props).filter(function (n) {
+      var values = real.map(function (v) { return fixed(v, n); });
+      return values.every(function (x, i) { return x && values.indexOf(x) === i; });
+    })[0];
+    var parts = [];
+    variants.forEach(function (v, i) {
+      var need = v ? v.required.filter(function (n) { return n !== tag && known.indexOf(n) === -1; }) : [];
+      if (need.length) parts.push((tag === undefined ? "variant " + (i + 1) : tag + " " + fixed(v, tag)) + " requires " + need.join(", "));
+    });
+    var text = tag === undefined ? " V" : " Variants: ", used = 0;
+    if (tag === undefined && parts.length) parts[0] = parts[0].slice(1);
+    // Cut between two variants.
+    while (used < parts.length && text.length + parts[used].length + (used ? 2 : 0) + (used + 1 < parts.length ? 5 : 1) <= max) {
+      text += (used ? "; " : "") + parts[used];
+      used++;
+    }
+    return used ? text + (used < parts.length ? "; ..." : ".") : "";
+  }
+  function plainTopLevel(o, on) {
+    var every = Object.create(null), some = Object.create(null), required = Array.isArray(o.required) ? o.required.slice() : [];
+    var seen = 0, lost = false, groups = [];
+    function add(map, props) {
+      Object.keys(props && typeof props === "object" ? props : {}).forEach(function (n) {
+        var forms = map[n] = map[n] || [], j = JSON.stringify(props[n]);
+        if (!forms.some(function (x) { return JSON.stringify(x) === j; })) forms.push(props[n]);
+      });
+    }
+    function walk(b, always, depth) {
+      if (!b || typeof b !== "object") return;
+      if (depth > SCHEMA_DEPTH_MAX || ++seen > BRANCHES_MAX) { lost = true; return; }
+      if (b.$ref !== undefined) {
+        var target = localRef(o, b.$ref);
+        if (target === undefined) lost = true;
+        else walk(target, always, depth + 1);
+      }
+      if (b !== o) {
+        add(always ? every : some, b.properties);
+        if (always && Array.isArray(b.required)) b.required.forEach(function (n) { if (required.indexOf(n) === -1) required.push(n); });
+      }
+      ["anyOf", "oneOf", "allOf"].forEach(function (k) {
+        if (!Array.isArray(b[k])) return;
+        if (always && k !== "allOf") groups.push(b[k]);
+        b[k].forEach(function (x) { walk(x, always && k === "allOf", depth + 1); });
+      });
+    }
+    // What one variant has and requires, as far as it can be followed (the rest
+    // could only require more); null when nothing of it can.
+    function variant(b, depth) {
+      if (!b || typeof b !== "object" || depth > SCHEMA_DEPTH_MAX || ++seen > 2 * BRANCHES_MAX) return null;
+      var v = { props: Object.create(null), required: [] };
+      var parts = Array.isArray(b.allOf) ? b.allOf.slice() : [];
+      if (b.$ref !== undefined) parts.unshift(localRef(o, b.$ref));
+      var known = parts.filter(function (x) {
+        var part = variant(x, depth + 1);
+        if (!part) return false;
+        Object.assign(v.props, part.props);
+        part.required.forEach(function (n) { if (v.required.indexOf(n) === -1) v.required.push(n); });
+        return true;
+      });
+      if (known.length < parts.length && !b.properties && !b.required && !known.length) return null;
+      if (b.properties && typeof b.properties === "object") Object.assign(v.props, b.properties);
+      (Array.isArray(b.required) ? b.required : []).forEach(function (n) { if (typeof n === "string" && v.required.indexOf(n) === -1) v.required.push(n); });
+      return v;
+    }
+    walk(o, true, 0);
+    if (lost && on && on.lost) on.lost();
+    groups = groups.map(function (g) { return g.map(function (b) { return variant(b, 0); }); });
+    groups.forEach(function (g) {
+      (g[0] ? g[0].required : []).forEach(function (n) {
+        if (required.indexOf(n) === -1 && g.every(function (v) { return v && v.required.indexOf(n) !== -1; })) required.push(n);
+      });
+    });
+    var note = "";
+    groups.forEach(function (g) { note += variantsNote(g, required, VARIANTS_NOTE_MAX - note.length); });
+    if (note && on && on.note) on.note(note);
+    var props = Object.create(null);
+    Object.keys(some).forEach(function (n) { props[n] = some[n].length === 1 ? some[n][0] : { anyOf: some[n] }; });
+    Object.keys(every).forEach(function (n) { props[n] = every[n].length === 1 ? every[n][0] : { allOf: every[n] }; });
+    var out = Object.assign(Object.create(null), o, { type: "object", properties: Object.assign(props, o.properties) });
+    ["$ref", "anyOf", "oneOf", "allOf", "enum", "const", "not"].forEach(function (k) { delete out[k]; });
+    if (required.length) out.required = required;
+    return out;
+  }
+  // wanted: 0, or what a refusal led to: "1", "1 <keywords to drop>", "2".
+  function inputSchema(schema, wanted, on) {
+    var level = parseInt(wanted, 10) || 0;
+    var drop = SCHEMA_SIZES.concat(level > 1 ? SCHEMA_LOSSY : String(wanted).split(/[ ,]/).slice(1));
+    // A tool's input is an object, whatever else a type list at the top allows.
+    if (level > 0 && Array.isArray(schema.type) && schema.type.indexOf("object") !== -1) schema = Object.assign({}, schema, { type: "object" });
+    // As ordinary objects: V8 serialises those however deep they are, objects
+    // without a prototype only to some 2000 levels (this throws then, and the
+    // schema goes out as it came).
+    function plain(level) { return JSON.stringify(toolSchema(portableSchema(schema), { level: level, drop: drop, dropped: 0 })); }
+    var text = plain(level), refs = level > 0 ? text.match(/"\$ref":"(?:[^"\\]|\\.)*"/g) || [] : [];
+    var out = JSON.parse(text);
+    if (level === 0 || Array.isArray(out)) return out;
+    // A reference into a part that moved: that part stays where it is.
+    function whole(o) {
+      return refs.every(function (x) { x = JSON.parse(x.slice(7)); return pointed(schema, x) === undefined || pointed(o, x) !== undefined; });
+    }
+    var said = [], flat = JSON.parse(JSON.stringify(plainTopLevel(out, { lost: function () { said.push(1); }, note: function (text) { said.note = text; } })));
+    if (whole(flat)) {
+      if (said.length && on.lost) on.lost();
+      if (said.note && on.note) on.note(said.note);
+      return flat;
+    }
+    if (on.lost) on.lost();
+    return whole(out) ? out : JSON.parse(plain(0));
+  }
+
+  // At most `max` tools, in their order: first the one tool_choice names, then
+  // those the history has used, the CLI's own, and the MCP servers'.
+  function isMcpTool(name) { return String(name).indexOf("mcp__") === 0; }
+  function limitTools(tools, max, body) {
+    if (!max || tools.length <= max) return tools;
+    var used = Object.create(null);
+    var forced = body.tool_choice && body.tool_choice.name;
+    (Array.isArray(body.messages) ? body.messages : []).forEach(function (msg) {
+      (msg && Array.isArray(msg.content) ? msg.content : []).forEach(function (b) { if (b && b.type === "tool_use" && typeof b.name === "string") used[b.name] = 1; });
+    });
+    var rank = function (t) { return t.name === forced ? -1 : used[t.name] === 1 ? 0 : isMcpTool(t.name) ? 2 : 1; };
+    var kept = tools.slice().sort(function (a, b) { return rank(a) - rank(b); }).slice(0, max);
+    return tools.filter(function (t) { return kept.indexOf(t) !== -1; });
+  }
+
+  // The id without a gateway's prefix (vendor/, bedrock's us.anthropic.) and
+  // [1m], a dotted version written with a dash.
+  function bareModelId(rawId) {
     var s = String(rawId || "").toLowerCase().trim().replace(/\[[12]m\]$/, "");
     var slash = s.lastIndexOf("/");
     if (slash !== -1) s = s.slice(slash + 1);
     var br = /^(?:[a-z0-9-]+\.)?anthropic\.(claude-.*?)(?::\d+)?$/.exec(s);
     if (br) s = br[1];
-    s = s.replace(/(claude-[a-z]+-\d{1,2})\.(?=\d)/, "$1-");
+    return s.replace(/(claude-[a-z]+-\d{1,2})\.(?=\d)/, "$1-");
+  }
+  // Any Claude model by name, older ones included.
+  function isClaudeModel(rawId) { return /^claude-(?:(?:opus|sonnet|haiku|fable|mythos|instant)(?:[-@:]|$)|\d)/.test(bareModelId(rawId)); }
+  // Claude models whose Messages API takes adaptive thinking + effort instead
+  // of budget_tokens (bare or gateway-prefixed/dotted/tagged ids).
+  function adaptiveClaude(rawId) {
+    var s = bareModelId(rawId);
     if (/^claude-mythos-preview(?:$|[-@:])/.test(s)) return { rejectsDisabled: false, xhigh: false };
     var m = /^claude-(haiku|sonnet|opus|fable|mythos)-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?(?:$|[-@:])/.exec(s);
     if (!m) return null;
@@ -371,46 +830,71 @@
     };
   }
 
+  // opts.thinkMode, on a model that is not an adaptive Claude: "" sends a
+  // thinking token budget, "adaptive" adaptive thinking, "omit" no thinking field
+  // but the effort. For a request with thinking off, "omit" leaves out the
+  // {type: "disabled"}. opts.maxTokens: the model's known output limit.
+  // opts.noImages: images replaced as for a model with vision: false.
+  // opts.strictSchemas: "1", "1 <keywords>" or "2" (inputSchema). opts.maxTools: the provider's
+  // limit. opts.noMarkers: no cache markers, which only a Claude model gets.
+  // opts.cleanIds, opts.skipSignatures: see toolIdFor. opts.noEffort: no
+  // effort. opts.forcedTool, next to a tool_choice the model does not take while
+  // it thinks: "alone" sends the named tool as the only one, with "any"; "no
+  // thinking" disables thinking.
+  // opts.schemaFailed: called for each tool whose schema could not be rewritten
+  // and goes out as it is, opts.schemaLost for one that lost branches
+  // (plainTopLevel). The rest is what the steps in routeCustom settle on.
   function sanitize(body, route, opts) {
     var m = route.model, p = route.provider;
     var out = { model: m.id };
+    var markers = isClaudeModel(m.id) && !opts.noMarkers;
     ["max_tokens", "stream", "temperature", "top_p", "stop_sequences"].forEach(function (k) {
       if (body[k] !== undefined) out[k] = body[k];
     });
     if (typeof out.max_tokens === "number" && out.max_tokens < MIN_MAX_TOKENS) out.max_tokens = MIN_MAX_TOKENS;
+    if (opts.maxTokens && out.max_tokens > opts.maxTokens) out.max_tokens = opts.maxTokens;
     if (typeof body.system === "string") out.system = body.system;
     else if (Array.isArray(body.system)) {
       var sys = body.system.filter(function (b) {
         return b && b.type === "text" && typeof b.text === "string" &&
           !(p.stripBillingHeader === true && b.text.indexOf("x-anthropic-billing-header:") === 0);
-      }).map(function (b) { return textBlock(b.text); });
+      }).map(function (b) { return withMarker(textBlock(b.text), b, markers); });
       if (sys.length) out.system = sys;
     }
-    out.messages = cleanMessages(body.messages, m, opts.stripThinking);
+    out.messages = cleanMessages(body.messages, Object.assign({}, m, opts.noImages ? { vision: false } : null, { provider: p, skipSignatures: opts.skipSignatures === true, cleanIds: opts.cleanIds === true }),
+      opts.stripThinking, markers);
     if (Array.isArray(body.tools)) {
       var tools = body.tools.filter(function (t) {
         return t && typeof t.name === "string" &&
           ((t.input_schema && typeof t.input_schema === "object") ||
             (/^web_search/.test(t.type || "") && m.webSearch !== false));
-      }).map(function (t) {
+      });
+      var tc = body.tool_choice && typeof body.tool_choice === "object" && typeof body.tool_choice.type === "string" ? body.tool_choice : null;
+      if (opts.forcedTool === "alone" && tc && tc.type === "tool" && tools.some(function (t) { return t.name === tc.name; })) {
+        tools = tools.filter(function (t) { return t.name === tc.name; });
+        tc = { type: "any" };
+      }
+      tools = tools.map(function (t) {
         if (!/^web_search/.test(t.type || "")) {
-          return { name: t.name, description: typeof t.description === "string" ? t.description : "", input_schema: portableSchema(t.input_schema) };
+          var schema = t.input_schema, note = "";
+          try { schema = inputSchema(schema, opts.strictSchemas || 0, { lost: opts.schemaLost, note: function (text) { note = text; } }); }
+          catch (e) { note = ""; if (opts.schemaFailed) opts.schemaFailed(); }
+          return withMarker({ name: t.name, description: (typeof t.description === "string" ? t.description : "") + note, input_schema: schema }, t, markers);
         }
         var ws = { type: t.type, name: t.name };
         WEB_SEARCH_KEYS.forEach(function (k) { if (t[k] !== undefined) ws[k] = t[k]; });
-        return ws;
+        return withMarker(ws, t, markers);
       });
+      tools = limitTools(tools, opts.maxTools, body);
       if (tools.length) {
         out.tools = tools;
-        var tc = body.tool_choice;
-        if (tc && typeof tc === "object" && typeof tc.type === "string") {
-          out.tool_choice = tc.type === "tool" && tc.name ? { type: "tool", name: tc.name } : { type: tc.type };
-        }
+        if (tc) out.tool_choice = tc.type === "tool" && tc.name ? { type: "tool", name: tc.name } : { type: tc.type };
       }
     }
     var asked = body.thinking && typeof body.thinking === "object" ? body.thinking : null;
     var think = false;
     var cc = adaptiveClaude(m.id);
+    if (opts.forcedTool === "no thinking" && !cc) { out.thinking = { type: "disabled" }; return out; }
     if (cc) {
       if (m.thinking === false) {
         if (!cc.rejectsDisabled && asked) out.thinking = { type: "disabled" };
@@ -426,30 +910,74 @@
         ? body.output_config.effort : undefined;
       var tbl = effortTable(p, { low: "low", medium: "medium", high: "high", xhigh: cc.xhigh ? "xhigh" : "max", max: "max" });
       var eff = rawEff && Object.prototype.hasOwnProperty.call(tbl, rawEff) ? tbl[rawEff] : undefined;
-      if (typeof eff === "string" && eff && !opts.dropEffort) out.output_config = { effort: eff };
+      if (typeof eff === "string" && eff && !opts.noEffort) out.output_config = { effort: eff };
       return out;
     }
-    if (asked && asked.type === "disabled") out.thinking = { type: "disabled" };
-    else if (asked && m.thinking === false) out.thinking = { type: "disabled" };
-    else if (asked) {
+    if (asked && (asked.type === "disabled" || m.thinking === false)) {
+      if (opts.thinkMode !== "omit") out.thinking = { type: "disabled" };
+    } else if (asked) {
       var max = typeof out.max_tokens === "number" ? out.max_tokens : 32000;
       var want = typeof asked.budget_tokens === "number" ? asked.budget_tokens : MAX_THINKING_BUDGET;
       var budget = Math.min(MAX_THINKING_BUDGET, Math.max(MIN_THINKING_BUDGET, want), max - 1);
       if (budget >= MIN_THINKING_BUDGET) {
-        out.thinking = { type: "enabled", budget_tokens: budget };
+        if (opts.thinkMode !== "omit") out.thinking = opts.thinkMode === "adaptive" ? { type: "adaptive" } : { type: "enabled", budget_tokens: budget };
         think = true;
       }
     }
-    // Effort only ever travels with thinking on.
+    // Effort only ever travels with thinking on (in "omit" mode, without its field).
     var effort = body.output_config && typeof body.output_config.effort === "string"
       ? effortTable(p)[body.output_config.effort] : undefined;
-    if (think && typeof effort === "string" && effort && !opts.dropEffort) out.output_config = { effort: effort };
+    if (think && typeof effort === "string" && effort && !opts.noEffort) out.output_config = { effort: effort };
     return out;
   }
 
+  // The body as text. One object V8 has to take the slow way (a deleted key) makes
+  // it take that way for all of the body, and a deeply nested tool schema then
+  // fails: such tools are written one by one.
+  function bodyText(out) {
+    try { return JSON.stringify(out); }
+    catch (e) {
+      if (!Array.isArray(out.tools)) throw e;
+      var rest = JSON.stringify(Object.assign({}, out, { tools: undefined }));
+      return rest.slice(0, -1) + ",\"tools\":[" + out.tools.map(function (t) { return JSON.stringify(t); }).join(",") + "]}";
+    }
+  }
+
+  // The body fields a provider's extraBody never sets: what sanitize() writes
+  // (top two lines) and what the CLI owns and sanitize() leaves out on purpose.
+  // Reserved even when this request carries none - a retry without effort must
+  // not get one back. Same list in js/custom_models_main.js (a test compares).
+  var RESERVED_BODY_FIELDS = ["model", "messages", "system", "tools", "tool_choice", "max_tokens", "stream",
+    "temperature", "top_p", "stop_sequences", "thinking", "output_config",
+    "metadata", "context_management", "diagnostics", "thread"];
+  function extraBodyKeys(p) {
+    var x = p.native === true ? null : p.extraBody;
+    if (!x || typeof x !== "object" || Array.isArray(x)) return [];
+    return Object.keys(x).filter(function (k) {
+      return k && k !== "__proto__" && k !== "constructor" && k !== "prototype" &&
+        RESERVED_BODY_FIELDS.indexOf(k) === -1 && JSON.stringify(x[k]) !== undefined;
+    });
+  }
+  // Adds the provider's extra fields to a finished body, as copies; a field
+  // the body already carries stays as it is.
+  function withExtraBody(out, p) {
+    extraBodyKeys(p).forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(out, k)) out[k] = JSON.parse(JSON.stringify(p.extraBody[k]));
+    });
+    return out;
+  }
+
+  // The field of a tool block that holds an id the Messages API refuses, or "".
+  function foreignIdField(b) {
+    if (!b || typeof b !== "object") return "";
+    if (b.type === "tool_use" && foreignToolId(b.id)) return "id";
+    return b.type === "tool_result" && foreignToolId(b.tool_use_id) ? "tool_use_id" : "";
+  }
+
   // Anthropic's own API on the user's API key: the CLI's body with the
-  // provider's model id, a foreign previous_message_id nulled, the billing
-  // line saying cli, and (on the retry after a 400 naming them) no thinking.
+  // provider's model id, another provider's message id nulled and its tool ids
+  // replaced, the billing line saying cli, and (on the retry after a 400 naming
+  // them) no thinking.
   function nativeBody(body, m, stripThinking) {
     var out = Object.assign({}, body, { model: m.id });
     if (Array.isArray(out.system)) {
@@ -461,6 +989,17 @@
     var d = out.diagnostics;
     if (d && typeof d === "object" && typeof d.previous_message_id === "string" && !/^msg_/.test(d.previous_message_id)) {
       out.diagnostics = Object.assign({}, d, { previous_message_id: null });
+    }
+    if (Array.isArray(out.messages) && out.messages.some(function (msg) { return msg && Array.isArray(msg.content) && msg.content.some(foreignIdField); })) {
+      out.messages = out.messages.map(function (msg) {
+        if (!msg || !Array.isArray(msg.content)) return msg;
+        return Object.assign({}, msg, { content: msg.content.map(function (b) {
+          var k = foreignIdField(b), fixed = {};
+          if (!k) return b;
+          fixed[k] = toolId(b[k]);
+          return Object.assign({}, b, fixed);
+        }) });
+      });
     }
     if (stripThinking && Array.isArray(out.messages)) {
       out.messages = out.messages.map(function (msg) {
@@ -528,6 +1067,30 @@
   function tokenCount(v) {
     var n = typeof v === "string" && /^\d{1,9}$/.test(v) ? parseInt(v, 10) : v;
     return typeof n === "number" && isFinite(n) && Math.floor(n) === n && n > 0 && n < 1e9 ? n : 0;
+  }
+  // Overflows that state both numbers, on the error's message. The prompt fits
+  // and only prompt + output do not: Anthropic's wording for that, on which the
+  // CLI retries with a smaller max_tokens. "" for anything else.
+  function contextLimitMessage(said) {
+    var r = /maximum context length is (\d{1,9}) tokens[\s\S]{0,300}?\((\d{1,9}) in the messages, (\d{1,9}) in the completion\)/i.exec(said);
+    var n = 0, mx = 0;
+    if (r) {
+      mx = tokenCount(r[1]);
+      n = tokenCount(r[2]);
+      var room = tokenCount(r[3]);
+      if (n && mx && n <= mx) {
+        return n + room > mx ? "input length and `max_tokens` exceed context limit: " + n + " + " + room + " > " + mx +
+          ", decrease input length or `max_tokens` and try again" : "";
+      }
+    } else if ((r = /Input length \((\d{1,9})\) exceeds model.s maximum context length \((\d{1,9})\)/i.exec(said)) ||
+        (r = /Input too long: (\d{1,9}) input tokens, limit is (\d{1,9})/i.exec(said))) {
+      n = tokenCount(r[1]);
+      mx = tokenCount(r[2]);
+    } else if ((r = /maximum context length is (\d{1,9}) tokens\. However, your prompt contains at least (\d{1,9}) input tokens/i.exec(said))) {
+      n = tokenCount(r[2]);
+      mx = tokenCount(r[1]);
+    }
+    return n && mx && n > mx ? "prompt is too long: " + n + " tokens > " + mx + " maximum" : "";
   }
   // The rewritten message, or "" to pass the provider's error on unchanged.
   // N: the provider's count, else the local estimate. M: the provider's
@@ -765,6 +1328,25 @@
     }
     return out;
   }
+  // The spans of the tool ids in body.messages that the Messages API refuses,
+  // each with its replacement. Walked along the parsed body, so nothing but the
+  // id value of a tool_use / tool_result block is ever named.
+  function foreignIdEdits(text, body) {
+    var edits = [];
+    if (!Array.isArray(body.messages) || !body.messages.some(function (msg) { return msg && Array.isArray(msg.content) && msg.content.some(foreignIdField); })) return edits;
+    var me = entryOf(objectEntries(text, 0), "messages").e;
+    (me && arrayElements(text, me.vs) || []).forEach(function (span, i) {
+      var msg = body.messages[i];
+      if (!msg || !Array.isArray(msg.content) || !msg.content.some(foreignIdField)) return;
+      var ce = entryOf(objectEntries(text, span.vs), "content").e;
+      (ce && arrayElements(text, ce.vs) || []).forEach(function (bs, j) {
+        var k = foreignIdField(msg.content[j]);
+        var e = k ? entryOf(objectEntries(text, bs.vs), k).e : null;
+        if (e) edits.push({ vs: e.vs, ve: e.ve, raw: JSON.stringify(toolId(msg.content[j][k])) });
+      });
+    });
+    return edits;
+  }
   function spliceText(text, span, raw) { return text.slice(0, span.vs) + raw + text.slice(span.ve); }
 
   // ---- stream transforms --------------------------------------------------------
@@ -843,44 +1425,69 @@
   var DELTA_KIND = { thinking_delta: "thinking", signature_delta: "thinking", text_delta: "text" };
   var REBLOCK_MAX = 1024 * 1024;
   function reblocker(p, m, log) {
-    var dec = new StringDecoder("utf8"), buf = "", shift = 0, cur = null, split = 0, raw = false, skipLf = false;
+    var dec = new StringDecoder("utf8"), buf = "", raw = false, skipLf = false, split = 0;
+    // cur: the block started last, while open. outs: the output index of each
+    // of the provider's blocks. shift: how many blocks of ours came in between,
+    // top: the highest output index so far.
+    var cur = null, outs = Object.create(null), shift = 0, top = -1, closed = Object.create(null);
     function sse(obj) { return "event: " + obj.type + "\ndata: " + JSON.stringify(obj) + "\n\n"; }
     function emptyBlock(kind) { return kind === "thinking" ? { type: "thinking", thinking: "" } : { type: "text", text: "" }; }
+    function proseOpen() { return !!cur && (cur.kind === "text" || cur.kind === "thinking"); }
+    // The stop a text or thinking block never got before the next block or the
+    // end of the message (most reasoning models behind TrustedRouter): without
+    // it the CLI drops the thinking. A stop that still comes is swallowed. Open
+    // tool_use blocks are left alone: parallel calls may overlap.
+    function closeOpen() {
+      if (!proseOpen()) return "";
+      closed[cur.up] = 1;
+      var stop = sse({ type: "content_block_stop", index: cur.out });
+      cur = null;
+      return stop;
+    }
+    // A block of our own for what follows under the provider's index.
+    function openFresh(up, kind) {
+      shift++;
+      cur = { up: up, out: ++top, kind: kind };
+      outs[up] = cur.out;
+      delete closed[up];
+      return sse({ type: "content_block_start", index: cur.out, content_block: emptyBlock(kind) });
+    }
     function fix(rawEv) {
       var data = rawEv.split("\n").filter(function (l) { return l.indexOf("data:") === 0; })
         .map(function (l) { return l.slice(5).trim(); }).join("\n");
       var ev = null;
       try { ev = data ? JSON.parse(data) : null; } catch (e) {}
+      if (ev && (ev.type === "message_delta" || ev.type === "message_stop")) return closeOpen() + rawEv;
       if (!ev || typeof ev.index !== "number") return rawEv;
+      var at, out = "";
       if (ev.type === "content_block_start") {
-        cur = { up: ev.index, out: ev.index + shift, kind: ev.content_block && ev.content_block.type };
-        if (!shift) return rawEv;
-        ev.index = cur.out;
-        return sse(ev);
-      }
-      var mine = cur && cur.up === ev.index;
-      if (ev.type === "content_block_delta") {
-        var want = ev.delta && DELTA_KIND[ev.delta.type];
-        var out = "";
-        if (mine && want && (cur.kind === "text" || cur.kind === "thinking") && want !== cur.kind) {
-          out += sse({ type: "content_block_stop", index: cur.out });
-          shift++; split++;
-          cur.out = ev.index + shift; cur.kind = want;
-          out += sse({ type: "content_block_start", index: cur.out, content_block: emptyBlock(want) });
-        }
-        var idx = mine ? cur.out : ev.index + shift;
-        if (!out && idx === ev.index) return rawEv;
-        ev.index = idx;
-        return out + sse(ev);
-      }
-      if (ev.type === "content_block_stop") {
-        var at = mine ? cur.out : ev.index + shift;
-        if (mine) cur = null;
-        if (at === ev.index) return rawEv;
-        ev.index = at;
-        return sse(ev);
-      }
-      return rawEv;
+        out = closeOpen();
+        delete closed[ev.index];
+        at = ev.index + shift;
+        top = Math.max(top, at);
+        outs[ev.index] = at;
+        cur = { up: ev.index, out: at, kind: ev.content_block && ev.content_block.type };
+      } else if (ev.type === "content_block_delta") {
+        var want = ev.delta && DELTA_KIND[ev.delta.type], mine = !!cur && cur.up === ev.index;
+        if (closed[ev.index] === 1 && want) {
+          // More of a block closed above (interleaved blocks, or a message_delta
+          // in the middle): it goes on in a new one. A late signature belongs to
+          // nothing that is still open, and an empty delta needs no block.
+          if (ev.delta.type === "signature_delta" || (ev.delta.text || ev.delta.thinking || "") === "") return "";
+          out = closeOpen() + openFresh(ev.index, want);
+        } else if (mine && want && proseOpen() && want !== cur.kind) {
+          split++;
+          out = closeOpen() + openFresh(ev.index, want);
+        } else if (!mine) out = closeOpen();
+        at = outs[ev.index] === undefined ? ev.index + shift : outs[ev.index];
+      } else if (ev.type === "content_block_stop") {
+        if (cur && cur.up === ev.index) cur = null;
+        else if (closed[ev.index] === 1) { delete closed[ev.index]; return ""; }
+        at = outs[ev.index] === undefined ? ev.index + shift : outs[ev.index];
+      } else return rawEv;
+      if (at === ev.index) return out + rawEv;
+      ev.index = at;
+      return out + sse(ev);
     }
     // A \r ending a chunk is a line end at once; a \n opening the next
     // chunk is then its second half and dropped.
@@ -1071,7 +1678,13 @@
     // count_tokens a native provider refused (401/403): provider id ->
     // { until, key }. Answered locally meanwhile; a new key clears it.
     var countBlocked = new Map();
-    var warnedHeaders = Object.create(null);
+    // What a model was found to take, learned from its refusals: routes object ->
+    // { facts, pending }, two Maps with the same keys (see FACTS in routeCustom);
+    // pending: { value, at }, `at` on the clock that also numbers the requests.
+    // Kept per routes object, so a configuration change (the app then hands out
+    // a new one) starts afresh.
+    var learned = new WeakMap(), clock = 0;
+    var warnedHeaders = Object.create(null), warnedSchemas = Object.create(null);
     var fallbackSessionId = "";
     var server = null, sockets = new Set(), active = new Set();
     var st = { listening: false, error: null, socketPath: null, address: null, forwarded: 0, routed: 0, refused: 0 };
@@ -1352,19 +1965,66 @@
           rq.end(payload);
         });
       }
-      function send(stripThinking, dropEffort) {
+      // The forms of thinking are for requests that say something about it, on a
+      // model that is neither native nor an adaptive Claude.
+      var kind = native || !body.thinking || typeof body.thinking !== "object" || adaptiveClaude(m.id) ? ""
+        : body.thinking.type === "disabled" || m.thinking === false ? "off" : "on";
+      var withTools = Array.isArray(body.tools) && body.tools.length > 0;
+      var level = body.output_config && typeof body.output_config.effort === "string" ? body.output_config.effort : "";
+      var choice = withTools && body.tool_choice && typeof body.tool_choice.type === "string" ? body.tool_choice.type : "";
+      var name = p.id + "/" + m.id;
+      // What can be remembered of a request that went through: the option of
+      // sanitize(), what it is about ("" when this request cannot tell), and
+      // how the log says it, and the topic a later refusal still names when the
+      // option did not settle it. Remembered when two requests needed it (learn()).
+      var about = " (" + (withTools ? "with" : "without") + " tools" + (kind === "off" ? ", thinking off" : "") + ")";
+      // Not THINKING_RE and EFFORT_RE: also "reasoning" right before "effort", and in
+      // one test, as thinking and effort are one subject here.
+      var form = /thinking|adaptive|reasoning|effort/i;
+      var FACTS = [
+        ["thinkMode", kind && "thinking" + about, function (v) { return "thinking mode for " + name + ": " + v + about; }, form],
+        ["noEffort", level && "effort " + level.slice(0, 20) + about, function () { return "no effort instead of " + JSON.stringify(level.slice(0, 20)) + " for " + name + about + " (untick that level in Settings > Extra > Models)"; }, form],
+        ["forcedTool", choice && "tool_choice " + choice.slice(0, 20), function (v) { return (v === "alone" ? "only the forced tool" : "thinking off") + " next to tool_choice " + JSON.stringify(choice.slice(0, 20)) + " for " + name; }, new RegExp(TOPIC.toolChoice.source + "|" + form.source, "i")],
+        ["maxTokens", "output limit", function (v) { return "output limit for " + name + ": " + v; }, TOPIC.outputTokens],
+        ["maxTools", "tool limit", function (v) { return "tool limit for " + name + ": " + v; },
+          { test: function (text) { return TOPIC.toolCount.test(text) && TOPIC.limit.test(text); } }],
+        ["cleanIds", "tool ids", function () { return "clean tool ids for " + name; }, TOPIC.toolId],
+        ["strictSchemas", "tool schemas", function (v) { return "tool schemas for " + name + ": strict, level " + v.replace(" ", " without "); }, TOPIC.schema],
+        ["noMarkers", "cache markers", function () { return "no cache markers for " + name; }, TOPIC.markers]
+      ].map(function (f) { return { option: f[0], key: f[1] && JSON.stringify([p.id, m.id, f[1]]), say: f[2], topic: f[3] }; });
+      var memory = learned.get(info.cfg), began = ++clock;
+      if (!memory) learned.set(info.cfg, memory = { facts: new Map(), pending: new Map() });
+      // How the request is built: as it came, but for what is known.
+      var start = {};
+      FACTS.forEach(function (f) { if (!native && f.key && memory.facts.has(f.key)) start[f.option] = memory.facts.get(f.key); });
+      var schemaNoted = false;
+      function build(how) {
+        var failed = 0, lost = 0, out;
+        if (native) out = nativeBody(body, m, how.stripThinking);
+        else out = withExtraBody(sanitize(body, r, Object.assign({ schemaFailed: function () { failed++; }, schemaLost: function () { lost++; } }, how)), p);
+        if (failed && !schemaNoted) {
+          schemaNoted = true;
+          log(failed + " tool schema(s) for " + name + " could not be rewritten and go out as they are");
+        }
+        if (lost && !warnedSchemas[name]) {
+          warnedSchemas[name] = true;
+          log(lost + " tool schema(s) for " + name + " point to alternatives that cannot be followed or moved - sent without those, or with the union as it is");
+        }
+        return { how: how, out: out, text: bodyText(out) };
+      }
+      function send(request) {
         var headers = native ? nativeHeaders(ctx.req.headers, p, sid) : outHeaders(ctx.req.headers, p, sid);
-        var payload = Buffer.from(native ? JSON.stringify(nativeBody(body, m, stripThinking))
-          : JSON.stringify(sanitize(body, r, { stripThinking: stripThinking, dropEffort: dropEffort })), "utf8");
-        return post(target, headers, payload, 0, false);
+        return post(target, headers, Buffer.from(request.text, "utf8"), 0, false);
       }
       var n = Array.isArray(body.messages) ? body.messages.length : 0;
       st.routed++;
       ctx.routeLabel = p.id + "/" + m.id;
       ctx.routeStart = Date.now();
+      var extra = extraBodyKeys(p);
       log("-> " + p.id + "/" + m.id + (native ? " (native" + (isCount ? ", count_tokens)" : ")") : "") +
         (info.viaWebSearch ? " (web search, instead of " + body.model + ")" : "") +
-        " stream=" + !!body.stream + " messages=" + n + " tools=" + (Array.isArray(body.tools) ? body.tools.length : 0));
+        " stream=" + !!body.stream + " messages=" + n + " tools=" + (Array.isArray(body.tools) ? body.tools.length : 0) +
+        (extra.length ? " extraBody=" + JSON.stringify(extra) : ""));
 
       function readError(up) {
         return readAll(up, ERROR_BODY_MAX).then(function (b) { return { buf: b }; },
@@ -1375,24 +2035,145 @@
         return sendError(res, 502, "api_error", "claude-desktop-extra custom models: provider \"" + p.id +
           "\" answered with an error body over " + ERROR_BODY_MAX + " bytes", { "x-should-retry": "false" });
       }
+      // What can be changed after a refusal, in this order. Each: a name, when it
+      // applies - the refusal is about its topic and the request has the thing -
+      // giving the options to change, and what the log says. `now` is the request
+      // the refusal is about. The first three are the retries this file has always
+      // had, alone and together: they read the whole error body, come first, and
+      // the two run once per form of thinking and next to each other, so a request
+      // they are enough for ends as it always did. A step that would change nothing
+      // is not taken: on Anthropic's own API that is all but the thinking blocks.
+      function aboutForm(said) { return !!kind && (THINKING_RE.test(said) || EFFORT_RE.test(said)) && !HISTORY_RE.test(said); }
+      // A router's encrypted reasoning is in the history: a provider that does not
+      // know such a block may only say where it is.
+      function routerReasoning() { return !native && now.text.indexOf("\"type\":\"redacted_thinking\"") !== -1; }
+      // Both words, or once the forced tool went alone the choice by itself.
+      function aboutForced(said) {
+        return !!now.out.tool_choice && TOPIC.toolChoice.test(said) && (THINKING_RE.test(said) || now.how.forcedTool === "alone");
+      }
+      function toolsLeftOut(o) {
+        var kept = build(Object.assign({}, now.how, o)).out.tools;
+        var left = now.out.tools.filter(function (t) { return !kept.some(function (k) { return k.name === t.name; }); });
+        return "with " + o.maxTools + " tools (" + left.length + " left out, " + left.filter(function (t) { return isMcpTool(t.name); }).length + " of them from MCP servers)";
+      }
+      // In the list twice, taken once: at once where the choice is refused again,
+      // and after the forms of thinking where only the thinking is.
+      var FORCED_OFF = "forced tool, no thinking";
+      var STEPS = [
+        ["effort", function (said, text) { return EFFORT_RE.test(text) && { noEffort: true }; }, "without effort"],
+        ["thinking blocks", function (said, text) { return (/thinking|reasoning.?content|signature/i.test(text) || (routerReasoning() && /encrypted|(?:messages|input|contents?)\W{0,2}\d/i.test(said))) && { stripThinking: true }; }, "without the thinking blocks of the history"],
+        ["both", function () { return used.noEffort && used.stripThinking && { noEffort: true, stripThinking: true }; }, "without effort and thinking blocks"],
+        ["output limit", function (said) {
+          var n = TOPIC.outputTokens.test(said) && TOPIC.limit.test(said) && !NOT_OUTPUT_RE.test(said) && statedLimit(said, now.out.max_tokens, MIN_OUTPUT_LIMIT);
+          return n && { maxTokens: n };
+        }, function (o) { return "with max_tokens " + o.maxTokens; }],
+        ["tool limit", function (said) {
+          var n = now.out.tools && TOPIC.toolCount.test(said) && TOPIC.limit.test(said) && !NOT_COUNT_RE.test(said) && statedLimit(said, now.out.tools.length, MIN_TOOL_LIMIT);
+          return n && { maxTools: n };
+        }, toolsLeftOut],
+        // The model takes none or this one is broken: never remembered (see FACTS).
+        ["images", function (said) { return TOPIC.image.test(said) && { noImages: true }; }, "with images replaced (if this model takes none, untick Images for it in Settings > Extra > Models)"],
+        // Kimi does not think next to a named tool. The tool alone with "any" keeps
+        // the thinking; where that is refused as well, thinking goes.
+        ["forced tool", function (said) { return aboutForced(said) && { forcedTool: "alone" }; }, "with the forced tool alone and tool_choice any"],
+        [FORCED_OFF, function (said) { return aboutForced(said) && { forcedTool: "no thinking" }; }, "with thinking off"],
+        // The tool ids of another vendor's turns hold no signature for Gemini.
+        ["signatures", function (said) { return TOPIC.signature.test(said) && { skipSignatures: true }; }, "with the tool ids of other models marked to skip the check"],
+        ["tool ids", function (said) { return TOPIC.toolId.test(said) && { cleanIds: true }; }, "with clean tool ids"],
+        ["schemas", function (said) { return TOPIC.schema.test(said) && !now.how.strictSchemas && { strictSchemas: ("1 " + namedKeywords(said).join()).trim() }; }, "with stricter tool schemas"],
+        ["schemas, level 2", function (said) { return TOPIC.schema.test(said) && { strictSchemas: "2" }; }, "with the strictest tool schemas"],
+        ["cache markers", function (said) { return TOPIC.markers.test(said) && { noMarkers: true }; }, "without cache markers"],
+        ["adaptive", function (said) { return aboutForm(said) && !!now.out.thinking && { thinkMode: "adaptive" }; }, "with adaptive thinking"],
+        ["no thinking field", function (said) { return aboutForm(said) && !!now.out.thinking && { thinkMode: "omit" }; }, "without the thinking field"],
+        // The forced tool alone, refused over the thinking in every form.
+        [FORCED_OFF, function (said) { return now.how.forcedTool === "alone" && THINKING_RE.test(said) && { forcedTool: "no thinking" }; }, "with thinking off"],
+        // One refusal can have two causes: all that did not help alone.
+        ["together", function () { return Object.keys(tried).length > 1 && Object.assign({}, tried); }, "with all of that together"],
+        ["neither", function (said) { return aboutForm(said) && { thinkMode: "omit", noEffort: true }; }, "without the thinking field and effort"]
+      ];
+      // Each step once per request, and no body twice: the loop ends.
+      // tried: what did not help against the present refusal; used: every option
+      // changed so far.
+      var now, tried = {}, used = {}, taken = Object.create(null), sentBodies = Object.create(null);
+      function nextStep(said, text, status) {
+        for (var i = 0; i < STEPS.length; i++) {
+          var s = STEPS[i];
+          // A 404 is looked at for an image, a 422 for a cache marker and for a
+          // router's reasoning.
+          if (status === 404 && s[0] !== "images") continue;
+          if (status === 422 && s[0] !== "cache markers" && !(s[0] === "thinking blocks" && routerReasoning())) continue;
+          var o = s[1](said, text);
+          if (!o) continue;
+          var id = s[0] + (i < 2 ? JSON.stringify([now.how.thinkMode, now.how.noEffort, now.how.stripThinking]) : s[0] === "together" ? Object.keys(o).join() : "");
+          if (taken[id]) continue;
+          var request = build(Object.assign({}, now.how, o));
+          if (sentBodies[idHash(request.text)]) continue;
+          taken[id] = true;
+          Object.assign(used, o);
+          return { request: request, options: o, what: typeof s[2] === "function" ? s[2](o) : s[2] };
+        }
+        return null;
+      }
+      // A step is proven when what follows it is a 2xx, or a refusal about something
+      // else: one that still names its topic, now or later, leaves it open.
+      function judge(last, text) {
+        FACTS.forEach(function (f) {
+          if (f.topic.test(text)) delete now.proven[f.option];
+          else if (f.option in last.options) now.proven[f.option] = last.said;
+        });
+      }
+      // After a 2xx: what of the changes is proven to be what this request needed
+      // (proven: the refusal that led to it). The first time is noted; a fact is what
+      // a second request, begun after that, needs with the same value. One that
+      // goes through without it clears the note. So a cause of one request (its
+      // history, its temperature) does not become a property of the model.
+      function learn(last) {
+        Object.keys(last ? last.options : {}).forEach(function (o) { now.proven[o] = last.said; });
+        FACTS.forEach(function (f) {
+          if (!f.key) return;
+          var value = now.how[f.option], note = memory.pending.get(f.key), other = {};
+          var needed = value !== start[f.option];
+          if (needed ? now.proven[f.option] === undefined || aboutRequest(f.option, now.proven[f.option]) : !note) return;
+          other[f.option] = needed ? start[f.option] : note.value;
+          if (build(Object.assign({}, now.how, other)).text === now.text) return;
+          var again = needed && !!note && note.value === value;
+          if (again && began < note.at) return;
+          memory.pending.delete(f.key);
+          if (needed && !again) memory.pending.set(f.key, { value: value, at: ++clock });
+          if (!again || memory.facts.get(f.key) === value) return;
+          memory.facts.set(f.key, value);
+          log(f.say(value) + ", kept until the routes change");
+        });
+      }
       (async function () {
-        var strip = false, drop = false;
-        var got = await send(strip, drop);
-        var err = null;
-        for (var tries = 0; tries < 2 && got.up && got.up.statusCode === 400; tries++) {
+        now = build(start);
+        now.proven = {};
+        sentBodies[idHash(now.text)] = true;
+        var got = await send(now), err = null, last = null;
+        // Some providers refuse a parameter with a 403, a block or a field with a
+        // 422, an image with a 404.
+        while (got.up && (got.up.statusCode === 400 || (!native && [403, 404, 422].indexOf(got.up.statusCode) !== -1))) {
           err = await readError(got.up);
           if (err.tooLarge) break;
-          var text = err.buf.toString("utf8");
-          if (!native && !drop && effortRefused(text)) {
-            drop = true;
-            var sentEffort = body.output_config && body.output_config.effort;
-            log("400 effort " + JSON.stringify(sentEffort) + " refused by " + p.id + " -> retry without effort (untick that level in Settings > Extra > Models): " + text.slice(0, 200));
-          } else if (!strip && /thinking|signature/i.test(text) && !/thinking options type cannot be disabled/i.test(text)) {
-            strip = true;
-            log("400 thinking/signature -> retry without thinking blocks: " + text.slice(0, 200));
-          } else break;
+          var text = err.buf.toString("utf8"), said = errorMessage(text), same = withoutIds(said);
+          if (got.up.statusCode === 403 && refusedParameter(said) === null) break;
+          // The same refusal again: the last step did not help, so it is undone.
+          if (last && last.same === same) {
+            now = last.request;
+            Object.assign(tried, last.options);
+          } else {
+            tried = {};
+            if (last) judge(last, text);
+          }
+          var next = nextStep(said, text, got.up.statusCode);
+          if (!next) break;
+          log(got.up.statusCode + " from " + p.id + " for " + m.id + " -> retry " + next.what + ": " + said.slice(0, 200).replace(/\s+/g, " "));
+          next.request.proven = Object.assign({}, now.proven);
+          last = { said: said, same: same, request: now, options: next.options };
+          now = next.request;
+          sentBodies[idHash(now.text)] = true;
           err = null;
-          got = await send(strip, drop);
+          got = await send(now);
         }
         if (ctx.ended) { if (got.up) got.up.destroy(); return; }
         if (got.refusal) { st.refused++; return sendError(res, 400, "invalid_request_error", got.refusal); }
@@ -1415,6 +2196,14 @@
               log("<- " + p.id + "/" + m.id + " count_tokens refused (HTTP " + status + ") - answered locally, not asked again for " + (COUNT_BLOCK_MS / 1000) + " s");
               return sendJson(res, 200, { input_tokens: Math.ceil(info.text.length / 4) });
             }
+            // A parameter refusal says nothing about the key. Only the name is
+            // passed on: the rest (a request id with 401 in it) could read as the
+            // user's login failing.
+            var part = !native && status === 403 ? refusedParameter(errorMessage(t2)) : null;
+            if (part !== null) {
+              return sendError(res, 400, "invalid_request_error", "claude-desktop-extra custom models: provider \"" + p.id + "\" refused the request: " +
+                (!part || LOGIN_FAILURE_PROSE.test(part) || readsAsLoginFailure(part) ? "a parameter is not allowed (see logs/custom-models.log)" : "parameter '" + part + "' is not allowed"), { "x-should-retry": "false" });
+            }
             return sendError(res, 400, "invalid_request_error", keyless ? keylessRefusedText(p.id) : keyRefusedText(p.id), { "x-should-retry": "false" });
           }
           // Any other provider error whose text would read as a login failure
@@ -1424,8 +2213,8 @@
               "\" answered with an error (HTTP " + status + ") whose text is in logs/custom-models.log - check the provider in Settings > Extra > Models",
               { "x-should-retry": "false" });
           }
-          if ((status === 400 || status === 413) && overContext(t2)) {
-            var msg = overContextMessage(t2, Math.ceil(info.text.length / 4), windowOf);
+          if (status === 400 || status === 413) {
+            var msg = contextLimitMessage(errorMessage(t2)) || (overContext(t2) ? overContextMessage(t2, Math.ceil(info.text.length / 4), windowOf) : "");
             if (msg) {
               log("<- " + p.id + "/" + m.id + " over the context window -> " + msg);
               return sendError(res, 400, "invalid_request_error", msg);
@@ -1433,6 +2222,7 @@
           }
           return sendBuffered(res, up, err.buf);
         }
+        if (!native) learn(last);
         // Success: the answer, decoded, usage logged, re-blocked when needed.
         var isSse = String(up.headers["content-type"] || "").indexOf("text/event-stream") !== -1;
         var stages = [up];
@@ -1515,16 +2305,29 @@
     }
     // previous_message_id -> null, by replacing that one value in the
     // original text (nothing else re-serialised).
-    function foreignPreviousId(ctx, info, body) {
+    // Two things in a request for Anthropic can come from another provider's
+    // turns and would be refused: its message id and its tool ids. Only those
+    // values are replaced, at their place in the raw text; a request without
+    // any leaves as the CLI sent it.
+    function toAnthropic(ctx, info, body) {
+      var edits = [];
       var d = body && body.diagnostics;
-      if (!d || typeof d !== "object" || typeof d.previous_message_id !== "string" || /^msg_/.test(d.previous_message_id)) {
-        return forward(ctx, info.pq, info.raw, false);
+      if (info.isMessages && d && typeof d === "object" && typeof d.previous_message_id === "string" && !/^msg_/.test(d.previous_message_id)) {
+        var de = entryOf(objectEntries(info.text, 0), "diagnostics").e;
+        var pe = de ? entryOf(objectEntries(info.text, de.vs), "previous_message_id").e : null;
+        if (!pe) throw new Error("previous_message_id not found in the raw body");
+        log("previous_message_id " + d.previous_message_id.slice(0, 24) + " is not Anthropic's -> sent as null (model " + body.model + ")");
+        edits.push({ vs: pe.vs, ve: pe.ve, raw: "null" });
       }
-      var de = entryOf(objectEntries(info.text, 0), "diagnostics").e;
-      var pe = de ? entryOf(objectEntries(info.text, de.vs), "previous_message_id").e : null;
-      if (!pe) throw new Error("previous_message_id not found in the raw body");
-      log("previous_message_id " + d.previous_message_id.slice(0, 24) + " is not Anthropic's -> sent as null (model " + body.model + ")");
-      return forward(ctx, info.pq, Buffer.from(spliceText(info.text, pe, "null"), "utf8"), true);
+      var ids = foreignIdEdits(info.text, body);
+      if (ids.length) log(ids.length + " tool id(s) of another provider replaced for Anthropic (model " + body.model + ")");
+      edits = edits.concat(ids).sort(function (a, b) { return b.vs - a.vs; });
+      if (!edits.length) return forward(ctx, info.pq, info.raw, false);
+      // One pass, from the last edit to the first: a long session has hundreds.
+      var parts = [], end = info.text.length;
+      edits.forEach(function (e) { parts.push(info.text.slice(e.ve, end), e.raw); end = e.vs; });
+      parts.push(info.text.slice(0, end));
+      return forward(ctx, info.pq, Buffer.from(parts.reverse().join(""), "utf8"), true);
     }
     function pathClass(info) {
       return info.isMessages ? "messages" : info.isCount ? "count_tokens" : info.msgLike ? "another Messages API path" : "another path";
@@ -1603,13 +2406,13 @@
             "refused: " + requested + " is no longer configured; routes: " + describeRoutes(rs));
         }
         passthrough(info, requested, (cfgOk ? "not a custom model; routes: " + describeRoutes(rs) : "a Claude model; routes unavailable"));
-        return info.isMessages ? foreignPreviousId(ctx, info, body) : forward(ctx, info.pq, info.raw, false);
+        return toAnthropic(ctx, info, body);
       }
       if (ctx.req.method !== "POST") {
         return refuse(ctx, 400, "invalid_request_error", "claude-desktop-extra custom models: " + requested + " is a custom model; only POST is routed",
           "refused: custom model " + requested + " with method " + ctx.req.method);
       }
-      return routeCustom(ctx, { body: body, route: r, isCount: info.isCount, isMessages: info.isMessages, viaWebSearch: viaWebSearch,
+      return routeCustom(ctx, { cfg: cfg, body: body, route: r, isCount: info.isCount, isMessages: info.isMessages, viaWebSearch: viaWebSearch,
         pathname: info.pathname, search: info.search, text: info.text });
     }
 
@@ -1844,7 +2647,7 @@
     var api = { start: start, stop: stop, state: state, env: env, noProxy: noProxy };
     if (opts.selftest === true) {
       api.internals = {
-        sanitize: sanitize, adaptiveClaude: adaptiveClaude, portableRegex: portableRegex, portableSchema: portableSchema,
+        sanitize: sanitize, withExtraBody: withExtraBody, reservedBodyFields: RESERVED_BODY_FIELDS.slice(), adaptiveClaude: adaptiveClaude, portableRegex: portableRegex, portableSchema: portableSchema,
         effortTable: effortTable, buildRoutes: buildRoutes, describeRoutes: describeRoutes, overContext: overContext,
         overContextMessage: overContextMessage, nativeBody: nativeBody, route: onRequest, known: known,
         normModel: normModel, realClaudeId: realClaudeId, LOGIN_FAILURE_TRIGGERS: LOGIN_FAILURE_TRIGGERS,

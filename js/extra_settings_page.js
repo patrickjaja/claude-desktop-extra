@@ -5253,6 +5253,14 @@
       main.appendChild(el("div", "cdbx-state" + (p.keyOk ? "" : " cdbx-models-warn"), keyLine +
         " - effort levels " + (p.effort || []).join("/") +
         (p.sessionHeader ? " - session header " + p.sessionHeader : "")));
+      // What else goes out with the requests, set in the file or by the
+      // preset: names only, the values never reach this page.
+      var sent = [];
+      [["header", p.headerNames, "request"], ["body field", p.extraBody, "model request"]].forEach(function (x) {
+        if (Array.isArray(x[1]) && x[1].length) sent.push(x[0] + (x[1].length === 1 ? " " : "s ") + x[1].join(", ") + " with every " + x[2]);
+      });
+      if (sent.length) main.appendChild(el("div", "cdbx-note cdbx-models-sent",
+        "Also sent to this provider: " + sent.join("; ") + "."));
       // Keyless, but not on this machine: say what that means.
       if (p.noKeyRemote) main.appendChild(el("div", "cdbx-note cdbx-models-warn cdbx-models-nokey-remote", NO_KEY_REMOTE));
       // Models skipped because even under this provider's prefix they would
@@ -5470,7 +5478,7 @@
           chain = chain.then(function () {
             var payload = { id: m.id, name: m.name && m.name !== m.id ? m.name : "" };
             if (m.context) payload.context = m.context; // the listing's context length, when it states one
-            if (m.vision === false) payload.vision = false; // the gateway's model info says no images
+            if (m.vision === false) payload.vision = false; // the listing or the gateway's model info says no images
             if (m.thinking === false) payload.thinking = false; // ... or no reasoning
             return api.customModelsModelSet(p.id, payload);
           });
@@ -5651,9 +5659,10 @@
           if (failed(r)) { save.disabled = false; toast("Could not save: " + reason(r), true); return; }
           refresh(r);
           if (r.noKeyCleared) toast("Provider " + (existing ? existing.id : payload.id.trim()) + ": its base URL moved to another host, so \"needs no API key\" was cleared", true);
-          if (r.keyCleared || r.headersCleared) {
+          var gone = [r.keyCleared && "the stored key", r.headersCleared && "the custom headers", r.extraBodyCleared && "the extra body fields"].filter(Boolean);
+          if (gone.length) {
             toast("Provider " + (existing ? existing.id : payload.id.trim()) + " saved - its base URL moved to another host, so " +
-              (r.keyCleared && r.headersCleared ? "the stored key and the custom headers were" : r.keyCleared ? "the stored key was" : "the custom headers were") +
+              gone.join(" and ") + (gone.length === 1 && r.keyCleared ? " was" : " were") +
               " cleared" + (r.keyCleared ? ": paste the key again" : " (add them again in the config file)"), true);
           }
           else toast(existing ? "Provider " + existing.id + " saved"
@@ -5700,6 +5709,14 @@
         "this model offers; a level it does offer is kept across the switch, the way the app does for its own models.");
       var vision = field(form, "Images", checkbox(existing ? existing.vision : true),
         "Off: images are replaced by a placeholder line before the request leaves.");
+      // A preset may say which ids take images: a new model's box follows the
+      // id until it is ticked by hand.
+      var seeing = null;
+      try { seeing = !existing && p.visionOnly ? new RegExp(p.visionOnly) : null; } catch (e) {}
+      if (seeing) {
+        vision.addEventListener("change", function () { seeing = null; });
+        id.addEventListener("input", function () { if (seeing) vision.checked = !id.value.trim() || seeing.test(id.value.trim()); });
+      }
       var webSearch = field(form, "Web search tool", checkbox(existing ? existing.webSearch !== false : true),
         "Whether the provider's API runs Anthropic's server-side web_search tool for this model (DeepSeek's " +
         "/anthropic API does). Off: that tool is stripped from its requests and the model is not offered as the " +

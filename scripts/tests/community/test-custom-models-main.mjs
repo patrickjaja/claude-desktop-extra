@@ -2007,7 +2007,29 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
   r = await h["cdb-cm:models-list"](okSenderEv, "tr");
   ok(r.ok === true && r.source === tr.modelsUrl && r.models.map((m) => m.id + "=" + (m.context || "")).join(",") ===
      "trustedrouter/auto=1m,moonshotai/kimi-k2.6=200k,vendor/unknown=", "TrustedRouter's list gives ids and context sizes: " + JSON.stringify(r));
-  ok(sandbox.__fetchCalls.length === 1 && keyHeaders(sandbox.__fetchCalls[0]).length === 0, "the public list is asked once, without the key");
+  // On that host image blocks reach only the Claude models, whatever the list says.
+  const rows = [{ id: "m/both", architecture: { input_modalities: ["text", "image"] } }, { id: "m/text", architecture: { input_modalities: ["text"] } }, { id: "m/unknown", context_length: null },
+    { id: "m/empty", architecture: { input_modalities: [] } }, { id: "m/odd", architecture: { input_modalities: "text" } }, { id: "m/file", architecture: { input_modalities: ["file", "image/png"] } },
+    { id: "anthropic/claude-haiku-5.5", architecture: { input_modalities: ["text", "image"] } }, { id: "anthropic/text-only", architecture: { input_modalities: ["text"] } }];
+  const blind = (x) => x.models.filter((m) => m.vision === false).map((m) => m.id).join();
+  sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ data: rows }), { status: 200 }));
+  r = await h["cdb-cm:models-list"](okSenderEv, "tr");
+  ok(blind(r) === "m/both,m/text,m/unknown,m/empty,m/odd,m/file,anthropic/text-only", "TrustedRouter: no images but for Claude models: " + blind(r));
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "lists", baseUrl: "https://openrouter.ai/api", apiKey: "sk-or-1234567890", preset: "openrouter" });
+  r = await h["cdb-cm:models-list"](okSenderEv, "lists");
+  ok(blind(r) === "m/text,anthropic/text-only" && r.models.every((m) => !("thinking" in m)), "elsewhere architecture.input_modalities turns vision off for a text-only model alone: " + JSON.stringify(r.models));
+  await h["cdb-cm:provider-delete"](okSenderEv, "lists");
+  // The same as the default of a model that does not say; a tick wins.
+  const seen = (d, id) => d.providers.find((p) => p.id === "tr").models.find((m) => m.id === id).vision;
+  const inFile = (id) => JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8")).customModels.providers.find((p) => p.id === "tr").models.find((m) => m.id === id);
+  r = await h["cdb-cm:model-set"](okSenderEv, "tr", { id: "z-ai/glm" });
+  ok(seen(r, "z-ai/glm") === false && !("vision" in inFile("z-ai/glm")) && routes().providers[0].models.find((m) => m.id === "z-ai/glm").vision === false, "a model that does not say takes no images there");
+  r = await h["cdb-cm:model-set"](okSenderEv, "tr", { id: "z-ai/glm", vision: true });
+  ok(seen(r, "z-ai/glm") === true && inFile("z-ai/glm").vision === true, "a tick is written and wins");
+  r = await h["cdb-cm:model-set"](okSenderEv, "tr", { id: "anthropic/claude-haiku-5.5", vision: true });
+  ok(seen(r, "anthropic/claude-haiku-5.5") === true && !("vision" in inFile("anthropic/claude-haiku-5.5")), "a Claude model takes them by default, nothing is written");
+  ok(r.providers.find((p) => p.id === "tr").visionOnly === "^anthropic/", "the page gets the pattern for its form");
+  for (const id of ["z-ai/glm", "anthropic/claude-haiku-5.5"]) await h["cdb-cm:model-delete"](okSenderEv, "tr", id);
   await h["cdb-cm:model-set"](okSenderEv, "tr", { id: "trustedrouter/auto" });
   sandbox.__fetchCalls.length = 0;
   sandbox.__fetchImpl = () => Promise.resolve(new Response(JSON.stringify({ id: "msg" }), { status: 200 }));
@@ -2034,10 +2056,168 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
     await h["cdb-cm:provider-test"](okSenderEv, id);
     await h["cdb-cm:models-list"](okSenderEv, id);
   }
+  const models = Object.fromEntries((await h["cdb-cm:config-read"](okSenderEv)).providers.map((p) => [p.id, p]));
+  ok(models.quiet.models[0].vision === false && models.moved.models[0].vision === true && models.moved.visionOnly === "", "the preset's word on images holds on its own host only");
   const calls = sandbox.__fetchCalls;
   ok(calls.length === 4 && calls.every((c) => !("X-Title" in c.init.headers)), "an empty headers object and another host both leave X-Title out");
   ok(!("x-api-key" in calls[1].init.headers) && calls[3].url === "https://gw.example/v1/models" && calls[3].init.headers["x-api-key"] === "sk-gw-1234567890",
      "only the preset's own host is listed without the key: " + JSON.stringify([calls[1].url, calls[3].url]));
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- extraBody: fixed extra fields of a provider's Messages requests ------------------
+{
+  const dir = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
+  const own = { provider: { usage: "byok" } };
+  const jsonPath = join(dir, "claude-desktop-extra.json");
+  writeFileSync(jsonPath, JSON.stringify({ customModels: { enabled: true, providers: [
+    { id: "tr", baseUrl: "https://api.trustedrouter.com", apiKey: "sk-tr-1234567890", preset: "trustedrouter", extraBody: own, models: [{ id: "m1" }] }] } }));
+  // __proto__ as a key of the file's own text, which JSON.parse keeps as one.
+  writeFileSync(join(dir, "claude-desktop-extra.jsonc"), `{ "customModels": { "providers": [
+    { "id": "mixed", "baseUrl": "https://gw1.example", "apiKey": "sk-1234567890", "models": [{ "id": "m2" }],
+      "extraBody": { "model": "evil", "output_config": {}, "__proto__": { "a": 1 }, "": 1, "${"k".repeat(65)}": 1, "zdr": true, "toString": "x" } },
+    { "id": "big", "baseUrl": "https://gw2.example", "apiKey": "sk-1234567890", "models": [{ "id": "m3" }], "extraBody": { "note": "${"\u00e9".repeat(2100)}", "zdr": true } },
+    { "id": "text", "baseUrl": "https://gw3.example", "apiKey": "sk-1234567890", "models": [{ "id": "m4" }], "extraBody": "provider" },
+    { "id": "none", "baseUrl": "https://gw4.example", "apiKey": "sk-1234567890", "models": [{ "id": "m5" }], "extraBody": { "messages": [] } },
+    { "id": "own", "baseUrl": "https://api.anthropic.com", "apiKey": "sk-ant-1234567890", "models": [{ "id": "m6" }], "extraBody": { "zdr": true } }] } }`);
+  const { h, sandbox, diag, api } = load(dir);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  let r = await h["cdb-cm:config-read"](okSenderEv);
+  const card = (id) => r.providers.find((p) => p.id === id);
+  // The routes exist once the feature runs.
+  await h["cdb-cm:pref-set"](okSenderEv, true);
+  const route = (id) => gwRoutes(sandbox).providers.find((p) => p.id === id);
+  ok(same(route("tr").extraBody, own), "extraBody reaches the gateway's routes: " + JSON.stringify(route("tr")));
+  ok(same(route("mixed").extraBody, { zdr: true, toString: "x" }), "reserved and invalid keys are left out, the rest is kept: " + JSON.stringify(route("mixed").extraBody));
+  const warnings = diag.filter((l) => /provider mixed: extraBody field/.test(l));
+  ok(warnings.length === 5 && warnings.some((l) => /"model" is reserved/.test(l)), "each left-out key is logged once: " + JSON.stringify(warnings));
+  ok(!("extraBody" in route("big")) && diag.some((l) => /provider big: extraBody is over 4096 bytes/.test(l)), "over 4096 bytes (not characters), none of it is used");
+  ok(!("extraBody" in route("text")) && diag.some((l) => /provider text: extraBody must be an object/.test(l)), "a non-object is refused");
+  ok(!("extraBody" in route("none")), "nothing left means no extraBody");
+  ok(route("own").native === true && !("extraBody" in route("own")) && diag.some((l) => /provider own: extraBody is not used on Anthropic's own API/.test(l)), "never on Anthropic's own API");
+  ok(same(card("tr").headerNames, ["X-Title"]) && same(card("tr").extraBody, ["provider"]) && same(card("none").headerNames, []) && same(card("none").extraBody, []),
+     "the page gets the names of the extra headers and body fields");
+  ok(!/byok/.test(JSON.stringify(r)) && !/"claude-desktop-extra"/.test(JSON.stringify(r.providers)), "and no value of either");
+  // The app's own Messages requests: test and detect.
+  const sent = () => sandbox.__fetchCalls.map((c) => JSON.parse(c.init.body));
+  await h["cdb-cm:provider-test"](okSenderEv, "tr");
+  ok(sent().length === 1 && same(sent()[0].provider, own.provider) && sent()[0].model === "m1" && sent()[0].max_tokens === 16, "test sends it: " + JSON.stringify(sent()));
+  sandbox.__fetchCalls.length = 0;
+  await h["cdb-cm:effort-probe"](okSenderEv, "tr", "m1");
+  ok(sent().length === 5 && sent().every((b) => same(b.provider, own.provider)) && sent().map((b) => b.output_config.effort).join(",") === "low,medium,high,xhigh,max", "detect sends it with every level");
+  // detect against providers that refuse a form of thinking: each level goes on with the next one.
+  const refusal = (message) => Promise.resolve(new Response(JSON.stringify({ error: { message, status: 400, type: "invalid_request_error" } }), { status: 400 }));
+  const okAnswer = () => Promise.resolve(new Response("{}", { status: 200 }));
+  const formOf = (b) => (b.thinking ? b.thinking.type : "none");
+  // answers: per form, what the provider says to a level. Returns the result and the forms sent for each level.
+  const detect = async (answers) => {
+    sandbox.__fetchCalls.length = 0;
+    sandbox.__fetchImpl = (_u, init) => { const b = JSON.parse(init.body); return answers[formOf(b)](b.output_config.effort); };
+    const result = await h["cdb-cm:effort-probe"](okSenderEv, "tr", "m1");
+    const forms = {};
+    sent().forEach((b) => { (forms[b.output_config.effort] = forms[b.output_config.effort] || []).push(formOf(b)); });
+    return { result, forms: ["low", "medium", "high", "xhigh", "max"].map((l) => forms[l].join(">")), own: sent().every((b) => same(b.provider, own.provider)) };
+  };
+  const all = (f) => [f, f, f, f, f].join();
+  const never = () => { throw new Error("not to be asked"); };
+  const noBudget = () => refusal("OpenAI chat route: this model takes a reasoning effort, not a thinking token budget");
+  let d = await detect({ enabled: noBudget, adaptive: (lv) => (lv === "max" ? refusal("Unsupported value: 'reasoning_effort' does not support 'max' with this model.") : okAnswer()), none: never });
+  ok(d.result.ok === true && d.result.accepted.join(",") === "low,medium,high,xhigh" && /does not support 'max'/.test(d.result.rejected.max) && d.forms.join() === all("enabled>adaptive") && d.own,
+     "detect falls back to adaptive thinking, a refused value stays refused: " + JSON.stringify(d));
+  d = await detect({ enabled: noBudget, adaptive: () => refusal("Unrecognized request argument supplied: reasoning_effort"), none: okAnswer });
+  ok(d.result.ok === true && d.result.accepted.length === 5 && d.forms.join() === all("enabled>adaptive>none") && d.own, "then to the effort alone: " + JSON.stringify(d));
+  const noThinking = () => refusal("OpenAI Responses tool route: unsupported or invalid thinking");
+  d = await detect({ enabled: noThinking, adaptive: noThinking, none: okAnswer });
+  ok(d.result.ok === true && d.result.accepted.length === 5 && d.forms.join() === all("enabled>adaptive>none"), "the same way where no thinking object is taken: " + JSON.stringify(d));
+  const newClaude = () => refusal("\"thinking.type.enabled\" is not supported for this model. Use \"thinking.type.adaptive\" and \"output_config.effort\" to control thinking behavior.");
+  d = await detect({ enabled: newClaude, adaptive: okAnswer, none: never });
+  ok(d.result.ok === true && d.result.accepted.length === 5 && d.forms.join() === all("enabled>adaptive"), "a new Claude family is asked with adaptive thinking: " + JSON.stringify(d));
+  const blocked = () => Promise.resolve(new Response(JSON.stringify({ error: { message: "{\"errors\":[\"Request blocked: parameter 'thinking' is not allowed\"]}" } }), { status: 403 }));
+  d = await detect({ enabled: blocked, adaptive: blocked, none: okAnswer });
+  ok(d.result.ok === true && d.forms.join() === all("enabled>adaptive>none"), "also when the refusal is a 403: " + JSON.stringify(d));
+  d = await detect({ enabled: () => refusal("Unrecognized request argument supplied: reasoning_effort"), adaptive: never, none: never });
+  ok(d.result.ok === false && d.forms.join() === all("enabled"), "an effort refused next to a budget is the answer: " + JSON.stringify(d));
+  d = await detect({ enabled: noBudget, adaptive: () => refusal("max_tokens is too small"), none: never });
+  ok(d.result.ok === false && d.result.error === "HTTP 400: max_tokens is too small" && d.forms.join() === all("enabled>adaptive"), "another error ends it: " + JSON.stringify(d));
+  d = await detect({ enabled: noBudget, adaptive: noBudget, none: noBudget });
+  ok(d.result.ok === false && d.forms.join() === all("enabled>adaptive>none"), "three requests per level at most: " + JSON.stringify(d));
+  sandbox.__fetchCalls.length = 0;
+  sandbox.__fetchImpl = () => refusal("no reasoning here");
+  r = await h["cdb-cm:effort-probe"](okSenderEv, "tr", "anthropic/claude-opus-5");
+  ok(r.ok === false && sent().length === 5 && sent().every((b) => formOf(b) === "adaptive"), "an adaptive Claude model is asked in its one form only: " + JSON.stringify(r));
+  sandbox.__fetchImpl = okAnswer;
+  // The gateway keeps what it learned per routes object: the same one while nothing changed, a new one after a change.
+  const routesObject = () => sandbox.__gws[sandbox.__gws.length - 1].opts.getRoutes();
+  const first = routesObject();
+  await h["cdb-cm:config-read"](okSenderEv); await h["cdb-cm:provider-test"](okSenderEv, "tr"); await local(api);
+  ok(routesObject() === first, "the routes stay the same object while nothing changed");
+  await h["cdb-cm:model-set"](okSenderEv, "tr", { id: "m1b" });
+  ok(routesObject() !== first && routesObject() === routesObject(), "and are a new one after a configuration change");
+  // What a provider quotes of the request never reaches the page.
+  {
+    const d2 = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
+    const KEY = "sk-key-\"q\"-12345678", HDR = "Bearer hdr-SECRET-token", LEAF = "sk-up\\stream-SECRET-42";
+    writeFileSync(join(d2, "claude-desktop-extra.json"), JSON.stringify({ customModels: { enabled: true, providers: [
+      { id: "g", baseUrl: "https://gw.example", apiKey: KEY, headers: { "x-gw-auth": HDR, "x-n": "abc", "x-pin": "pin 4711" }, extraBody: { provider: { key: LEAF, list: ["deep-SECRET"], n: 7, no: "no" } }, models: [{ id: "m1" }] }] } }));
+    const L = load(d2);
+    const say = async (body, status) => {
+      L.sandbox.__fetchImpl = (_u, init) => { const t = body(init); return t instanceof Error ? Promise.reject(t) : Promise.resolve(new Response(t, { status: status || 400 })); };
+      return Promise.all([L.h["cdb-cm:provider-test"](okSenderEv, "g"), L.h["cdb-cm:effort-probe"](okSenderEv, "g", "m1"), L.h["cdb-cm:models-list"](okSenderEv, "g")]);
+    };
+    const leaks = (r) => /SECRET|sk-key|12345678|4711/.test(JSON.stringify(r));
+    const echo = await say((init) => JSON.stringify({ detail: [{ type: "extra_forbidden", loc: ["body", "provider"], input: init.body && JSON.parse(init.body).provider }] }), 422);
+    ok(!leaks(echo) && echo.slice(0, 2).every((r) => /extra_forbidden/.test(r.error) && /\[hidden\]/.test(r.error)), "a body field quoted by the provider is hidden, in test and detect: " + echo[0].error);
+    for (const [name, body] of [["the key", () => JSON.stringify({ error: { message: "bad key " + KEY } })], ["a header value", () => JSON.stringify({ error: { message: "bad auth " + HDR } })], ["the token of a header", () => "bad token hdr-SECRET-token"],
+      ["a header value of short words", () => "refused: pin 4711"], ["an escaped value", () => JSON.stringify({ error: { message: "in " + JSON.stringify({ a: LEAF, k: KEY }) } })], ["one escaped twice, not JSON", () => "x " + JSON.stringify(JSON.stringify({ a: LEAF, k: KEY }))], ["a network error", () => new Error("invalid header value " + HDR)],
+      ["a value across the cut", () => JSON.stringify({ error: { message: "x".repeat(190) + LEAF + "x".repeat(95) + "deep-SECRET" } })]]) {
+      const r = await say(body);
+      ok(!leaks(r), name + " never reaches the page: " + JSON.stringify(r.map((q) => q.error)).slice(0, 200));
+    }
+    // The same values as other languages write them, a number, and the texts of a model list.
+    const d3 = mkdtempSync(join(tmpdir(), "cdb-cm-main-"));
+    const VAL = "a/b+S\u00e9cret\ud83d\ude00/x";
+    writeFileSync(join(d3, "claude-desktop-extra.json"), JSON.stringify({ customModels: { enabled: true, providers: [
+      { id: "g", baseUrl: "https://gw.example", apiKey: "sk-1234567890", preset: "gateway", headers: { "x-title": "file-title" }, extraBody: { v: VAL, n: 918273645, small: 123, ratio: 1.25 }, models: [{ id: "m1" }] },
+      { id: "tr", baseUrl: "https://api.trustedrouter.com", apiKey: "sk-tr-1234567890", preset: "trustedrouter", models: [{ id: "m1" }] }] } }));
+    const P = load(d3);
+    const hear = async (text, id) => { P.sandbox.__fetchImpl = () => Promise.resolve(new Response(text, { status: 400 })); return (await P.h["cdb-cm:provider-test"](okSenderEv, id || "g")).error; };
+    const ascii = (t, up) => t.replace(/[^\x00-\x7f]/g, (c) => { const x = c.charCodeAt(0).toString(16).padStart(4, "0"); return "\\u" + (up ? x.toUpperCase() : x); });
+    const php = VAL.replaceAll("/", "\\/");
+    for (const [name, form] of [["PHP's", php], ["Python's", ascii(VAL)], ["PHP's with escapes", ascii(php)], ["upper-case escapes", ascii(VAL, true)], ["Python's in a string", JSON.stringify(ascii(VAL)).slice(1, -1)], ["PHP's in a string", JSON.stringify(ascii(php)).slice(1, -1)], ["a percent-encoded", encodeURIComponent(VAL)], ["a number's", "918273645"]])
+      ok(await hear("in <" + form + ">") === "HTTP 400: in <[hidden]>", name + " way to write a value: " + await hear("in <" + form + ">"));
+    ok(await hear("n 123, 1.25, file-title") === "HTTP 400: n 123, 1.25, [hidden]", "a short number stays, a header value of the file does not");
+    ok(await hear("app claude-desktop-extra is unknown", "tr") === "HTTP 400: app claude-desktop-extra is unknown", "a preset's own header value is public");
+    const LONG = "N".repeat(100);
+    P.sandbox.__fetchImpl = (u) => Promise.resolve(/model\/info/.test(u)
+      ? new Response(JSON.stringify({ data: [{ model_name: "m3", model_info: { mode: "embedding sk-1234567890 " + LONG } }] }), { status: 200 })
+      : /after_id/.test(u) ? new Response("no", { status: 500 })
+        : new Response(JSON.stringify({ data: [{ id: "m1", display_name: "echo sk-1234567890" }, { id: "m2", display_name: LONG }, { id: "m3" }, { id: "x".repeat(80) }], has_more: true, last_id: VAL }), { status: 200 }));
+    let ml = await P.h["cdb-cm:models-list"](okSenderEv, "g");
+    ok(ml.ok === true && ml.models.map((m) => m.name.length + ":" + m.name.slice(0, 14)).join() === "13:echo [hidden],60:" + "N".repeat(14) + ",80:" + "x".repeat(14) && ml.hidden.length === 1 && ml.hidden[0].mode === "embedding [hidden] " + "N".repeat(21) &&
+       /after_id=\[hidden\] -> HTTP 500/.test(ml.partial), "names, modes and the paging cursor of a model list too: " + JSON.stringify([ml.models.map((m) => m.name), ml.hidden, ml.partial]));
+    P.sandbox.__fetchImpl = (u) => Promise.resolve(/after_id/.test(u) ? new Response("no", { status: 500 }) : new Response(JSON.stringify({ data: [], has_more: true, last_id: VAL }), { status: 200 }));
+    ml = await P.h["cdb-cm:models-list"](okSenderEv, "g");
+    ok(ml.ok === false && /after_id=\[hidden\]/.test(ml.error) && /no model list found - tried https:\/\/gw\.example/.test(ml.error), "and in the error when no list was found");
+    rmSync(d3, { recursive: true, force: true });
+    const plain = await say(() => JSON.stringify({ error: { message: "no such model abc, n 7" } }), 404);
+    ok(plain[0].error === "HTTP 404: no such model abc, n 7" && plain[1].error === "HTTP 404: no such model abc, n 7", "an ordinary message is unchanged");
+    const huge = await say(() => JSON.stringify({ error: { message: "y".repeat(5000) } }));
+    ok(huge[0].error.length === 310 && huge[1].error.length === 210, "and every message is cut: " + huge.slice(0, 2).map((q) => q.error.length));
+    rmSync(d2, { recursive: true, force: true });
+  }
+  // The page can neither write nor lose it.
+  const stored = () => JSON.parse(readFileSync(jsonPath, "utf8")).customModels.providers.find((p) => p.id === "tr");
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "tr", baseUrl: "https://api.trustedrouter.com", userAgent: "UA/1", extraBody: { provider: { only: ["x"] } } });
+  ok(stored().userAgent === "UA/1" && same(stored().extraBody, own), "a panel edit keeps the file's extraBody and cannot set one: " + JSON.stringify(stored()));
+  // It belongs to the host it was written for, like the headers.
+  r = await h["cdb-cm:provider-set"](okSenderEv, { id: "tr", baseUrl: "https://gw.example", apiKey: "sk-gw-1234567890" });
+  ok(r.extraBodyCleared === true && !r.headersCleared && !("extraBody" in stored()) && !("extraBody" in route("tr")) && diag.some((l) => /moved to https:\/\/gw\.example - cleared: extra body fields$/.test(l)),
+     "moving the base URL to another host drops it, and the answer and the log say so: " + JSON.stringify(stored()));
+  sandbox.__fetchCalls.length = 0;
+  await h["cdb-cm:provider-test"](okSenderEv, "tr");
+  ok(sent().length === 1 && !("provider" in sent()[0]), "so test sends the new host nothing of it");
+  await h["cdb-cm:provider-set"](okSenderEv, { id: "fresh", baseUrl: "https://gw5.example", apiKey: "sk-gw-1234567890", extraBody: own });
+  ok(!/"fresh"[^}]*extraBody/.test(readFileSync(jsonPath, "utf8")), "nor on a new provider");
   rmSync(dir, { recursive: true, force: true });
 }
 {

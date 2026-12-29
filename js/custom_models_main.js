@@ -198,6 +198,17 @@
     return typeof s === "string" && s.length > 0 && s.length <= SESSION_HEADER_MAX &&
       HEADER_NAME_RE.test(s) && !RESERVED_SESSION_HEADERS[s.toLowerCase()];
   }
+  // The body fields a provider's extraBody never sets: what the forwarder
+  // writes itself and what the CLI owns. Same list in
+  // js/custom_models_gateway.js (a test compares).
+  var RESERVED_BODY_FIELDS = ["model", "messages", "system", "tools", "tool_choice", "max_tokens", "stream",
+    "temperature", "top_p", "stop_sequences", "thinking", "output_config",
+    "metadata", "context_management", "diagnostics", "thread"];
+  var EXTRA_BODY_MAX = 4096;
+  // What a refusal is about, as the forwarder tells it. Same in
+  // js/custom_models_gateway.js (a test compares).
+  var THINKING_RE = /thinking|adaptive|reasoning(?!.?effort)/i;
+  var EFFORT_RE = /effort/i;
   // A provider's User-Agent: printable ASCII only - fetch refuses a header
   // value with a line break or a character above 0xFF, and every request to
   // the provider would then fail as a network error.
@@ -279,6 +290,7 @@
   //   providers: [{
   //     id: "deepseek", baseUrl: "https://api.deepseek.com/anthropic",
   //     apiKey | apiKeyEnv | apiKeyFile, headers?, userAgent?, stripBillingHeader?,
+  //     extraBody?,                 // fixed extra fields of every Messages request body
   //     effortMap?, context?,
   //     models: [{ id, name?, shortName?, description?, badge?, section?,
   //                context?, vision?, thinking?, webSearch?, effort?, effortDefault? }]
@@ -423,6 +435,10 @@
     return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
   }
 
+  // A preset's pattern for model ids; null when it is none (nothing is limited then).
+  function idPattern(src) {
+    try { return new RegExp(src); } catch (e) { return null; }
+  }
   function normaliseProvider(raw, idx, locked, secrets) {
     if (!isObj(raw)) { warnOnce("prov" + idx, "providers[" + idx + "] is not an object - skipped"); return null; }
     var id = typeof raw.id === "string" && PROVIDER_ID_RE.test(raw.id.trim()) ? raw.id.trim() : "";
@@ -483,6 +499,7 @@
     } else if (pr && pr.headers && sameOrigin(pr.baseUrl, baseUrl)) {
       // Absent: the preset's, on the preset's own host only.
       p.headers = Object.assign(Object.create(null), pr.headers);
+      p.headersFromPreset = true;
     }
     // Optional header name carrying a stable per-conversation session id
     // (e.g. x-opencode-session). Inherited from the preset only when omitted.
@@ -507,6 +524,28 @@
     } else if (pr && pr.userAgent && USER_AGENT_RE.test(pr.userAgent)) {
       p.userAgent = pr.userAgent;
     }
+    // Fixed extra fields for the body of every Messages request (a router's
+    // `provider` object...). Treated like headers: file-only, shown by name
+    // only, dropped when the base URL changes host. On Anthropic's API the
+    // CLI's request goes as it is, so never there.
+    if (raw.extraBody !== undefined) {
+      if (p.native) warnOnce("xbn" + id, "provider " + id + ": extraBody is not used on Anthropic's own API - not sent");
+      else if (!isObj(raw.extraBody)) warnOnce("xbo" + id, "provider " + id + ": extraBody must be an object - not sent");
+      else {
+        var extra = Object.create(null);
+        Object.keys(raw.extraBody).forEach(function (k) {
+          var json;
+          try { json = JSON.stringify(raw.extraBody[k]); } catch (e) {}
+          if (k && k.length <= 64 && k !== "__proto__" && k !== "constructor" && k !== "prototype" &&
+              RESERVED_BODY_FIELDS.indexOf(k) === -1 && json !== undefined) extra[k] = JSON.parse(json);
+          else warnOnce("xb" + id + "/" + k, "provider " + id + ": extraBody field " + JSON.stringify(k.slice(0, 80)) +
+            " is reserved or not valid - not sent");
+        });
+        if (Buffer.byteLength(JSON.stringify(extra)) > EXTRA_BODY_MAX) {
+          warnOnce("xbs" + id, "provider " + id + ": extraBody is over " + EXTRA_BODY_MAX + " bytes - none of it is sent");
+        } else if (Object.keys(extra).length) p.extraBody = extra;
+      }
+    }
     // The CLI's billing line (cc_entrypoint=claude-desktop, first block of
     // the system prompt) is meaningless to another provider: dropped there on
     // request. Anthropic's API uses it, so never for a native provider.
@@ -515,6 +554,10 @@
     } else if (pr && pr.stripBillingHeader === true && !p.native) {
       p.stripBillingHeader = true;
     }
+    // On the preset's own host: which model ids take images. The default for a
+    // model that does not say (and what fetch models marks).
+    var seeing = pr && pr.visionOnly && sameOrigin(pr.baseUrl, baseUrl) ? idPattern(pr.visionOnly) : null;
+    if (seeing) p.visionOnly = pr.visionOnly;
     if (isObj(raw.effortMap)) p.effortMap = raw.effortMap;
     if (typeof raw.webSearch === "string" && raw.webSearch.trim()) p.webSearch = raw.webSearch.trim();
     (Array.isArray(raw.models) ? raw.models : []).forEach(function (m, i) {
@@ -522,6 +565,7 @@
       if (!n) return;
       if (!n.effort) n.effort = p.effort.slice();
       if (!n.context) n.context = p.context;
+      if (typeof m.vision !== "boolean" && seeing && !seeing.test(n.id)) n.vision = false;
       p.models.push(n);
     });
     return p;
@@ -1810,6 +1854,7 @@
       if (p.headers) o.headers = p.headers;
       if (p.sessionHeader) o.sessionHeader = p.sessionHeader;
       if (p.userAgent) o.userAgent = p.userAgent;
+      if (p.extraBody) o.extraBody = p.extraBody;
       if (p.stripBillingHeader) o.stripBillingHeader = true;
       if (p.effortExplicit) o.effort = p.effort.slice();
       if (p.effortMap) o.effortMap = p.effortMap;
@@ -2792,6 +2837,9 @@
         keySource: p.keySource, effort: p.effort.slice(), context: p.context,
         shadowed: p.shadowed.slice(), native: p.native === true,
         sessionHeader: p.sessionHeader || "", userAgent: p.userAgent || "", stripBillingHeader: p.stripBillingHeader === true,
+        visionOnly: p.visionOnly || "",
+        // Names only: a value may be a credential.
+        headerNames: Object.keys(p.headers || {}), extraBody: Object.keys(p.extraBody || {}),
         models: p.models.map(function (m) {
           return { id: m.id, alias: m.alias, listedAs: listedIds(m), name: m.name, description: m.description,
             vision: m.vision, thinking: m.thinking, webSearch: m.webSearch, context: m.context || p.context,
@@ -2892,10 +2940,12 @@
     // TrustedRouter: a gateway in front of hundreds of models, addressed as
     // vendor/model, Anthropic-compatible /v1/messages. Its model list is
     // public and carries each model's context length; the query leaves out
-    // the image, audio and embedding models. X-Title names the app.
+    // the image, audio and embedding models. X-Title names the app. Image
+    // blocks reach only the Claude models there (visionOnly): for the others
+    // they are refused or, next to a tool result, dropped without a word.
     { id: "trustedrouter", label: "TrustedRouter", baseUrl: "https://api.trustedrouter.com",
       modelsUrl: "https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact", publicModels: true,
-      headers: { "X-Title": "claude-desktop-extra" }, keyHint: "sk-tr-... from trustedrouter.com/console/api-keys" },
+      headers: { "X-Title": "claude-desktop-extra" }, visionOnly: "^anthropic/", keyHint: "sk-tr-... from trustedrouter.com/console/api-keys" },
     // The catch-all stays last, after the named providers (alphabetical).
     { id: "gateway", label: "Anthropic-compatible gateway (LiteLLM...)", baseUrl: "",
       keyHint: "the gateway's key" }
@@ -2920,6 +2970,8 @@
     var oa = originOf(a);
     return !!oa && oa === originOf(b);
   }
+  // What the model form takes as a display name, and a list may offer as one.
+  var MODEL_NAME_MAX = 60;
   // The provider fields the panel may write. The key is handled apart (it goes
   // to the secrets file); everything else lands in the .json entry.
   function providerPatch(input) {
@@ -2963,18 +3015,20 @@
   }
   // `levelsOf` / `contextOf`: the provider's, which the model inherits - only
   // a different value is written.
-  function modelPatch(input, levelsOf, contextOf) {
+  function modelPatch(input, levelsOf, contextOf, visionOnly) {
     if (!isObj(input)) return { error: "model must be an object" };
     var id = cleanString(input.id, 120);
     if (!ID_RE.test(id)) return { error: "model id: letters, digits, . _ : / and - only" };
     var out = { id: id };
-    var name = cleanString(input.name, 60);
+    var name = cleanString(input.name, MODEL_NAME_MAX);
     if (name && name !== id) out.name = name;
     var description = cleanString(input.description, 120);
     if (description) out.description = description;
     var badge = cleanString(input.badge, 24);
     if (badge) out.badge = badge;
-    if (input.vision === false) out.vision = false;
+    // Written when it is off, or on where the preset's default is off.
+    var seeing = visionOnly ? idPattern(visionOnly) : null;
+    if (input.vision === false || (input.vision === true && seeing && !seeing.test(id))) out.vision = input.vision;
     if (input.thinking === false) out.thinking = false;
     if (input.webSearch === false) out.webSearch = false;
     var inherited = CONTEXT_MODES.indexOf(contextOf) !== -1 ? contextOf : DEFAULT_CONTEXT;
@@ -3126,19 +3180,21 @@
       var ws = writeSecrets(secrets, true);
       if (!ws.ok) return ws;
     }
-    var fresh = false, keyCleared = false, headersCleared = false, noKeyCleared = false;
+    var fresh = false, keyCleared = false, headersCleared = false, extraBodyCleared = false, noKeyCleared = false;
     var w = writeJson(function (cur) {
       var i = findJsonProvider(cur, pp.value.id);
       var prev = i === -1 ? {} : cur.providers[i];
       var next = Object.assign({}, prev, pp.value);
       if (i === -1 || !sameOrigin(prev.baseUrl, pp.value.baseUrl)) {
         fresh = true;
-        // Custom headers are credential material too (a gateway's auth
-        // header): they stay with the host they were written for.
+        // Custom headers and extra body fields may be credential material
+        // too (a gateway's auth header): they stay with the host they were
+        // written for.
         keyCleared = i !== -1 && !key && !!(prev.apiKeyStored || prev.apiKey || prev.apiKeyEnv || prev.apiKeyFile);
         noKeyCleared = i !== -1 && prev.noKey === true && pp.value.noKey !== true;
         headersCleared = i !== -1 && isObj(prev.headers) && Object.keys(prev.headers).length > 0;
-        delete next.apiKeyStored; delete next.apiKey; delete next.apiKeyEnv; delete next.apiKeyFile; delete next.headers;
+        extraBodyCleared = i !== -1 && isObj(prev.extraBody) && Object.keys(prev.extraBody).length > 0;
+        delete next.apiKeyStored; delete next.apiKey; delete next.apiKeyEnv; delete next.apiKeyFile; delete next.headers; delete next.extraBody;
       }
       // The preset is endpoint knowledge attached at creation: an edit that
       // does not name one keeps it - unless the base URL left the preset's
@@ -3170,14 +3226,15 @@
       if (stale[pp.value.id] !== undefined) { delete stale[pp.value.id]; writeSecrets(stale); }
     }
     if (noKeyCleared) log("provider " + pp.value.id + ": base URL moved to " + originOf(pp.value.baseUrl) + " - \"needs no API key\" was cleared");
-    if (keyCleared || headersCleared) {
-      log("provider " + pp.value.id + ": base URL moved to " + originOf(pp.value.baseUrl) + " - its " +
-        (keyCleared && headersCleared ? "key and custom headers were" : keyCleared ? "key was" : "custom headers were") + " cleared");
+    var gone = [keyCleared && "key", headersCleared && "custom headers", extraBodyCleared && "extra body fields"].filter(Boolean);
+    if (gone.length) {
+      log("provider " + pp.value.id + ": base URL moved to " + originOf(pp.value.baseUrl) + " - cleared: " + gone.join(", "));
     }
     var out = detail(readConfig());
     if (keyCleared) out.keyCleared = true;
     if (noKeyCleared) out.noKeyCleared = true;
     if (headersCleared) out.headersCleared = true;
+    if (extraBodyCleared) out.extraBodyCleared = true;
     return out;
   });
 
@@ -3207,7 +3264,7 @@
     var cfg = readConfig();
     var owner = null;
     cfg.allProviders.forEach(function (p) { if (p.id === providerId) owner = p; });
-    var mp = modelPatch(input, owner ? owner.effort : null, owner ? owner.context : null);
+    var mp = modelPatch(input, owner ? owner.effort : null, owner ? owner.context : null, owner ? owner.visionOnly : "");
     if (mp.error) return { ok: false, error: mp.error };
     if (lockedProvider(cfg, providerId)) return { ok: false, error: "provider " + providerId + " is set in " + JSONC_NAME + " - edit that file to change it" };
     // Another provider listing the same model: both are listed under their
@@ -3413,6 +3470,66 @@
     if (effectiveKey(p)) h["x-api-key"] = effectiveKey(p);
     return withProviderHeaders(p, h, p.sessionHeader ? _crypto.randomUUID() : "");
   }
+  // How a value may look in a provider's text: as it is, JSON-escaped (with \/
+  // for / as PHP writes it, with \uXXXX for every non-ASCII character as Python
+  // does), each of those inside another JSON string, or percent-encoded.
+  function writtenForms(v) {
+    var json = JSON.stringify(v).slice(1, -1), forms = [v, json];
+    forms.push(json.replace(/\//g, "\\/"));
+    forms.slice().forEach(function (f) {
+      [false, true].forEach(function (upper) {
+        forms.push(f.replace(/[^\x00-\x7f]/g, function (c) {
+          var hex = ("000" + c.charCodeAt(0).toString(16)).slice(-4);
+          return "\\u" + (upper ? hex.toUpperCase() : hex);
+        }));
+      });
+    });
+    forms.slice().forEach(function (f) {
+      var again = JSON.stringify(f).slice(1, -1);
+      forms.push(again, again.replace(/\//g, "\\/"));
+    });
+    try { forms.push(encodeURIComponent(v)); } catch (e) {}
+    return forms;
+  }
+  // Provider text on its way to the page. A provider may quote the request in
+  // its error, so what the page must never see is hidden first, then the text
+  // is cut: the key, the header values of the user's file (and the token of a
+  // "Bearer <token>"; a preset's are public) and every string or number in
+  // extraBody. Shorter than 4 characters is no secret, and hiding it would
+  // blank ordinary words.
+  function pageText(p, text, max) {
+    var secrets = [effectiveKey(p), p.apiKey];
+    if (!p.headersFromPreset) Object.keys(p.headers || {}).forEach(function (k) {
+      secrets.push(p.headers[k]);
+      String(p.headers[k]).split(/\s+/).forEach(function (w) { if (w.length >= 8) secrets.push(w); });
+    });
+    (function leaves(v) {
+      if (typeof v === "string") secrets.push(v);
+      else if (typeof v === "number" && String(v).replace(/\D/g, "").length >= 4) secrets.push(String(v));
+      else if (v && typeof v === "object") Object.keys(v).forEach(function (k) { leaves(v[k]); });
+    })(p.extraBody);
+    var forms = Object.create(null);
+    secrets.forEach(function (v) {
+      if (typeof v === "string" && v.length >= 4) writtenForms(v).forEach(function (f) { forms[f] = true; });
+    });
+    text = String(text);
+    Object.keys(forms).sort(function (a, b) { return b.length - a.length; }).forEach(function (f) { text = text.split(f).join("[hidden]"); });
+    return text.slice(0, max);
+  }
+  // What a refused request says: the error's message, else the body's start.
+  function refusalText(p, text, max) {
+    var msg = text;
+    try { var j = JSON.parse(text); if (j && j.error && typeof j.error.message === "string" && j.error.message) msg = j.error.message; } catch (e) {}
+    return pageText(p, msg, max);
+  }
+  function failureText(p, e, seconds) {
+    return e && e.name === "AbortError" ? "no answer within " + seconds + " s" : pageText(p, e && e.message ? e.message : String(e), 300);
+  }
+  // A probe's body with the provider's extraBody, as the sessions' requests
+  // carry it (withExtraBody in js/custom_models_gateway.js).
+  function probeBody(p, body) {
+    return JSON.stringify(Object.assign({}, p.extraBody, body));
+  }
   // Every request that carries a provider's key: a redirect is followed while
   // it stays on the same origin (3 hops at most) and refused when it leaves -
   // fetch would otherwise carry x-api-key and the custom headers along.
@@ -3425,6 +3542,13 @@
       if (next.origin !== from.origin) throw new Error("the provider redirected to " + next.origin + " - the key is only sent to " + from.origin);
       return (hops || 0) >= 3 ? res : fetchSameOrigin(next.href, init, (hops || 0) + 1);
     });
+  }
+
+  // True for a stated list of input kinds without an image; an absent or
+  // empty list says nothing.
+  function listsNoImage(inputs) {
+    return Array.isArray(inputs) && inputs.length > 0 &&
+      !inputs.some(function (x) { return typeof x === "string" && /^image(?:\/|$)/i.test(x.trim()); });
   }
 
   // The provider's own model list. Tried in order: the provider's modelsUrl
@@ -3458,8 +3582,10 @@
         : (typeof m.context_window === "number" && isFinite(m.context_window) && m.context_window > 0 ? m.context_window
           : (isObj(m.limit) && typeof m.limit.context === "number" && isFinite(m.limit.context) && m.limit.context > 0 ? m.limit.context : null))) : null;
       if (cl !== null) e.context = contextModeFor(cl);
-      if (isObj(m) && isObj(m.modalities) && Array.isArray(m.modalities.input) && m.modalities.input.length > 0 &&
-          !m.modalities.input.some(function (x) { return typeof x === "string" && /^image(?:\/|$)/i.test(x.trim()); })) {
+      // The inputs a model takes: modalities.input (OpenCode) or
+      // architecture.input_modalities (OpenRouter, TrustedRouter).
+      if (isObj(m) && ((isObj(m.modalities) && listsNoImage(m.modalities.input)) ||
+          (isObj(m.architecture) && listsNoImage(m.architecture.input_modalities)))) {
         e.vision = false;
       }
       if (isObj(m) && isObj(m.capabilities) &&
@@ -3543,7 +3669,7 @@
         return res.text().then(function (text) { clearTimeout(timer); return { status: res.status, ok: res.ok, text: text }; });
       }, function (e) {
         clearTimeout(timer);
-        return { status: 0, ok: false, text: "", error: e && e.name === "AbortError" ? "no answer within 15 s" : (e && e.message ? e.message : String(e)) };
+        return { status: 0, ok: false, text: "", error: failureText(p, e, 15) };
       });
     }
     // Follows has_more/last_id with ?after_id= until the list is complete.
@@ -3560,8 +3686,8 @@
     }
     function tryNext(i, h) {
       if (i >= candidates.length) {
-        return { ok: false, error: "no model list found - tried " + candidates.join(", ") +
-          (failures.length ? " (" + failures.join("; ") + ")" : "") + ". Add the models by hand." };
+        return { ok: false, error: pageText(p, "no model list found - tried " + candidates.join(", ") +
+          (failures.length ? " (" + failures.join("; ") + ")" : "") + ". Add the models by hand.", 4000) };
       }
       var url = candidates[i];
       return pages(url, headerSets[h], [], null, 0).then(function (r) {
@@ -3573,9 +3699,15 @@
         // Duplicates across pages (a gateway's alias rows) are dropped.
         var seenId = Object.create(null);
         var models = r.models.filter(function (m) { if (seenId[m.id]) return false; seenId[m.id] = true; return true; });
+        var seeing = p.visionOnly ? idPattern(p.visionOnly) : null;
+        if (seeing) models.forEach(function (m) { if (!seeing.test(m.id)) m.vision = false; });
         return withModelInfo(models).then(function (x) {
-          var out = { ok: true, source: url, models: x.models, partial: r.fail || null };
-          if (x.source) { out.infoSource = x.source; out.hidden = x.hidden; }
+          x.models.forEach(function (m) { if (m.name !== m.id) m.name = pageText(p, m.name, MODEL_NAME_MAX); });
+          var out = { ok: true, source: url, models: x.models, partial: r.fail ? pageText(p, r.fail, 1000) : null };
+          if (x.source) {
+            out.infoSource = x.source;
+            out.hidden = x.hidden.map(function (m) { return { id: m.id, mode: pageText(p, m.mode, 40) }; });
+          }
           return out;
         });
       });
@@ -3644,6 +3776,8 @@
   // endpoints refuse anything else), so each is the smallest valid request:
   // max_tokens 1025 - at most about a thousand output tokens per level.
   // Adaptive Claude models reject budget_tokens and are probed with adaptive.
+  // For any other a refused form of thinking is followed by the next one: a
+  // budget, adaptive, the effort alone - the forwarder's order for the sessions.
   _ipc.handle("cdb-cm:effort-probe", function (ev, providerId, modelId) {
     if (!okSender(ev)) return { ok: false, error: "rejected: unrecognized sender" };
     providerId = cleanString(providerId, 40);
@@ -3656,26 +3790,36 @@
     if (!modelId && p.models.length) modelId = p.models[0].id;
     if (!ID_RE.test(modelId)) return { ok: false, error: "add a model first - the probe sends it one minimal request with each level" };
     var headers = probeHeaders(p);
-    var adaptive = adaptiveClaude(modelId);
-    return Promise.all(EFFORT_ORDER.map(function (level) {
-      var body = { model: modelId, max_tokens: 1025, messages: [{ role: "user", content: "Reply with OK." }],
-        thinking: adaptive ? { type: "adaptive" } : { type: "enabled", budget_tokens: 1024 }, output_config: { effort: level } };
+    var claude = adaptiveClaude(modelId);
+    // The next form of thinking after a refusal, "" when this one is the answer
+    // for the level: a refusal of its value, of the effort alone next to a
+    // budget (a session then runs without effort), or about something else.
+    function nextForm(form, text, level) {
+      if (claude || form === "omit" || !(THINKING_RE.test(text) || EFFORT_RE.test(text))) return "";
+      if (EFFORT_RE.test(text) && (/(?:supported|unsupported|invalid) value/i.test(text) || new RegExp("\\b" + level + "\\b", "i").test(text))) return "";
+      if (form === "budget") return THINKING_RE.test(text) ? "adaptive" : "";
+      return "omit";
+    }
+    function probe(level, form) {
+      var body = { model: modelId, max_tokens: 1025, messages: [{ role: "user", content: "Reply with OK." }], output_config: { effort: level } };
+      if (form !== "omit") body.thinking = form === "adaptive" ? { type: "adaptive" } : { type: "enabled", budget_tokens: 1024 };
       var ctl = new AbortController();
       var timer = setTimeout(function () { ctl.abort(); }, 20000);
-      return fetchSameOrigin(p.baseUrl + "/v1/messages", { method: "POST", headers: headers, body: JSON.stringify(body), signal: ctl.signal })
+      return fetchSameOrigin(p.baseUrl + "/v1/messages", { method: "POST", headers: headers, body: probeBody(p, body), signal: ctl.signal })
         .then(function (res) {
           return res.text().then(function (text) {
             clearTimeout(timer);
             if (res.ok) return { level: level, ok: true };
-            var msg = text.slice(0, 200);
-            try { var j = JSON.parse(text); if (j && j.error && j.error.message) msg = j.error.message; } catch (e) {}
-            return { level: level, ok: false, status: res.status, error: msg };
+            var next = res.status === 400 || res.status === 403 ? nextForm(form, text, level) : "";
+            if (next) return probe(level, next);
+            return { level: level, ok: false, status: res.status, error: refusalText(p, text, 200) };
           });
         }, function (e) {
           clearTimeout(timer);
-          return { level: level, ok: false, error: e && e.name === "AbortError" ? "no answer within 20 s" : (e && e.message ? e.message : String(e)) };
+          return { level: level, ok: false, error: failureText(p, e, 20) };
         });
-    })).then(function (results) {
+    }
+    return Promise.all(EFFORT_ORDER.map(function (level) { return probe(level, claude ? "adaptive" : "budget"); })).then(function (results) {
       var accepted = results.filter(function (r) { return r.ok; }).map(function (r) { return r.level; });
       var rejected = {};
       results.forEach(function (r) { if (!r.ok) rejected[r.level] = (r.status ? "HTTP " + r.status + ": " : "") + r.error; });
@@ -3733,18 +3877,16 @@
     var headers = probeHeaders(p);
     var ctl = new AbortController();
     var timer = setTimeout(function () { ctl.abort(); }, 20000);
-    return fetchSameOrigin(p.baseUrl + "/v1/messages", { method: "POST", headers: headers, body: JSON.stringify(body), signal: ctl.signal })
+    return fetchSameOrigin(p.baseUrl + "/v1/messages", { method: "POST", headers: headers, body: probeBody(p, body), signal: ctl.signal })
       .then(function (res) {
         return res.text().then(function (text) {
           clearTimeout(timer);
           if (res.ok) return withOllamaContext(p, model, { ok: true, status: res.status, model: model.id });
-          var msg = text.slice(0, 300);
-          try { var j = JSON.parse(text); if (j && j.error && j.error.message) msg = j.error.message; } catch (e) {}
-          return { ok: false, status: res.status, error: "HTTP " + res.status + ": " + msg };
+          return { ok: false, status: res.status, error: "HTTP " + res.status + ": " + refusalText(p, text, 300) };
         });
       }, function (e) {
         clearTimeout(timer);
-        return { ok: false, error: e && e.name === "AbortError" ? "no answer within 20 s" : (e && e.message ? e.message : String(e)) };
+        return { ok: false, error: failureText(p, e, 20) };
       });
   });
 

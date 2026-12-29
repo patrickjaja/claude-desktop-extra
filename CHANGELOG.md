@@ -4,6 +4,38 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-29
 
+### Custom models: TrustedRouter preset (thanks @jperla, #413)
+
+- **Add a provider** offers **TrustedRouter**: base URL `https://api.trustedrouter.com`, with **Fetch models** reading its public model list, context sizes included, without the key. Requests to it carry `X-Title: claude-desktop-extra` ([details](docs/custom-models.md#what-reaches-the-provider)).
+- **Recipe:** [docs/cookbook/trustedrouter.md](docs/cookbook/trustedrouter.md) covers the Code tab next to a Claude subscription, Chat, Cowork and Code without a claude.ai login (3P mode), and billing through your own provider key (BYOK), with the models that were tested.
+- **Images go to Claude models only on TrustedRouter,** because its Messages API takes image blocks for no other model. Other models get the placeholder line; ticking **Images** on a model overrides it.
+
+### Custom models: a refused request is repeated in a form the model takes
+
+Tested with Code sessions against 70 models on two routers (TrustedRouter, OpenRouter). Nothing is set per model, and no rule quotes a provider's error text.
+
+- **When a provider refuses a request, the forwarder tries the corrections that fit what the refusal is about:** the thinking setting (token budget, adaptive, effort alone), the output token limit, the number of tools, tool schemas, tool ids after a switch from another model, cache markers, a forced tool next to thinking, images. A correction that does not help is undone ([how it works](docs/custom-models.md#when-a-provider-refuses-a-request)).
+- **A correction that was needed on two requests is remembered for that model** until the configuration changes; one that concerns a single request's content or history is not. The first two requests to such a model take a few refused calls, later ones none. `custom-models.log` has a line for each step.
+- **OpenAI's GPT-4o, GPT-5.x and GPT-6 models and Meta's Muse now work through TrustedRouter;** they failed on every turn before. **detect** in the provider form follows the same steps.
+
+### Custom models: less paid twice, nothing lost on the way
+
+- **Prompt caching for Claude models behind a gateway.** Requests for a Claude model keep the CLI's cache markers, so turns after the first read the prompt from the provider's cache instead of paying for it again.
+- **A router's own reasoning blocks go back to it** (OpenRouter's encrypted reasoning of GPT, Gemini and Grok models), so the model does not reason again from scratch on every turn.
+- **Thinking is shown and kept** for providers whose stream never closes the thinking block (GLM, Kimi, Qwen, gpt-oss and others through a router).
+- **Tool results are sent in the order of their calls,** which two vendors need to match them.
+- **Clearer errors:** a request over the context window by its answer budget alone is reported so that Claude Code lowers the budget, a refused parameter is no longer reported as a rejected key, and a provider's error text shown in Settings never contains the key, a header value or an extra body value.
+
+### Custom models: fields for a router, and what is sent along
+
+- **`extraBody`** (config file only) adds fields to every model request of a provider, for example a router's `provider` object: `{ "provider": { "usage": "byok" } }` makes TrustedRouter bill your own provider key. It never replaces a field the request carries and goes with the base URL's host, like custom headers.
+- **The provider card names what is sent along:** the headers and extra body fields of a provider, names only.
+- **Fetch models** reads from OpenRouter-style lists which models take images.
+
+### Third-party inference: OpenAI models behind a gateway
+
+- **`behavesAs` in the model list** makes OpenAI's GPT-4o and GPT-5.4 models work in Chat, Code and sub-agents in 3P mode: `{ "name": "openai/gpt-5.4-mini", "behavesAs": "claude-3-7-sonnet" }`. Without it the app sends a reasoning setting those models refuse next to tools. The note on **Settings -> Extra -> Deployment -> Model list** says how to write such a line ([docs](docs/third-party-inference.md)).
+
 ### Gentoo in the README (thanks @daugustin, #414)
 
 - **Gentoo is listed as an install method:** `app-misc/claude-desktop-extra` from the hossie overlay, an ebuild that repackages this project's release tarball (x86_64). README -> Gentoo has the setup steps. The overlay is maintained by its author, not by this project.
