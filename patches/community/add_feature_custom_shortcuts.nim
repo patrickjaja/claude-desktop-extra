@@ -17,6 +17,7 @@
 #        -> n.initSableOtter(globalThis.__cdbQuickWriteController=new P(e,o),...)
 #        n.initSableOtter(r,(async()=>!0))
 #        -> n.initSableOtter(globalThis.__cdbQuickWriteController=r,...)
+#      (v20.10192.0 writes `async()=>!0` without the parentheses; both are taken).
 #      A reference, nothing else: only the action reads it, and on X11 the key
 #      is taken a second time while a hold lasts (its "hold" and "outcome"
 #      events), so with the switch off or no key set upstream runs as before. B

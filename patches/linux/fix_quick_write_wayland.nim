@@ -17,7 +17,9 @@
 # ours, or with Anthropic's chosen, it steps aside. Then, on X11 and on any other
 # desktop, upstream's code runs with upstream's objects.
 #
-# Sub-patches (names as of v20.3155.1):
+# Sub-patches (names as of v20.3155.1; v20.10192.0 has the same shapes, but writes
+# `async()=>!0`, `()=>...` and `e=>...` as arguments without parentheses around them
+# and `await x?.()` for `await(x?.())`. The patterns take both spellings.):
 #   A  init gate, controller chunk, initSableOtterLinux (since v20.3155.1 the
 #      function expression assigned to the export; before, a declared function):
 #        exports.initSableOtterLinux=async function(){t.Rfn()&&await ct();let e=t.Sjn(),

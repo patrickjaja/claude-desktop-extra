@@ -125,13 +125,13 @@ load, until the next page load or feature refresh.
 Where `status().choice` is true (our helper runs and Anthropic's version supports the desktop) main adds `route` to the
 view: two radio buttons, saved as `quickWriteRoute.<kde|gnome>`, applied at the next start. It is there whichever version
 runs and whatever the rollout flag says. The adapter decides like upstream does, so these three facts of the bundle must
-be compared on every update (v20.3155.1 names; unchanged since v19.56994.1):
+be compared on every update (v20.10192.0 names; unchanged since v19.56994.1):
 
 | What | Upstream | Ours (`js/quick_write_wayland.js`) |
 |---|---|---|
 | Desktop | `e1()`: `XDG_CURRENT_DESKTOP` upper-cased, split on `:`, `KDE` before `GNOME`; unset with `KDE_FULL_SESSION` = kde | `deskKey()` |
-| GNOME versions | `oIa=["46","47","48","49","50"]`, compared with the major of claude-native's `sableOtterGnomeVersion()` in `cIa()` | `GNOME_THEIRS`, `canAnthropic()` |
-| KDE | `cIa()` asks the portals (`ron()`: RemoteDesktop 2 or newer, Clipboard) when it starts | counted as yes |
+| GNOME versions | `zHa=["46","47","48","49","50"]`, compared with the major of claude-native's `sableOtterGnomeVersion()` in `VHa()` | `GNOME_THEIRS`, `canAnthropic()` |
+| KDE | `VHa()` asks the portals (`Won()`: RemoteDesktop 2 or newer, Clipboard) when it starts | counted as yes |
 
 Recipe: `grep -aohE '=\["46"[^]]*\]' tmp/app.asar.contents/.vite/build/index*.js` and
 `grep -aohP '.{20}sableOtterGnomeVersion.{200}' tmp/app.asar.contents/.vite/build/index*.js`.
@@ -169,9 +169,14 @@ On X11 `state()` says `watching: false` and nothing is drawn. The harness
 
 ## Build-time anchors of `fix_quick_write_wayland.nim`
 
-**Re-checked on v20.3155.1 (2026-12-25), from the bundle; the run-time part above was not re-measured.** The local
-SPA (`assets/v1/c71860c77-*.js`) still has the section and the three key rows. A moved anchor fails the build; the
-shapes are in the patch header.
+**Re-checked on v20.10192.0 (2026-12-30), from the bundle; the run-time part above was not re-measured.** The local
+SPA (`assets/v1/c71860c77-*.js`) still has the section, its props (`appPreferences`, `stringsDelivered`, `dictationOnly`)
+and the three key rows. A moved anchor fails the build; the shapes are in the patch header.
+
+v20.10192.0 keeps every shape of the v20.3155.1 column. Only the minifier's spelling differs: an arrow function as an
+argument has no parentheses around it (`initSableOtter(new P(e,o),async()=>!0)`, `find(e=>e!=="off")`,
+`("sableOtterCanLatch",()=>...)`), and `await(x?.())` is `await x?.()` (Settings gate). The patterns take both; the
+Settings pin in `predicate-consumers.json` takes the new one.
 
 | What | v19.39161.7 | v19.56994.1 | v20.3155.1 |
 |---|---|---|---|
@@ -195,9 +200,14 @@ the unmute returns at once.
 Upstream's page shows the section with `sableOtter.needs` `"login"` or `"extension"` as a hint under "Dictate anywhere"
 (texts `needs_login`, `needs_extension`). Only upstream's own Wayland route sets it; ours never does.
 
+**Events (v20.10192.0).** The controller's `emit()` hands its listeners to a shared function of the main chunk
+(`t.BRn(this.listeners[e]??[],[n],<log>)`), which calls each one and logs one that throws. The harness runs that function
+from the extract (`emit` in `realController()` of `test-quick-write-adapter.mjs`); a moved one stops `[R]` with
+"the controller's emit()" or "the controller's listeners hear nothing".
+
 ## The bar's own process (GNOME)
 
-**Re-checked in Claude Desktop 20.3155.1** (`launcher.js`, controller chunk `index.chunk-evxb08uk.js`; names change per release). The page script of the card is minified since v20.3155.1 (`el("span","cap",e)`); the class names are unchanged.
+**Re-checked in Claude Desktop 20.10192.0** (`launcher.js`, controller chunk `index.chunk-k8jafd3g.js`; names change per release). The page script of the card is minified since v20.3155.1 (`el("span","cap",e)`); the class names are unchanged.
 
 [`fix_quick_write_hud_host.nim`](../patches/linux/fix_quick_write_hud_host.nim) puts
 [`quick_write_hud_host.js`](../js/quick_write_hud_host.js) behind `process.env.CDB_QW_HUD_HOST==="1"` at the head of

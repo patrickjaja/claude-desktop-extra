@@ -680,7 +680,7 @@
     },
     {
       "predicate": "isWaylandSession",
-      "shape": "\\(globalThis\\.__cdbQuickWrite\\.provides\\(\\)\\?await globalThis\\.__cdbQuickWrite\\.available\\(\\):\\(!@@\\(\\)\\|\\|await [\\w$]+\\(\\)\\)&&await\\([\\w$]+\\(\\)\\?\\.sableOtterAvailable\\?\\.\\(\\)\\)\\)",
+      "shape": "\\(globalThis\\.__cdbQuickWrite\\.provides\\(\\)\\?await globalThis\\.__cdbQuickWrite\\.available\\(\\):\\(!@@\\(\\)\\|\\|await [\\w$]+\\(\\)\\)&&await [\\w$]+\\(\\)\\?\\.sableOtterAvailable\\?\\.\\(\\)\\)",
       "consumers": 1,
       "reason": "Issue #394 (fix_quick_write_wayland B): the Settings status asks our helper where it serves the session; on X11 and on every other Wayland desktop upstream's own check runs unchanged."
     },
