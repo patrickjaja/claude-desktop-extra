@@ -355,6 +355,7 @@ async function main() {
       ["GNOME on NixOS, a build that is not from the flake", { XDG_CURRENT_DESKTOP: "GNOME", GNOME_PORTAL_BRIDGE_BIN: BRIDGE }, { __cuBridgeFail: { "gnome-portal-bridge": { cause: "exec failed" } } }, nix, { nixos: true }],
       ["GNOME on NixOS without the bridge file", { XDG_CURRENT_DESKTOP: "GNOME" }, {}, /^gnome-portal-bridge not found$/, { nixos: true }],
       ["niri, the switch off", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, all, /^Quick write on niri is not switched on in this build yet$/, { niri: false }],
+      ["niri, bridge cannot run", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, { __cuWlrootsBridgeBin: undefined, __cuBridgeFail: { "wlroots-bridge": { cause: "exit 1" } } }, /^wlroots-bridge cannot run \(exit 1\)$/],
       ["COSMIC", { XDG_CURRENT_DESKTOP: "COSMIC" }, all, /^Quick write has no support for this Wayland desktop \(cosmic\)$/],
       ["river", { XDG_CURRENT_DESKTOP: "river" }, all, /no support for this Wayland desktop \(river\)$/],
       ["a desktop without a name", {}, all, /^Quick write has no support for this Wayland desktop$/],
@@ -369,6 +370,8 @@ async function main() {
       eq(label + ": refused", [x.qw.native(x.native), await x.qw.available(), (await x.qw.recheck()).usable, said.provided, x.kids.length], [null, false, false, false, 0]);
       ok(why.test(said.reason), "... and says why", said.reason);
       eq("... left to upstream", [x.qw.provides(), said.upstream, x.qw.clipboard(x.electron) === x.electron.clipboard], [false, /GNOME|KDE/.test(label), true]);
+      // Only a helper that is missing or does not run is told apart from a desktop we do not serve.
+      eq("... helperBroken", said.helperBroken, /bridge file|cannot run|not from the flake/.test(label));
     }
     // The release switch for sway, both ways (the default serves it: everything below).
     const off = await world({ start: false, sway: false });
@@ -2270,10 +2273,11 @@ async function realController() {
   const G = one(gate, "init gate"), M = G[1], isWl = G[2], getNative = G[5], logger = G[6];
   // Upstream's own Wayland route: the wait for its rollout flag, the desktops it serves, its chunk.
   const wait = one(new RegExp("async function " + esc(G[3]) + "\\(\\)\\{for\\(;!" + esc(M) + "\\.([\\w$]+)\\(" + esc(M) + "\\.([\\w$]+)\\);\\)\\{let [\\w$]+=Promise\\.withResolvers\\(\\),[\\w$]+=" + esc(M) + "\\.([\\w$]+)\\("), "the wait for the rollout flag");
-  const theirs = one(/else if\(await [\w$]+\.([\w$]+)\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:[\w$]+\}=await Promise\.resolve\(\)\.then\(\(\(\)=>require\("([^"]+)"\)\)\)/, "upstream's Wayland route");
+  const theirs = one(/else if\(await [\w$]+\.([\w$]+)\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:[\w$]+\}=await Promise\.resolve\(\)\.then\(\(?\(\)=>require\("([^"]+)"\)\)?\)/, "upstream's Wayland route");
   const main = one(new RegExp("[\\s,;]" + esc(M) + '=require\\("([^"]+)"\\)'), "main chunk")[1];
   const glue = one(/([\w$]+)\.initSableOtter\(new /, "glue")[1], gluePath = one(new RegExp("[\\s,;]" + esc(glue) + '=require\\("([^"]+)"\\)'), "glue chunk")[1];
-  const name = { sleep: one(/this\.native\.focusWindow\([\w$.]+\),await [\w$]+\.([\w$]+)\(60\)/, "sleep")[1], bridge: one(/=[\w$]+\.([\w$]+)\([\w$]+,"SableOtterHud"/, "page bridge")[1], creds: one(/let ([\w$]+)=await [\w$]+\.([\w$]+)\([\w$]+\);if\([\w$]+!==[\w$]+\)return null;if\(!\1\)/, "speech credentials")[2], speech: one(/\.socket=await [\w$]+\.([\w$]+)\(\{/, "speech socket")[1], atQuit: one(new RegExp(esc(M) + '\\.([\\w$]+)\\(\\{name:"sable-otter-unmute",'), "the unmute at quit")[1] };
+  const name = { sleep: one(/this\.native\.focusWindow\([\w$.]+\),await [\w$]+\.([\w$]+)\(60\)/, "sleep")[1], bridge: one(/=[\w$]+\.([\w$]+)\([\w$]+,"SableOtterHud"/, "page bridge")[1], creds: one(/let ([\w$]+)=await [\w$]+\.([\w$]+)\([\w$]+\);if\([\w$]+!==[\w$]+\)return null;if\(!\1\)/, "speech credentials")[2], speech: one(/\.socket=await [\w$]+\.([\w$]+)\(\{/, "speech socket")[1], atQuit: one(new RegExp(esc(M) + '\\.([\\w$]+)\\(\\{name:"sable-otter-unmute",'), "the unmute at quit")[1],
+    emit: one(new RegExp("\\{" + esc(M) + "\\.([\\w$]+)\\(this\\.listeners\\[[\\w$]+\\]\\?\\?\\[\\],\\[[\\w$]+\\],[\\w$]+=>" + esc(M) + "\\." + esc(logger) + "\\.warn\\(\"\\[sableOtter\\] listener for "), "the controller's emit()")[1] };
   code = parts.get(file);
   eq("the bundle head carries this very module", parts.get("index.js").split(readFileSync(MODULE_FILE, "utf8")).length, 2);
 
@@ -2283,6 +2287,11 @@ async function realController() {
   const fnAt = (from) => { let end = mainCode.indexOf("{", from), depth = 0; do { depth += { "{": 1, "}": -1 }[mainCode[end]] || 0; end++; } while (depth > 0); return mainCode.slice(from, end); };
   const fnOf = (n, kind = "function ") => { const at = [...mainCode.matchAll(new RegExp("(?:async )?function " + esc(n) + "\\(", "g"))]; if (at.length !== 1) throw new Error("function " + n + ": " + at.length); return fnAt(at[0].index); };
   const fn = fnAt(mainCode.lastIndexOf("async function ", mainCode.indexOf("sableOtterAvailable?.()")));
+  // Upstream's own function behind the controller's emit(): every hold and every
+  // outcome goes through it, so the controller below runs with the real one.
+  const deliver = new Function("return (" + fnOf(one2(mainCode, "exports\\." + esc(name.emit) + "=([\\w$]+)[,;]", "the export behind emit()")[1]) + ")")();
+  { const got = []; deliver([(v) => got.push(v), () => { throw new Error("x"); }, (v) => got.push(v)], [7], (e) => got.push(e.message));
+    eq("upstream's emit(): each listener gets the value, one that throws is reported and stops nobody", got, [7, "x", 7]); }
   const pick = (re, text = fn) => { const m = re.exec(text); if (!m) throw new Error("not found: " + re); return m[1]; };
   const isWl2 = pick(/\(!([\w$]+)\(\)\|\|await /), desk = pick(/\|\|await ([\w$]+)\(\)\)/), account = pick(/=await [\w$]+\(([\w$]+)\)/), nativeOf = pick(/([\w$]+)\(\)\?\.sableOtterAvailable/);
   const accountFn = fnOf(account), deskFn = fnOf(desk);
@@ -2335,7 +2344,7 @@ async function realController() {
       eq("Settings, GNOME with a helper of ours, ours chosen, flag " + (rolledOut ? "on" : "off") + ": the helper answers", [await settings(g, { rolledOut, gnome: "48.4" }), g.kids.length, g.asked], [yes, 1, []]);
     }
     // H: "double tap to keep dictating".
-    const latch = new Function("globalThis", pick(/"sableOtterCanLatch",\(\(\)=>[^)]*\)&&([\w$]+)\("4059587315"/, mainCode), "return " + /"sableOtterCanLatch",\(\(\)=>(.*?\|\|void 0)\)/.exec(mainCode)[1]);
+    const latch = new Function("globalThis", pick(/"sableOtterCanLatch",\(?\(\)=>[^)]*\)&&([\w$]+)\("4059587315"/, mainCode), "return " + /"sableOtterCanLatch",\(?\(\)=>(.*?\|\|void 0)\)/.exec(mainCode)[1]);
     const lw = await world({ start: false }), lx = await world({ start: false, env: { XDG_SESSION_TYPE: "x11" } }), lg = await world({ start: false, env: GN });
     eq("double tap: not offered on our route, upstream's flag decides on X11 and GNOME", [lw, lx, lg].map((x) => [latch(x.global, () => true), latch(x.global, () => false)]), [[undefined, undefined], [true, undefined], [true, undefined]]);
   });
@@ -2354,7 +2363,7 @@ async function realController() {
     const loose = (fixed) => new Proxy(fixed, { get: (t, k) => (k in t ? t[k] : () => undefined) });
     const chunks = {
       [main]: loose({
-        [isWl]: w.qw.isWayland, [getNative]: () => w.native,
+        [isWl]: w.qw.isWayland, [getNative]: () => w.native, [name.emit]: deliver,
         [wait[1]]: () => opts.rolledOut === true, [wait[2]]: "3834698282", [wait[3]]: (id) => { w.route.push("waits for flag " + id); return () => {}; }, [theirs[1]]: async () => { w.route.push("desktop asked"); return opts.theirDesktop !== false; }, [logger]: { info: (...a) => w.log.push("up: " + a.join(" ")), warn: (...a) => w.log.push("up: " + util.format(...a)) }, [name.sleep]: sleep,
         [name.bridge]: () => ({ getDispatcher: () => loose({ dispatchRender: (c) => w.render.push(c) }), for: () => ({ setImplementation: (i) => { w.page = i; } }) }),
         [name.creds]: async () => ({}), [name.atQuit]: (h) => w.atQuit.push(h), [name.speech]: async (o) => ({ sendPcm() {}, abort() {}, requestClose: () => { o.onTranscript(w.said.join(" ")); o.onClosed(false); } }),
@@ -2370,13 +2379,15 @@ async function realController() {
     if (!through) await sleep(100); // nothing may follow that
     if (!w.c || opts.idle) return w;
     w.c.on("outcome", (o) => w.out.push(o)); w.c.on("transformRequested", (r) => { w.asked = r; });
+    let heard = 0; w.c.on("cdb-heard", (n) => { heard = n; }); w.c.emit("cdb-heard", 1);
+    if (heard !== 1) throw new Error("the controller's listeners hear nothing: what does its emit() call now?");
     // What upstream's glue chunk does with a hold.
     w.c.on("hold", ({ key, down }) => { if (key === "card") { if (down) w.c.compose(false, void 0, void 0); } else if (down) w.going = w.gap ? w.gap.then(() => w.c.start(void 0, void 0)) : w.c.start(void 0, void 0); else w.going?.then(() => w.c.stop()); });
     await w.c.setConfig({ enabled: true, holdTalk: "right-control+right-shift", holdCard: "right-option", holdDictate: "right-control", showLiveWords: true, claudeSites: [], windowAsk: false, windowApps: {}, excludedApps: [], terms: [], cleanUpDictation: false, dictateHint: false, ...config });
     if (!x11 && !(await w.ready())) throw new Error("the helper never got set-keys: " + JSON.stringify(w.log));
     w.a2 = () => w.c.native.sableOtterProbe();
     w.hold = (key, down) => (x11 ? w.cb({ kind: "hold", key, down }) : w.kid.send({ emit: { ev: "hold", key, down } }));
-    w.dictate = async () => { w.hold("dictate", true); await until(() => w.c.state.kind === "listening" && w.c.state.speech); for (let i = 0; i < 4; i++) w.pcm(Buffer.alloc(1920, 9)); await sleep(720); w.hold("dictate", false); // upstream holds the audio back for 700 ms
+    w.dictate = async () => { w.hold("dictate", true); if (!(await until(() => w.c.state.kind === "listening" && w.c.state.speech))) throw new Error("a hold never led to listening: " + w.c.state.kind); for (let i = 0; i < 4; i++) w.pcm(Buffer.alloc(1920, 9)); await sleep(720); w.hold("dictate", false); // upstream holds the audio back for 700 ms
       await until(() => w.out.length > 0, 30000); };
     return w;
   }

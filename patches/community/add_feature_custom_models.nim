@@ -174,6 +174,7 @@ const GATEWAY_DEF = gatewayDefLine(GATEWAY_JS)
 # has the last word; cliEnv() sets no network variables.
 # Since v4.4212.0 the method only forwards, prepending an identity thunk:
 #   buildSessionEnv(...e){return JO((()=>({organizationUuid:..,accountUuid:..})),...e)}
+# (since v20.10192.0 without the thunk's own parens: `return Kle(()=>({..}),...e)`)
 #   async function JO(e,n,r,i,...,u=!1){let d=await t.hd(r.sessionEnv),...
 # so the base config, the method's second argument, is the function's THIRD
 # parameter. The method name survives minification; the function's name does
@@ -211,8 +212,10 @@ proc spawnFlagCallersOk(s: string): bool =
   calls == 2 and s.findAll(mainCallerRe).len == 1 and s.findAll(sideCallerRe).len == 1
 
 # Group 0 = the rest parameter, group 1 = the function, group 2 = the spread.
+# The thunk is `(()=>({..}))` up to v20.3155.2 and `()=>({..})` since
+# v20.10192.0 (the minifier dropped the parens around arrow arguments).
 let envForwarderRe =
-  re2"""buildSessionEnv\(\.\.\.([\w$]+)\)\{return ([\w$]+)\(\(\(\)=>\(\{[^{}]*\}\)\),\.\.\.([\w$]+)\)\}"""
+  re2"""buildSessionEnv\(\.\.\.([\w$]+)\)\{return ([\w$]+)\((?:\(\(\)=>\(\{[^{}]*\}\)\)|\(\)=>\(\{[^{}]*\}\)),\.\.\.([\w$]+)\)\}"""
 
 proc identRe(name: string): string =
   name.replace("$", "\\$")
@@ -824,7 +827,7 @@ proc apply*(input: string): string =
     else:
       envEndStateCount(result, envFn)
   if envFn == "":
-    echo "  [FAIL] custom models: expected exactly 1 `buildSessionEnv(...e){return F((()=>({..})),...e)}` forwarder" &
+    echo "  [FAIL] custom models: expected exactly 1 `buildSessionEnv(...e){return F(()=>({..}),...e)}` forwarder" &
       " - the Code session env builder moved; re-audit sub-patch B"
   elif already == 1:
     # Idempotent only with no unpatched site of the same shape left.

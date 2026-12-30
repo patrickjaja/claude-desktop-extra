@@ -122,6 +122,20 @@ try {
      new RegExp("^async function [\\w$]+\\([\\w$]+,[\\w$]+,[\\w$]+," + (/cliEnv\([\w$]+\.sessionEnv,[\w$]+,([\w$]+)\)/.exec(bSlice) || [])[1] + "[,)]").test(bSlice) &&
      (first.text.match(/this\.deps\.buildSessionEnv\([\w$]+,[\w$]+,!0,/g) || []).length === 1 && /[^.\w$]this\.buildSessionEnv\([\w$]+,[\w$]+,!1,/.test(first.text),
      "B: cliEnv() also gets the body's third parameter, the own-spawn flag (!0 from the session's spawn, !1 from a side chat)");
+  // B's forwarder head in both minifier spellings: `F((()=>({..})),...e)` up to
+  // v20.3155.2, `F(()=>({..}),...e)` since v20.10192.0. The extract carries one;
+  // the other is derived from it by shape and must apply the same way.
+  {
+    const fwdRe = /(buildSessionEnv\(\.\.\.([\w$]+)\)\{return [\w$]+\()(\(\(\)=>\(\{[^{}]*\}\)\)|\(\)=>\(\{[^{}]*\}\))(,\.\.\.\2\)\})/;
+    const fm = fwdRe.exec(staged);
+    const thunk = fm ? fm[3] : "";
+    const wrapped = thunk.startsWith("((");
+    const other = fm ? (wrapped ? thunk.slice(1, -1) : "(" + thunk + ")") : "";
+    const variant = fm ? staged.replace(fwdRe, (_, a, _r, _t, d) => a + other + d) : staged;
+    const rv = fm ? patch(variant) : { status: -1, out: "" };
+    ok(!!fm && variant !== staged && rv.status === 0 && rv.out.includes("[OK] custom models: cliEnv() spliced"),
+       "B: the forwarder's other thunk spelling applies too (extract: " + (fm ? (wrapped ? "`(()=>({..}))`" : "`()=>({..})`") : "no forwarder") + ")");
+  }
   // H, I and J do not depend on minifier names: other names still apply.
   {
     // The logger of the restart's log line (t.ghn up to v19.9903.1, t.LCn in v19.28495.1).

@@ -17,6 +17,7 @@
 #        -> n.initSableOtter(globalThis.__cdbQuickWriteController=new P(e,o),...)
 #        n.initSableOtter(r,(async()=>!0))
 #        -> n.initSableOtter(globalThis.__cdbQuickWriteController=r,...)
+#      (v20.10192.0 writes `async()=>!0` without the parentheses; both are taken).
 #      A reference, nothing else: only the action reads it, and on X11 the key
 #      is taken a second time while a hold lasts (its "hold" and "outcome"
 #      events), so with the switch off or no key set upstream runs as before. B
@@ -63,14 +64,14 @@ const
   CONTROLLER = "globalThis.__cdbQuickWriteController="
   # Groups: 0 the call, 1 the controller, 2 what follows.
   INIT_OLD =
-    re2"""([\w$]+\.initSableOtter\()(new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+)(,\(async\(\)=>!0\)\))"""
+    re2"""([\w$]+\.initSableOtter\()(new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+)(,(?:\(async\(\)=>!0\)|async\(\)=>!0)\))"""
   INIT_NEW =
-    re2"""[\w$]+\.initSableOtter\(globalThis\.__cdbQuickWriteController=(?:new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+),\(async\(\)=>!0\)\)"""
+    re2"""[\w$]+\.initSableOtter\(globalThis\.__cdbQuickWriteController=(?:new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+),(?:\(async\(\)=>!0\)|async\(\)=>!0)\)"""
   INIT_SITES = 2
   # The end of the function both sites are in: the X11 start, upstream's own
   # Wayland branch with its start, the "unsupported" else, the closing brace.
   INIT_TAIL =
-    re2"""\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(.{0,100}\)\{let\{onWayland:[^;]*;[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\)\}else [^;{}]*;[^;{}]*\}"""
+    re2"""\.initSableOtter\([^;{}]*,(?:\(async\(\)=>!0\)|async\(\)=>!0)\);else if\(.{0,100}\)\{let\{onWayland:[^;]*;[\w$]+\.initSableOtter\([^;{}]*,(?:\(async\(\)=>!0\)|async\(\)=>!0)\)\}else [^;{}]*;[^;{}]*\}"""
   # That function is the export: declared and then exported (v19.56994.1,
   # `async function ot(){...}exports.initSableOtterLinux=ot`), or the function
   # expression assigned to it (v20.3155.1, `exports.initSableOtterLinux=async

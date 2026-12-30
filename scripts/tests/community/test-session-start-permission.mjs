@@ -596,6 +596,31 @@ try {
       assert.equal(fs.readFileSync(fixture, "utf8"), text, label + ": nothing written");
     }
   });
+  await test("compiled: bare arrow arguments (v20.10192.0 minifier) resolve the same checks; same hook", () => {
+    // v20.10192.0 drops the parentheses around an arrow argument: `.then(e=>{` and `t.qn(e,e=>...)`.
+    const parenSites = [["t.qn(e,(e=>this.config.getSession(e)))", "t.qn(e,e=>this.config.getSession(e))"],
+      ['.then((e=>{let n=e;return t.jJ("desktop_ccd_own_ask_rules_read",{covers:n})}))', '.then(e=>{let n=e;return t.jJ("desktop_ccd_own_ask_rules_read",{covers:n})})']];
+    const bare = parenSites.reduce((text, [from, to]) => { assert.equal(text.split(from).length, 2, from); return text.replace(from, to); }, original);
+    const bareOf = text => parenSites.reduce((t, [from, to]) => t.replace(from, to), text);
+    fs.writeFileSync(fixture, bare);
+    let r = spawnSync(patch, [fixture], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const once = fs.readFileSync(fixture, "utf8");
+    assert.equal(once, bareOf(patched), "the same hook and wiring as on the parenthesised shape");
+    r = spawnSync(patch, [fixture], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(fs.readFileSync(fixture, "utf8"), once);
+    assert.match(r.stdout, /already present \(idempotent\)/);
+    for (const [label, text] of [
+      ["bare: unattended call site missing", bare.replace("||t.qn(e,e=>this.config", "||t.qx(e,e=>this.config")],
+      ["bare: own-ask-rules call site missing", bare.replace('"desktop_ccd_own_ask_rules_read"', '"desktop_other"')]
+    ]) {
+      assert.notEqual(text, bare, label);
+      fs.writeFileSync(fixture, text);
+      r = spawnSync(patch, [fixture], { encoding: "utf8" });
+      assert.notEqual(r.status, 0, label); assert.match(r.stdout + r.stderr, /FAIL/, label);
+      assert.equal(fs.readFileSync(fixture, "utf8"), text, label + ": nothing written");
+    }
+  });
   await test("compiled: partial injections, missing anchors and layout changes fail loud", () => {
     const broken = [
       ["partial injection", patched.replace("Start another session?", "partial injection")],
@@ -662,8 +687,9 @@ try {
     const [, api, tfName] = method.match(/\.viaHostCliLauncher===!0\|\|([\w$]+)\.([\w$]+)\(/);
     const site = re => { const m = brokerSrc.match(re); assert.ok(m, "real call site " + re); return m[1]; };
     const hmName = site(/if\([\w$]+!=="ordinary"\)return [\w$]+\.([\w$]+)\([\w$]+\)\?"org_requires_approval":/);
-    const kName = site(/\?\?=[\w$]+\.([\w$]+)\([\w$]+\?\.query,[\w$]+\)\.then\(\([\w$]+=>\{[^{}]{0,100}"desktop_ccd_own_ask_rules_read",/);
-    const qnName = site(/\}async firstUseSidePlace\([\w$]+,[\w$]+,[\w$]+\)\{if\(!\([^{}]*?\|\|[\w$]+\.([\w$]+)\([\w$]+,\([\w$]+=>this\.config\.getSession\(/);
+    // v20.10192.0: the arrow argument lost its parentheses (`.then(e=>{`, `X(n,e=>this.config...`).
+    const kName = site(/\?\?=[\w$]+\.([\w$]+)\([\w$]+\?\.query,[\w$]+\)\.then\(\(?[\w$]+=>\{[^{}]{0,100}"desktop_ccd_own_ask_rules_read",/);
+    const qnName = site(/\}async firstUseSidePlace\([\w$]+,[\w$]+,[\w$]+\)\{if\(!\([^{}]*?\|\|[\w$]+\.([\w$]+)\([\w$]+,\(?[\w$]+=>this\.config\.getSession\(/);
     // v19.28495.1: plan-mode and card-id code moved out of the method (optional).
     const planNs = method.match(/permissionMode!==[\w$]+\.([\w$]+)\.Plan/)?.[1];
     const uuidNs = method.match(/=\(0,([\w$]+)\.randomUUID\)\(\)/)?.[1];

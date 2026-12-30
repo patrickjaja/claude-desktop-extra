@@ -1550,7 +1550,7 @@
       var st = null;
       try { st = globalThis.__cdbQuickWrite.status(); } catch (e) {}
       if (st && st.wayland && !st.provided && !st.upstream) {
-        return "Quick write is not available on this desktop, so this action does nothing here.";
+        return (st.helperBroken ? "Quick write's helper could not be started" : "Quick write is not available on this desktop") + ", so this action does nothing here.";
       }
     }
     var cmd = cliCommand() + " --trigger-shortcut " + act.slug;
@@ -1784,11 +1784,19 @@
       stored: HOLD_ROLES.some(function (role) { return holdStored(stored[role.id]); })
     };
     // The helper's own keys (niri), and none can be held before its step is done.
+    // The adapter gave its helper up: nothing is bound until Quick write starts anew.
+    var gaveUp = ours && enabled && st.failed === true && !(st.usable === false && st.offered === false);
     var stepFirst = ours && enabled && !!hk.classes && !hk.confirm && !!hk.defaults && !!st.caps && st.caps.keys === "none" && stepForKeys(st);
-    if (!ours && !theirs) { out.line = "Quick write is not available on this desktop." + (out.stored ? " Your own keys for other desktops are kept. Reset all shortcuts removes them." : ""); return out; }
+    if (!ours && !theirs) {
+      out.line = (st.helperBroken ? "Quick write's helper could not be started, so there are no keys to set. Run claude-desktop --diagnose in a terminal to see why." : "Quick write is not available on this desktop.") +
+        (out.stored ? " Your own keys " + (st.helperBroken ? "" : "for other desktops ") + "are kept. Reset all shortcuts removes them." : "");
+      return out;
+    }
     if (theirs) {
       out.line = "Anthropic's version runs here. Change its keys in " + HOLD_WHERE + "." +
         (st.choice ? " To use your own keys, switch to Claude Desktop Extra's version there." : "");
+    } else if (gaveUp) {
+      out.line = dot((/^Quick write/.test(st.reason || "") ? "" : "Quick write is off" + (st.reason ? ": " : "")) + (st.reason || "")) + " Turn Dictate anywhere off and on again, or restart Claude.";
     } else if (!hk.classes) {
       // Refused and not offered: the section that would say why is not drawn there.
       out.line = st.usable === false && st.offered === false && st.reason ? "Quick write does not work here, so its keys cannot be changed. " + dot((/^Quick write/.test(st.reason) ? "" : "Quick write is off: ") + st.reason)
@@ -1807,10 +1815,13 @@
       var defName = hk.defaults && hk.defaults[role.id];
       if (draft) label = draft.empty ? holdLabel(defName) : draft.label;
       var isOwn = r.source === "own", off = r.source === "off";
+      // Our helper has not answered: its defaults may differ from the menus' keys.
+      var unknown = ours && !st.caps && !off;
+      if (unknown) label = "Not known yet";
       var never = mine.key ? holdRefusal(mine.key) : "";
       // GNOME: no key at all is set for the mode, whatever the row names. Without a
       // refusal (Quick write was turned off and on) the helper's caps tell it.
-      var unset = ours && hk.confirm && !off && !draft && !r.bound && r.code !== "pending" && !out.asking &&
+      var unset = ours && !gaveUp && hk.confirm && !off && !draft && !r.bound && r.code !== "pending" && !out.asking &&
         (!!r.refused || (st.started === true && !!st.caps && st.caps.keys === "none"));
       if (off) { label = "Off"; notes.push("Turned off in " + HOLD_WHERE + (mine.key && !theirs && !never ? ". Your own key " + mine.key.label + " counts once it is on there." : ".")); }
       else if (draft) notes.push("Not applied yet.");
@@ -1818,6 +1829,7 @@
       else if (isOwn && hk.confirm && r.bound && mine.key && r.code !== "pending" && !(p.ok && p.name === mine.key.name)) {
         notes.push("Your key " + mine.key.label + " is not set on " + desktop + ", so " + label + " counts here. To use it here too, record it again and click Apply.");
       } else notes.push(isOwn ? "Your own key." : role.description);
+      if (unknown) notes.push("The key is shown once Quick write has started.");
       // KDE that passes no keys on, for one: the menus' keys cannot be held at all.
       var stuck = ours && !!hk.classes && !off && !draft && r.source === "dropdown" && p.ok && !p.empty && !canHold(hk, p);
       if (!off && !draft) { if (stuck) dead++; else live++; }
@@ -1830,7 +1842,7 @@
       if (ours && hk.classes && !off && !draft) {
         if (mine.bad) notes.push("\"" + mine.bad + "\" in the settings file is no key that can be held, so " + (r.key === defName || !hk.confirm ? "the default" : label) + " counts.");
         else if (mine.key && !isOwn && !stuck) notes.push("Your key " + mine.key.label + " cannot be used on " + desktop + ", so " + (r.key === defName || !hk.confirm ? "the default " : "") + label + " counts here." + (never ? " " + dot(never) : ""));
-        if (unset || stepFirst) cost = "";
+        if (unset || stepFirst || gaveUp) cost = "";
         if (cost === "taken") notes.push("Apps do not get " + label + " while Quick write is on.");
         if (cost === "alone-taken") notes.push("Apps do not see " + label.replace(" + ", " or ") + " pressed on its own while Quick write is on." + (isOwn ? "" : aloneAdvice(role, p, hk)));
         if (cost === "toggle") notes.push("Press it to start, press it again to stop.");
@@ -1860,14 +1872,14 @@
       return {
         // clash: another mode has this default as its own key. idle: nothing takes it now.
         clash: preset && r.code === "same-key", idle: preset && !enabled,
-        id: role.id, title: role.title, key: label || "Not set", isDefault: !off && !draft && !isOwn && (!r.label || r.key === defName), own: !!mine.key, draft: !!draft,
+        id: role.id, title: role.title, key: label || "Not set", isDefault: !off && !draft && !unknown && !isOwn && (!r.label || r.key === defName), own: !!mine.key, draft: !!draft,
         locked: mine.locked, editable: out.editable && !mine.locked && !out.asking,
         // Something to go back from: an own key, also one that does not count here, or
         // one picked in GNOME's window.
         canReset: !mine.locked && !out.asking && (!!draft || holdStored(mine) || (out.editable && hk.confirm && !!r.label && r.key !== defName)), note: notes.join(" "), error: error
       };
     });
-    if (dead && !live && enabled) out.line = "Quick write is off until it has a key that can be held." + (own(hk.classes, "function") ? " A function key set here works at once." : "");
+    if (dead && !live && enabled && !gaveUp) out.line = "Quick write is off until it has a key that can be held." + (own(hk.classes, "function") ? " A function key set here works at once." : "");
     return out;
   }
   var HOLD_LEFT = "You also use this key for shortcuts. Holding it longer than a moment starts Quick write; pressing another key cancels it.";

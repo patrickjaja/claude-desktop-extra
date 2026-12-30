@@ -7326,6 +7326,16 @@
     };
   }
 
+  // A press of the mouse takes the focus before its click. A message that goes away
+  // on that blur moves the page under the pointer, and the click is lost.
+  var mouseHeld = false;
+  document.addEventListener("mousedown", function () { mouseHeld = true; }, true);
+  document.addEventListener("mouseup", function () { mouseHeld = false; }, true);
+  function afterPress(fn) {
+    if (!mouseHeld) { fn(); return; }
+    document.addEventListener("mouseup", fn, { capture: true, once: true });
+  }
+
   function holdRow(item, hk, notifyRecording, redraw) {
     var row = el("div", "cdbx-row cdbx-sc-row cdbx-sc-hold");
     row.setAttribute("data-sc-action", "hold-" + item.id);
@@ -7440,7 +7450,12 @@
       }, function (err) { refused((err && err.message) || String(err)); });
     }
     pill.addEventListener("click", start);
-    pill.addEventListener("blur", function () { if (!busy) stop(); });
+    pill.addEventListener("blur", function () {
+      if (busy) return;
+      stop();
+      // A refusal goes with the focus; the row's own error stays.
+      afterPress(function () { if (!recording && !busy) say(item.error || "", false); });
+    });
     pill.addEventListener("keydown", function (ev) {
       if (recording || (ev.key !== "Enter" && ev.key !== " ") || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
       ev.preventDefault();
@@ -7521,6 +7536,8 @@
     }
 
     function draw(state) {
+      // The page is emptied and filled again: a layout in between scrolls it to the top.
+      var top = panel.scrollTop;
       clear(host);
       var actions = Array.isArray(state.actions) ? state.actions : [];
       var sess = state.session || {};
@@ -7774,10 +7791,11 @@
         });
         pill.addEventListener("blur", function () {
           stopRecording();
-          if (!busy) {
+          if (!busy) afterPress(function () {
+            if (recording || busy) return;
             pill.classList.remove("cdbx-sc-bad");
             feedback.style.display = "none";
-          }
+          });
         });
         pill.addEventListener("keydown", function (ev) {
           if (act.locked || recording) return;
@@ -7883,6 +7901,7 @@
       foot.appendChild(resetBtn);
       host.appendChild(foot);
       jsoncFootnote(host);
+      panel.scrollTop = top;
     }
 
     api.customShortcutsRead().then(function (res) {

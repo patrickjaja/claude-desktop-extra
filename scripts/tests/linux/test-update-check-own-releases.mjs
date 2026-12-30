@@ -33,6 +33,7 @@
 //   [7] the docs URL opens README #install-<format>; other URLs unchanged;
 //       composes with fix_profile_url_routing's wrapper
 //   [8] a fetcher that already targets our repo is refused (absorbed)
+//   [9] the same on the v20.10192.0 spellings (bare arrows, real newlines)
 //
 // Exit codes follow the repo convention: 0 = PASS, 3 = SKIP, other = FAIL.
 
@@ -506,6 +507,45 @@ try {
     const r = runPatch(PATCH_BIN, gone);
     check("changed compare shape: exit 1", r.status, 1);
     check("...with a [FAIL] line", /\[FAIL\] B:/.test(r.out), true);
+  }
+
+  console.log("\n[9] the v20.10192.0 spellings: bare single arrows, the fetcher's record separator as two real newlines");
+  {
+    // v20.10192.0 (verbatim shapes, names of this fixture): `.catch(()=>null)`
+    // without the extra parentheses, `.split(`<LF><LF>`)` instead of
+    // `.split(`\n\n`)`, and the init's telemetry as `PROBE().then(e=>Q(...))`
+    // followed by `TICK(),await WAIT(),POLL()` (the v4.16336.0 tail).
+    const FETCHER_V20 = FETCHER.replace(".catch((()=>null))", ".catch(()=>null)").replace(".split(`\\n\\n`)", ".split(`\n\n`)");
+    const DTI_V20 = DTI.replace(
+      'Q("desktop_update_disabled",{reason:"managed_by_package_manager"}),Sti()}',
+      'aps().then(e=>Q("desktop_update_disabled",{reason:"managed_by_package_manager",apt_source:e})),tick(),await wait(),Sti()}'
+    );
+    const V20 = ['"use strict";', STUBS, "async function aps(){return\"none\"}function tick(){}async function wait(){}", A5T, STI, FETCHER_V20, DTI_V20, UY, ""].join("\n");
+    check("v20 fixture: fetcher rewritten to the new spellings", FETCHER_V20 !== FETCHER && FETCHER_V20.includes(".split(`\n\n`)") && FETCHER_V20.includes(".catch(()=>null),5e3"), true);
+    check("v20 fixture: init rewritten", DTI_V20 !== DTI, true);
+    const f20 = join(scratch, "index-v20.js");
+    writeFileSync(f20, V20);
+    const a = runPatch(PATCH_BIN, f20);
+    check("v20: first run exits 0", a.status, 0);
+    check("v20: A, B and C applied", ["[OK] A: Tti now returns", "[OK] B: poll compare now asks", "[OK] C: updater init now hooks the update link before starting the poll Sti"].every((x) => a.out.includes(x)), true);
+    const p20 = readFileSync(f20, "utf8");
+    check("v20: apt Packages fetch gone", p20.includes("/dists/stable/main/binary-"), false);
+    check("v20: 5 s timeout wrapper kept", p20.includes("function wti(){return bh(Tti().catch(()=>null),5e3,null)}"), true);
+    check("v20: hook call right before the poll", p20.includes("tick(),await wait(),globalThis.__cdbUpdateOwn.hookLinks(a),Sti()}"), true);
+    let ok20 = true;
+    try {
+      execFileSync("node", ["--check", f20], { stdio: "pipe" });
+    } catch {
+      ok20 = false;
+    }
+    check("v20: patched fixture passes node --check", ok20, true);
+    const b = runPatch(PATCH_BIN, f20);
+    check("v20: second run exits 0, byte-identical", [b.status, readFileSync(f20, "utf8") === p20, /already/.test(b.out)].join(), "0,true,true");
+    const c = load(p20, { stamp: { tag: "v3.1623.1", format: "deb" }, remote: "v3.1623.1-2" });
+    await c.start();
+    await c.poll();
+    check("v20: asks our releases/latest", (c.fetches[0] || {}).url, API);
+    check("v20: remote -2 over installed -1 -> available 3.1623.1-2", `${c.state().state} ${c.state().version}`, "available 3.1623.1-2");
   }
 
   console.log("");

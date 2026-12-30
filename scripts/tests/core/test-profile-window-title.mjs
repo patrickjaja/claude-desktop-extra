@@ -127,6 +127,13 @@ const untagged = runPatch("untagged.js", FIXTURE.replace("KR.MAIN_WINDOW", "KR.Q
 check("a factory that does not tag the MAIN_WINDOW is not the factory", untagged.status !== 0, true);
 const oldShape = runPatch("oldshape.js", FIXTURE.replace("return WIN=o,", "return WIN=new E.BrowserWindow(o),").replace("(e=>MK(new E.BrowserWindow(e)))({", "MK({"));
 check("the pre-v6 factory shape fails loud (re-audit)", oldShape.status !== 0, true);
+// v20.10192.0: the minifier drops the parentheses around the helper's arrow.
+const PH_V20 = `function PH(e){e.on("page-title-updated",e=>{e.preventDefault()})}`;
+const v20 = runPatch("v20.js", FIXTURE.replace(/^function PH\(e\)\{[^\n]*\n/, PH_V20 + "\n"));
+check("v20.10192.0 helper without arrow parentheses: lock found, hook injected",
+  [v20.text.includes(PH_V20), v20.status, /upstream locks the main-window title \(1 match\)/.test(v20.out), /\[OK\] Main window title hook injected/.test(v20.out)], [true, 0, true, true]);
+const v20NoPrevent = runPatch("v20noprevent.js", FIXTURE.replace(/^function PH\(e\)\{[^\n]*\n/, `function PH(e){e.on("page-title-updated",e=>{e.stopPropagation()})}\n`));
+check("v20.10192.0 shape: a helper that does not preventDefault is no lock", [v20NoPrevent.status !== 0, /preventDefault: 0 matches/.test(v20NoPrevent.out)], [true, true]);
 // v19.28495.1: the helper is called from a title wrapper whose first
 // statement locks the window; the renderer then sets "<name> \u2014 Claude"
 // through win.setTitle.

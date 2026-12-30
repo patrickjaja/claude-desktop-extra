@@ -17,7 +17,9 @@
 # ours, or with Anthropic's chosen, it steps aside. Then, on X11 and on any other
 # desktop, upstream's code runs with upstream's objects.
 #
-# Sub-patches (names as of v20.3155.1):
+# Sub-patches (names as of v20.3155.1; v20.10192.0 has the same shapes, but writes
+# `async()=>!0`, `()=>...` and `e=>...` as arguments without parentheses around them
+# and `await x?.()` for `await(x?.())`. The patterns take both spellings.):
 #   A  init gate, controller chunk, initSableOtterLinux (since v20.3155.1 the
 #      function expression assigned to the export; before, a declared function):
 #        exports.initSableOtterLinux=async function(){t.Rfn()&&await ct();let e=t.Sjn(),
@@ -93,15 +95,15 @@ const
   # 5 module, 6 native getter, 7 rest up to the branch, 8 module, 9 Wayland test,
   # 10 the X11 start, 11 upstream's own Wayland branch.
   GATE_OLD =
-    re2"""(async function(?: [\w$]+)?\(\)\{)([\w$]+)\.([\w$]+)\(\)&&(await [\w$]+\(\);)let ([\w$]+)=([\w$]+)\.([\w$]+)\(\)(,[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;)if\(!([\w$]+)\.([\w$]+)\(\)\)([\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);)(else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:)"""
+    re2"""(async function(?: [\w$]+)?\(\)\{)([\w$]+)\.([\w$]+)\(\)&&(await [\w$]+\(\);)let ([\w$]+)=([\w$]+)\.([\w$]+)\(\)(,[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;)if\(!([\w$]+)\.([\w$]+)\(\)\)([\w$]+\.initSableOtter\([^;{}]*,(?:\(async\(\)=>!0\)|async\(\)=>!0)\);)(else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:)"""
   GATE_NEW =
-    re2"""async function(?: [\w$]+)?\(\)\{let cdbQwNative=[\w$]+\.[\w$]+\(\)\?await globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;[\w$]+\.[\w$]+\(\)&&!cdbQwNative&&await [\w$]+\(\);let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;if\(cdbQwNative\|\|![\w$]+\.[\w$]+\(\)\)[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:"""
+    re2"""async function(?: [\w$]+)?\(\)\{let cdbQwNative=[\w$]+\.[\w$]+\(\)\?await globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;[\w$]+\.[\w$]+\(\)&&!cdbQwNative&&await [\w$]+\(\);let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;[\s\S]*?;if\(cdbQwNative\|\|![\w$]+\.[\w$]+\(\)\)[\w$]+\.initSableOtter\([^;{}]*,(?:\(async\(\)=>!0\)|async\(\)=>!0)\);else if\(await [\w$]+\.[\w$]+\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:"""
   # Groups: 0 head, 1 answer, 2 answer, 3 upstream's checks, 4 Wayland test,
   # 5 answer, 6 answer.
   SETTINGS_OLD =
-    re2"""(let ([\w$]+)=await [\w$]+\([\w$]+\);return ([\w$]+)\.status===["`]supported["`]\?)(\(!([\w$]+)\(\)\|\|await [\w$]+\(\)\)&&await\([\w$]+\(\)\?\.sableOtterAvailable\?\.\(\)\))\?([\w$]+):\{status:["`]unavailable["`]\}:([\w$]+)\}"""
+    re2"""(let ([\w$]+)=await [\w$]+\([\w$]+\);return ([\w$]+)\.status===["`]supported["`]\?)(\(!([\w$]+)\(\)\|\|await [\w$]+\(\)\)&&await(?:\([\w$]+\(\)\?\.sableOtterAvailable\?\.\(\)\)| [\w$]+\(\)\?\.sableOtterAvailable\?\.\(\)))\?([\w$]+):\{status:["`]unavailable["`]\}:([\w$]+)\}"""
   SETTINGS_NEW =
-    re2"""let [\w$]+=await [\w$]+\([\w$]+\);return [\w$]+\.status===["`]supported["`]\?\(globalThis\.__cdbQuickWrite\.provides\(\)\?await globalThis\.__cdbQuickWrite\.available\(\):\(![\w$]+\(\)\|\|await [\w$]+\(\)\)&&await\([\w$]+\(\)\?\.sableOtterAvailable\?\.\(\)\)\)\?[\w$]+:\{status:["`]unavailable["`]\}:[\w$]+\}"""
+    re2"""let [\w$]+=await [\w$]+\([\w$]+\);return [\w$]+\.status===["`]supported["`]\?\(globalThis\.__cdbQuickWrite\.provides\(\)\?await globalThis\.__cdbQuickWrite\.available\(\):\(![\w$]+\(\)\|\|await [\w$]+\(\)\)&&await(?:\([\w$]+\(\)\?\.sableOtterAvailable\?\.\(\)\)| [\w$]+\(\)\?\.sableOtterAvailable\?\.\(\))\)\?[\w$]+:\{status:["`]unavailable["`]\}:[\w$]+\}"""
   # Groups: 0 head, 1 Wayland test, 2 the flag.
   ROLLOUT_OLD =
     re2"""(!==null&&\(!([\w$]+)\(\)\|\|)([\w$]+\(["`]3834698282["`]\)\)\})"""
@@ -109,9 +111,9 @@ const
     re2"""!==null&&\(![\w$]+\(\)\|\|globalThis\.__cdbQuickWrite\.provides\(\)\|\|[\w$]+\(["`]3834698282["`]\)\)\}"""
   # Groups: 0 head, 1 the flag.
   LATCH_OLD =
-    re2"""(["`]sableOtterCanLatch["`],\(\(\)=>)([\w$]+\(["`]4059587315["`]\)\|\|void 0\))"""
+    re2"""(["`]sableOtterCanLatch["`],\(?\(\)=>)([\w$]+\(["`]4059587315["`]\)\|\|void 0\))"""
   LATCH_NEW =
-    re2"""["`]sableOtterCanLatch["`],\(\(\)=>!globalThis\.__cdbQuickWrite\.provides\(\)&&[\w$]+\(["`]4059587315["`]\)\|\|void 0\)"""
+    re2"""["`]sableOtterCanLatch["`],\(?\(\)=>!globalThis\.__cdbQuickWrite\.provides\(\)&&[\w$]+\(["`]4059587315["`]\)\|\|void 0\)"""
   # The controller's own clipboard: the platform's, else Electron's (group 0).
   CLIP_FIELD = re2"""this\.clipboard=[\w$]+\.clipboard\?\?([\w$]+)\.clipboard[;},]"""
   CLIP_FIELD_NEW =
@@ -125,9 +127,10 @@ const
     re2"""(let [\w$]+=\{width:this\.size\.width,height:this\.size\.height,show:!1,frame:!1,transparent:!0,[^{}]*title:["`]Claude["`],webPreferences:\{[^{}]*\}\},[\w$]+=this\.platform\.createWindow\?\.\([\w$]+\)\?\?)new ([\w$]+)\.BrowserWindow\(([\w$]+)\);"""
   HUD_NEW =
     re2"""let [\w$]+=\{width:this\.size\.width,height:this\.size\.height,show:!1,frame:!1,transparent:!0,[^{}]*title:["`]Claude["`],webPreferences:\{[^{}]*\}\},[\w$]+=this\.platform\.createWindow\?\.\([\w$]+\)\?\?globalThis\.__cdbQuickWrite\.hudWindow\([\w$]+,[\w$]+\);"""
-  # Groups: 0 key param, 1 key param, 2 what follows.
+  # Groups: 0 an extra opening paren (until v20.3155.2), 1 key param, 2 key
+  # param, 3 its closing paren, 4 what follows.
   HINT_OLD =
-    re2"""\[this\.config\.holdTalk,this\.config\.holdCard\]\.find\(\(([\w$]+)=>([\w$]+)!==["`]off["`]\)\)(;this\.hud\.show\([\w$]+\?\{\.\.\.[\w$]+\(["`]ok["`],["`]Hold \{keys\} to change it["`]\),caps:)"""
+    re2"""\[this\.config\.holdTalk,this\.config\.holdCard\]\.find\((\(?)([\w$]+)=>([\w$]+)!==["`]off["`]\)(\)?)(;this\.hud\.show\([\w$]+\?\{\.\.\.[\w$]+\(["`]ok["`],["`]Hold \{keys\} to change it["`]\),caps:)"""
   HINT_NEW =
     re2"""\[this\.config\.holdTalk,this\.config\.holdCard\]\.map\(\(\([\w$]+,cdbRole\)=>[\w$]+!=="off"\?globalThis\.__cdbQuickWrite\.keyHint\(cdbRole\?"card":"talk",[\w$]+\):""\)\)\.find\(Boolean\);this\.hud\.show\([\w$]+\?\{\.\.\.[\w$]+\(["`]ok["`],["`]Hold \{keys\} to change it["`]\),caps:"""
   # The page's two readers of the placeholder and the one hint of F.
@@ -288,11 +291,13 @@ proc apply*(input: string): string =
     HINT_OLD,
     HINT_NEW,
     proc(g: seq[string]): string =
-      same("F key hint (key)", g[0], g[1])
-      "[this.config.holdTalk,this.config.holdCard].map(((" & g[0] & ",cdbRole)=>" & g[0] &
+      same("F key hint (key)", g[1], g[2])
+      if g[0].len != g[3].len:
+        fail("F key hint: unbalanced parentheses around the find() callback")
+      "[this.config.holdTalk,this.config.holdCard].map(((" & g[1] & ",cdbRole)=>" & g[1] &
         "!==\"off\"?globalThis.__cdbQuickWrite.keyHint(cdbRole?\"card\":\"talk\"," & g[
-        0
-      ] & "):\"\")).find(Boolean)" & g[2],
+        1
+      ] & "):\"\")).find(Boolean)" & g[4],
   )
   inc patchesApplied
 

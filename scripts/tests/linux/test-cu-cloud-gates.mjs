@@ -274,7 +274,10 @@ if (bundle) {
       const r8 = run(patchedBlob.replace(gm[0], gm[1]), "missing_17g.js");
       ok(r8.status !== 0 && /half-patched input: .*missing: 17g own-input marker/.test(r8.out), "bundle without 17g's assignment: refused as half-patched, missing 17g");
     }
-    const r9 = run(bundle.blob.replaceAll(/(\b[\w$]+\.on\()"web-contents-created"(,\(\(([\w$]+),([\w$]+)\)=>[\w$]+\(\4\)\){2,3}\})/g, '$1"web-contents-gone"$2'), "guard_moved.js");
+    // v20.10192.0's minifier drops the parentheses around the arrow: `on("web-contents-created",(t,n)=>e(n))}`.
+    const guardMoved = bundle.blob.replaceAll(/(\b[\w$]+\.on\()"web-contents-created"(,\(?\(([\w$]+),([\w$]+)\)=>[\w$]+\(\4\)\){1,3}\})/g, '$1"web-contents-gone"$2');
+    ok(guardMoved !== bundle.blob, "the mutation found the web-contents-created hooks");
+    const r9 = run(guardMoved, "guard_moved.js");
     ok(r9.status !== 0 && /\[FAIL\] 17g guard install branch/.test(r9.out) && !/\[PASS\]/.test(r9.out), "pristine bundle whose guard no longer hooks web-contents-created: [FAIL] 17g, no [PASS]");
     // Rule 6: no false success.
     const dm = PATCHED_DIALOG_RE.exec(patchedBlob);

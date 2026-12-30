@@ -31,6 +31,14 @@ let sessionsDefRe =
 let attachKeyRe = re2"""onNativeViewAttached:\(\)=>([\w$]+)"""
 let attachDefRe =
   re2"""function ([\w$]+)\(([\w$]+)\)\{return ([\w$]+)\.add\(([\w$]+)\),\(\)=>\{([\w$]+)\.delete\(([\w$]+)\)\}\}"""
+# Since v20.10192.0 the registry delegates to a shared add/remove helper of its
+# own chunk: `function qkn(e){return gs(Kkn,e)}` with
+# `function gs(e,t){return e.add(t),()=>{e.delete(t)}}`. Same behavior; the
+# helper is located in the registry's chunk and its shape is checked.
+let attachDelegRe =
+  re2"""function ([\w$]+)\(([\w$]+)\)\{return ([\w$]+)\(([\w$]+),([\w$]+)\)\}"""
+let attachHelperRe =
+  re2"""function ([\w$]+)\(([\w$]+),([\w$]+)\)\{return ([\w$]+)\.add\(([\w$]+)\),\(\)=>\{([\w$]+)\.delete\(([\w$]+)\)\}\}"""
 let endStateRe = re2"""globalThis\.__cdbJira(Sessions|OnNativeViewAttached)=[\w$]+;"""
 
 proc fail(msg: string) {.noreturn.} =
@@ -134,11 +142,51 @@ proc patchB(s: var string): bool =
   s = s[0 ..< at] & stmt & s[at .. ^1]
   echo "  [OK] B session-manager accessor captured"
 
+proc matchAt(s: string, at, span: int, pattern: Regex2): (bool, RegexMatch2, string) =
+  let tail = s[at ..< min(s.len, at + span)]
+  let hits = tail.findAll(pattern)
+  if hits.len == 0 or hits[0].boundaries.a != 0:
+    return (false, RegexMatch2(), tail)
+  (true, hits[0], tail)
+
 proc patchC(s: var string): bool =
   let (name, at) = locate(s, attachKeyRe, "function ", "(", "C: onNativeViewAttached")
-  let (g, size) = groupsAt(s, at, 200, 6, attachDefRe, "C: registry " & name)
-  if g[0] != name or g[1] != g[3] or g[1] != g[5] or g[2] != g[4]:
-    fail("C: registry " & name & " changed shape; re-audit")
+  var size: int
+  let (inline, im, itail) = matchAt(s, at, 200, attachDefRe)
+  if inline:
+    var g: seq[string]
+    for i in 0 ..< 6:
+      g.add itail[im.group(i)]
+    if g[0] != name or g[1] != g[3] or g[1] != g[5] or g[2] != g[4]:
+      fail("C: registry " & name & " changed shape; re-audit")
+    size = im.boundaries.b + 1
+  else:
+    let (deleg, dm, dtail) = matchAt(s, at, 200, attachDelegRe)
+    if not deleg:
+      fail("C: registry " & name & " changed shape; re-audit")
+    let helper = dtail[dm.group(2)]
+    if dtail[dm.group(0)] != name or dtail[dm.group(1)] != dtail[dm.group(4)] or
+        helper == name or helper == dtail[dm.group(3)]:
+      fail("C: registry " & name & " changed shape; re-audit")
+    # The helper must be defined exactly once in the registry's own chunk.
+    let part = partOf(s, at)
+    let text = s[part]
+    let head = "function " & helper & "("
+    if text.count(head) != 1:
+      fail(
+        "C: registry helper " & helper & " is defined " & $text.count(head) &
+          " times in its chunk; re-audit"
+      )
+    let (ok, hm, htail) = matchAt(s, part.a + text.find(head), 200, attachHelperRe)
+    if not ok:
+      fail("C: registry helper " & helper & " changed shape; re-audit")
+    var h: seq[string]
+    for i in 0 ..< 7:
+      h.add htail[hm.group(i)]
+    if h[0] != helper or h[1] != h[3] or h[1] != h[5] or h[2] != h[4] or h[2] != h[6] or
+        h[1] == h[2]:
+      fail("C: registry helper " & helper & " changed shape; re-audit")
+    size = dm.boundaries.b + 1
   let stop = at + size
   let stmt = ATTACHED & name & ";"
   let n = s.count(ATTACHED)

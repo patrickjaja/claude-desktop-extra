@@ -181,7 +181,8 @@
     if (env.WAYFIRE_SOCKET || env.WAYFIRE_CONFIG_FILE || String(env.XDG_CURRENT_DESKTOP || "").toLowerCase().split(":").indexOf("wayfire") >= 0) return "Wayfire";
     return "";
   }
-  // -> {name, bin, why}; bin "" = no backend, why says it in plain words. What the
+  // -> {name, bin, why, broken}; bin "" = no backend, why says it in plain words,
+  // broken: our helper for this desktop is missing or does not run. What the
   // user chose does not count here: backend() below is what really serves.
   function helper() {
     var env = process.env, decision = globalThis.__cdbCuDecision, name = "", wl = compositor();
@@ -204,9 +205,9 @@
     // The KDE and GNOME helpers ask for a loader and libraries that NixOS does not have
     // at the usual place. The flake's package gives them the store's
     // (packaging/nix/package.nix, postFixup); any other build of ours has not.
-    if (fail) return { name: name, bin: "", why: name + " cannot run (" + fail.cause + ")" + (name !== "wlroots-bridge" && _fs.existsSync("/etc/NIXOS") ? NIXOS : "") };
+    if (fail) return { name: name, bin: "", broken: true, why: name + " cannot run (" + fail.cause + ")" + (name !== "wlroots-bridge" && _fs.existsSync("/etc/NIXOS") ? NIXOS : "") };
     bin = resolveBin(name, BINS[name][0]);
-    if (!bin) return { name: name, bin: "", why: name + " not found" };
+    if (!bin) return { name: name, bin: "", broken: true, why: name + " not found" };
     // There, it runs, and the preamble still did not take it: KWin is too old, or
     // Computer Use has a background display or a mode of its own. The preamble says
     // which: it asks KWin for its version in every KDE session.
@@ -2194,11 +2195,12 @@
     // extraWhy is why it is false. desktopKey: "kde" | "gnome" | "".
     // offered: what available() says of a helper that has looked, so whether upstream
     // draws its section. starting: "yes", "again" (the bar did not come at first), or "".
-    // xwayland: is there an X display.
+    // xwayland: is there an X display. helperBroken: nothing serves only because our
+    // helper for this desktop is missing or does not run.
     var b = backend(), served = provides() && !!b.bin, r = route(), wl = isWayland();
     var up = wl && !provides() && r.theirs;
     return { route: wl ? r.now : "anthropic", choice: wl && r.both, canExtra: wl && !!r.helper.bin, canAnthropic: !wl || r.theirs, defaultRoute: wl ? standard(r.key) : "", routeLock: wl ? r.lock : "",
-      desktopKey: r.key, extraWhy: wl && !r.helper.bin ? clean(r.helper.why) : "", gnomeVersion: S.gnome ? clean(S.gnome) : "", provided: served, upstream: up, offered: S.usable === true || S.fixable || starting() || again(), starting: starting() ? hosted() && H.fails ? "again" : "yes" : "", xwayland: !!process.env.DISPLAY, usable: !served || (S.parked && S.usable === null) ? false : S.usable, supported: supported, wayland: isWayland(), switchedOff: switchedOff(), backend: b.name, desktop: clean(S.desktop) || (served ? compositor().toLowerCase() : ""), started: S.started, running: !!(c && c.ready), active: !!(c && c.active), failed: S.parked, temporary: served && S.could && !S.parked && !(c && c.ready) && S.usable !== true, reason: clean(isWayland() && !b.bin ? b.why : S.reason), bound: S.bound.slice(), refused: Object.assign({}, S.refused), chosen: Object.assign({}, S.chosen), holdKeys: holdKeysStatus(), error: S.error, axLease: AX_LEASE, locked: S.locked, caps: S.caps ? tidy(S.caps) : null };
+      desktopKey: r.key, extraWhy: wl && !r.helper.bin ? clean(r.helper.why) : "", gnomeVersion: S.gnome ? clean(S.gnome) : "", helperBroken: wl && !switchedOff() && !!r.helper.broken, provided: served, upstream: up, offered: S.usable === true || S.fixable || starting() || again(), starting: starting() ? hosted() && H.fails ? "again" : "yes" : "", xwayland: !!process.env.DISPLAY, usable: !served || (S.parked && S.usable === null) ? false : S.usable, supported: supported, wayland: isWayland(), switchedOff: switchedOff(), backend: b.name, desktop: clean(S.desktop) || (served ? compositor().toLowerCase() : ""), started: S.started, running: !!(c && c.ready), active: !!(c && c.active), failed: S.parked, temporary: served && S.could && !S.parked && !(c && c.ready) && S.usable !== true, reason: clean(isWayland() && !b.bin ? b.why : S.reason), bound: S.bound.slice(), refused: Object.assign({}, S.refused), chosen: Object.assign({}, S.chosen), holdKeys: holdKeysStatus(), error: S.error, axLease: AX_LEASE, locked: S.locked, caps: S.caps ? tidy(S.caps) : null };
   }
 
   globalThis.__cdbQuickWrite = Object.freeze({

@@ -118,7 +118,8 @@ try {
   async function checkOwnership(patched, label) {
     const A = String.raw`globalThis\.__cdbAutoFixAuthorAllowed\?\.\(`;
     const one = re => { const all = [...patched.matchAll(new RegExp(re, "g"))]; assert.equal(all.length, 1, label + ": exactly one " + re); return all[0]; };
-    const m1 = one(String.raw`ownCreate:(await this\.getGhLogin\(([\w$]+)\)\.then\(\(([\w$]+)=>\3===null\?void 0:[\w$]+\(([\w$]+),\3\)\|\|${A}\4\.user\?\.login,\2\?\?"github\.com"\)===true\)\))`);
+    // The arrow's own parentheses are optional: `.then((e=>...))` until v20.3155.2, `.then(e=>...)` since v20.10192.0.
+    const m1 = one(String.raw`ownCreate:(await this\.getGhLogin\(([\w$]+)\)\.then\(\(?([\w$]+)=>\3===null\?void 0:[\w$]+\(([\w$]+),\3\)\|\|${A}\4\.user\?\.login,\2\?\?"github\.com"\)===true\)?\))`);
     const m2 = one(String.raw`\(async ([\w$]+)=>([\w$]+\(\1,([\w$]+)\)\|\|\1\.number!==void 0&&([\w$]+)\.has\(\1\.number\)\|\|([\w$]+)\(\1,([\w$]+)\.hostname\)\|\|${A}\1\.user\?\.login,\6\.hostname\)===true\?!0:await this\.authorMayPush\(\6,\1\))\)`);
     const m3 = one(String.raw`ownCreate:(([\w$]+)===null\?void 0:[\w$]+\(([\w$]+),\2\)\|\|${A}\3\.user\?\.login,([\w$]+)\.hostname\)===true)(?:,[^}]*)?\}(?:,[\w$]+\.hostname)?\)`);
     const m4 = one(String.raw`\(async ([\w$]+)=>(\{let ([\w$]+)=[\w$]+\(\1,([\w$]+)\);return \1\.head\?\.repo\?\.full_name\?\.toLowerCase\(\)===([\w$]+)\?\3\|\|([\w$]+)\(\1,([\w$]+)\.hostname\)\|\|${A}\1\.user\?\.login,\7\.hostname\)===true\|\|await this\.authorMayPush\(\7,\1\):\3&&\1\.head\?\.repo\?\.owner\?\.login\?\.toLowerCase\(\)===([\w$]+)\})\)`);
@@ -356,7 +357,14 @@ try {
     console.log(`PASS ${label}: automatic eligibility, model activation, ownership/discovery, auth/scope/race rejection`);
   }
   await exercise(fixture, "fixture");
+  // v20.10192.0 minifier shape: no parentheses around the by-number read's arrow function.
+  const oldThen = ".then((e=>e===null?void 0:ld(o,e)))", newThen = ".then(e=>e===null?void 0:ld(o,e))";
+  assert.equal(fixture.split(oldThen).length, 2, "fixture carries the pre-v20.10192.0 by-number shape once");
+  const fixtureBare = fixture.replace(oldThen, newThen);
+  await exercise(fixtureBare, "fixture-bare-arrow");
+  assert.ok(patch(fixtureBare, "bare-shape.js").includes(".then(e=>e===null?void 0:ld(o,e)||globalThis.__cdbAutoFixAuthorAllowed?.(o.user?.login,r??\"github.com\")===true),author:"), "bare arrow keeps its shape, no stray parenthesis");
   for (const bad of [fixture.replace('return"not_author";', 'return"changed";'), fixture + fixture,
+    fixtureBare.replace(".then(e=>e===null?", ".then(e=>e==null?"), fixture.replace(oldThen, ".then((e=>e===null?void 0:ld(o,e)),"),
     fixture.replace("?!1:void 0", "?!1:null"), fixture.replace("fd(e,n.hostname)?!0:", "fd(e,n.host)?!0:"),
     fixture.replace(":ld(h,l)})", ":ld(l,h)})"), fixture.replace(".then((e=>e===null?", ".then((e=>e==null?")]) {
     const path = join(dir, "bad.js"); writeFileSync(path, bad);

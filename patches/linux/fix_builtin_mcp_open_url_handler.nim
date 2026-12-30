@@ -41,15 +41,18 @@ proc apply*(input: string): string =
   # Matches (v1.20186.1): };return(d,f)=>{const p=d;if((p==null?void 0:p.type)==="msal-cache-get"
   # Matches (v1.26832.0): };return(a,c)=>{let u=a;if(u?.type===`msal-cache-get`
   # Matches (v2.26454.0): };return Object.assign(((n,a)=>{let o=n;if(o?.type==="msal-cache-get"
+  # Matches (v20.10192.0): };return Object.assign((n,a)=>{let o=n;if(o?.type==="msal-cache-get"
   # The v1.26832.0 minifier switched to `let`, native optional chaining instead
   # of the (x==null?void 0:x.y) desugaring, and backtick template literals - all
   # three are accepted below so the patch spans every bundle shape. v2.26454.0
   # wraps the handler as `Object.assign(<handler>,{holdsAccount:...})`; the
-  # handler body (where we inject) is unchanged.
+  # handler body (where we inject) is unchanged. v20.10192.0's minifier dropped
+  # the redundant parentheses around the arrow (`Object.assign((n,a)=>`), so
+  # the second `(` is optional.
   # Groups: 0=head incl. "let p=d;", 1=message param, 2=message var,
   # 3=original if-head.
   let pattern =
-    re2"""(\};return(?:\(| Object\.assign\(\(\()([\w$]+),[\w$]+\)=>\{(?:const|let|var) ([\w$]+)=[\w$]+;)(if\((?:\([\w$]+==null\?void 0:[\w$]+\.type\)|[\w$]+\?\.type)===["`]msal-cache-get["`])"""
+    re2"""(\};return(?:\(| Object\.assign\(\(?\()([\w$]+),[\w$]+\)=>\{(?:const|let|var) ([\w$]+)=[\w$]+;)(if\((?:\([\w$]+==null\?void 0:[\w$]+\.type\)|[\w$]+\?\.type)===["`]msal-cache-get["`])"""
 
   var count = 0
   result = input.replace(
