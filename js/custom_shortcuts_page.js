@@ -914,7 +914,7 @@
       return answer(!said, "exportChat", said ? String(said) : "");
     }
     showNotice(r.reason === "off"
-      ? "Export a chat is switched off (Settings -> Extra -> Community -> Chat)"
+      ? "Export a chat is switched off (Settings > Extra > Community > Chat)"
       : "Export a chat did not open");
     return answer(false, "exportChat", r.reason);
   }

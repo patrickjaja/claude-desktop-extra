@@ -711,7 +711,7 @@ const SCENARIOS = {
     t.ok(await t.wait("H.checked() === 'zq One'"), "the preset with the account's text has the check mark; outer blanks and line ends do not count");
     await t.is("!H.text().includes('not saved')", "no line about an unsaved text");
     await t.is("!H.text().includes('clears the text')", "(no preset here is empty)");
-    await t.is("H.text().trim().endsWith('Edit presets in Settings -> Extra -> Community -> Chat')", "the last line says where presets are edited");
+    await t.is("H.text().trim().endsWith('Edit presets in Settings > Extra > Community > Chat')", "the last line says where presets are edited");
     await t.is("H.gets() === 1 && H.puts().length === 0", "opening reads once and writes nothing");
   },
   "list-unsaved": async (t) => {
@@ -722,7 +722,7 @@ const SCENARIOS = {
   },
   "list-empty": async (t) => {
     await t.up({}, []); await t.open(); await t.settle();
-    await t.is("H.text().trim() === 'Edit presets in Settings -> Extra -> Community -> Chat' && H.requests.length === 0", "no presets: only the last line, no request");
+    await t.is("H.text().trim() === 'Edit presets in Settings > Extra > Community > Chat' && H.requests.length === 0", "no presets: only the last line, no request");
   },
   "list-unread": async (t) => {
     await t.ev("H.answers.GET = [500, 'x']"); await t.up(); await t.open();
@@ -1238,7 +1238,7 @@ const SCENARIOS = {
   unsaved: async (t) => {
     await t.ev("H.profile.conversation_preferences = 'zq hand written'");
     await t.up(); await t.choose("zq Two");
-    t.ok(await t.wait("H.asked() && H.text().includes('Replace the current instructions? They are not saved as a preset. To keep the text, cancel and add it as a preset in Settings -> Extra -> Community -> Chat.')"), "an unsaved text is not replaced without a question, which says how to keep it");
+    t.ok(await t.wait("H.asked() && H.text().includes('Replace the current instructions? They are not saved as a preset. To keep the text, cancel and add it as a preset in Settings > Extra > Community > Chat.')"), "an unsaved text is not replaced without a question, which says how to keep it");
     await t.noPut("asked");
     await t.answer("Cancel"); await t.is("!H.popup()", "Cancel closes it"); await t.noPut("cancelled");
     await t.choose("zq Two"); await t.wait("H.asked()"); await t.key("Escape"); await t.is("!H.popup()", "Escape closes it"); await t.noPut("escaped");

@@ -52,7 +52,7 @@
   var BRIDGE_MS = 5000;      // the same for the bridge
   var CALM_MS = 600;         // longer than a double-click
   var LONG_MS = 7000;
-  var WHERE = "Settings -> Extra -> Community -> Chat";
+  var WHERE = "Settings > Extra > Community > Chat";
   var UNCLEAR = "claude.ai did not answer as expected. Close and reopen Settings to see whether the text was saved.";
 
   // The list is not handed to the page with the switch: it is read when the menu opens and

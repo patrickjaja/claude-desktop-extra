@@ -2695,7 +2695,7 @@ try {
     tOk(await go("prev") === "no-helper" && /not ready/.test(said()) && (await window.__cdbCustomShortcuts.trigger("exportChat")).reason === "no-helper" && /not ready/.test(said()), "without the shared helper: said so, nothing done");
   `);
   await runJump("export-chat", `
-    const run = () => window.__cdbCustomShortcuts.trigger("exportChat"), OFF = "Export a chat is switched off (Settings -> Extra -> Community -> Chat)";
+    const run = () => window.__cdbCustomShortcuts.trigger("exportChat"), OFF = "Export a chat is switched off (Settings > Extra > Community > Chat)";
     let r = await run(); tOk(!r.ok && r.reason === "off" && said() === OFF, "export: the feature is off");
     let open = 0, result = { opened: true };
     window.__cdbChat.define("chat-export", { start: () => {}, stop: () => {}, commands: { open: () => { open++; if (result === "throw") throw new Error("x"); return result; } } });
