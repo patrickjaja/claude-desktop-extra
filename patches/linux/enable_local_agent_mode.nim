@@ -144,8 +144,10 @@ proc apply*(input: string): string =
         # Bound the look-up to the callee's own body: stop at the next
         # `function ` keyword (the registry body has none, only arrows), so a
         # small spread callee defined right before the registry cannot borrow
-        # the registry's keys.
-        var sliceEnd = min(defIdx + 4000, chunkEnd - 1)
+        # the registry's keys. The window only has to reach the last key:
+        # v20.10192.0 has `computerUseRollout:` at offset 3794 of a body of
+        # about 10,200 characters, 200 short of the 4000 this used to allow.
+        var sliceEnd = min(defIdx + 12000, chunkEnd - 1)
         let nextFn = strutils.find(result, "function ", defIdx + 9)
         if nextFn >= 0 and nextFn - 1 < sliceEnd:
           sliceEnd = nextFn - 1
