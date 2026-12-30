@@ -93,7 +93,7 @@
 
   function settings() {
     try { (globalThis.__cdbCfgMigrate || function () {})(); } catch (e) {}
-    var off = { enabled: false, position: "above", mode: "all", items: [] };
+    var off = { enabled: false, position: "above", mode: "selected", items: [] };
     var ud;
     try { ud = _electron.app.getPath("userData"); } catch (e) { return off; }
     function pick(key) {

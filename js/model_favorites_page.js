@@ -8,12 +8,13 @@
  * prepended. A later run applies the new options; enabled:false removes the bar
  * and stops the observer, so the Settings switch applies without a reload.
  *
- * What it does: on the Code tab, puts one button per favorite model next to the
- * composer. The models, the current pick and the switching function are read
+ * What it does: on the Code tab's start page and in a session, puts one button
+ * per favorite model next to the composer. The models, the current pick and the switching function are read
  * from the React props around upstream's model selector
  * ([data-cds="ModelSelector"]): catalog.models, state, onStateChange and
  * onBeforeStateChange. A click goes through the same two callbacks as a pick in
- * upstream's menu, so the menu never has to open.
+ * upstream's menu, so the menu never has to open. Forms that use the same
+ * selector (scheduled tasks, projects) get no bar: see isComposer().
  *
  * Positions: "above" the message input (default), "inline" next to the model
  * button (moves above while the row is too narrow), or "float", a draggable
@@ -25,7 +26,8 @@
  *
  * Every anchor is remote claude.ai code. Misses are logged once per page as
  * "[cdb-model-favorites] <key>: ..." in claude.ai-web.log and, through the Extra
- * bridge when present, claude-patches.log.
+ * bridge when present, claude-patches.log. The anchors, their upstream shapes and
+ * the keys are in baseline/MODEL_FAVORITES_ANCHORS.md.
  *
  * ES5 only, ASCII only.
  */
@@ -43,14 +45,27 @@
   var ATTR = "data-cdb-model-favorites";
   var CATALOG_KEY = "cdbModelFavoritesCatalog";
   var POS_KEY = "cdbModelFavoritesFloat";
-  var CODE_ROUTE = /^\/(?:epitaxy|code)(?:\/|$)/;
+  // The Code tab without its project and scheduled-task pages: their selectors set
+  // the model of the project or the task.
+  var CODE_ROUTE = /^\/(?:epitaxy|code)(?:\/(?!(?:projects?|scheduled|routines)(?:\/|$))|$)/;
+  var DIALOG = '[role="dialog"], [role="alertdialog"]';
+  // Upstream's confirmation ("Switch model?", "Leave Claude?"). Popovers and other
+  // dialogs are no question about a pick.
+  var QUESTION = '[data-cds="ConfirmationDialog"], [role="alertdialog"]';
+  var LAYER = DIALOG + ', [role="menu"], [role="listbox"], [data-cds-overlay], [data-cds="Toast"]';
+  var TICK = 50;           // ms between two looks at a pick under way
+  var ANSWER_TICKS = 40;   // how long the app has to take a pick or ask about it
+  var CLOSED_TICKS = 20;   // and to take it once its question is closed
+  var DEFAULT_MS = 1200;   // how long upstream may take to follow its new default model
   var MISSES_BEFORE_WARN = 30;
   var REFIT_SLACK = 40;
 
-  var opts = OPTS, removed = false, scanTimer = 0, observer = null, misses = 0, warned = {};
+  var opts = OPTS, removed = false, scanTimer = 0, observer = null, misses = 0, strangers = 0, warned = {};
   var bars = [];      // { trigger, el, signature, failWidth }
   var floating = null; // { el, signature, trigger }
   var clicks = 0;
+  var pending = null; // the newest click, see newJob()
+  var modelAt = 0;    // when the bar last switched the model
 
   function noop() {}
   function warn(key, what) {
@@ -86,7 +101,6 @@
     for (var i = 0; i < keys.length; i++) if (keys[i].indexOf("__reactFiber$") === 0) return node[keys[i]];
     return null;
   }
-  // The nearest props above the trigger that carry the selector's contract.
   // React keeps two versions of each fiber and swaps them on every render. The
   // DOM node holds the one from its first render, so walking up from it can read
   // outdated state and call outdated handlers. Follow the same path down from the
@@ -106,6 +120,7 @@
     }
     return path;
   }
+  // The nearest props above the trigger that carry the selector's contract.
   function selectorProps(trigger) {
     var fiber = fiberOf(trigger);
     if (!fiber) return null;
@@ -116,6 +131,17 @@
         typeof p.state.model === "string" && typeof p.onStateChange === "function") return p;
     }
     return null;
+  }
+  // The same selector sits in forms, where it sets the model of a scheduled task or
+  // a project. Only the component around the composer's one knows the saved model.
+  // (Its `placement` tells nothing: the composer uses "composer", "row" and "chin".)
+  function isComposer(trigger) {
+    var fiber = fiberOf(trigger);
+    return !!fiber && livePath(fiber).some(function (f) {
+      var p = f.memoizedProps;
+      return !!p && typeof p === "object" && "savedModel" in p &&
+        typeof p.onModelPick === "function" && typeof p.onEffortPicked === "function";
+    });
   }
   function effortOf(state) {
     var t = state && state.thinking;
@@ -143,6 +169,22 @@
       (model.notice && model.notice.text) || model.notice_text ||
       (r && r.type && String(r.type).replace(/_/g, " ")) || "Not available right now");
   }
+  // The rows upstream's own menu lists. The catalog can also hold legacy and
+  // deprecated models, and a "Default" row that stands for no model of its own.
+  function offered(model) {
+    if (!model || !model.id || model.id === "default" || model.id === "__default") return false;
+    return !model.section || model.section === "main" || model.section === "overflow";
+  }
+  // "Opus" for "Opus 5.6" or "Claude Opus 5.6", "" for anything else: a custom
+  // model named "Anthropic: Haiku 5.5" is no version of Haiku. Upstream adds a
+  // translated "1M" ("1 M", "1 jt") to the name of a row with that context window.
+  // The Settings page has the same rule (modelFavoritesFamily).
+  function familyOf(model) {
+    var name = String(model.name || "");
+    if (model.supports_1m_context) name = name.replace(/\s1\s?[^\s\d.]+$/, "");
+    var m = /^(?:Claude )?(Opus|Sonnet|Fable|Haiku) \d+(?:\.\d+)*$/i.exec(name);
+    return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : "";
+  }
   // "latest:opus" and friends stand for the newest model of that family.
   function versionOf(model) {
     var m = /\d+(?:\.\d+)*/.exec(String(model.name || ""));
@@ -156,11 +198,12 @@
     return false;
   }
   function latestOf(props, family) {
-    var word = new RegExp("\\b" + family.replace(/[^a-z]/g, "") + "\\b", "i");
     var best = null;
     props.catalog.models.forEach(function (m) {
-      if (!m || m.section === "deprecated" || unavailable(m) || !word.test(m.name || "")) return;
-      if (!best || newer(versionOf(m), versionOf(best))) best = m;
+      if (!offered(m) || unavailable(m) || familyOf(m).toLowerCase() !== family) return;
+      // Of two rows of one version, the one without the larger context window.
+      if (!best || newer(versionOf(m), versionOf(best)) ||
+        (best.supports_1m_context && !m.supports_1m_context && !newer(versionOf(best), versionOf(m)))) best = m;
     });
     return best;
   }
@@ -184,118 +227,184 @@
     return out;
   }
   // Until its menu was open once in a session, upstream hands the selector one
-  // empty function as both pick handlers and drops every pick, silently. The real
-  // handlers are in the props of the component above; null when nothing is dropped.
+  // empty function as both pick handlers. onStateChange still does its part of a
+  // pick (the lock check, the log, saving the effort as the default) and then ends
+  // in that function. The real handlers are in the props of the component above.
+  // { to: those props, selector: the ones with the empty function }, else null.
   function heldHandlers(trigger) {
     var fiber = fiberOf(trigger);
-    var path = fiber ? livePath(fiber) : [], empty = null;
+    var path = fiber ? livePath(fiber) : [], selector = null;
     for (var i = 0, left = 30; i < path.length && left > 0; i++) {
-      if (empty) left--;
+      if (selector) left--;
       var p = path[i].memoizedProps;
       if (!p || typeof p.onModelPick !== "function" || typeof p.onEffortPicked !== "function") continue;
-      if (p.onModelPick === p.onEffortPicked) empty = p.onModelPick;
-      else if (empty) return p;
+      if (p.onModelPick === p.onEffortPicked) selector = selector || p;
+      else if (selector) return { to: p, selector: selector };
     }
     return null;
   }
+  // The call upstream's selector would have made to the real effort handler.
+  function pickHeldEffort(held, props, effort) {
+    var model = modelById(props, props.state.model);
+    var lead = model && model.thinking && model.thinking.effort_lead;
+    // The model's own "let Claude decide" entry stands for a real level.
+    if (lead && lead.id === effort && lead.runs_at) effort = lead.runs_at;
+    if (lead && effort === held.selector.effortOverride) return;
+    var skip = held.selector.skipEffortDefaultWrite;
+    skip = typeof skip === "function" ? skip(effort) : !!skip;
+    held.to.onEffortPicked(effort, { defaultWritten: !skip });
+  }
+
+  // One click on the bar. No lock: onBeforeStateChange may wait on a question that
+  // is never answered, and that must not leave the buttons dead. The newest wins.
+  function newJob(trigger) {
+    pending = { n: ++clicks, trigger: trigger, path: currentPath(), before: openDialogs(QUESTION),
+      asked: false, pressed: false, ended: false, menu: menuOpen(trigger) };
+    return pending;
+  }
+  function menuOpen(trigger) { return trigger.getAttribute("aria-expanded") === "true"; }
+  // Still the newest click, on the same model button of the same page, and nobody
+  // went to upstream's own menu since (the confirmation dialog blocks it). Never
+  // falls back to another button: with several composers that is another session.
+  function current(job) {
+    if (job.n !== clicks || job.ended) return false;
+    var menu = menuOpen(job.trigger);
+    if (menu && !job.menu) { job.ended = true; return false; }
+    job.menu = menu;
+    if (job.trigger.isConnected && job.path === currentPath()) return true;
+    clicks++;
+    note("click", "the model button or its page is gone, the pick was dropped");
+    return false;
+  }
   // Same order as upstream: onBeforeStateChange may refuse (false), then
-  // onStateChange takes the new state and the action.
-  function dispatch(trigger, props, action) {
+  // onStateChange takes the new state and the action. Resolves to true (picked),
+  // false (refused) or null (no longer wanted).
+  function dispatch(job, props, action) {
     var next = nextState(props.state, action);
     var before = props.onBeforeStateChange;
     return Promise.resolve(typeof before === "function" ? before(next, action) : true).then(function (ok) {
+      if (!current(job)) return null;
       if (ok === false) return false;
-      var held = heldHandlers(liveTrigger(trigger));
-      if (!held) props.onStateChange(next, action);
-      else if (action.kind === "model") held.onModelPick(action.modelId);
-      else held.onEffortPicked(action.effort, { defaultWritten: false });
+      var held = heldHandlers(job.trigger);
+      if (action.kind === "model") modelAt = Date.now();
+      props.onStateChange(next, action);
+      if (held && action.kind === "model") held.to.onModelPick(action.modelId);
+      else if (held) pickHeldEffort(held, props, action.effort);
       return true;
     });
   }
-  function waitFor(check) {
+  // The dialogs open right now. A toast is a dialog to ARIA, and a closing dialog
+  // stays in the page for its animation.
+  function openDialogs(kind) {
+    return Array.prototype.filter.call(document.querySelectorAll(kind), function (d) {
+      return !d.closest('[data-cds="Toast"]') && !d.matches("[data-closed], [data-ending-style]") &&
+        d.getClientRects().length > 0;
+    });
+  }
+  function asking(job) {
+    return !job.pressed && openDialogs(QUESTION).some(function (d) { return job.before.indexOf(d) === -1; });
+  }
+  // Resolves to the selector's props once the model is the picked one. In a running
+  // session the app may ask first ("Switch model?"): the pick stays wanted while
+  // that dialog is open. After it closed, the next press ends it, so a model chosen
+  // in another way keeps its own effort.
+  function modelArrives(job, id, want) {
     return new Promise(function (resolve) {
-      var left = 40;
+      var quiet = 0;
       (function tick() {
-        var hit = check();
-        if (hit || --left <= 0) return resolve(hit || null);
-        setTimeout(tick, 50);
+        if (!current(job)) return resolve(null);
+        var open = asking(job);
+        if (job.asked && !open && job.pressed) return resolve(null);
+        var p = selectorProps(job.trigger);
+        if (p && p.state.model === id) {
+          if (quiet || job.asked) modelAt = Date.now();
+          return resolve(p);
+        }
+        if (open) { job.asked = true; quiet = 0; }
+        else if (++quiet > (job.asked ? CLOSED_TICKS : ANSWER_TICKS)) {
+          note("click", (job.asked ? "the app's question was closed and " : "") + "the model did not change to " + want);
+          return resolve(null);
+        }
+        window.setTimeout(tick, TICK);
       })();
     });
   }
-  function liveTrigger(preferred) {
-    if (preferred && preferred.isConnected) return preferred;
-    var all = composerTriggers();
-    return all.length ? all[0] : null;
-  }
-  // Upstream's selector only mounts its switching code once the pointer or the
-  // focus has reached it; until then onStateChange does nothing, silently. So
-  // tell it the pointer came by. "touch" keeps hover tooltips closed.
-  var awake = new WeakMap();
-  function wake(trigger) {
-    if (!trigger) return Promise.resolve();
-    var done = awake.get(trigger);
-    if (!done) {
-      ["pointerover", "pointerout"].forEach(function (type) {
-        trigger.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch" }));
-      });
-      done = new Promise(function (resolve) { window.setTimeout(resolve, 100); });
-      awake.set(trigger, done);
+  // Right after a switch upstream saves no effort as the default: until its saved
+  // model has followed the shown one (21 to 61 ms, measured), skipEffortDefaultWrite
+  // is plain `true`. Wait for that to pass. It can also stay `true`, where the model
+  // is not the saved one: then the effort goes out as upstream's menu would send it.
+  function savesDefaults(trigger) {
+    var fiber = fiberOf(trigger), path = fiber ? livePath(fiber) : [];
+    for (var i = 0; i < path.length; i++) {
+      var p = path[i].memoizedProps;
+      if (p && typeof p === "object" && "skipEffortDefaultWrite" in p) return p.skipEffortDefaultWrite !== true;
     }
-    return done;
+    return true;
   }
-  // No lock: onBeforeStateChange may wait on a question that is never answered,
-  // and that must not leave the buttons dead. The newest click wins.
-  function choose(trigger, fav) {
-    var mine = ++clicks;
-    var want = fav.id + (fav.effort ? " (" + fav.effort + ")" : "");
-    return wake(liveTrigger(trigger)).then(function () {
-      if (mine !== clicks) return null;
-      var props = selectorProps(liveTrigger(trigger));
-      if (!props) { note("click", "no model selector for " + want); return null; }
-      return props.state.model === fav.id || dispatch(trigger, props, { kind: "model", modelId: fav.id });
-    }).then(function (ok) {
-      if (ok === false) note("click", "the app refused " + want);
-      if (!ok || mine !== clicks) return null;
-      // The effort goes on the state the model pick produced.
-      return waitFor(function () {
-        var p = selectorProps(liveTrigger(trigger));
-        return p && p.state.model === fav.id ? p : null;
-      }).then(function (p) {
-        if (mine !== clicks) return null;
-        if (!p) { note("click", "the model did not change to " + want); return null; }
-        if (!fav.effort || effortOf(p.state) === fav.effort) return null;
-        var has = effortsOf(modelById(p, fav.id)).some(function (e) { return e.id === fav.effort; });
-        return has ? dispatch(trigger, p, { kind: "effort", effort: fav.effort }) : null;
-      });
-    }).then(function () { schedule(); }, function (err) {
-      note("switch-failed", want + ": " + String((err && err.message) || err));
+  // Resolves to fresh selector props for an effort pick on that model, or null.
+  function readyForEffort(job, id) {
+    return new Promise(function (resolve) {
+      (function tick() {
+        if (!current(job)) return resolve(null);
+        if (!savesDefaults(job.trigger) && Date.now() - modelAt < DEFAULT_MS) { window.setTimeout(tick, 20); return; }
+        var p = selectorProps(job.trigger);
+        resolve(p && p.state.model === id ? p : null);
+      })();
     });
+  }
+  function pickEffort(job, id, effort) {
+    return readyForEffort(job, id).then(function (p) {
+      if (!p || effortOf(p.state) === effort) return null;
+      var has = effortsOf(modelById(p, id)).some(function (e) { return e.id === effort; });
+      return has ? dispatch(job, p, { kind: "effort", effort: effort }) : null;
+    });
+  }
+  function finish(job, what, work) {
+    return work.then(null, function (err) {
+      note("switch-failed", what + ": " + String((err && err.message) || err));
+    }).then(function () {
+      if (pending === job) pending = null;
+      schedule();
+    });
+  }
+  function choose(trigger, fav) {
+    var job = newJob(trigger);
+    var want = fav.id + (fav.effort ? " (" + fav.effort + ")" : "");
+    if (!current(job)) return Promise.resolve();
+    var props = selectorProps(trigger);
+    if (!props) { note("click", "no model selector for " + want); return Promise.resolve(); }
+    var picked = props.state.model === fav.id ? Promise.resolve(true)
+      : dispatch(job, props, { kind: "model", modelId: fav.id });
+    return finish(job, want, picked.then(function (ok) {
+      if (ok === false) note("click", "the app refused " + want);
+      if (!ok) return null;
+      // The effort goes on the state the model pick produced.
+      return modelArrives(job, fav.id, want).then(function (p) {
+        return p && fav.effort ? pickEffort(job, fav.id, fav.effort) : null;
+      });
+    }));
   }
 
   function chooseEffort(trigger, effort) {
-    ++clicks;
-    var props = selectorProps(liveTrigger(trigger));
+    var job = newJob(trigger);
+    var props = current(job) && selectorProps(trigger);
     if (!props || effortOf(props.state) === effort) return Promise.resolve();
-    return dispatch(trigger, props, { kind: "effort", effort: effort }).then(function (ok) {
-      if (!ok) note("click", "the app refused effort " + effort);
-      schedule();
-    }, function (err) {
-      note("switch-failed", effort + ": " + String((err && err.message) || err));
-    });
+    return finish(job, effort, pickEffort(job, props.state.model, effort).then(function (ok) {
+      if (ok === false) note("click", "the app refused effort " + effort);
+    }));
   }
 
   function toggleUltracode(trigger) {
-    var props = selectorProps(liveTrigger(trigger));
-    var toggle = props && props.effortToggle;
+    var job = newJob(trigger);
+    if (!current(job)) return;
+    var props = selectorProps(trigger), toggle = props && props.effortToggle;
     if (!toggle || typeof toggle.onCheckedChange !== "function") {
       note("click", "the app offers no Ultracode switch here");
       return;
     }
-    Promise.resolve(toggle.onCheckedChange(toggle.checked !== true)).then(function () {
+    finish(job, "ultracode", Promise.resolve(toggle.onCheckedChange(toggle.checked !== true)).then(function () {
       window.setTimeout(schedule, 300);
-    }, function (err) {
-      note("switch-failed", "ultracode: " + String((err && err.message) || err));
-    });
+    }));
   }
 
   // --- the model list the Settings page reads ----------------------------------
@@ -303,13 +412,14 @@
   function remember(props) {
     if (props.catalog === remembered) return;
     remembered = props.catalog;
-    var list = props.catalog.models.map(function (m) {
+    var list = props.catalog.models.filter(offered).map(function (m) {
       return {
         id: m.id,
         name: m.name || m.id,
         section: m.section || "",
         disabled: !!unavailable(m),
         reason: unavailable(m),
+        long: m.supports_1m_context === true,
         efforts: effortsOf(m).map(function (e) { return { id: e.id, name: e.name || e.id }; })
       };
     });
@@ -333,7 +443,7 @@
     var all = opts.mode !== "selected";
     if (all) {
       props.catalog.models.forEach(function (m) {
-        if (m.section !== "deprecated") out.push({ kind: "model", id: m.id, effort: "", model: m });
+        if (offered(m)) out.push({ kind: "model", id: m.id, effort: "", model: m });
       });
     }
     var current = modelById(props, props.state.model);
@@ -342,9 +452,14 @@
       if (isLayout(it.id)) { out.push({ kind: it.id, id: it.id }); return; }
       var key = it.id + "|" + (it.effort || "");
       if (seen[key]) return;
-      if (it.id === "ultracode") {
-        if (!props.effortToggle) return;
+      if (it.id === "ultracode" && props.effortToggle) {
         out.push({ kind: "ultracode", id: it.id });
+      } else if (it.id === "ultracode") {
+        // Without a switch of its own it is an effort level, on some models.
+        var ultra = effortsOf(current).filter(function (e) { return e.id === "ultracode"; })[0];
+        if (!ultra || seen["effort:ultracode|"]) return;
+        seen["effort:ultracode|"] = true;
+        out.push({ kind: "effort", id: it.id, level: ultra });
       } else if (it.id.indexOf("effort:") === 0) {
         var level = effortsOf(current).filter(function (e) { return e.id === it.id.slice(7); })[0];
         if (!level) return;
@@ -352,14 +467,24 @@
       } else {
         if (all) return;
         var m = it.id.indexOf("latest:") === 0 ? latestOf(props, it.id.slice(7)) : modelById(props, it.id);
-        if (!m) return;
+        if (!offered(m)) return;
         key = m.id + "|" + (it.effort || "");
         if (seen[key]) return;
         out.push({ kind: "model", id: m.id, effort: it.effort || "", model: m });
       }
       seen[key] = true;
     });
-    return out;
+    return tidy(out);
+  }
+  // An entry the current model does not offer is left out, and a divider only
+  // stands between two buttons. A list without a button is no list.
+  function tidy(list) {
+    var out = list.filter(function (f, i) {
+      if (f.kind !== "divider") return true;
+      var next = list.slice(i + 1).filter(function (n) { return n.kind !== "divider"; })[0];
+      return i > 0 && !isLayout(list[i - 1].kind) && !!next && !isLayout(next.kind);
+    });
+    return out.some(function (f) { return !isLayout(f.kind); }) ? out : [];
   }
   // Why an entry cannot be clicked ("" when it can).
   function blocked(props, fav) {
@@ -395,10 +520,7 @@
   function shortLabelOf(fav, allFavs) {
     if (fav.kind !== "model") return labelOf(fav);
     var favs = allFavs.filter(function (f) { return f.kind === "model"; });
-    function family(f) {
-      var name = String(f.model.name || f.id);
-      return name.replace(/\s*\d+(?:\.\d+)*.*$/, "") || name;
-    }
+    function family(f) { return familyOf(f.model) || String(f.model.name || f.id); }
     var shared = favs.some(function (f) { return f.id !== fav.id && family(f) === family(fav); });
     var label = shared ? String(fav.model.name || fav.id) : family(fav);
     var twice = favs.filter(function (f) { return f.id === fav.id; }).length > 1;
@@ -444,7 +566,6 @@
     var off = props.disabled === true || !!why;
     if (off) b.setAttribute("aria-disabled", "true");
     if (why) b.title = labelOf(fav) + ": " + why;
-    b.addEventListener("pointerenter", function () { wake(liveTrigger(trigger)); });
     // Keep the caret in the message input.
     b.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
     b.addEventListener("click", function (ev) {
@@ -523,26 +644,49 @@
   function placeAbove(rec) {
     setCompact(rec.el, false);
     rec.compactWidth = 0;
+    rec.fitted = "";
     insert(rec, aboveAnchor(rec.trigger), "above");
     rec.el.classList.toggle("cdb-mf-mascot",
       opts.clawdSpace === true && !!document.querySelector('[data-page-clawd="resident"]'));
   }
-  // Too narrow: the bar got squeezed, pushed the row wider or onto a new line.
-  function cramped(rec, anchor, before) {
+  function overflows(row, box) {
+    var out = [];
+    for (var n = row; n; n = n.parentElement) {
+      out.push(Math.max(0, n.scrollWidth - n.clientWidth));
+      if (n === box) break;
+    }
+    return out;
+  }
+  // Too narrow: the bar got squeezed or put onto a line of its own, or something
+  // between its row and the composer's box now overflows. The row itself may just
+  // grow. What overflows without the bar is not the bar's fault.
+  function cramped(rec, anchor, box) {
     var bar = rec.el, row = bar.parentElement;
     if (bar.scrollWidth > bar.clientWidth + 1) return true;
     if (bar.offsetTop + bar.offsetHeight <= anchor.offsetTop) return true;
-    return row.scrollWidth - row.clientWidth > before + 1;
+    var now = overflows(row, box);
+    if (!now.some(function (v) { return v > 1; })) return false;
+    bar.style.display = "none";
+    var without = overflows(row, box);
+    bar.style.display = "";
+    return now.some(function (v, i) { return v > without[i] + 1; });
   }
   // "inline" first shortens the labels, then falls back to "above" while the row
-  // is still too narrow. Both come back once the composer is clearly wider.
+  // is still too narrow. Both come back once the composer is clearly wider. Upstream
+  // makes room in that row by shortening its own labels, but only a moment later (50
+  // ms, measured), so a row counts as too narrow when the next scan finds it so too.
+  // A decision stands until the bar, the model button's text or the width changes:
+  // measuring forces a layout, and a streaming answer causes many scans.
   function fit(rec) {
     if (opts.position !== "inline") { placeAbove(rec); return; }
     var box = composerOf(rec.trigger);
     var width = box ? box.clientWidth : 0;
     if (rec.failWidth && width < rec.failWidth + REFIT_SLACK) { placeAbove(rec); return; }
     rec.failWidth = 0;
-    var anchor = inlineAnchor(rec.trigger, rec.el);
+    var key = width + "|" + rec.trigger.textContent + "|" + rec.signature, at = rec.anchor;
+    if (rec.fitted === key && at && at.isConnected && at.contains(rec.trigger) && rec.el.nextSibling === at) return;
+    if (rec.trying !== key) { rec.trying = key; rec.looks = 0; }
+    var anchor = rec.anchor = inlineAnchor(rec.trigger, rec.el);
     if (!anchor) {
       warn("inline-no-row", "no horizontal row around the model button, showing the bar above");
       placeAbove(rec);
@@ -552,21 +696,21 @@
       setCompact(rec.el, false);
       rec.compactWidth = 0;
     }
-    // The row's own overflow, measured without the bar, is not the bar's fault.
-    if (rec.el.parentNode !== anchor.parentNode) {
-      rec.rowOverflow = Math.max(0, anchor.parentNode.scrollWidth - anchor.parentNode.clientWidth);
-    }
     insert(rec, anchor, "inline");
-    if (cramped(rec, anchor, rec.rowOverflow || 0)) {
+    if (!cramped(rec, anchor, box)) { rec.fitted = key; rec.looks = 0; return; }
+    rec.fitted = "";
+    if (++rec.looks < 2) { schedule(); return; }
+    if (!rec.compactWidth) {
       setCompact(rec.el, true);
       rec.compactWidth = width || 1;
-      if (cramped(rec, anchor, rec.rowOverflow || 0)) {
-        warn("inline-narrow", "no room next to the model button (bar " + rec.el.scrollWidth +
-          "px, composer " + width + "px), showing it above");
-        rec.failWidth = width || 1;
-        placeAbove(rec);
-      }
+      rec.looks = 1; // the next scan is the second look at the short labels
+      schedule();
+      return;
     }
+    warn("inline-narrow", "no room next to the model button (bar " + rec.el.scrollWidth +
+      "px, composer " + width + "px), showing it above");
+    rec.failWidth = width || 1;
+    placeAbove(rec);
   }
 
   // --- the floating panel ------------------------------------------------------
@@ -635,7 +779,7 @@
     var shown = favs;
     if (collapsed) {
       var active = favs.filter(function (f) { return isActive(props, f, favs); });
-      shown = active.length ? [active[0]] : [favs[0]];
+      shown = active.length ? [active[0]] : favs.filter(function (f) { return !isLayout(f.kind); }).slice(0, 1);
     }
     fill(floating.el, props, trigger, shown);
     var grip = control("cdb-mf-grip", "::", "Drag to move, double-click to reset");
@@ -665,11 +809,19 @@
     if (removed) return;
     var triggers = CODE_ROUTE.test(currentPath()) ? composerTriggers() : [];
     var usable = [], found = [];
+    var readable = 0;
     triggers.forEach(function (t) {
       var props = selectorProps(t);
-      if (props) { usable.push(t); found.push(props); }
+      if (!props) return;
+      readable++;
+      if (isComposer(t)) { usable.push(t); found.push(props); }
     });
-    if (triggers.length && !usable.length) {
+    if (readable && !usable.length) {
+      if (++strangers >= MISSES_BEFORE_WARN) warn("no-composer", "no model selector here belongs to a session composer (no savedModel props above it)");
+    } else {
+      strangers = 0;
+    }
+    if (triggers.length && !readable) {
       if (++misses >= MISSES_BEFORE_WARN) warn("no-props", "the model selector carries no catalog/state/onStateChange props");
     } else {
       misses = 0;
@@ -706,6 +858,7 @@
         rec.signature = sig;
         rec.failWidth = 0;
         rec.compactWidth = 0;
+        rec.fitted = rec.trying = "";
         rec.el.classList.remove("cdb-mf-compact");
         fill(rec.el, props, trigger, favs);
       }
@@ -726,15 +879,19 @@
     }
   }
 
-  // A press inside the bar that lands on something else: name what is on top.
+  // A press on a button of the bar that lands on something else: name what is on
+  // top. The rest of the bar lets the mouse through on purpose, and a dialog or a
+  // menu may lie over it.
   function onPress(ev) {
+    if (pending && !asking(pending)) pending.pressed = true;
     var el = ev.target;
-    if (!el || !el.closest || el.closest("[" + ATTR + "]")) return;
-    var hit = Array.prototype.some.call(document.querySelectorAll("[" + ATTR + "]"), function (bar) {
-      var r = bar.getBoundingClientRect();
+    if (pending && pending.trigger.contains(el)) pending.ended = true;
+    if (!el || !el.closest || el.closest("[" + ATTR + "]") || el.closest(LAYER)) return;
+    var hit = Array.prototype.some.call(document.querySelectorAll("[" + ATTR + "] button"), function (b) {
+      var r = b.getBoundingClientRect();
       return ev.clientX >= r.left && ev.clientX < r.right && ev.clientY >= r.top && ev.clientY < r.bottom;
     });
-    if (hit) {
+    if (hit && !openDialogs(DIALOG).length) {
       warn("covered", "a press on the bar went to <" + el.tagName.toLowerCase() + "> " +
         String(el.getAttribute("data-testid") || "") + " " + String(el.getAttribute("class") || "").slice(0, 160));
     }
@@ -756,6 +913,8 @@
   function onResize() { schedule(); clampFloat(); }
   function stop() {
     removed = true;
+    clicks++; // drops a pick under way
+    pending = null;
     if (observer) { observer.disconnect(); observer = null; }
     window.removeEventListener("resize", onResize);
     document.removeEventListener("focusin", schedule);

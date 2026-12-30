@@ -4627,6 +4627,7 @@
       sentence: "Switches the Code tab's model with one click, from buttons next to the message input.",
       details: [
         "The buttons sit above the message input, next to the model button or in a movable panel. Besides models, the list can hold effort levels, an Ultracode switch, dividers and line breaks.",
+        "A click does what a pick in Claude's own model menu does, so the model also becomes the default for new sessions.",
         "Off leaves only Claude's own model menu."
       ],
       keywords: "model favorites favourites quick switch picker opus sonnet haiku fable effort floating",
@@ -4635,7 +4636,9 @@
       isOn: function (r) { return r.enabled === true; },
       writeArg: function (on) { return on; },
       errorPrefix: "Could not change model favorites: ",
-      toast: function (on) { return on ? "Model favorites added to the Code tab" : "Model favorites removed"; }
+      toast: function (on) { return on ? "Model favorites added to the Code tab" : "Model favorites removed"; },
+      hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
+      settled: function () { refresh(); }
     });
     if (!row || typeof api.modelFavoritesViewSet !== "function") return row;
     // Like the Jira row: the settings stay folded behind a button before the switch.
@@ -4651,29 +4654,53 @@
       open.textContent = word;
       open.setAttribute("aria-label", word + ": Model favorites");
       open.setAttribute("aria-expanded", String(on));
+      if (on) refresh();
     }
-    setOpen(false);
     var box = config.appendChild(el("div", "cdbx-mf-options"));
-    api.modelFavoritesRead().then(function (res) {
-      if (!failed(res)) drawModelFavorites(box, res);
-    }, function () {});
+    setOpen(false);
+    // The bar stores the model list a moment after it is first drawn, which can be
+    // while this panel is open: look again for a few seconds as long as it is empty.
+    var timer = 0;
+    function refresh(tries) {
+      window.clearTimeout(timer);
+      if (!config || config.hidden) return;
+      var left = tries === undefined ? 12 : tries;
+      if (tries === undefined || modelFavoritesCatalog().length) {
+        api.modelFavoritesRead().then(function (res) {
+          if (!failed(res)) drawModelFavorites(box, res);
+        }, function () {});
+      }
+      if (left > 0 && !modelFavoritesCatalog().length) {
+        timer = window.setTimeout(function () { if (box.isConnected) refresh(left - 1); }, 500);
+      }
+    }
     return row;
   }
 
   function modelFavoritesCatalog() {
     try {
       var list = JSON.parse(window.localStorage.getItem("cdbModelFavoritesCatalog") || "[]");
-      return Array.isArray(list) ? list : [];
+      // The rows upstream's own menu lists, as the page script stores them.
+      return !Array.isArray(list) ? [] : list.filter(function (m) {
+        return m && m.id && m.id !== "default" && m.id !== "__default" &&
+          (!m.section || m.section === "main" || m.section === "overflow");
+      });
     } catch (e) { return []; }
   }
 
-  // A model's name splits into its family and the version chosen beside it.
+  // A model's name splits into its family and the version chosen beside it. Only a
+  // plain "Opus 5.6" or "Claude Opus 5.6" does: a custom model that has a family's
+  // name in its own is offered as it is. `long` rows end in a translated "1M".
+  // familyOf() in the page script agrees.
   var MODEL_FAMILIES = ["Opus", "Sonnet", "Fable", "Haiku"];
-  function modelFavoritesFamily(name) {
-    return MODEL_FAMILIES.filter(function (f) { return new RegExp("\\b" + f + "\\b", "i").test(name); })[0] || "";
+  function modelFavoritesFamily(m) {
+    var name = m.long ? m.name.replace(/\s1\s?[^\s\d.]+$/, "") : m.name;
+    return MODEL_FAMILIES.filter(function (f) {
+      return new RegExp("^(?:Claude )?" + f + " \\d+(?:\\.\\d+)*$", "i").test(name);
+    })[0] || "";
   }
-  function modelFavoritesVersion(name) {
-    return name.replace(new RegExp("\\b(?:Claude|" + modelFavoritesFamily(name) + ")\\b", "gi"), "").trim() || name;
+  function modelFavoritesVersion(m) {
+    return m.name.replace(new RegExp("\\b(?:Claude|" + modelFavoritesFamily(m) + ")\\b", "gi"), "").trim() || m.name;
   }
 
   // { "latest:opus": the newest Opus, named "Opus latest (Opus 5.6)", ... }
@@ -4682,11 +4709,11 @@
     MODEL_FAMILIES.forEach(function (family) {
       var best = null, version = null;
       catalog.forEach(function (m) {
-        if (m.section === "deprecated" || m.disabled || modelFavoritesFamily(m.name) !== family) return;
+        if (m.disabled || modelFavoritesFamily(m) !== family) return;
         var v = (/\d+(?:\.\d+)*/.exec(m.name) || ["0"])[0].split(".").map(Number);
         var d = 0;
         for (var i = 0; best && !d && i < Math.max(v.length, version.length); i++) d = (v[i] || 0) - (version[i] || 0);
-        if (!best || d > 0) { best = m; version = v; }
+        if (!best || d > 0 || (!d && best.long && !m.long)) { best = m; version = v; }
       });
       if (best) out["latest:" + family.toLowerCase()] = {
         name: family + " latest (" + best.name + ")", version: "Latest",
@@ -4707,9 +4734,9 @@
       }
       return 0;
     }
-    var list = catalog.filter(function (m) { return modelFavoritesFamily(m.name) === family; })
+    var list = catalog.filter(function (m) { return modelFavoritesFamily(m) === family; })
       .sort(byVersion).map(function (m) {
-        return [m.id, modelFavoritesVersion(m.name) + (m.disabled ? " (unavailable)" : "")];
+        return [m.id, modelFavoritesVersion(m) + (m.disabled ? " (unavailable)" : "")];
       });
     var newest = latest["latest:" + family.toLowerCase()];
     if (newest) list.push(["latest:" + family.toLowerCase(), newest.version]);
@@ -4724,7 +4751,7 @@
       var versions = modelFavoritesVersions(catalog, latest, family);
       if (versions.length) out.push([versions[versions.length - 1][0], family]);
     });
-    catalog.forEach(function (m) { if (!modelFavoritesFamily(m.name)) out.push([m.id, m.name]); });
+    catalog.forEach(function (m) { if (!modelFavoritesFamily(m)) out.push([m.id, m.name]); });
     return out;
   }
 
@@ -4897,12 +4924,16 @@
       var model = modelOf(it.id) || { name: it.id, efforts: [] };
       var d = el("div", "cdbx-mf-line cdbx-mf-item");
       d.appendChild(grip(it, d, model.name));
-      var family = isExtra(it.id) ? "" : model.family || modelFavoritesFamily(model.name);
+      var family = isExtra(it.id) ? "" : model.family || modelFavoritesFamily(model);
       d.appendChild(el("span", "cdbx-mf-label", family || model.name + (model.disabled ? " (unavailable)" : "")));
       if (model.reason) d.title = model.reason;
       var version = el("span"), effort = el("span");
-      d.appendChild(version);
-      d.appendChild(effort);
+      if (it.id === "ultracode" || it.id.indexOf("effort:") === 0) {
+        d.appendChild(el("span", "cdbx-mf-note", "Shown only while the current model offers it"));
+      } else {
+        d.appendChild(version);
+        d.appendChild(effort);
+      }
       if (family) {
         version.appendChild(select("Version of " + family, it.id, modelFavoritesVersions(catalog, latest, family), function (id) {
           it.id = id;
@@ -4922,6 +4953,7 @@
     }
     function draw() {
       box.textContent = "";
+      if (locked) box.appendChild(lockLine());
       box.appendChild(line("Position", select("Position of the favorites", view.position, [
         ["above", "Above the message input"],
         ["inline", "Next to the model button"],
@@ -4949,7 +4981,7 @@
       var all = view.mode !== "selected";
       if (!catalog.length) {
         box.appendChild(el("div", null,
-          "The model list appears here once the bar has been shown on the Code tab. Switch it on, open a Code session and come back."));
+          "The model list appears here once the bar has been shown on the Code tab. Switch it on and open the Code tab."));
         return;
       }
       // With all models shown, the list holds the other buttons only.

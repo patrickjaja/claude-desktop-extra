@@ -7,10 +7,12 @@
   min-width: 0;
   font-size: 12px;
   line-height: 16px;
-  /* The start page has layers around the composer that would take the mouse. */
+  /* The start page has layers around the composer that would take the mouse from
+     the buttons. The bar is as wide as the composer and can cover upstream's own
+     controls (the mascot), so everything but its buttons lets the mouse through. */
   position: relative;
   z-index: 1;
-  pointer-events: auto;
+  pointer-events: none;
   -webkit-app-region: no-drag;
 }
 .cdb-mf-above {
@@ -48,6 +50,8 @@
 }
 .cdb-mf-float {
   position: fixed;
+  /* A solid panel: nothing under it takes the mouse. */
+  pointer-events: auto;
   right: 16px;
   bottom: 140px;
   z-index: 40;
@@ -61,6 +65,7 @@
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
 }
 .cdb-mf button {
+  pointer-events: auto;
   flex: 0 0 auto;
   white-space: nowrap;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);

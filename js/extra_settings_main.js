@@ -7514,6 +7514,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "the Sessions sidebar row is Linux only" }; };
       } else if (ch.indexOf("cdb-system-info:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "System info in the side panel is Linux only" }; };
+      } else if (ch.indexOf("cdb-model-favorites:") === 0) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "the model favorites bar is Linux only" }; };
       }
     });
   }

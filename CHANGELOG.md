@@ -52,9 +52,6 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 - **While Quick write's helper has not answered, a key row says "Not known yet"** instead of naming a key of Anthropic's menus as the default. A helper that cannot be started is named as the reason, with `claude-desktop --diagnose`, and after Quick write gave up on its helper a line says so and what to do.
 - **A click on another field while a refusal message is showing is no longer lost.** A refusal under a key row goes away when you leave the field, and the page keeps its place after a key is stored or reset.
-### Model favorites on the Code tab
-
-- **Switch models with one click:** a new community switch, **Model favorites**, puts a button per model above the message input, next to the model button, or in a movable panel. Single effort levels and an Ultracode on/off button can be added to the same bar, with dividers and line breaks to arrange it. It starts with the newest Opus, Sonnet, Fable and Haiku; show all models instead, or build your own list in your order, with a fixed effort per entry (the same model can appear once per effort) and "latest" entries that follow the newest Opus or Sonnet. A grayed-out model says why on hover. The bar above the input uses the full width; **Keep room for Clawd** leaves the mascot free instead. Off by default.
 
 ### Quick write on niri (thanks @kevclark, #417)
 
@@ -70,6 +67,12 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **`claude-desktop --diagnose` has a "Quick write microphone" line** for the library and the sound service, and lists what is missing under "Problems found" when Dictate anywhere is on ([troubleshooting](docs/troubleshooting.md#quick-write-says-microphone-unavailable)).
 - **On NixOS, `claude-desktop --diagnose` and `--reset-screen-sharing` no longer print "compgen: command not found".** A bridge that exists only through a `*_BRIDGE_BIN` variable is listed by them again.
 - **A build stops when Anthropic's audio module starts or stops opening a library at run time,** so it gets a packaging decision before a release.
+
+### Model favorites on the Code tab (thanks @Spider19996, #421)
+
+- **Switch the model with one click:** a button per favorite model above the message input, next to the model button or in a movable panel. Switch: Settings -> Extra -> Community -> Code -> **Model favorites**, off by default ([details](docs/model-favorites.md)).
+- **Your own list:** it starts with the newest Opus, Sonnet, Fable and Haiku. Under **Configure**, show all models or build a list in your order, with a fixed effort per entry, "latest" entries that follow the newest model of a family, effort levels, Ultracode, dividers and line breaks.
+- **A click is the same as a pick in Claude's own model menu:** the model becomes the default for new sessions, and an effort is saved as the default where Claude's menu would save it too (not Max, and not in a session that runs another model than your default). In a running session Claude may ask "Switch model?" first; a fixed effort follows once you confirm.
 
 ## 2026-12-29
 

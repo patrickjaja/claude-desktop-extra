@@ -360,6 +360,7 @@ async function run(kind, opts) {
 const VALUES = {
   activeTheme: "nord", themeOverlay: "matugen", activeBackdrop: "honu-lagoon", customCss: "a{}", transparentChatComposer: true, frostedReplyField: true,
   themeWatch: false, sidebarSessions: true, sidebarSessionsPinned: false, systemInfo: true, systemInfoTempUnit: "C", filesQuickOpen: true,
+  modelFavorites: true, modelFavoritesView: { position: "inline", mode: "selected", items: [{ id: "latest:opus" }] },
   transcriptLimits: true, transcriptLimitsMainMiB: 512, transcriptLimitsSubagentMiB: 384, codeSessionInstructions: "Be brief.",
   codeSessionInstructionsMaxChars: 60000, sessionStartAlwaysAllow: true, jiraTracker: true, autoFixTrustedAuthors: ["github.com/a"],
   autoFixMergeReady: true, autoArchiveMergeDelayMinutes: 15, noWindowControls: true, nativeTitlebar: true, windowTransparency: true,

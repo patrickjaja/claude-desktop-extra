@@ -1086,6 +1086,47 @@ async function featuresPanel(featuresItem) {
     ok(hidden(p, "Sessions in the sidebar"), "win32: hides");
     window.__sidebarSessionsState = undefined;
   }
+  // Model favorites: the Configure panel
+  {
+    const KEY = "cdbModelFavoritesCatalog", NOTE = "The model list appears here", eff = [{ id: "high", name: "High" }];
+    const MODELS = [{ id: "o", name: "Opus 5.6", section: "main", efforts: eff }, { id: "p", name: "Claude Opus 4.6", section: "overflow", efforts: eff },
+      { id: "h", name: "Anthropic: Haiku 5.5", section: "main", efforts: [] }, { id: "l", name: "Opus 9", section: "legacy", efforts: [] },
+      { id: "__default", name: "Default", section: "main", efforts: [] }];
+    const conf = function (p) { return p.querySelector("#cdbx-model-favorites-config"); };
+    const fold = function (p) { return p.querySelector('button[aria-controls="cdbx-model-favorites-config"]'); };
+    localStorage.removeItem(KEY);
+    window.__modelFavState = { items: [{ id: "latest:opus" }, { id: "effort:high" }, { id: "ultracode" }] };
+    let p = await open(80);
+    fold(p).click(); await sleep(40);
+    ok(conf(p).textContent.includes(NOTE) && conf(p).textContent.includes("open the Code tab") && !conf(p).querySelector(".cdbx-lock"), "Model favorites: no model list yet, and the panel says what to do");
+    window.__modelFavOnSet = function () { setTimeout(function () { localStorage.setItem(KEY, JSON.stringify(MODELS)); }, 200); };
+    p.querySelector('.cdbx-switch[aria-label="Model favorites"]').click(); await sleep(1200);
+    ok(!conf(p).textContent.includes(NOTE) && conf(p).querySelectorAll(".cdbx-mf-item").length === 3, "the open panel fills once the bar has stored the list");
+    const add = Array.from(conf(p).querySelector('select[aria-label="Add model"]').options).map(function (o) { return o.textContent; }).join("|");
+    ok(add === "+ Add model|Opus|Anthropic: Haiku 5.5", "a custom model is offered by its full name, no legacy or default row: " + add);
+    const vers = Array.from(conf(p).querySelector('select[aria-label="Version of Opus"]').options).map(function (o) { return o.textContent; }).join("|");
+    ok(vers === "4.6|5.6|Latest", "the versions of a family: " + vers);
+    ok(conf(p).querySelectorAll(".cdbx-mf-note").length === 2, "effort and Ultracode entries say when they are shown");
+    fold(p).click(); localStorage.setItem(KEY, JSON.stringify(MODELS.slice(0, 1))); fold(p).click(); await sleep(40);
+    ok(conf(p).querySelector('select[aria-label="Version of Opus"]').options.length === 2, "opening the panel reads the list again");
+    window.__modelFavState = { viewLockedByJsonc: true };
+    p = await open(80);
+    fold(p).click(); await sleep(40);
+    ok(!!conf(p).querySelector(".cdbx-lock") && conf(p).querySelector('select[aria-label="Position of the favorites"]').disabled &&
+      !p.querySelector('.cdbx-switch[aria-label="Model favorites"]').disabled, "only the view in the .jsonc: the panel says so, the switch works");
+    localStorage.setItem(KEY, JSON.stringify([{ id: "o1", name: "Opus 5.6 1M", long: true, efforts: [] }, { id: "o0", name: "Opus 5.6", efforts: [] },
+      { id: "s1", name: "Sonnet 5.6 1\u00a0jt", long: true, efforts: [] }, { id: "s0", name: "Sonnet 4.6", efforts: [] }, { id: "c", name: "Haiku 5.5 1M", efforts: [] }]));
+    window.__modelFavState = { items: [{ id: "latest:opus" }, { id: "latest:sonnet" }] };
+    p = await open(80);
+    fold(p).click(); await sleep(40);
+    const opts = function (label) { return Array.from(conf(p).querySelector('select[aria-label="' + label + '"]').options).map(function (o) { return o.textContent; }).join("|"); };
+    ok(opts("Version of Opus") === "5.6 1M|5.6|Latest" && opts("Version of Sonnet") === "4.6|5.6 1\u00a0jt|Latest", "1M rows belong to their family: " + opts("Version of Opus") + " / " + opts("Version of Sonnet"));
+    ok(opts("Add model") === "+ Add model|Opus|Sonnet|Haiku 5.5 1M", "a name that only ends in 1M does not: " + opts("Add model"));
+    window.__modelFavState = { ok: false, error: "the model favorites bar is Linux only" };
+    p = await open(80);
+    ok(hidden(p, "Model favorites"), "win32: hides");
+    window.__modelFavState = undefined; window.__modelFavOnSet = undefined; localStorage.removeItem(KEY);
+  }
   // System info and its temperature unit
   {
     const unitSel = 'select[aria-label="Temperature unit"]';
@@ -6673,8 +6714,8 @@ window.cdbExtra = {
   githubAlertIconsSet: function (on) { window.__ghIconsCalls = (window.__ghIconsCalls || []).concat([on]); window.__ghIconsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
   sidebarSessionsRead: function () { return Promise.resolve(window.__sidebarSessionsState || { ok: true, enabled: !!window.__sidebarSessionsOn, lockedByJsonc: null }); },
   sidebarSessionsSet: function (on) { window.__sidebarSessionsCalls = (window.__sidebarSessionsCalls || []).concat([on]); window.__sidebarSessionsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
-  modelFavoritesRead: function () { return Promise.resolve({ ok: true, enabled: false, position: "above", mode: "selected", items: [] }); },
-  modelFavoritesSet: function () { return Promise.resolve({ ok: true }); },
+  modelFavoritesRead: function () { return Promise.resolve(Object.assign({ ok: true, enabled: false, position: "above", mode: "selected", items: [] }, window.__modelFavState)); },
+  modelFavoritesSet: function () { if (window.__modelFavOnSet) window.__modelFavOnSet(); return Promise.resolve({ ok: true }); },
   modelFavoritesViewSet: function () { return Promise.resolve({ ok: true }); },
   systemInfoRead: function () { return Promise.resolve(window.__sysInfoState || { ok: true, enabled: !!window.__sysInfoOn, lockedByJsonc: null }); },
   systemInfoSet: function (on) { window.__sysInfoCalls = (window.__sysInfoCalls || []).concat([on]); window.__sysInfoOn = on; return Promise.resolve({ ok: true, enabled: on }); },

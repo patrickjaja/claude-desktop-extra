@@ -1326,6 +1326,11 @@ html body :where(.cdbx-frame) :is(h1, h3, h4, p, ul, dl, dt, dd, pre, details, s
   min-width: 130px;
   opacity: 0.66;
 }
+.cdbx-mf-note {
+  grid-column: span 2;
+  align-self: center;
+  opacity: 0.66;
+}
 .cdbx-mf-item .cdbx-mf-label {
   min-width: 0;
   padding-right: 8px;
