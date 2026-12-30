@@ -355,6 +355,7 @@ async function main() {
       ["GNOME on NixOS, a build that is not from the flake", { XDG_CURRENT_DESKTOP: "GNOME", GNOME_PORTAL_BRIDGE_BIN: BRIDGE }, { __cuBridgeFail: { "gnome-portal-bridge": { cause: "exec failed" } } }, nix, { nixos: true }],
       ["GNOME on NixOS without the bridge file", { XDG_CURRENT_DESKTOP: "GNOME" }, {}, /^gnome-portal-bridge not found$/, { nixos: true }],
       ["niri, the switch off", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, all, /^Quick write on niri is not switched on in this build yet$/, { niri: false }],
+      ["niri, bridge cannot run", { XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, { __cuWlrootsBridgeBin: undefined, __cuBridgeFail: { "wlroots-bridge": { cause: "exit 1" } } }, /^wlroots-bridge cannot run \(exit 1\)$/],
       ["COSMIC", { XDG_CURRENT_DESKTOP: "COSMIC" }, all, /^Quick write has no support for this Wayland desktop \(cosmic\)$/],
       ["river", { XDG_CURRENT_DESKTOP: "river" }, all, /no support for this Wayland desktop \(river\)$/],
       ["a desktop without a name", {}, all, /^Quick write has no support for this Wayland desktop$/],
@@ -369,6 +370,8 @@ async function main() {
       eq(label + ": refused", [x.qw.native(x.native), await x.qw.available(), (await x.qw.recheck()).usable, said.provided, x.kids.length], [null, false, false, false, 0]);
       ok(why.test(said.reason), "... and says why", said.reason);
       eq("... left to upstream", [x.qw.provides(), said.upstream, x.qw.clipboard(x.electron) === x.electron.clipboard], [false, /GNOME|KDE/.test(label), true]);
+      // Only a helper that is missing or does not run is told apart from a desktop we do not serve.
+      eq("... helperBroken", said.helperBroken, /bridge file|cannot run|not from the flake/.test(label));
     }
     // The release switch for sway, both ways (the default serves it: everything below).
     const off = await world({ start: false, sway: false });

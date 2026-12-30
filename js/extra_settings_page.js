@@ -7326,6 +7326,16 @@
     };
   }
 
+  // A press of the mouse takes the focus before its click. A message that goes away
+  // on that blur moves the page under the pointer, and the click is lost.
+  var mouseHeld = false;
+  document.addEventListener("mousedown", function () { mouseHeld = true; }, true);
+  document.addEventListener("mouseup", function () { mouseHeld = false; }, true);
+  function afterPress(fn) {
+    if (!mouseHeld) { fn(); return; }
+    document.addEventListener("mouseup", fn, { capture: true, once: true });
+  }
+
   function holdRow(item, hk, notifyRecording, redraw) {
     var row = el("div", "cdbx-row cdbx-sc-row cdbx-sc-hold");
     row.setAttribute("data-sc-action", "hold-" + item.id);
@@ -7774,10 +7784,11 @@
         });
         pill.addEventListener("blur", function () {
           stopRecording();
-          if (!busy) {
+          if (!busy) afterPress(function () {
+            if (recording || busy) return;
             pill.classList.remove("cdbx-sc-bad");
             feedback.style.display = "none";
-          }
+          });
         });
         pill.addEventListener("keydown", function (ev) {
           if (act.locked || recording) return;

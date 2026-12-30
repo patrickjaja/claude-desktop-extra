@@ -1785,7 +1785,11 @@
     };
     // The helper's own keys (niri), and none can be held before its step is done.
     var stepFirst = ours && enabled && !!hk.classes && !hk.confirm && !!hk.defaults && !!st.caps && st.caps.keys === "none" && stepForKeys(st);
-    if (!ours && !theirs) { out.line = "Quick write is not available on this desktop." + (out.stored ? " Your own keys for other desktops are kept. Reset all shortcuts removes them." : ""); return out; }
+    if (!ours && !theirs) {
+      out.line = (st.helperBroken ? "Quick write's helper could not be started, so there are no keys to set. Run claude-desktop --diagnose in a terminal to see why." : "Quick write is not available on this desktop.") +
+        (out.stored ? " Your own keys " + (st.helperBroken ? "" : "for other desktops ") + "are kept. Reset all shortcuts removes them." : "");
+      return out;
+    }
     if (theirs) {
       out.line = "Anthropic's version runs here. Change its keys in " + HOLD_WHERE + "." +
         (st.choice ? " To use your own keys, switch to Claude Desktop Extra's version there." : "");
@@ -1807,6 +1811,9 @@
       var defName = hk.defaults && hk.defaults[role.id];
       if (draft) label = draft.empty ? holdLabel(defName) : draft.label;
       var isOwn = r.source === "own", off = r.source === "off";
+      // Our helper has not answered: its defaults may differ from the menus' keys.
+      var unknown = ours && !st.caps && !off;
+      if (unknown) label = "Not known yet";
       var never = mine.key ? holdRefusal(mine.key) : "";
       // GNOME: no key at all is set for the mode, whatever the row names. Without a
       // refusal (Quick write was turned off and on) the helper's caps tell it.
@@ -1818,6 +1825,7 @@
       else if (isOwn && hk.confirm && r.bound && mine.key && r.code !== "pending" && !(p.ok && p.name === mine.key.name)) {
         notes.push("Your key " + mine.key.label + " is not set on " + desktop + ", so " + label + " counts here. To use it here too, record it again and click Apply.");
       } else notes.push(isOwn ? "Your own key." : role.description);
+      if (unknown) notes.push("The key is shown once Quick write has started.");
       // KDE that passes no keys on, for one: the menus' keys cannot be held at all.
       var stuck = ours && !!hk.classes && !off && !draft && r.source === "dropdown" && p.ok && !p.empty && !canHold(hk, p);
       if (!off && !draft) { if (stuck) dead++; else live++; }
@@ -1860,7 +1868,7 @@
       return {
         // clash: another mode has this default as its own key. idle: nothing takes it now.
         clash: preset && r.code === "same-key", idle: preset && !enabled,
-        id: role.id, title: role.title, key: label || "Not set", isDefault: !off && !draft && !isOwn && (!r.label || r.key === defName), own: !!mine.key, draft: !!draft,
+        id: role.id, title: role.title, key: label || "Not set", isDefault: !off && !draft && !unknown && !isOwn && (!r.label || r.key === defName), own: !!mine.key, draft: !!draft,
         locked: mine.locked, editable: out.editable && !mine.locked && !out.asking,
         // Something to go back from: an own key, also one that does not count here, or
         // one picked in GNOME's window.
