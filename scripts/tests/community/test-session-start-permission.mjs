@@ -57,7 +57,7 @@ function install(userData, platform = "linux", extraElectron = {}) {
     ...extraElectron
   };
   const context = vm.createContext({ console, URL, setTimeout, clearTimeout, Buffer,
-    process: { platform, env: {}, resourcesPath: dir },
+    process: { platform, env: {}, resourcesPath: dir, uptime: () => process.uptime() },
     require: name => name === "electron" ? electron : require(name)
   });
   vm.runInContext(guard, context);

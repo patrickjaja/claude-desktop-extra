@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { checkStripper, stripperIn } from "../lib/settings-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 let pass = 0, fail = 0;
@@ -149,6 +150,16 @@ ok(calls[1][1] === "Answer in Portuguese." && calls[2][1] === null && calls[3][1
      "KVM access, icon and open-settings hit their fixed channels with no argument: " + JSON.stringify(calls));
 }
 {
+  // "Set up" on Cowork (Linux): no part, no verb, no confirmation from the page.
+  // Main finds out what is missing and asks; a call that carries anything stops here.
+  calls.length = 0;
+  api.cuStatusSetup();
+  ok(JSON.stringify(calls) === '[["cdb-cu-status:setup"]]', "Set up hits its fixed channel with no argument: " + JSON.stringify(calls));
+  calls.length = 0;
+  const refused = await Promise.all([api.cuStatusSetup(["tpm"]), api.cuStatusSetup("tpm", "kvm"), api.cuStatusSetup({ confirmed: true }), api.cuStatusSetup(undefined)]);
+  ok(calls.length === 0 && refused.every((r) => r.ok === false && r.code === "bad-call"), "and refuses a call that brings one: " + JSON.stringify(refused[0]));
+}
+{
   calls.length = 0;
   api.themesBackdrop(); api.themesBackdrops(); api.themesSetBackdrop("honu-lagoon"); api.themesSetBackdrop(null);
   ok(JSON.stringify(calls) === '[["cdb-themes:backdrop"],["cdb-themes:backdrops"],["cdb-themes:set-backdrop","honu-lagoon"],["cdb-themes:set-backdrop",""]]',
@@ -222,6 +233,21 @@ ok(JSON.stringify(calls) === '[["cdb-jira:sidebar-read"],["cdb-jira:sidebar-set"
   ok(JSON.stringify(calls[1]) === '["cdb-deploy:ollama"]', "deployOllama hits its fixed channel with NO argument, whatever the page passes: " + JSON.stringify(calls[1]));
   ok(d.ollama && d.ollama.version === "0.40.22" && d.ollama.models[0].context === 4096, "and its answer reaches the page whole");
   delete replies["cdb-cm:provider-test"]; delete replies["cdb-deploy:ollama"];
+}
+{
+  // Page reset: a known page and the preview's token, nothing else, reach main.
+  calls.length = 0;
+  const T = "0123456789abcdef0123456789abcdef";
+  for (const k of ["themes", "features", "cu", "models", "shortcuts", "flags", "all"]) api.resetPreview(k, { confirmed: true });
+  ok(JSON.stringify(calls) === JSON.stringify(["themes", "features", "cu", "models", "shortcuts", "flags", "all"].map((k) => ["cdb-extra:reset-preview", k])),
+     "resetPreview forwards a known page only: " + JSON.stringify(calls));
+  calls.length = 0;
+  api.resetApply("all", T, { confirmed: true }, true);
+  ok(JSON.stringify(calls) === JSON.stringify([["cdb-extra:reset", "all", T]]), "resetApply forwards page and token, any further argument is dropped: " + JSON.stringify(calls));
+  calls.length = 0;
+  const bad = await Promise.all([api.resetPreview("deploy"), api.resetPreview("cowork"), api.resetPreview("__proto__"), api.resetPreview(["all"]), api.resetPreview(),
+    api.resetApply("deploy", T), api.resetApply("all"), api.resetApply("all", T + "0"), api.resetApply("all", T.toUpperCase()), api.resetApply("all", [T]), api.resetApply("all", T + "\n")]);
+  ok(calls.length === 0 && bad.every((r) => r.ok === false && !!r.error), "an unknown page or a malformed token is refused in the bridge: " + JSON.stringify(calls));
 }
 ok(typeof api.invoke !== "function" && typeof api.send !== "function", "no generic passthrough to arbitrary channels");
 
@@ -412,7 +438,7 @@ ok(JSON.stringify(calls) === '[["cdb-cu-wlr:read"],["cdb-cu-wlr:set",false],["cd
   const handlers = {};
   const electron = { app: { getPath: () => base, on: () => {}, once: () => {} }, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } } };
   const msb = { require: (m) => (m === "electron" ? electron : nodeRequire(m)),
-    process: { platform: "linux", env: {}, pid: process.pid }, console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, Buffer, URL };
+    process: { platform: "linux", env: {}, pid: process.pid, uptime: () => process.uptime() }, console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, Buffer, URL };
   msb.globalThis = msb;
   msb.__cdbDiag = () => {};
   const mctx = vm.createContext(msb);
@@ -463,7 +489,7 @@ ok(JSON.stringify(calls) === '[["cdb-cu-wlr:read"],["cdb-cu-wlr:set",false],["cd
   const handlers = {};
   const profile = mkdtempSync(join(tmpdir(), "cdb-wlr-win-"));
   const electron = { app: { getPath: () => profile, on: () => {}, once: () => {} }, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } } };
-  const sb = { require: (m) => (m === "electron" ? electron : nodeRequire(m)), process: { platform: "win32", env: {}, pid: process.pid },
+  const sb = { require: (m) => (m === "electron" ? electron : nodeRequire(m)), process: { platform: "win32", env: {}, pid: process.pid, uptime: () => process.uptime() },
     console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, Buffer, URL };
   sb.globalThis = sb;
   sb.__cdbDiag = () => {};
@@ -478,6 +504,8 @@ ok(JSON.stringify(calls) === '[["cdb-cu-wlr:read"],["cdb-cu-wlr:set",false],["cd
   ok(!readdirSync(profile).some((f) => /claude-desktop-extra/.test(f)), "win32: nothing written");
   rmSync(profile, { recursive: true, force: true });
 }
+
+checkStripper(ok, "__cdbEx_cuWlrStrip", stripperIn(readFileSync(join(ROOT, "js", "extra_settings_main.js"), "utf8"), "__cdbEx_cuWlrStrip"));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

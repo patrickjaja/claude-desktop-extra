@@ -381,14 +381,18 @@ stdenvNoCC.mkDerivation {
     # vhost_vsock modules-load file and cdb-kvm-access stay in the tree,
     # disabled; programs.claude-desktop-extra.kvmAccess.enable is the NixOS
     # path. Each KVM file is guarded on its own: older release tarballs ship
-    # linux-udev/ without them.
+    # linux-udev/ without them. cdb-cowork-access runs the two helpers in one
+    # go and is guarded the same way.
     udev=$out/lib/claude-desktop/resources/linux-udev
     if [ -d $udev ]; then
       rm -f $udev/io.github.patrickjaja.claude-desktop-extra.tpm-access.policy
       rm -f $udev/io.github.patrickjaja.claude-desktop-extra.kvm-access.policy
+      rm -f $udev/io.github.patrickjaja.claude-desktop-extra.cowork-access.policy
       chmod 755 $udev $udev/cdb-tpm-access
       chmod 644 $udev/70-claude-desktop-extra-tpm.rules
-      if [ -f $udev/cdb-kvm-access ]; then chmod 755 $udev/cdb-kvm-access; fi
+      for f in cdb-kvm-access cdb-cowork-access; do
+        if [ -f $udev/$f ]; then chmod 755 $udev/$f; fi
+      done
       for f in 70-claude-desktop-extra-kvm.rules claude-desktop-extra-vsock.conf; do
         if [ -f $udev/$f ]; then chmod 644 $udev/$f; fi
       done

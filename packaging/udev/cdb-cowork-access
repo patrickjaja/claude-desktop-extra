@@ -1,0 +1,273 @@
+#!/bin/sh
+# cdb-cowork-access - claude-desktop-extra: change the opt-in TPM access and KVM
+# access rules in one run, so that one password is enough for both.
+#
+# This helper changes nothing itself. It runs the helpers next to it,
+# cdb-tpm-access and cdb-kvm-access, one per part named on the command line, and
+# reports what each of them said. Every check on the system (container, NixOS,
+# udev, rule text, foreign links) stays in those two; read their headers for what
+# "enable" and "disable" do. A part that is not named is never run.
+#
+# Run as root: pkexec (Settings -> Extra -> Cowork (Linux), Set up) or sudo.
+#
+# Usage:  cdb-cowork-access enable|disable <part>...
+#         <part> is tpm or kvm: one or both, each at most once, in any order.
+#         They always run in the order tpm, kvm.
+# Exit:   0  every named part succeeded (also when it was already in that state)
+#         1  not root
+#         2  usage
+#         4  a system tool this helper needs is missing
+#         5  this helper is not at a known install path or was not started by its
+#            full path, or a helper it has to run is missing, not executable or
+#            unsafe, or a directory above them is unsafe
+#         10 tpm failed; kvm succeeded, or was not named
+#         20 kvm failed; tpm succeeded, or was not named
+#         30 both failed
+#         1, 2, 4 and 5 are decided before any part runs: nothing was changed.
+#         "failed" does not mean "nothing changed": the part's own exit code and
+#         line say what is left (cdb-kvm-access 6: both links are in place, only
+#         the vhost_vsock module did not load).
+#         Any other code (pkexec's own 126 and 127, 128+n after a signal) is not
+#         from this list. Except for 126 and 127, where nothing ran, the state is
+#         then unknown: read the devices again.
+# Output: on 1, 2, 4 and 5 one "cdb-cowork-access: <reason>" line on stderr and
+#         nothing on stdout. Otherwise one line per named part on stdout, in the
+#         order tpm, kvm, for a failed part too:
+#           cdb-cowork-access: <part> <result> exit=<n> <line>
+#         <result>  done       the part succeeded and changed something. For
+#                              disable this is not always "access removed": the
+#                              line can say "acl kept, another udev rule grants
+#                              it". Show <line> and read the devices again.
+#                   unchanged  the part succeeded and was already in that state:
+#                              no link changed and no ACL cleared. enable still
+#                              re-triggered udev and loaded vhost_vsock, so read
+#                              the devices again.
+#                   failed     the part did not succeed
+#         <n>       the exit code of cdb-<part>-access (see its header)
+#         <line>    what cdb-<part>-access reported ("cdb-<part>-access: ..."),
+#                   control characters printed as "?"
+#         Anything else the two helpers print (udevadm, modprobe, setfacl) goes to
+#         stderr. All output is written after the last part has finished, stdout
+#         first, and a reader of either that has gone away changes neither the run
+#         nor the exit code.
+#
+# When one part fails, the other one still runs. They share no state, and each is
+# of use alone (tpm: cloud tasks, kvm: the local VM). Stopping "disable" at the
+# first failure would leave access in place that the user asked to remove.
+#
+# For callers (the settings page): this helper may be offered through pkexec only
+# when both of these exist
+#   /usr/lib/claude-desktop/resources/linux-udev/cdb-cowork-access
+#   /usr/share/polkit-1/actions/io.github.patrickjaja.claude-desktop-extra.cowork-access.policy
+# A package made by someone else from our release tarball (Gentoo) can ship the
+# first without the second. pkexec would then still run it, but under polkit's
+# generic action: a prompt that does not say what is changed. Without the policy
+# file use the two single actions (cdb-tpm-access, cdb-kvm-access), and without
+# pkexec show: sudo <this helper> enable <part>...
+# Start it by its full resolved path (realpath), exactly as in the lists of paths
+# below: a path through a symlink, a relative path or a doubled slash is refused
+# with 5. Such a path may lead through a directory the user can change, and then
+# the shell and this script need not see the same file.
+#
+# Environment: PATH, IFS, LC_ALL and the umask are reset, and every tool runs by
+# an absolute path resolved from the fixed system directories below. The rest is
+# left to the caller that made this process root: pkexec and sudo's default
+# env_reset drop it before the shell starts. No script can do that for itself:
+# where /bin/sh is bash, a function exported by the caller replaces a command of
+# the same name, and the loader has already read LD_PRELOAD.
+# The two helpers start with an empty environment (env -i: only PATH and LC_ALL)
+# and no standard input.
+#
+# Known install paths (known_self), the same rule as known_src in the two helpers
+# (scripts/tests/linux/test-cowork-access-helper.mjs compares all three):
+#   /usr/lib/claude-desktop/resources/linux-udev/cdb-cowork-access
+# or a Nix store install path (Nix package on a non-NixOS host)
+#   /nix/store/<32-char hash>-<name>/lib/claude-desktop/resources/linux-udev/cdb-cowork-access
+# A helper it runs must be a regular file, owned by root and not group/world
+# writable, and so must every directory above it: whoever can replace that file
+# would run code as root here. The one exception is /nix/store itself
+# (root-owned, sticky, group nixbld), whose entries only the daemon adds.
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+LC_ALL=C
+export LC_ALL
+IFS='
+'
+umask 022
+set -euf
+
+ME=cdb-cowork-access
+# Fixed system paths, each defined once on its own line
+# (scripts/tests/linux/test-cowork-access-helper.mjs re-points them into a temp root).
+PKG_DIR=/usr/lib/claude-desktop/resources/linux-udev
+# Where system tools are looked up, one per line, in this order.
+TOOL_DIRS='/usr/bin
+/bin
+/usr/sbin
+/sbin'
+
+oneline() { # <text>: sets ONELINE to it with every control character (newline too) as "?"
+    _cs=$1
+    ONELINE=
+    while :; do
+        case "$_cs" in
+            *[[:cntrl:]]*)
+                ONELINE="$ONELINE${_cs%%[[:cntrl:]]*}?"
+                _cs=${_cs#*[[:cntrl:]]}
+                ;;
+            *) break ;;
+        esac
+    done
+    ONELINE=$ONELINE$_cs
+}
+
+fail() { # <exit code> <reason>
+    oneline "$2" # a reason may name a path chosen by someone else
+    trap '' PIPE # keep the exit code when nobody reads stderr
+    printf '%s: %s\n' "$ME" "$ONELINE" >&2 || :
+    exit "$1"
+}
+
+tool() { # <name>: absolute path of a system tool, never from the caller's PATH
+    for _d in $TOOL_DIRS; do
+        if [ -x "$_d/$1" ] && [ ! -d "$_d/$1" ]; then
+            printf '%s\n' "$_d/$1"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# --- usage (checked first, so it can be tested without root) -----------------
+usage() { fail 2 "usage: $ME enable|disable <part>... (parts: tpm, kvm; each at most once)"; }
+
+[ "$#" -ge 2 ] || usage
+case "$1" in
+    enable|disable) ACTION=$1 ;;
+    *) usage ;;
+esac
+shift
+TPM=
+KVM=
+for _a in "$@"; do
+    case "$_a" in
+        tpm) [ -z "$TPM" ] || usage; TPM=1 ;;
+        kvm) [ -z "$KVM" ] || usage; KVM=1 ;;
+        *) usage ;;
+    esac
+done
+# The parts to run, one per line, in the fixed order.
+PARTS="${TPM:+tpm}
+${KVM:+kvm}"
+
+# --- where this helper lives (string checks, so they run before the root check)
+known_self() { # <path>: is it a known install path of this helper (see the header)?
+    case "$1" in
+        "$PKG_DIR/$ME") return 0 ;;
+        /nix/store/*) ;;
+        *) return 1 ;;
+    esac
+    _rest=${1#/nix/store/}
+    _seg=${_rest%%/*}
+    [ "$_rest" = "$_seg/lib/claude-desktop/resources/linux-udev/$ME" ] || return 1
+    _hash=${_seg%%-*}
+    _name=${_seg#*-}
+    [ "$_hash" != "$_seg" ] && [ "${#_hash}" -eq 32 ] && [ -n "$_name" ] || return 1
+    case "$_hash" in *[!0123456789abcdfghijklmnpqrsvwxyz]*) return 1 ;; esac
+    case "$_name" in *[!A-Za-z0-9+._?=-]*) return 1 ;; esac
+    return 0
+}
+
+READLINK=$(tool readlink) || fail 4 "missing tool: readlink"
+SELF=$("$READLINK" -f -- "$0") || fail 5 "cannot resolve the helper's own path"
+known_self "$SELF" \
+    || fail 5 "refused: $SELF is not an installed claude-desktop-extra helper ($PKG_DIR/$ME or a Nix store install)"
+[ "$0" = "$SELF" ] || fail 5 "refused: start this helper by its full path: $SELF"
+DIR=${SELF%/*}
+
+# --- root ---------------------------------------------------------------------
+ID=$(tool id) || fail 1 "cannot find id(1) to check for root"
+[ "$("$ID" -u)" = 0 ] || fail 1 "must run as root (pkexec or sudo)"
+
+STAT=$(tool stat) || fail 4 "missing tool: stat"
+ENV=$(tool env) || fail 4 "missing tool: env"
+
+# --- the helpers to run (all checked before the first one starts) ---------------
+safe() { # <path> <file|dir>: root-owned, not group/world writable (/nix/store: sticky)
+    _om=$("$STAT" -c '%u %a' -- "$1" 2>/dev/null) || return 1
+    _uid=${_om%% *}
+    _mode=${_om#* }
+    [ "$_uid" = 0 ] || return 1
+    case "$_mode" in ''|*[!0-7]*) return 1 ;; esac
+    _m=$((0$_mode))
+    if [ $((_m & 022)) -ne 0 ]; then
+        [ "$2" = dir ] && [ "$1" = /nix/store ] && [ $((_m & 01000)) -ne 0 ] || return 1
+    fi
+    return 0
+}
+
+# Directories first: in an unsafe one a file can be replaced after its check.
+_p=$DIR
+while [ -n "$_p" ]; do
+    safe "$_p" dir || fail 5 "$_p must be owned by root and not group/world writable (nothing changed)"
+    _p=${_p%/*}
+done
+safe / dir || fail 5 "/ must be owned by root and not group/world writable (nothing changed)"
+for _part in $PARTS; do
+    _h=$DIR/cdb-$_part-access
+    if [ -L "$_h" ] || [ ! -f "$_h" ]; then
+        fail 5 "$_h is missing or not a regular file (nothing changed)"
+    fi
+    safe "$_h" file || fail 5 "$_h must be owned by root and not group/world writable (nothing changed)"
+    [ -x "$_h" ] || fail 5 "$_h is not executable (nothing changed)"
+done
+# Run as ./cdb-<part>-access: env takes an argument with a "=" in it for a
+# variable, and a Nix store path may contain one.
+cd "$DIR" || fail 5 "cannot enter $DIR (nothing changed)"
+
+# --- run them -------------------------------------------------------------------
+RC=0
+REPORT=
+NOISE=
+run_part() { # <part> <exit code if it fails>: appends to REPORT and NOISE, adds to RC
+    _name=cdb-$1-access
+    _rc=0
+    _out=$("$ENV" -i "PATH=$PATH" "LC_ALL=$LC_ALL" "./$_name" "$ACTION" 2>&1 </dev/null) || _rc=$?
+    # The first "<helper>: " line is its report, the rest is output of its tools.
+    _line=
+    for _l in $_out; do
+        case "$_line:$_l" in
+            ":$_name: "*) _line=$_l ;;
+            *) NOISE="$NOISE$_l
+" ;;
+        esac
+    done
+    if [ "$_rc" -ne 0 ] || [ -z "$_line" ]; then
+        _result=failed
+        RC=$((RC + $2))
+    else
+        case "$_line" in
+            *"(acl cleared: "*|*"; acl cleared: "*) _result="done" ;;
+            "$_name: already "*) _result=unchanged ;;
+            *) _result="done" ;;
+        esac
+    fi
+    oneline "${_line:-$_name: no report}"
+    REPORT="$REPORT$ME: $1 $_result exit=$_rc $ONELINE
+"
+}
+
+for _part in $PARTS; do
+    case "$_part" in
+        tpm) run_part tpm 10 ;;
+        kvm) run_part kvm 20 ;;
+    esac
+done
+
+# A reader that has gone away must not end this with SIGPIPE: the report comes
+# first, and the exit code has to stay the one above.
+trap '' PIPE
+printf '%s' "$REPORT" || :
+printf '%s' "$NOISE" >&2 || :
+exit "$RC"

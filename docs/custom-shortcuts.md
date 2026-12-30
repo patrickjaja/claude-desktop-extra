@@ -2,7 +2,7 @@
 
 Assign optional, user-configurable keyboard shortcuts for **Voice mode**, **New voice chat**, **Read aloud**, **Send queued message now**, **Cancel Quick write**, and **Stop Computer Use** (issues [#350](https://github.com/patrickjaja/claude-desktop-extra/issues/350), [#352](https://github.com/patrickjaja/claude-desktop-extra/issues/352) and [#394](https://github.com/patrickjaja/claude-desktop-extra/issues/394)).
 
-To keep upstream and custom behavior cleanly separated, this feature adds its own **Custom Shortcuts** page in **Settings → Extra → Custom Shortcuts** (placed between **Models** and **Anthropic**) plus an opt-in **Custom shortcuts** master switch in **Settings → Extra → Community Features**. Upstream's own **Settings → Desktop app** shortcuts (**Quick Entry** and **Dictation**) are left untouched.
+To keep upstream and custom behavior cleanly separated, this feature adds its own **Custom Shortcuts** page in **Settings → Extra → Custom Shortcuts** (placed between **Models** and **Anthropic**) plus an opt-in **Custom shortcuts** master switch in **Settings → Extra → Community**. Upstream's own **Settings → Desktop app** shortcuts (**Quick Entry** and **Dictation**) are left untouched.
 
 The keys you hold for [Quick write](quick-write.md) are on this page too, in a [section of their own](#quick-write-keys) that does not depend on the master switch.
 
@@ -99,7 +99,7 @@ Three rows, Dictate, Speak and Type, for the keys you hold in Claude Desktop Ext
 - **Read only** on X11 and where Anthropic's version runs: the rows show the keys of Anthropic's menus. A key of your own that is stored for another desktop can be removed there.
 - **Conflicts:** a key of another mode, of a custom shortcut, of Quick Entry or of Claude's dictation is refused, and a custom shortcut cannot take a Quick write key. A key that your desktop or another app has is reported in the row, where the desktop tells. On Hyprland with an `hyprland.conf` that includes a binding inside a submap, for example: F8 is already used by your Hyprland configuration ("x" in the submap "resize"). Pick another key.
 - **GNOME:** the rows change first; **Apply (GNOME asks once)** opens GNOME's window for all of them.
-- **Reset all shortcuts** resets these rows too, also keys stored for another desktop. GNOME asks once if it has to change a key.
+- **Reset this page**, at the foot of the page, resets these rows too, also keys stored for another desktop, together with the recorded shortcuts and the **Custom shortcuts** switch. GNOME asks once if it has to change a key.
 - A held key cannot be triggered with `--trigger-shortcut`.
 
 Stored as `holdKeys`, see [below](#configuration-schema-claude-desktop-extrajson--jsonc).

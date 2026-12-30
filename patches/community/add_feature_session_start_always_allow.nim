@@ -1,6 +1,6 @@
 # @patch-target: app.asar.contents/.vite/build/index.js
 # @patch-type: nim
-# Opt-in (Settings -> Extra -> Community Features -> "Native dialog with 'Allow
+# Opt-in (Settings -> Extra -> Community -> "Native dialog with 'Allow
 # always' for starting other sessions", off by default): at the broker's
 # ordinary card sink for start_session, show a native dialog parented to the
 # main window with Deny / Allow once / Allow always, where "always" is scoped to

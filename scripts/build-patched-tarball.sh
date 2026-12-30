@@ -865,13 +865,15 @@ done
 #     /etc/udev/rules.d;
 #   - KVM (local Cowork VM: /dev/kvm + /dev/vhost-vsock): a udev rule, a
 #     modules-load file for vhost_vsock, and cdb-kvm-access, which links both
-#     into /etc/udev/rules.d and /etc/modules-load.d.
+#     into /etc/udev/rules.d and /etc/modules-load.d;
+#   - cdb-cowork-access, which runs one or both of the two helpers above, so
+#     that one password is enough.
 # Each helper runs as root through pkexec or sudo; their polkit actions are also
 # installed to /usr/share/polkit-1/actions/ by deb/rpm/pacman. No package
 # scriptlet touches any of them.
 UDEV_SRC_DIR="$PROJECT_DIR/packaging/udev"
 UDEV_DST_DIR="$TREE_DIR/resources/linux-udev"
-UDEV_HELPERS="cdb-tpm-access cdb-kvm-access"
+UDEV_HELPERS="cdb-tpm-access cdb-kvm-access cdb-cowork-access"
 UDEV_DATA="70-claude-desktop-extra-tpm.rules 70-claude-desktop-extra-kvm.rules claude-desktop-extra-vsock.conf"
 if [ -e "$UDEV_DST_DIR" ]; then
     log_error "upstream now ships resources/linux-udev/ - re-audit before overlaying our device access files"
@@ -883,7 +885,7 @@ for f in $UDEV_HELPERS $UDEV_DATA; do
         exit 1
     fi
 done
-for h in tpm kvm; do
+for h in tpm kvm cowork; do
     if ! grep -qF "<annotate key=\"org.freedesktop.policykit.exec.path\">/usr/lib/claude-desktop/resources/linux-udev/cdb-$h-access</annotate>" \
             "$UDEV_SRC_DIR/io.github.patrickjaja.claude-desktop-extra.$h-access.policy"; then
         log_error "packaging/udev/io.github.patrickjaja.claude-desktop-extra.$h-access.policy: missing, or exec.path is not the installed helper path"
@@ -891,7 +893,7 @@ for h in tpm kvm; do
     fi
 done
 install -d -m 0755 "$UDEV_DST_DIR"
-for f in $UDEV_DATA io.github.patrickjaja.claude-desktop-extra.tpm-access.policy io.github.patrickjaja.claude-desktop-extra.kvm-access.policy; do
+for f in $UDEV_DATA io.github.patrickjaja.claude-desktop-extra.tpm-access.policy io.github.patrickjaja.claude-desktop-extra.kvm-access.policy io.github.patrickjaja.claude-desktop-extra.cowork-access.policy; do
     install -m 0644 "$UDEV_SRC_DIR/$f" "$UDEV_DST_DIR/$f"
 done
 for h in $UDEV_HELPERS; do

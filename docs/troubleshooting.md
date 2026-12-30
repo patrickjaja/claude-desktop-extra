@@ -145,8 +145,10 @@ A healthy window has a textarea about 40 px tall, `focused` and `docFocus` true,
 Cloud Cowork and Dispatch offer this computer's Computer Use only to a desktop that registered with a TPM-backed device key. Without access to `/dev/tpmrm0` it registers keyless and the session gets no computer tools. Code tab sessions are unaffected.
 
 1. Check: Settings -> Extra -> Cowork (Linux), or `claude-desktop --diagnose`, or `grep 'connect frame sent' ~/.config/Claude/logs/main.log` (`device_id keyed` is good, `keyless` is the problem).
-2. Fix: click **Enable TPM access** on that page (`.deb`, `.rpm`, pacman), run the command it shows (AppImage, no logind), set `programs.claude-desktop-extra.tpmAccess.enable = true;` (NixOS), or `sudo usermod -aG tss $USER` and log in again.
+2. Fix: click **Set up** on that page (`.deb`, `.rpm`, pacman), run the command it shows (AppImage, no polkit agent), set `programs.claude-desktop-extra.tpmAccess.enable = true;` (NixOS), or `sudo usermod -aG tss $USER` and log in again.
 3. Restart Claude, open the **Cowork** tab so `claude.ai` registers this computer's TPM key (staying on Chat leaves the desktop at `keyless (row_pk_no_row)` even with `/dev/tpmrm0` accessible), and start a new Cowork task.
+
+If Claude can open the TPM and the device key still fails, the **Device key (TPM)** row and `claude-desktop --diagnose` name a TPM owner password as the cause (certain when the log shows `TPM_RC 0x9a2`, possible otherwise) and show the command that removes it. When Claude has run so long that its log no longer reaches back to its start, both say that this is not known: restart Claude and look again.
 
 No TPM 2.0 on the machine: cloud Cowork and Dispatch cannot use Computer Use there; Code sessions still can. Security implications and how to turn it off: [Computer Use in cloud Cowork and Dispatch](computer-use.md#computer-use-in-cloud-cowork-and-dispatch).
 
@@ -166,9 +168,9 @@ What the switch changes: [Code sessions are refused while chats work](computer-u
 
 The local Cowork VM is optional with a claude.ai account: when the app's probe fails it hides the local option and only cloud Cowork is offered (third-party inference has no cloud Cowork, so Cowork is unavailable there). The probe needs `/dev/kvm` and `/dev/vhost-vsock` access plus QEMU, OVMF firmware and virtiofsd, and runs once at app start.
 
-1. Check: Settings -> Extra -> Cowork (Linux) -> Local Cowork VM, or the **Local Cowork VM** section of `claude-desktop --diagnose`.
-2. Fix the item it names: click **Enable KVM access** (`.deb`, `.rpm`, pacman), run the command the page shows (AppImage, no polkit agent), set `programs.claude-desktop-extra.kvmAccess.enable = true;` (NixOS), or `sudo usermod -aG kvm $USER` and log in again; install the missing VM tools per [Cowork setup](cowork.md#local-cowork-vm-setup).
-3. Restart the app so it probes again (no relogin after Enable KVM access).
+1. Check: Settings -> Extra -> Cowork (Linux) (the line **Tasks can run in a VM on this computer**), or the **Local Cowork VM** section of `claude-desktop --diagnose`.
+2. Fix the item it names: click **Set up** (`.deb`, `.rpm`, pacman), run the command the page shows (AppImage, no polkit agent), set `programs.claude-desktop-extra.kvmAccess.enable = true;` (NixOS), or `sudo usermod -aG kvm $USER` and log in again; install the missing VM tools per [Cowork setup](cowork.md#local-cowork-vm-setup).
+3. Restart the app so it probes again (no relogin after Set up).
 
 ## A tool installed only for your user is not found
 
@@ -195,6 +197,12 @@ Quick write records through PulseAudio. It needs the PulseAudio client library a
 2. Library missing: install `libpulse` (Arch), `libpulse0` (Debian, Ubuntu), `pulseaudio-libs` (Fedora, RHEL) or `media-libs/libpulse` (Gentoo). On NixOS it is part of the package: update to the current package, and if the line stays, report it with the `--diagnose` output.
 3. Sound service missing: start pipewire-pulse or PulseAudio. On NixOS with PipeWire set `services.pipewire.pulse.enable = true;`.
 4. Restart Claude and try the key again.
+
+## Window unusable after a theme or custom CSS
+
+Symptom: text or controls cannot be read or clicked, so Settings cannot be used.
+
+Fix: quit Claude and run `claude-desktop --reset-extra` (add `--profile=NAME` for a [profile](profiles.md)), then start it again. It moves `claude-desktop-extra.json` and `.jsonc` into `extra-backups/<UTC time>_terminal/` next to them and starts from empty settings, see [command-line.md](command-line.md#resetting-the-extra-settings). While the window is still usable, **Reset this page** on Settings -> Extra -> Themes is the smaller step.
 
 ## Custom models missing from the model picker
 

@@ -38,7 +38,7 @@
  *
  * Usage: node scripts/tests/core/test-cu-status-main.mjs
  */
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, chmodSync, symlinkSync, rmSync, existsSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync, mkdtempSync, mkdirSync, chmodSync, symlinkSync, rmSync, existsSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +46,7 @@ import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import net from "node:net";
 import vm from "node:vm";
+import { keyLogCases, writeKeyLog } from "../lib/device-key-log.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const MAIN_JS = process.env.CUS_MAIN_JS || join(ROOT, "js", "extra_settings_main.js");
@@ -113,6 +114,10 @@ const KHELPER_FAKE = join(udevDir, "cdb-kvm-access");
 const MODDIR = join(base, "modules");
 const PROC = join(base, "proc");
 const SELF_PID = "4000";
+// "Set up": the combined helper, its polkit action file and the distribution.
+const CHELPER_FAKE = join(udevDir, "cdb-cowork-access");
+const POLICY = join(base, "cowork-access.policy");
+const OSREL = join(base, "os-release");
 const spawnLog = join(base, "spawn.log");
 writeFileSync(spawnLog, "");
 writeFileSync(SRC, "# claude-desktop-extra: TPM access for the active seat user\n");
@@ -142,8 +147,14 @@ case "$m" in
   already) printf 'cdb-tpm-access: already enabled\\n' ;;
   disabled) printf 'cdb-tpm-access: disabled\\n' ;;
   aclcleared) printf 'cdb-tpm-access: already disabled (acl cleared: /dev/tpmrm0)\\n' ;;
+  aclunsure) printf 'cdb-tpm-access: disabled (acl kept, udev reports no CURRENT_TAGS: /dev/tpmrm0)\\n' ;;
   aclkept) printf 'cdb-tpm-access: disabled (acl kept, another udev rule grants it: /dev/tpmrm0)\\n' ;;
   alreadydis) printf 'cdb-tpm-access: already disabled\\n' ;;
+  twonodes) printf 'cdb-tpm-access: already disabled (acl kept, another udev rule grants it: /dev/tpmrm0; acl cleared: /dev/tpmrm1)\\n' ;;
+  twokept) printf 'cdb-tpm-access: already disabled (acl kept, another udev rule grants it: /dev/tpmrm0; acl kept, udev reports no CURRENT_TAGS: /dev/tpmrm1)\\n' ;;
+  noise) printf 'Failed to send reload request: No such file\\ncdb-tpm-access: enabled, but udevadm control --reload failed\\n' >&2; exit 3 ;;
+  onlynoise) printf 'udevadm: cannot open /sys\\n' >&2; exit 3 ;;
+  esc) printf 'cdb-tpm-access: left \\033[31malone\\007\\n' >&2; exit 4 ;;
   e3) printf 'cdb-tpm-access: /run/udev/control is not a socket\\n' >&2; exit 3 ;;
   e4) printf 'cdb-tpm-access: left alone: not our link\\n' >&2; exit 4 ;;
   e5) printf 'cdb-tpm-access: rule missing or unsafe\\n' >&2; exit 5 ;;
@@ -193,6 +204,22 @@ esac
 `);
 mode("doctor", "ok");
 
+// Who sits at the screen (the gate's loginctl): this user, unless a test says else.
+const LOGINCTL = join(bin, "loginctl-fake");
+sh(LOGINCTL, `read -r m < '${ctl}/seat'
+case "$m:$1" in
+  fail:*) exit 1 ;;
+  hang:*) exec /bin/sleep 30 ;;
+  empty:show-seat) echo 'ActiveSession=' ;;
+  *:show-seat) echo 'ActiveSession=c2' ;;
+  other:show-session) echo 'User=60578' ;;
+  *:show-session) [ "$2" = c2 ] && echo 'User=${UID}' ;;
+esac
+`);
+mode("seat", "mine");
+const TOOLS = { which: (n) => (n === "loginctl" ? LOGINCTL : null) };
+globalThis.__cdbToolPath = TOOLS;
+
 const LAUNCHER = join(bin, "claude-desktop-fake");
 sh(LAUNCHER, `printf 'launcher %s\\n' "$*" >> '${spawnLog}'
 read -r m < '${ctl}/launcher'
@@ -223,11 +250,11 @@ const DIAGS = [];
 // The confirmation dialog main shows before every pkexec enable: a fake
 // electron.dialog whose answer the test sets (DIALOG.answer: 1 = Enable,
 // 0 = Cancel, "throw" = showMessageBox rejects). Every call is recorded.
-const DIALOG = { answer: 1, calls: [] };
+const DIALOG = { answer: 1, ticked: false, calls: [] };
 const FAKE_WIN = { fake: "window" };
 // cooldownMs: the Enable hold after a declined/failed Enable. 0 by default so
 // the exit-mapping cases can run back to back; the rate-limit section sets it.
-function load({ platform, trusted = true, known = true, sticky = true, pkexec = [PKEXEC_FAKE], edits = [], cooldownMs = 0, dialog = true } = {}) {
+function load({ platform, trusted = true, known = true, sticky = true, pkexec = [PKEXEC_FAKE], edits = [], cooldownMs = 0, dialog = true, seatMs = 60000 } = {}) {
   let src = readFileSync(MAIN_JS, "utf8");
   src = subst(src, "var __cdbEx_CUS_ENABLE_COOLDOWN_MS = 30000;", "var __cdbEx_CUS_ENABLE_COOLDOWN_MS = " + cooldownMs + ";");
   src = subst(src, '"/dev/tpmrm0"', J(DEV));
@@ -247,6 +274,12 @@ function load({ platform, trusted = true, known = true, sticky = true, pkexec = 
   src = subst(src, "var self = String(process.pid);", "var self = " + J(SELF_PID) + ";");
   if (sticky) src = subst(src, 'var __cdbEx_CUS_STICKY_DIRS = ["/nix/store"];', "var __cdbEx_CUS_STICKY_DIRS = " + J(["/nix/store", ...STICKY_ANC]) + ";");
   src = subst(src, 'var __cdbEx_CUS_PKEXEC = ["/usr/bin/pkexec", "/bin/pkexec"];', "var __cdbEx_CUS_PKEXEC = " + J(pkexec) + ";");
+  src = subst(src, 'var __cdbEx_COWORK_POLICY = "/usr/share/polkit-1/actions/io.github.patrickjaja.claude-desktop-extra.cowork-access.policy";',
+    "var __cdbEx_COWORK_POLICY = " + J(POLICY) + ";");
+  src = subst(src, 'var __cdbEx_CUS_OS_RELEASE = ["/etc/os-release", "/usr/lib/os-release"];', "var __cdbEx_CUS_OS_RELEASE = " + J([OSREL, OSREL + "-lib"]) + ";");
+  src = subst(src, 'var __cdbEx_CUS_LOGINCTL = ["/usr/bin/loginctl", "/bin/loginctl", "/run/current-system/sw/bin/loginctl"];', "var __cdbEx_CUS_LOGINCTL = [];");
+  // A busy machine must not turn "mine" into "unknown" (3 s in the app).
+  src = subst(src, "var __cdbEx_CUS_SEAT_MS = 3000;", "var __cdbEx_CUS_SEAT_MS = " + seatMs + ";");
   for (const [a, b] of edits) src = subst(src, a, b);
   src = readFileSync(GUARD_JS, "utf8") + src;
   const dir = mkdtempSync(join(tmpdir(), "cdb-cus-mod-"));
@@ -264,7 +297,7 @@ function load({ platform, trusted = true, known = true, sticky = true, pkexec = 
       showMessageBox: (...a) => {
         DIALOG.calls.push(a);
         if (DIALOG.answer === "throw") return Promise.reject(new Error("no display"));
-        return Promise.resolve({ response: DIALOG.answer, checkboxChecked: false });
+        return Promise.resolve({ response: DIALOG.answer, ...(DIALOG.ticked === "absent" ? {} : { checkboxChecked: DIALOG.ticked }) });
       }
     };
   }
@@ -335,7 +368,7 @@ function reset() {
   delete process.env.CLAUDE_APPIMAGE_PATH; delete process.env.CLAUDE_LAUNCHER;
   process.env.PATH = PATH_OK;
   chmodSync(udevDir, 0o755);
-  mode("pkexec", "run"); mode("helper", "enabled"); mode("doctor", "ok"); mode("launcher", "ok");
+  mode("pkexec", "run"); mode("helper", "enabled"); mode("doctor", "ok"); mode("launcher", "ok"); mode("seat", "mine");
   putLog(retimed(FIX));
   clearLog();
   DIALOG.answer = 1; DIALOG.calls.length = 0;
@@ -345,6 +378,7 @@ function reset() {
 // what pkexec runs (the resolved pkexec and helper), and Enable names what it
 // changes and how to undo it.
 const RULE_LINE = readFileSync(RULE_FILE, "utf8").split("\n").filter((l) => l && l[0] !== "#").join("\n");
+const RM = "sudo rm -f " + LINK + "\nsudo udevadm control --reload\nsudo udevadm trigger --action=change --subsystem-match=tpmrm\nsudo udevadm settle --timeout=10\nsudo setfacl -b " + DEV;
 const APPLY = "udevadm control --reload\nudevadm trigger --action=change --subsystem-match=tpmrm";
 const NOOP_ENABLE = "Already enabled - the rule link is installed";
 const NOOP_DISABLE = "Nothing to remove - no rule link from this package is installed";
@@ -353,7 +387,7 @@ function pkAct(verb, off) {
   const a = { kind: "pkexec", command: PKEXEC_FAKE + " " + HELPER_FAKE + " " + verb, link: LINK, apply: APPLY };
   if (verb === "enable") {
     Object.assign(a, { target: SRC, rule: RULE_LINE, undo: PKEXEC_FAKE + " " + HELPER_FAKE + " disable",
-      undoManual: "sudo rm -f " + LINK + " && sudo udevadm control --reload" });
+      undoManual: RM });
   }
   if (off) a.disabled = off;
   return J(a);
@@ -385,7 +419,7 @@ section("registration and source");
   const ppart = pa >= 0 && pb > pa ? page.slice(pa, pb) : "";
   ok(ppart.length > 3000 && !/\bsetInterval\(/.test(ppart) && (ppart.match(/\bsetTimeout\(/g) || []).length === 1 && /,\s*2000\)/.test(ppart),
     "the page's status code has no interval and exactly one timer: the 2 s 'can take up to 8 seconds' note");
-  ok(!/\bconfirm\(/.test(ppart) && /api\.cuStatusTpmEnable/.test(ppart), "the page asks no confirm() of its own: main's dialog is the only consent");
+  ok(!/\bconfirm\(/.test(ppart) && /"cuStatusTpmEnable"/.test(ppart) && /return api\[method\]\(\);/.test(ppart) && /return api\.cuStatusSetup\(\);/.test(ppart), "the page asks no confirm() of its own: main's dialog is the only consent");
 }
 
 section("bridge wrappers: fixed channels, no arguments");
@@ -660,6 +694,13 @@ section("Enable / Disable: pkexec and exit mapping");
   r = await m.call("cdb-cu-status:tpm-disable");
   ok(r.ok === true && r.changed === true && r.note === "Access stays on /dev/tpmrm0: another udev rule on this computer grants it.",
     "acl kept, another udev rule grants it: changed + an info note naming the node", J(r));
+  for (const [md, note] of [["aclunsure", "Access to /dev/tpmrm0 can last until this computer restarts: udev does not say whether another rule grants it."],
+    ["twonodes", "Access stays on /dev/tpmrm0: another udev rule on this computer grants it."],
+    ["twokept", "Access stays on /dev/tpmrm0: another udev rule on this computer grants it. Access to /dev/tpmrm1 can last until this computer restarts: udev does not say whether another rule grants it."]]) {
+    reset(); setLink("ours"); mode("helper", md);
+    r = await m.call("cdb-cu-status:tpm-disable");
+    ok(r.ok === true && r.note === note, "acl kept (" + md + "): the note says what stays, per node", J(r));
+  }
   reset(); setLink("ours"); mode("helper", "alreadydis");
   r = await m.call("cdb-cu-status:tpm-disable");
   ok(r.ok === true && r.changed === false && !("note" in r), "plain already disabled: no change", J(r));
@@ -1004,13 +1045,19 @@ section("single sources: rule text, risk text, container markers");
   ok(printed === fileText, "the AppImage tee command writes the shipped rule file, byte for byte", J([pr, printed]));
   reset();
   const page = readFileSync(PAGE_JS, "utf8");
-  const pageRisk = (page.match(/^ {2}var CUS_RISK = (".*");$/m) || [])[1];
+  const pageRisk = (page.match(/^ {2}var CUS_TPM_RISK = (\[[\s\S]*?\n {2}\]);$/m) || [])[1];
   ok(!!pageRisk && !/__cdbEx_CUS_TPM_RISK/.test(msrc),
     "the full risk text has one home, the page (the dialog points there instead of repeating it)");
-  const risk = pageRisk ? JSON.parse(pageRisk) : "";
-  ok(/every account that logs in at this computer's screen/.test(risk) && /\/dev\/tpmrm0, never \/dev\/tpm0/.test(risk) &&
-    /clearing it/.test(risk) && /dictionary-attack lockout/.test(risk) && /tpm2_changeauth -c lockout/.test(risk) &&
-    /tpm2_changeauth -c owner/.test(risk) && !/tss/.test(risk), "the risk text: every seat account, tpmrm0 only, clear/lockout/owner, changeauth, no tss comparison");
+  const risk = pageRisk ? JSON.parse(pageRisk) : [];
+  const riskText = risk.join(" ");
+  ok(/every account that logs in at this computer's screen/.test(riskText) && /\/dev\/tpmrm0, never to \/dev\/tpm0/.test(riskText) &&
+    /clearing it/.test(riskText) && /dictionary-attack lockout/.test(riskText) && /setting its owner or lockout password/.test(riskText) && !/tss/.test(riskText),
+    "the risk text: every seat account, tpmrm0 only, clear/lockout/owner, no tss comparison");
+  // An owner password breaks the app's own key (its CreatePrimary uses the owner
+  // hierarchy with an empty password); a lockout password is what stops a clear.
+  ok(/sudo tpm2_changeauth -c lockout YOUR_PASSWORD\. Do not set an owner password for this/.test(risk[2]) && !/changeauth/.test(msrc) &&
+    /risk: CUS_TPM_RISK,/.test(page), "the TPM advice is in Details of the page's TPM access row: the lockout password, never an owner password; no dialog carries it", J(risk[2]));
+  ok(!/changeauth -c owner(?! -p OLD_PASSWORD")|changeauth -c lockout(?! YOUR_PASSWORD)/.test(page + msrc), "no command that sets an owner password or an empty lockout password is left");
   const hMarks = ((htext.match(/^CONTAINER_MARKERS='([^']*)'$/m) || [])[1] || "").split("\n");
   const jMarks = JSON.parse((msrc.match(/^ {2}var __cdbEx_CUS_CONTAINER = (\[.*\]);$/m) || [])[1] || "null");
   ok(J(hMarks) === J(jMarks) && J(jMarks) === J(["/run/systemd/container", "/.dockerenv", "/run/.containerenv", "/.flatpak-info"]),
@@ -1375,6 +1422,8 @@ function resetKvm() {
   delete globalThis.__cdbNavigation;
 }
 const sender3p = { sender: { isFake: true, isDestroyed: () => false, getURL: () => "app://localhost/settings" }, senderFrame: { parent: null } };
+const krm = (...nodes) => "sudo rm -f " + KLINK + " " + MLINK + "\nsudo udevadm control --reload\n" +
+  "sudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm --sysname-match=vhost-vsock\nsudo udevadm settle --timeout=10\nsudo setfacl -b " + nodes.join(" ");
 const kpkAct = (verb, off) => {
   const a = { kind: "pkexec", command: PKEXEC_FAKE + " " + KHELPER_FAKE + " " + verb, link: KLINK,
     apply: verb === "enable" ? "modprobe vhost_vsock\nudevadm control --reload\nudevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm --sysname-match=vhost-vsock"
@@ -1382,7 +1431,7 @@ const kpkAct = (verb, off) => {
   if (verb === "enable") {
     Object.assign(a, { target: KSRC, rule: 'SUBSYSTEM=="misc", KERNEL=="kvm", ACTION!="remove", TAG+="uaccess"\nSUBSYSTEM=="misc", KERNEL=="vhost-vsock", ACTION!="remove", TAG+="uaccess"',
       mtarget: MSRC, mconf: "vhost_vsock", undo: PKEXEC_FAKE + " " + KHELPER_FAKE + " disable",
-      undoManual: "sudo rm -f " + KLINK + " " + MLINK + " && sudo udevadm control --reload" });
+      undoManual: krm(KDEV, VDEV) });
   }
   if (off) a.disabled = off;
   return J(a);
@@ -1678,6 +1727,710 @@ section("Cowork (Linux): settings deep link (core capture C)");
   r = await m.callAs({ sender: { isFake: true, isDestroyed: () => false, getURL: () => "https://claude.ai/" }, senderFrame: { parent: {} } }, "cdb-extra:open-settings");
   ok(r.ok === false && navs.length === 1, "a subframe is refused", J(r));
   delete globalThis.__cdbNavigation;
+}
+
+section("defects of the single Enable / Disable: two TPM nodes, tool noise as the reason");
+{
+  reset(); setLink("ours"); mode("helper", "twonodes");
+  let r = await m.call("cdb-cu-status:tpm-disable");
+  ok(r.ok && r.changed === true && r.note === "Access stays on /dev/tpmrm0: another udev rule on this computer grants it.",
+    "already disabled, one node's access kept and the other's cleared: a change, and which node keeps it", J(r));
+  reset(); setLink("ours"); mode("helper", "twokept");
+  r = await m.call("cdb-cu-status:tpm-disable");
+  ok(r.ok && r.changed === false, "both kept: no change", J(r));
+  reset(); mode("helper", "noise");
+  r = await m.call("cdb-cu-status:tpm-enable");
+  ok(r.code === "helper-3" && r.error === "cdb-tpm-access: enabled, but udevadm control --reload failed", "udevadm noise first: the helper's own line is the reason", J(r));
+  reset(); mode("helper", "onlynoise");
+  r = await m.call("cdb-cu-status:tpm-enable");
+  ok(r.code === "helper-3" && r.error === "cdb-tpm-access ended with exit code 3 and gave no reason", "only noise: says that there is no reason, shows no noise", J(r));
+  reset(); mode("helper", "e9");
+  r = await m.call("cdb-cu-status:tpm-enable");
+  ok(r.code === "error" && !/Command failed|pkexec /.test(r.error), "an undocumented code: no command line as the reason", J(r));
+  reset(); mode("helper", "esc");
+  r = await m.call("cdb-cu-status:tpm-enable");
+  ok(r.error === "cdb-tpm-access: left ?[31malone?", "control characters in the helper's line become ?", J(r));
+}
+
+// --- "Set up": one dialog, one run -------------------------------------------------
+// The combined helper as a fake: what it prints and answers is set by the test, and
+// `effect` is a shell line it runs first (the access it would give).
+sh(CHELPER_FAKE, `printf 'chelper %s\\n' "$*" >> '${spawnLog}'
+. '${ctl}/c-effect'
+/bin/cat '${ctl}/c-err' >&2
+/bin/cat '${ctl}/c-out'
+read -r rc < '${ctl}/c-rc'
+[ "$rc" = kill ] && kill -9 $$
+exit "$rc"
+`);
+function combined(out, rc = 0, effect = ":", err = "") {
+  for (const [n, v] of [["c-out", out], ["c-rc", rc + "\n"], ["c-effect", effect + "\n"], ["c-err", err]]) writeFileSync(join(ctl, n), v);
+}
+const CT = "cdb-cowork-access: tpm done exit=0 cdb-tpm-access: enabled (a -> b)\n";
+const CK = "cdb-cowork-access: kvm done exit=0 cdb-kvm-access: enabled (a -> b; c -> d)\n";
+const GIVE = "/bin/chmod 600 '" + DEV + "' '" + KDEV + "'";
+function setupState({ tpm = "denied", kvm = "denied", policy = true, os = "ID=arch\n" } = {}) {
+  reset(); resetKvm(); setDev(tpm); setNode(KDEV, kvm);
+  rmSync(POLICY, { force: true }); if (policy) writeFileSync(POLICY, "<policyconfig/>\n");
+  if (os === null) rmSync(OSREL, { force: true }); else writeFileSync(OSREL, os);
+  combined((tpm === "denied" ? CT : "") + (kvm === "denied" ? CK : ""));
+  DIALOG.ticked = true;
+}
+const SETUP = "cdb-cu-status:setup";
+const ran = () => log().split("\n").filter((l) => /^pkexec /.test(l)).map((l) => l.slice(7));
+const BOX = "Let cloud tasks use this computer's screen, mouse and keyboard (TPM access)";
+
+section("Set up: the question");
+{
+  setupState();
+  DIAGS.length = 0;
+  let r = await m.call(SETUP);
+  let [win, o] = DIALOG.calls[0] || [];
+  ok(DIALOG.calls.length === 1 && win === FAKE_WIN && o.title === "Set up Cowork on this computer" && J(o.buttons) === J(["Cancel", "Set up"]) &&
+    o.defaultId === 0 && o.cancelId === 0 && o.type === "warning", "both missing: one dialog on the sender's window, Cancel is default and cancel", J(DIALOG.calls));
+  ok(o.checkboxLabel === BOX && o.checkboxChecked === true, "with the TPM checkbox, ticked", J([o.checkboxLabel, o.checkboxChecked]));
+  ok(/^Two permissions are missing\. You enter an administrator password once, then restart Claude\./.test(o.detail) &&
+    /everyone who logs in at this screen, and any program they run, can then use the TPM and could clear it, which destroys disk-encryption keys stored in it\./.test(o.detail) &&
+    /everyone who logs in at this screen can then start virtual machines\. It gives no administrator rights\./.test(o.detail) &&
+    /\n\nDetails and undo: Settings -> Extra -> Cowork \(Linux\), Manual setup and details\.$/.test(o.detail) && !/\u2014/.test(o.detail),
+    "and both risk sentences and where the details are", o.detail);
+  ok(J(ran()) === J([CHELPER_FAKE + " enable tpm kvm"]) && r.ok === true && r.code === "done", "yes: pkexec <helper> enable tpm kvm, once", J([ran(), r]));
+  ok(J(r.parts.map((p) => [p.part, p.result, p.exit, p.line])) === J([["tpm", "done", 0, "cdb-tpm-access: enabled (a -> b)"], ["kvm", "done", 0, "cdb-kvm-access: enabled (a -> b; c -> d)"]]),
+    "the answer has one entry per part with the sibling's own line", J(r));
+  ok(DIAGS.filter((d) => /cu-status: setup requested \(1p\)/.test(d)).length === 1 && DIAGS.filter((d) => /cu-status: setup -> done/.test(d)).length === 1,
+    "one line in the log on entry and one for the outcome", J(DIAGS));
+
+  setupState(); DIALOG.ticked = false; combined(CK);
+  r = await m.call(SETUP);
+  ok(J(ran()) === J([CHELPER_FAKE + " enable kvm"]) && r.ok && J(r.parts.map((p) => p.part)) === J(["kvm"]), "box not ticked: only the virtual machine part runs", J([ran(), r]));
+
+  // Only a true answer grants the riskier part.
+  for (const t of [undefined, "absent", null, 1, "true"]) {
+    setupState(); DIALOG.ticked = t; combined(CK);
+    r = await m.call(SETUP);
+    ok(J(ran()) === J([CHELPER_FAKE + " enable kvm"]) && J(r.parts.map((p) => p.part)) === J(["kvm"]), "checkboxChecked " + J(t) + ": counts as not ticked, the TPM is left out", J([ran(), r]));
+  }
+
+  setupState({ kvm: "ok" });
+  r = await m.call(SETUP);
+  o = DIALOG.calls[0][1];
+  ok(!("checkboxLabel" in o) && /^One permission is missing\./.test(o.detail) && /use the TPM/.test(o.detail) && !/virtual machines/.test(o.detail) &&
+    J(ran()) === J([CHELPER_FAKE + " enable tpm"]) && r.ok, "only the TPM missing: no checkbox, its text alone, enable tpm", J([o, ran()]));
+  setupState({ tpm: "ok" }); setLink("ours");
+  r = await m.call(SETUP);
+  o = DIALOG.calls[0][1];
+  ok(!("checkboxLabel" in o) && !/TPM|tpm2/.test(o.detail) && /start virtual machines/.test(o.detail) && J(ran()) === J([CHELPER_FAKE + " enable kvm"]) && r.ok,
+    "only KVM missing: no checkbox, no word of the TPM, enable kvm", J([o, ran()]));
+  setupState(); combined(CK);
+  r = await m.callAs(sender3p, SETUP);
+  ok(J(ran()) === J([CHELPER_FAKE + " enable kvm"]) && !("checkboxLabel" in DIALOG.calls[0][1]), "3P: the TPM is never part of it", J([ran(), DIALOG.calls]));
+
+  // The dialog is the consent: both risks, and short enough to be read.
+  for (const [n, opts, tpmIn, kvmIn, first] of [
+    ["both parts", {}, true, true, "Two permissions are missing. You enter an administrator password once, then restart Claude."],
+    ["both parts, two single actions", { policy: false }, true, true, "Two permissions are missing. Enter an administrator password twice, once for each permission."],
+    ["only TPM", { kvm: "ok" }, true, false, "One permission is missing. You enter an administrator password once, then restart Claude."],
+    ["only KVM", { tpm: "ok" }, false, true, "One permission is missing. You enter an administrator password once, then restart Claude."]]) {
+    setupState(opts); if (opts.tpm === "ok") setLink("ours");
+    DIALOG.answer = 0;
+    await m.call(SETUP);
+    const d = DIALOG.calls[0][1].detail;
+    const count = (d.match(/\S*[A-Za-z0-9]\S*/g) || []).length;
+    ok(count <= 95 && d.split("\n\n")[0] === first && d.split("\n\n").length === 2 + (tpmIn ? 1 : 0) + (kvmIn ? 1 : 0) &&
+      /could clear it/.test(d) === tpmIn && /no administrator rights/.test(d) === kvmIn, "the dialog for " + n + ": " + count + " words, at most 95, with exactly its risks", d);
+  }
+
+  for (const [answer, n] of [[0, "Cancel"], [-1, "closed"], [7, "an unknown answer"], ["throw", "a dialog that fails"]]) {
+    setupState(); DIALOG.answer = answer;
+    r = await m.call(SETUP);
+    ok(r.ok === false && r.code === "declined" && r.command === null && log() === "", n + ": declined, nothing runs", J([r, log()]));
+  }
+  setupState();
+  r = await load({ dialog: false }).call(SETUP);
+  ok(r.code === "declined" && log() === "", "no dialog API: declined, never an unconfirmed run", J(r));
+  // Nothing the page sends names a part or answers the question.
+  setupState(); DIALOG.answer = 0;
+  r = await m.call(SETUP, ["kvm"], { confirmed: true, parts: ["tpm"], yes: true }, true);
+  ok(DIALOG.calls.length === 1 && r.code === "declined" && log() === "", "arguments cannot skip the dialog", J(r));
+  setupState({ tpm: "ok" }); setLink("ours");
+  r = await m.call(SETUP, "tpm", ["tpm", "kvm"], "disable", "/bin/sh");
+  ok(J(ran()) === J([CHELPER_FAKE + " enable kvm"]), "nor name a part, a verb or a program", J(ran()));
+  setupState();
+  r = await m.callAs({ sender: { isDestroyed: () => false, getURL: () => "https://evil.example/" }, senderFrame: { parent: null } }, SETUP);
+  ok(r.ok === false && /unrecognized sender/.test(r.error) && DIALOG.calls.length === 0 && log() === "", "a foreign origin is refused before the dialog", J(r));
+  r = await load({ platform: "win32" }).call(SETUP);
+  ok(J(r) === J({ ok: false, error: "Computer Use status is Linux only" }), "win32: refused", J(r));
+}
+
+section("Set up: 30 s after a no or a failure");
+{
+  const held = load({ cooldownMs: 30000 });
+  setupState(); DIALOG.answer = 0;
+  let r = await held.call(SETUP);
+  setupState();
+  const again = await held.call(SETUP);
+  const single = await held.call("cdb-cu-status:tpm-enable");
+  const singleK = await held.call("cdb-cu-status:kvm-enable");
+  ok(r.code === "declined" && again.code === "cooldown" && /Try again in \d+ s/.test(again.error) && single.code === "cooldown" && singleK.code === "cooldown" &&
+    DIALOG.calls.length === 0 && log() === "", "declined: no new question for 30 s, here or through the single Enables", J([again, single, singleK]));
+  const held2 = load({ cooldownMs: 30000 });
+  setupState(); DIALOG.answer = 0;
+  await held2.call("cdb-cu-status:kvm-enable");
+  setupState();
+  r = await held2.call(SETUP);
+  ok(r.code === "cooldown" && DIALOG.calls.length === 0, "a declined single Enable holds a Set up that has the same part", J(r));
+  const held3 = load({ cooldownMs: 30000 });
+  setupState(); mode("pkexec", "cancel");
+  r = await held3.call(SETUP);
+  setupState();
+  ok(r.code === "cancelled" && (await held3.call(SETUP)).code === "cooldown", "a cancelled password prompt holds too");
+  const held4 = load({ cooldownMs: 30000 });
+  setupState();
+  await held4.call(SETUP);
+  setupState();
+  r = await held4.call(SETUP);
+  ok(r.ok === true && DIALOG.calls.length === 1, "a success holds nothing", J(r));
+  setupState(); mode("pkexec", "slow");
+  const both = await Promise.all([m.call(SETUP), m.call(SETUP), m.call("cdb-cu-status:kvm-enable")]);
+  ok(both[0].ok && both[1].code === "busy" && both[2].code === "busy" && DIALOG.calls.length === 1 && ran().length === 1, "one prompt at a time", J(both));
+}
+
+section("Set up: every exit code of the contract, and everything else");
+{
+  const F = (p, n, l) => "cdb-cowork-access: " + p + " failed exit=" + n + " cdb-" + p + "-access: " + l + "\n";
+  const U = (p) => "cdb-cowork-access: " + p + " unchanged exit=0 cdb-" + p + "-access: already enabled\n";
+  const sudo = (p) => "sudo " + CHELPER_FAKE + " enable " + p;
+  // Refused: the combined helper would refuse again, its two parts may not.
+  const apart = "sudo " + HELPER_FAKE + " enable\nsudo " + KHELPER_FAKE + " enable";
+  const cases = [
+    ["0, both already set", U("tpm") + U("kvm"), 0, "", "done", "unchanged,unchanged", null],
+    ["10", F("tpm", 4, "left alone: not our link") + CK, 10, "", "failed", "failed,done", null],
+    ["20", CT + F("kvm", 6, "links done, but modprobe vhost_vsock failed"), 20, "modprobe: FATAL: Module not found\n", "failed", "done,failed", null],
+    ["30", F("tpm", 3, "x") + F("kvm", 3, "y"), 30, "noise\n", "failed", "failed,failed", null],
+    ["1", "", 1, "cdb-cowork-access: must run as root (pkexec or sudo)\n", "refused", "notrun,notrun", apart],
+    ["2", "", 2, "cdb-cowork-access: usage: x\n", "refused", "notrun,notrun", apart],
+    ["4", "", 4, "cdb-cowork-access: missing tool: stat\n", "refused", "notrun,notrun", apart],
+    ["5", "", 5, "cdb-cowork-access: refused: x\n", "refused", "notrun,notrun", apart],
+    ["126", "", 126, "", "cancelled", "notrun,notrun", null],
+    ["127", "", 127, "GLib-WARNING: x\nError executing command as another user: No authentication agent found.\n", "no-agent", "notrun,notrun", sudo("tpm kvm")],
+    ["127, no terminal for pkexec's own prompt", "", 127, "Error creating textual authentication agent: Error opening current controlling terminal for the process (`/dev/tty'): No such device or address\n", "no-agent", "notrun,notrun", sudo("tpm kvm")],
+    ["127, not allowed", "", 127, "Error executing command as another user: Not authorized\n\nThis incident has been reported.\n", "not-authorized", "notrun,notrun", null],
+    ["127, other words", "", 127, "noise\nRefusing to render service to dead parents.\n", "no-prompt", "notrun,notrun", sudo("tpm kvm")],
+    ["3, not in the contract", "", 3, "", "unknown", "unknown,unknown", null],
+    ["40, not in the contract, with a good report", CT + CK, 40, "", "unknown", "unknown,unknown", null],
+    ["killed", CT, "kill", "", "unknown", "unknown,unknown", null],
+    ["0 without a report", "", 0, "", "unknown", "unknown,unknown", null],
+    ["0 with one line missing", CT, 0, "", "unknown", "unknown,unknown", null],
+    ["0 with the wrong order", CK + CT, 0, "", "unknown", "unknown,unknown", null],
+    ["0 with a line too many", CT + CK + "hello\n", 0, "", "unknown", "unknown,unknown", null],
+    ["0 with a failed part", F("tpm", 4, "x") + CK, 0, "", "unknown", "unknown,unknown", null],
+    ["10 with no failed part", CT + CK, 10, "", "unknown", "unknown,unknown", null]
+  ];
+  for (const [n, out, rc, err, code, parts, cmd] of cases) {
+    setupState(); combined(out, rc, ":", err);
+    const r = await m.call(SETUP);
+    ok(r.ok === (code === "done") && r.code === code && r.parts.map((p) => p.result).join(",") === parts && r.command === cmd,
+      "exit " + n + " -> " + code + " (" + parts + ")", J(r));
+    ok(!/noise|FATAL|GLib|Command failed/.test(J(r)), "exit " + n + ": no tool noise in the answer", J(r));
+  }
+  setupState(); combined("", 5, ":", "udevadm: x\ncdb-cowork-access: refused: y\n");
+  let r = await m.call(SETUP);
+  ok(r.error === "cdb-cowork-access: refused: y", "a refusal carries the helper's line", r.error);
+  setupState(); combined(F("tpm", 4, "left \x1b[31malone\r\x07\u202e\u2066") + CK, 10);
+  r = await m.call(SETUP);
+  ok(r.code === "failed" && r.parts[0].line === "cdb-tpm-access: left ?[31malone????" && !/[\x00-\x1f]/.test(r.error), "control characters in the report are not passed on", J(r));
+  setupState(); mode("pkexec", "hang");
+  DIAGS.length = 0;
+  r = await load({ edits: [["var __cdbEx_CUS_PKEXEC_MS = 120000;", "var __cdbEx_CUS_PKEXEC_MS = 300;"]] }).call(SETUP);
+  ok(r.code === "unknown" && r.ok === false && DIAGS.some((d) => /cu-status: setup -> unknown/.test(d)), "no answer in time: unknown, not failed and not done", J(r));
+
+  // The devices are read again after every run: the answer says what is there now.
+  setupState(); combined(CT + CK, 0, GIVE);
+  r = await m.call(SETUP);
+  ok(r.ok && r.parts.every((p) => p.access === true), "done, and both devices open now", J(r));
+  setupState(); combined(CT + CK);
+  r = await m.call(SETUP);
+  ok(r.ok && r.parts.every((p) => p.access === false), "done, but this session got no access: said so", J(r));
+  setupState(); combined("", 77, GIVE);
+  r = await m.call(SETUP);
+  ok(r.code === "unknown" && r.parts.every((p) => p.access === true), "unknown, and the devices are open: read again all the same", J(r));
+}
+
+section("Set up: which way it runs");
+{
+  const TE = HELPER_FAKE + " enable", KE = KHELPER_FAKE + " enable";
+  setupState({ policy: false }); mode("helper", "enabled"); mode("khelper", "enabled");
+  let r = await m.call(SETUP);
+  ok(J(ran()) === J([TE, KE]) && r.ok && r.parts.map((p) => p.result).join() === "done,done" && DIALOG.calls.length === 1,
+    "no combined action installed: the two single actions, tpm then kvm, one question", J([ran(), r]));
+  ok(/Enter an administrator password twice, once for each permission\./.test(DIALOG.calls[0][1].detail), "the question says that the password comes twice", DIALOG.calls[0][1].detail);
+  setupState({ policy: false }); DIALOG.ticked = false;
+  await m.call(SETUP);
+  ok(J(ran()) === J([KE]), "box not ticked: only the KVM action", J(ran()));
+  setupState({ policy: false }); mode("helper", "e4");
+  r = await m.call(SETUP);
+  ok(J(ran()) === J([TE, KE]) && r.code === "failed" && r.parts.map((p) => p.result).join() === "failed,done" && r.command === null,
+    "one helper refuses: the other still runs, and no command that would fail the same way", J(r));
+  setupState({ policy: false }); mode("pkexec", "cancel");
+  r = await m.call(SETUP);
+  ok(J(ran()) === J([TE]) && r.code === "cancelled" && r.parts.map((p) => p.result).join() === "notrun,notrun" && r.command === null, "the first password cancelled: no second prompt, nothing changed", J([ran(), r]));
+  setupState({ policy: false }); mode("helper", "e9");
+  r = await m.call(SETUP);
+  ok(J(ran()) === J([TE]) && r.code === "unknown" && r.parts.map((p) => p.result).join() === "unknown,notrun", "an unknown exit code of a single helper: unknown, and stop", J([ran(), r]));
+  setupState({ policy: false, kvm: "ok" });
+  await m.call(SETUP);
+  ok(J(ran()) === J([TE]) && /password once,/.test(DIALOG.calls[0][1].detail), "one part without the combined action: one prompt", J(ran()));
+  // The installed directory only: a Nix store helper has no action of its own.
+  setupState();
+  r = await load({ edits: [["__cdbEx_TPM_RULE_DIRS.indexOf(_path.dirname(b.helper.path)) >= 0", "false"]] }).call(SETUP);
+  ok(J(ran()) === J([TE, KE]), "a helper outside /usr/lib (Nix store): the single actions", J(ran()));
+  setupState(); chmodSync(CHELPER_FAKE, 0o775);
+  r = await m.call(SETUP);
+  chmodSync(CHELPER_FAKE, 0o755);
+  ok(J(ran()) === J([TE, KE]), "a combined helper others can write to is never run", J(ran()));
+  setupState(); chmodSync(KHELPER_FAKE, 0o775);
+  const s = (await read()).setup;
+  r = await m.call(SETUP);
+  chmodSync(KHELPER_FAKE, 0o755);
+  ok(ran().length === 0 && r.code === "not-allowed" && s.kind === "command" && s.command.indexOf(KHELPER_FAKE) < 0 && s.command.indexOf(CHELPER_FAKE) < 0,
+    "an unsafe sibling: no button at all, and no command that would run it", J([r, s]));
+}
+
+section("Set up: where no button works, one command instead");
+{
+  const nopk = load({ pkexec: [join(base, "no-pkexec")] });
+  const SUDO = "sudo " + CHELPER_FAKE + " enable ";
+  async function where(mod) {
+    const s = (await mod.call("cdb-cu-status:read")).setup;
+    const r = await mod.call(SETUP);
+    ok(r.ok === false && r.code === "not-allowed" && r.command === s.command && DIALOG.calls.length === 0 && log().indexOf("pkexec") < 0, "  and Set up refuses with the same command, no dialog", J(r));
+    return s;
+  }
+  setupState();
+  let s = await where(nopk);
+  ok(s.kind === "command" && s.why === "terminal" && s.command === SUDO + "tpm kvm", "no pkexec: sudo <combined helper> enable tpm kvm", J(s));
+  setupState({ tpm: "ok" }); setLink("ours");
+  s = await where(nopk);
+  ok(s.command === SUDO + "kvm", "  only what is missing", s.command);
+  setupState(); process.env.CLAUDE_APPIMAGE_PATH = "/x.AppImage";
+  s = await where(m);
+  ok(s.why === "appimage" && s.where === "here" && /70-claude-desktop-extra-tpm\.rules/.test(s.command) && /vhost_vsock/.test(s.command) && s.command.indexOf(udevDir) < 0, "AppImage: both rules by hand, no path into the image", J(s));
+  setupState(); writeFileSync(CONTAINER, "");
+  s = await where(m);
+  ok(s.why === "container" && s.where === "host" && /sudo tee/.test(s.command), "container: by hand, on the host", J(s));
+  setupState(); writeFileSync(NIXOS, "");
+  s = await where(m);
+  ok(s.why === "nixos" && s.command === "programs.claude-desktop-extra.tpmAccess.enable = true;\nprograms.claude-desktop-extra.kvmAccess.enable = true;", "NixOS: both options", J(s));
+  setupState();
+  s = (await load({ trusted: false }).call("cdb-cu-status:read")).setup;
+  ok(s.kind === "command" && s.command.indexOf(udevDir) < 0, "helpers nobody vouches for: by hand", J(s));
+}
+
+section("Set up: the page's list is what main sets, over the device states");
+{
+  let n = 0;
+  const bad = [];
+  // The two halves are independent: every state of one against a few of the other.
+  const T = [], K = [];
+  for (const tpm of ["ok", "denied", "absent"]) for (const link of ["absent", "ours", "stale", "foreign"]) T.push([tpm, link]);
+  for (const kvm of ["ok", "denied", "absent"]) for (const vs of ["ok", "denied", "absent"]) for (const kl of [["absent", "absent"], ["ours", "ours"], ["ours", "absent"], ["foreign", "absent"]])
+    for (const mods of [true, false]) K.push([kvm, vs, kl, mods]);
+  const pairs = T.flatMap((t) => [K[0], ["denied", "ok", ["absent", "absent"], true]].map((k) => [t, k]))
+    .concat(K.flatMap((k) => [["denied", "absent"], ["ok", "ours"]].map((t) => [t, k])));
+  for (const mo of ["1p", "3p"]) for (const [[tpm, link], [kvm, vs, kl, mods]] of pairs) {
+        setupState({ tpm, kvm }); setLink(link); setNode(VDEV, vs); setKLinks(kl[0], kl[1]); setModules(mods);
+        DIALOG.answer = 0; setDecision(undefined); // no doctor child per state
+        const as = mo === "3p" ? sender3p : { sender: { isFake: true, isDestroyed: () => false, getURL: () => "https://claude.ai/settings" }, senderFrame: { parent: null } };
+        const s = (await m.callAs(as, "cdb-cu-status:read")).setup;
+        const r = await m.callAs(as, SETUP);
+        const asked = DIALOG.calls.length ? (DIALOG.calls[0][1].checkboxLabel ? "tpm,kvm" : /start virtual machines/.test(DIALOG.calls[0][1].detail) ? "kvm" : "tpm") : "";
+        n++;
+        const word = s.parts.length ? "button" : null;
+        const named = ["needs", "session"].indexOf(s.cloud) >= 0 === s.parts.includes("tpm") && (s.vm === "needs") === s.parts.includes("kvm");
+        if (s.parts.join() !== asked || s.kind !== word || r.code !== (asked ? "declined" : "nothing-to-do") || !named || log().indexOf("pkexec") >= 0) bad.push(J([mo, tpm, link, kvm, vs, kl, mods, s.parts, asked, r.code, s.cloud, s.vm]));
+  }
+  ok(n === 336 && !bad.length, n + " states: the read's parts are the ones the dialog asks for, and a page state 'needs setup' always has a button", bad.slice(0, 3).join(" "));
+}
+
+section("Set up: the outcome states of the read");
+{
+  const st = async (mod = m) => (await mod.call("cdb-cu-status:read")).setup;
+  setupState();
+  let s = await st();
+  ok(s.cloud === "needs" && s.vm === "needs" && s.kind === "button" && s.via === "combined" && s.command === PKEXEC_FAKE + " " + CHELPER_FAKE + " enable tpm kvm" &&
+    !("gates" in s) && !("terminal" in s), "both missing: the exact command, no internals", J(s));
+  // The VM denied: the page words it by mode (3P tasks run on without a shell, 1P has
+  // none here), so the read has to name both, and the KVM row's note is true for each.
+  for (const [mo, as] of [["3p", sender3p], ["1p", null]]) {
+    setupState(); setProbe(Object.assign({}, PROBE_OK, { kvm: "no_permission" }));
+    const d = await (as ? m.callAs(as, "cdb-cu-status:read") : m.call("cdb-cu-status:read"));
+    ok(d.mode === mo && d.setup.vm === "needs" && d.setup.cloud === (mo === "3p" ? "3p" : "needs") && !d.setup.restart.vm &&
+      /Without access the app offers only cloud Cowork \(in 3P mode, tasks still run here, without a shell\)\.$/.test(d.rows.kvm.note), mo + ", VM denied: mode, state and note", J([d.mode, d.setup, d.rows.kvm]));
+  }
+  setupState();
+  // The way a user goes: set up -> restart -> open Cowork -> ready.
+  combined(CT + CK, 0, GIVE + "; /bin/ln -s '" + SRC + "' '" + LINK + "'; /bin/ln -s '" + KSRC + "' '" + KLINK + "'; /bin/ln -s '" + MSRC + "' '" + MLINK + "'");
+  globalThis.__cdbTpmAtStart = { state: "denied" }; setProbe(Object.assign({}, PROBE_OK, { kvm: "no_permission" }));
+  await m.call(SETUP);
+  s = await st();
+  ok(s.cloud === "restart" && s.vm === "restart" && J(s.restart) === J({ cloud: true, vm: true }) && !s.parts.length, "after the run: restart owed for both, nothing left to set", J(s));
+  globalThis.__cdbTpmAtStart = { state: "ok" }; setProbe(PROBE_OK);
+  const line = (t) => putLog(fmtTs(Date.now()) + " [info] " + t + "\n");
+  const KEYED = fmtTs(Date.now()) + " [info] connect frame sent: device_id keyed\n";
+  line("connect frame sent: device_id keyless (row_pk_no_row)");
+  s = await st();
+  ok(s.cloud === "register" && s.vm === "ok" && J(s.restart) === J({ cloud: false, vm: false }), "after the restart: the VM ready, the key not registered", J(s));
+  putLog(KEYED + fmtTs(Date.now()) + " [info] connecting DO bridge with: computer_screenshot\n");
+  ok((await st()).cloud === "ok", "registered and offered: ready");
+  putLog(KEYED + fmtTs(Date.now()) + " [info] connecting DO bridge with: files\n");
+  ok((await st()).cloud === "held", "no computer tools offered: held back by the app");
+  setDecision({ wayland: true, backend: "none" });
+  ok((await st()).cloud === "nobridge", "on Wayland without a bridge: that is the reason");
+  setDecision({});
+  for (const [t, want] of [["connect frame sent: device_id keyless (row_pk_directory)", "unreachable"], ["connect frame sent: device_id keyless (other)", "keyless"],
+    ["connect frame sent: device_id none", "keyless"], ["connect frame sent: device_id keyed", "unreported"], ["nothing", "rotated"]]) {
+    line(t);
+    ok((await st()).cloud === want, "'" + t + "' -> " + want, (await st()).cloud);
+  }
+  putLog(fmtTs(procStart) + " [info] nothing\n");
+  ok((await st()).cloud === "unreported", "a log from the start with no word of it: not reported yet");
+  rmSync(MAINLOG);
+  ok((await st()).cloud === "log-error", "no log to read: unknown, never ready");
+  // Undo: a restart is owed in the other direction too.
+  setDev("denied"); setNode(KDEV, "denied"); setLink("absent"); setKLinks("absent", "absent"); putLog(KEYED);
+  s = await st();
+  ok(s.cloud === "needs" && s.vm === "needs" && J(s.restart) === J({ cloud: true, vm: true }), "after an undo: needs setup again, and the running app still has the old access", J(s));
+
+  setupState(); setLink("ours"); setKLinks("ours", "ours");
+  s = await st();
+  const grp = spawnSync("id", ["-gn"], { encoding: "utf8" }).stdout.trim();
+  ok(s.cloud === "seat" && s.vm === "seat" && !s.parts.length && s.kind === null, "rules there, no access (remote login): no button that cannot help", J(s));
+  const fakeGroups = [["__cdbEx_CUS_GROUP = \"/etc/group\"", "__cdbEx_CUS_GROUP = " + J(join(base, "group"))]];
+  const gid = spawnSync("id", ["-g"], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(join(base, "group"), "kvm:x:" + gid + ":\n");
+  s = await st(load({ edits: fakeGroups }));
+  ok(s.group === "sudo usermod -aG kvm \"$USER\"", "the group command, once per group", J(s.group) + " " + grp);
+  writeFileSync(join(base, "group"), "root:x:" + gid + ":\n");
+  s = await st(load({ edits: fakeGroups }));
+  ok(s.group === null, "never the root group", J(s.group));
+  setupState(); setLink("foreign"); setKLinks("foreign", "absent");
+  s = await st();
+  ok(s.cloud === "foreign" && s.vm === "foreign" && !s.parts.length, "another file in the rule's place: no button, it is not replaced", J(s));
+  setupState({ tpm: "absent", kvm: "absent" });
+  s = await st();
+  ok(s.cloud === "notpm" && s.vm === "novirt" && s.kind === null && !s.missing.length, "no TPM, no virtualization", J(s));
+  // Not through a group either (the fixture's files belong to this user's group).
+  const noGroup = load({ edits: [['if (typeof d.gid !== "number") return false;', "return false;"]] });
+  setupState({ tpm: "ok" }); combined(CT + CK);
+  s = await st(noGroup);
+  const kept = await noGroup.call(SETUP);
+  ok(s.cloud === "session" && s.parts.join() === "tpm,kvm" && kept.ok && J(ran()) === J([CHELPER_FAKE + " enable tpm kvm"]), "access without a rule of ours: works now, and Set up keeps it", J([s, kept]));
+  setupState({ kvm: "ok" }); setNode(VDEV, "absent"); setKLinks("ours", "ours");
+  s = await st();
+  ok(s.vm === "module" && s.modprobe === "sudo modprobe vhost_vsock" && !s.parts.includes("kvm"), "only the module missing: the modprobe command", J(s));
+  setModules(false);
+  s = await st();
+  ok(s.vm === "nokernel" && s.modprobe === null, "no modules for the running kernel: not a permission", J(s));
+  setupState({ kvm: "ok" }); setProbe(undefined);
+  ok((await st()).vm === "noprobe", "no capture of the app's probe: unknown");
+  setProbe(null);
+  ok((await st()).vm === "unreported", "not checked yet: unknown");
+}
+
+section("Set up: nobody at this computer's screen");
+{
+  const grp = [["__cdbEx_CUS_GROUP = \"/etc/group\"", "__cdbEx_CUS_GROUP = " + J(join(base, "group"))]];
+  const gid = spawnSync("id", ["-g"], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(join(base, "group"), "tss:x:" + gid + ":\n");
+  const g = load({ edits: grp });
+  const uaccess = (s) => /tee |cdb-(cowork|tpm|kvm)-access enable/.test([s.command, s.group, s.modprobe].join(" "));
+  for (const [seat, n] of [["other", "someone else at the screen (xrdp behind a greeter)"], ["empty", "no active session at the seat"], ["fail", "loginctl fails (no logind)"]]) {
+    setupState(); mode("seat", seat);
+    const st = await g.call("cdb-cu-status:read"), s = st.setup;
+    const r = await g.call(SETUP), r2 = await g.call("cdb-cu-status:tpm-enable"), r3 = await g.call("cdb-cu-status:kvm-enable");
+    ok(s.cloud === "noseat" && s.vm === "noseat" && s.kind === null && !s.parts.length && s.group === "sudo usermod -aG tss \"$USER\"" && !uaccess(s), n + ": the group first, no button and no rule command", J(s));
+    ok(st.actions.tpmEnable.kind === "noseat" && st.actions.kvmEnable.kind === "noseat" && r.code === "nothing-to-do" && r2.code === "not-allowed" && r3.code === "not-allowed" && !/ enable|tee /.test(J([r, r2.command, r3.command])) &&
+      DIALOG.calls.length === 0 && log().indexOf("pkexec") < 0, "  and neither Set up nor the single Enables ask or run anything", J([r, r2, r3]));
+  }
+  setupState(); globalThis.__cdbToolPath = undefined;
+  let s = (await g.call("cdb-cu-status:read")).setup;
+  globalThis.__cdbToolPath = TOOLS;
+  ok(s.cloud === "noseat" && s.kind === null, "no loginctl on this system: unknown is not offered as if the rule helped", J(s));
+  setupState(); mode("seat", "hang");
+  s = (await load({ seatMs: 200 }).call("cdb-cu-status:read")).setup;
+  ok(s.cloud === "noseat", "a loginctl that hangs: unknown after its timeout", J(s.cloud));
+  setupState(); mode("seat", "other"); writeFileSync(CONTAINER, "");
+  s = (await read()).setup;
+  ok(s.why === "container" && s.kind === "command", "in a container the seat cannot be seen: the host command, as before", J(s));
+  setupState(); mode("seat", "other"); process.env.CLAUDE_APPIMAGE_PATH = "/x.AppImage";
+  s = (await g.call("cdb-cu-status:read")).setup;
+  ok(!!s.group && !uaccess(s), "the AppImage without a seat: the group too", J(s));
+  setupState(); mode("seat", "other"); writeFileSync(NIXOS, "");
+  s = (await g.call("cdb-cu-status:read")).setup;
+  ok(s.group === "users.users.<your name>.extraGroups = [ \"tss\" ];" && s.nixos === true && s.kind === null, "NixOS without a seat: extraGroups, not usermod", J(s));
+  setupState(); mode("seat", "other"); setLink("ours"); mode("helper", "disabled");
+  let r = await m.call("cdb-cu-status:tpm-disable");
+  ok(r.code === "not-allowed" && r.command === "sudo " + HELPER_FAKE + " disable", "Disable without a seat: polkit would refuse, so the command", J(r));
+  // A device of root:root has no group to join.
+  writeFileSync(join(base, "group"), "root:x:" + gid + ":\n");
+  for (const [n, prep, want, foreign] of [["no seat", () => mode("seat", "other"), "noseat", []], ["our rule gives nothing", () => { setLink("ours"); setKLinks("ours", "ours"); }, "seat", []],
+    ["another file in its place", () => { setLink("foreign"); setKLinks("absent", "foreign"); }, "foreign", [LINK, MLINK]]]) {
+    setupState(); prep();
+    s = (await g.call("cdb-cu-status:read")).setup;
+    ok(s.cloud === want && s.vm === want && s.group === null && s.nogroup === true && J(s.foreign) === J(foreign), "root:root, " + n + ": says that there is no group, names the other file", J(s));
+  }
+  setupState(); mode("seat", "other"); setNode(KDEV, "ok"); setNode(VDEV, "absent"); setDev("absent");
+  s = (await read()).setup;
+  ok(s.vm === "module" && s.modprobe === "sudo modprobe vhost_vsock", "no seat, only the module missing: modprobe is what helps", J(s));
+}
+
+section("Set up: NixOS follows its options (flake.nix: a rule file, and boot.kernelModules)");
+{
+  const nix = async (link, klink, kvm, vs, seat) => { setupState({ kvm }); setLink(link); setKLinks(klink, "absent"); setNode(VDEV, vs); setModules(false); writeFileSync(NIXOS, ""); if (seat) mode("seat", seat); return await read(); };
+  const flake = readFileSync(join(ROOT, "flake.nix"), "utf8");
+  ok(/kvmCfg\.enable \{\s*services\.udev\.packages = \[ kvmRule \];\s*boot\.kernelModules = \[ "vhost_vsock" \];/.test(flake), "the option still does what this page says");
+  let r = await nix("file", "absent", "ok", "absent");
+  ok(r.setup.vm === "needs" && r.setup.command === "programs.claude-desktop-extra.kvmAccess.enable = true;" && /kvmAccess option loads/.test(r.rows.vsock.fact), "no vhost-vsock, option off: the option, which loads the module (NixOS has no /lib/modules)", J([r.setup, r.rows.vsock]));
+  for (const [kvm, vs] of [["denied", "denied"], ["ok", "absent"]]) {
+    r = await nix("file", "file", kvm, vs);
+    ok(r.setup.vm === "nixos-on" && r.setup.cloud === "nixos-on" && r.setup.command === null && r.actions.kvmEnable.disabled === "Already enabled in your NixOS configuration", "option on, kvm " + kvm + ", vsock " + vs + ": not asked for again", J(r.setup));
+  }
+}
+
+section("Set up: a helper that outlives its timeout, and what else can go wrong around it");
+{
+  // execFile when kill() is not permitted: it answers at once with syscall "kill",
+  // while the child goes on.
+  const { EventEmitter } = require2("node:events");
+  const cp = require2("child_process");
+  const realExec = cp.execFile;
+  let child = null;
+  function late() {
+    cp.execFile = (bin, args, opts, cb) => {
+      if (bin !== PKEXEC_FAKE) return realExec(bin, args, opts, cb);
+      child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+      setTimeout(() => cb(Object.assign(new Error("kill EPERM"), { code: "EPERM", syscall: "kill" }), "", ""), 5);
+      return child;
+    };
+  }
+  for (const [ch, n] of [[SETUP, "Set up"], ["cdb-cu-status:tpm-enable", "Enable TPM access"]]) {
+    setupState(); late();
+    const r = await m.call(ch);
+    const during = [await m.call(SETUP), await m.call("cdb-cu-status:kvm-enable")];
+    child.exitCode = 0; child.emit("exit", 0);
+    await new Promise((res) => setTimeout(res, 5));
+    cp.execFile = realExec;
+    setupState();
+    const after = await m.call(SETUP);
+    ok(r.ok === false && r.code === (ch === SETUP ? "unknown" : "timeout") && /still running or finished late - press Re-check$/.test(r.error) && !/EPERM/.test(J(r)), n + ": unknown, still running or finished late, no EPERM", J(r));
+    ok(during.every((d) => d.code === "busy") && after.ok === true, "  no second prompt until it has really ended, then again", J([during, after]));
+  }
+  cp.execFile = realExec;
+  // pkexec that cannot start at all.
+  const broken = join(binNoPk, "pkexec-broken");
+  writeFileSync(broken, "#!/nonexistent/interpreter\n"); chmodSync(broken, 0o4755);
+  setupState();
+  let r = await load({ pkexec: [broken] }).call(SETUP);
+  ok(r.ok === false && r.code === "error" && r.parts.every((p) => p.result === "notrun") && /could not be started/.test(r.error), "a pkexec that cannot be started: nothing ran, never done", J(r));
+  setupState(); chmodSync(CHELPER_FAKE, 0o775);
+  const s = (await load({ pkexec: [join(base, "no-pkexec")] }).call("cdb-cu-status:read")).setup;
+  chmodSync(CHELPER_FAKE, 0o755);
+  ok(s.kind === "command" && s.command === "sudo " + HELPER_FAKE + " enable\nsudo " + KHELPER_FAKE + " enable" && s.manual.sudo.indexOf(CHELPER_FAKE) < 0, "a combined helper others can write to is never named in a sudo command", J(s));
+  for (const [n, w] of [["hidden", { isVisible: () => false }], ["minimized", { isVisible: () => true, isMinimized: () => true }]]) {
+    setupState(); Object.assign(FAKE_WIN, w);
+    r = await m.call(SETUP);
+    delete FAKE_WIN.isVisible; delete FAKE_WIN.isMinimized;
+    ok(r.code === "declined" && DIALOG.calls.length === 0 && log() === "", "a " + n + " window is not asked: declined, nothing runs", J([r, DIALOG.calls.length]));
+  }
+  // The box taken out is a no to the TPM.
+  const held = load({ cooldownMs: 30000 });
+  setupState(); DIALOG.ticked = false; combined(CK);
+  r = await held.call(SETUP);
+  setupState({ kvm: "ok" });
+  const again = await held.call(SETUP), single = await held.call("cdb-cu-status:tpm-enable");
+  ok(r.ok && again.code === "cooldown" && single.code === "cooldown" && DIALOG.calls.length === 0, "box not ticked: the TPM is not asked for again at once, here or by its Enable", J([again, single]));
+  ok([again, single].every((x) => /^The virtual machine part is set and TPM access was left out\. It can be set up in \d+ s\.$/.test(x.error)), "  and the reason is what happened, not 'declined or failed'", J([again.error, single.error]));
+  setupState({ kvm: "ok" }); DIALOG.answer = 0;
+  const heldB = load({ cooldownMs: 30000 });
+  await heldB.call(SETUP);
+  const no2 = await heldB.call(SETUP);
+  ok(/^The last try was declined or failed\. Try again in \d+ s\.$/.test(no2.error), "after a real no: declined or failed", no2.error);
+  // modprobe failed: its line, not the same command again.
+  for (const via of ["combined", "single"]) {
+    const mod = load();
+    setupState({ tpm: "ok", kvm: "ok", policy: via === "combined" }); setLink("ours"); setNode(VDEV, "absent");
+    const before = (await mod.call("cdb-cu-status:read")).setup;
+    combined("cdb-cowork-access: kvm failed exit=6 cdb-kvm-access: links done, but modprobe vhost_vsock failed\n", 20); mode("khelper", "e6");
+    r = await mod.call(SETUP);
+    setKLinks("ours", "ours");
+    const st = (await mod.call("cdb-cu-status:read")).setup;
+    ok(before.vm === "needs" && r.code === "failed" && st.vm === "modfail" && st.modprobe === null && st.modfail === "cdb-kvm-access: links done, but modprobe vhost_vsock failed", via + ": modprobe failed: the helper's line, no second modprobe", J([r, st]));
+    setNode(VDEV, "ok");
+    ok((await mod.call("cdb-cu-status:read")).setup.vm === "ok", "  and ready once the device is there");
+  }
+  reset(); resetKvm();
+}
+
+section("The TPM opens, but the app cannot use it (an owner password, fixture device-key-log.tsv)");
+{
+  const cases = keyLogCases;
+  const write = (c) => writeKeyLog(MAINLOG, c, { begin: fmtTs(procStart), now: fmtTs(procStart + 3600e3), old: fmtTs(procStart - 3600e3) });
+  const FACT = { owner: "The TPM has an owner password, so Claude cannot create its device key.", unusable: "Claude can open the TPM but could not use it." };
+  for (const c of cases) {
+    const { want, name } = c;
+    setupState({ tpm: "ok", kvm: "ok" }); setLink("ours"); globalThis.__cdbTpmAtStart = { state: "ok" };
+    write(c);
+    const r = await read();
+    if (c.cut) ok(r.rows.cloud.status === "unknown", "  a frame whose line is cut is not read", J(r.rows.cloud));
+    ok(want === "unknown" ? r.rows.tpm.status === "unknown" && /log no longer reaches back/.test(r.rows.tpm.fact) && r.setup.key === null && !/^key-/.test(r.setup.cloud) : want === "ok" ? r.rows.tpm.status === "ok" && r.setup.key === null && !/^key-/.test(r.setup.cloud)
+      : r.rows.tpm.status === "action" && r.rows.tpm.fact === FACT[want] && r.setup.key === want && r.setup.cloud === "key-" + want, name + ": " + want, J([r.rows.tpm, r.setup.key, r.setup.cloud]));
+  }
+  ok(cases.length >= 47 && cases.filter((c) => c.want === "unknown").length === 5, "the shared cases are there: " + cases.length);
+  const own = cases.find((c) => c.want === "owner");
+  // Nothing on this path may block the app: 10 MiB is the size at which the log is rotated.
+  setupState({ tpm: "ok", kvm: "ok" }); setLink("ours"); globalThis.__cdbTpmAtStart = { state: "ok" }; write(own);
+  appendFileSync(MAINLOG, (fmtTs(Date.now()) + " [info] " + "y".repeat(120) + "\n").repeat(68000));
+  let beat = performance.now(), gap = 0;
+  const pulse = setInterval(() => { const t = performance.now(); gap = Math.max(gap, t - beat); beat = t; }, 1);
+  const big = await read();
+  clearInterval(pulse);
+  ok(big.setup.key === "owner" && gap < 500, "a log of 10 MiB is read in small steps", J([big.setup.key, Math.round(gap)]));
+  // The computer slept 9 of 10 hours: uptime() did not count them, the run is as old as it is.
+  {
+    const uptime = process.uptime, h = (n) => fmtTs(Date.now() - n * 3600e3);
+    process.uptime = () => 36000;
+    const slept = load();
+    process.uptime = () => 3600;
+    try {
+      setupState({ tpm: "ok", kvm: "ok" }); setLink("ours"); globalThis.__cdbTpmAtStart = { state: "ok" };
+      writeKeyLog(MAINLOG, own, { begin: h(10), now: h(9), old: h(20) });
+      let got = await slept.call("cdb-cu-status:read");
+      ok(got.setup.key === "owner", "after a sleep: the failure of 9 hours ago is still this run's", J([got.setup.key, got.rows.tpm]));
+      putLog(h(10) + " [info] Starting app {\n" + h(9) + " [info] connecting DO bridge with: computer_screenshot\n" + h(9) + " [info] [remote-tools-device] connect frame sent: device_id keyed\n");
+      got = await slept.call("cdb-cu-status:read");
+      ok(got.rows.cloud.status === "ok", "  and so is the last connect frame (the cloud row)", J(got.rows.cloud));
+    } finally { process.uptime = uptime; }
+  }
+  // The failure across the border of two reads, and after a line longer than one.
+  const step = Number(new Function("return " + readFileSync(MAIN_JS, "utf8").match(/var __cdbEx_CUS_LOG_CHUNK = ([\d *]+);/)[1])());
+  for (const len of [step - 200, step * 2 + 50]) {
+    setupState({ tpm: "ok", kvm: "ok" }); setLink("ours"); globalThis.__cdbTpmAtStart = { state: "ok" };
+    putLog(fmtTs(Date.now()) + " [info] Starting app {\n" + "x".repeat(len) + "\n" + fmtTs(Date.now()) + " " + own.lines[0] + "\n");
+    const got = (await read()).setup.key;
+    ok(got === "owner", "the failure is found across two reads, " + len + " bytes before it", J(got));
+  }
+  setupState({ tpm: "ok", kvm: "ok" }); setLink("ours"); globalThis.__cdbTpmAtStart = { state: "denied" }; write(own);
+  let r = await read();
+  ok(r.setup.cloud === "restart" && r.setup.key === null && /restart Claude/.test(r.rows.tpm.fact), "no access at the start of the app: the restart comes first", J([r.rows.tpm, r.setup.cloud]));
+  setupState({ kvm: "ok" }); write(own);
+  r = await read();
+  ok(r.setup.cloud === "needs" && r.setup.key === null, "no access now: the permission comes first", J(r.setup.cloud));
+  setupState({ tpm: "ok", kvm: "ok" }); setLink("ours"); write(own);
+  r = await m.callAs(sender3p, "cdb-cu-status:read");
+  ok(r.setup.cloud === "3p" && r.setup.key === null && r.rows.tpm.status === "na", "3P: not used", J([r.rows.tpm, r.setup.cloud]));
+  delete globalThis.__cdbTpmAtStart; reset(); resetKvm();
+}
+
+section("Disable by hand does what the helpers do");
+{
+  for (const [helper, key, nodes, link] of [["cdb-tpm-access", "tpmDisable", [DEV], [LINK]], ["cdb-kvm-access", "kvmDisable", [KDEV, VDEV], [KLINK, MLINK]]]) {
+    const sh = readFileSync(join(ROOT, "packaging", "udev", helper), "utf8");
+    // Every udevadm call that changes something, and the ACL step.
+    const runs = Array.from(new Set(Array.from(sh.matchAll(/^\s*"\$UDEVADM" ((?:control|trigger|settle) [^>\n]*?) >&2/gm), (x) => x[1])));
+    ok(runs.length === 3 && /"\$SETFACL" -b -- "\$1"/.test(sh), helper + ": reload, trigger, settle and setfacl -b are found", J(runs));
+    for (const how of ["AppImage", "container"]) {
+      reset(); resetKvm(); setLink("ours"); setKLinks("ours", "ours"); setDev("ok");
+      if (how === "AppImage") { process.env.CLAUDE_APPIMAGE_PATH = "/x.AppImage"; chmodSync(udevDir, 0o775); } else writeFileSync(CONTAINER, "");
+      const a = (await read()).actions[key], ls = a.text.split("\n");
+      ok(a.kind === "command" && ls[0] === "sudo rm -f " + link.join(" ") && J(ls.slice(1, 4)) === J(runs.map((x) => "sudo udevadm " + x)) &&
+        ls[4] === "sudo setfacl -b " + nodes.join(" ") && ls.length === 5, helper + ", " + how + ": link, reload, trigger, settle, ACL of each device, in that order", J(a));
+    }
+  }
+  reset(); resetKvm(); setKLinks("ours", "ours"); setNode(VDEV, "absent"); process.env.CLAUDE_APPIMAGE_PATH = "/x.AppImage"; chmodSync(udevDir, 0o775);
+  let a = (await read()).actions.kvmDisable;
+  ok(a.text === krm(KDEV), "no /dev/vhost-vsock: it is not named", J(a));
+  // Every TPM the rule covers, in order, and nothing that only looks like one.
+  const more = ["tpmrm10", "tpmrm2", "tpmrm3x", "tpmrm"].map((n) => join(dirname(DEV), n));
+  more.forEach((f) => writeFileSync(f, ""));
+  reset(); setLink("ours"); setDev("ok"); process.env.CLAUDE_APPIMAGE_PATH = "/x.AppImage"; chmodSync(udevDir, 0o775);
+  let t = (await read()).actions.tpmDisable;
+  ok(t.text === RM + " " + more[1] + " " + more[0], "two more TPM nodes: each is named", J(t));
+  more.forEach((f) => rmSync(f));
+  delete process.env.CLAUDE_APPIMAGE_PATH; reset(); resetKvm(); setKLinks("ours", "ours"); setNode(VDEV, "absent"); writeFileSync(CONTAINER, "");
+  a = (await read()).actions.kvmDisable;
+  ok(a.where === "host" && a.text === krm(KDEV, VDEV), "a container does not see the host's devices: both are named", J(a));
+  reset(); resetKvm();
+}
+
+section("A command for the terminal names the profile that runs");
+{
+  const was = process.env.CLAUDE_PROFILE;
+  for (const [name, want] of [[undefined, ""], ["", ""], ["work", " --profile=work"], ["a_B-9", " --profile=a_B-9"], ["x; rm -rf ~", ""], ["a\nb", ""], ["$(id)", ""]]) {
+    if (name === undefined) delete process.env.CLAUDE_PROFILE; else process.env.CLAUDE_PROFILE = name;
+    reset(); setDev("ok"); putLog(fmtTs(Date.now()) + " [info] [remote-tools-device] connect frame sent: device_id keyless (cooldown)\n");
+    const r = await read();
+    ok(r.diagnose === "claude-desktop --diagnose" + want && r.rows.cloud.fact.endsWith("run claude-desktop --diagnose" + want), "profile " + J(name) + ": " + r.diagnose, J([r.diagnose, r.rows.cloud]));
+  }
+  if (was === undefined) delete process.env.CLAUDE_PROFILE; else process.env.CLAUDE_PROFILE = was;
+  reset();
+}
+
+section("Set up: the packages, the same commands as Cowork's own popup (patches/linux/fix_cowork_install_hint_linux.nim)");
+{
+  const nim = readFileSync(join(ROOT, "patches", "linux", "fix_cowork_install_hint_linux.nim"), "utf8");
+  const part = nim.slice(nim.indexOf("const WRAPPER* ="), nim.indexOf("let reOld*"));
+  // Nim's string escapes there (\" and \\) are JSON's.
+  const exact = Array.from(part.matchAll(/"((?:[^"\\]|\\.)*)"/g), (x) => JSON.parse('"' + x[1] + '"')).join("");
+  ok(/^\(function\(u\)\{try/.test(exact) && exact.length > 500, "the patch's wrapper is found");
+  function popup(osText, arch, virtiofsd) {
+    const up = ["sudo apt install"].concat(arch === "arm64" ? ["qemu-system-arm", "qemu-efi-aarch64"] : ["qemu-system-x86", "ovmf"], virtiofsd ? ["virtiofsd"] : []).join(" ");
+    return vm.runInNewContext("(" + exact + ")(" + J(up) + ")", { process: { arch }, require: () => ({ readFileSync: () => osText }) });
+  }
+  const OS = { debian: "ID=debian\nVERSION_ID=\"13\"", ubuntu: "ID=ubuntu\nID_LIKE=debian", mint: "ID=linuxmint\nID_LIKE=\"ubuntu debian\"", fedora: "ID=fedora\nVARIANT_ID=kde",
+    rhel: "ID=\"rhel\"\nID_LIKE=\"fedora\"", rocky: "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"", alma: "ID=almalinux", oracle: "ID=ol", arch: "ID=arch", manjaro: "ID=manjaro\nID_LIKE=arch",
+    endeavour: "ID=endeavouros", cachy: "ID=cachyos\nID_LIKE=arch", tumbleweed: "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"", sles: "ID=sles", gentoo: "ID=gentoo", nixos: "ID=nixos",
+    silverblue: "ID=fedora\nVARIANT_ID=silverblue\nOSTREE_VERSION='43.1'", kinoite: "ID=fedora\nVARIANT_ID=kinoite", bazzite: "ID=bazzite\nID_LIKE=\"fedora\"\nVARIANT_ID=bazzite-deck\nOSTREE_VERSION='43.1'" };
+  const image = ["silverblue", "kinoite", "bazzite"];
+  const diff = [];
+  const realArch = Object.getOwnPropertyDescriptor(process, "arch");
+  for (const arch of ["x64", "arm64"]) for (const [n, t] of Object.entries(OS)) for (const v of [true, false]) {
+    setupState({ kvm: "ok", os: t + "\n" });
+    // The image ships the firmware; everywhere else the popup names it with QEMU.
+    setProbe(Object.assign({}, PROBE_OK, { qemuPath: null, virtiofsdPath: v ? null : "/usr/libexec/virtiofsd" }, image.includes(n) ? {} : { firmwarePath: null }));
+    Object.defineProperty(process, "arch", { value: arch, configurable: true });
+    const p = (await read()).setup.packages;
+    Object.defineProperty(process, "arch", realArch);
+    const theirs = popup(t, arch, v);
+    // Gentoo on aarch64: the popup keeps upstream's apt text, this page says nothing it cannot keep.
+    if (n === "gentoo" && arch === "arm64" ? p !== null : !p || p.text !== theirs) diff.push(n + " " + arch + ": " + J(p) + " / " + theirs);
+  }
+  ok(!diff.length, "one table: " + Object.keys(OS).length + " distributions, both architectures, with and without virtiofsd", diff.slice(0, 3).join(" | "));
+  setupState({ kvm: "ok", os: "ID=bazzite\nID_LIKE=\"fedora\"\nVARIANT_ID=bazzite-gnome\nOSTREE_VERSION=43\n" });
+  setProbe(Object.assign({}, PROBE_OK, { qemuPath: null, virtiofsdPath: null }));
+  let s = (await read()).setup;
+  ok(s.vm === "packages" && J(s.missing) === J(["QEMU", "virtiofsd"]) && s.packages.kind === "ostree" && /^rpm-ostree install --idempotent --allow-inactive qemu-system-(x86|aarch64) virtiofsd$/.test(s.packages.text), "an ostree image: rpm-ostree, never dnf or apt", J(s.packages));
+  // Only what is missing, in every family's words.
+  const only = async (os, probe) => { setupState({ kvm: "ok", os }); setProbe(Object.assign({}, PROBE_OK, probe)); const p = (await read()).setup.packages; return p && p.text; };
+  if (process.arch === "x64") {
+    const V = { virtiofsdPath: null }, FW = { firmwarePath: null }, Q = { qemuPath: null };
+    const got = [await only("ID=ubuntu\n", V), await only("ID=fedora\n", FW), await only("ID=rhel\n", Q), await only("ID=arch\n", Object.assign({}, Q, V)), await only("ID=gentoo\n", FW),
+      await only("ID=gentoo\n", V), await only("ID=nixos\n", V), await only("ID=fedora\nVARIANT_ID=kinoite\n", V), await only("ID=debian\nOSTREE_VERSION=1\n", V)];
+    ok(J(got) === J(["sudo apt install virtiofsd", "sudo dnf install edk2-ovmf", "sudo dnf install qemu-kvm", "sudo pacman -S qemu-system-x86 virtiofsd", "sudo emerge --ask app-emulation/qemu",
+      "sudo emerge --ask app-emulation/virtiofsd", "add virtiofsd to environment.systemPackages", "rpm-ostree install --idempotent --allow-inactive virtiofsd", null]), "only what is missing is named", J(got));
+  }
+  for (const os of ["ID=void\n", "ID=slackware\nID_LIKE=none\n", "ID=constructor\n", null]) {
+    setupState({ kvm: "ok", os });
+    setProbe(Object.assign({}, PROBE_OK, { qemuPath: null }));
+    s = (await read()).setup;
+    ok(s.vm === "packages" && s.packages === null, "an unknown distribution (" + J(os) + "): no command is made up", J(s.packages));
+  }
+  setupState({ os: "ID=debian\nVERSION_ID=\"12\"\n" });
+  setProbe(Object.assign({}, PROBE_OK, { kvm: "no_permission", virtiofsdPath: null }));
+  s = (await read()).setup;
+  ok(s.vm === "debian12" && s.packages === null && J(s.parts) === J(["tpm"]), "Debian 12: the VM cannot work, so no package command and no KVM permission", J(s));
+  rmSync(OSREL, { force: true });
+  delete globalThis.__cdbTpmAtStart;
+  reset(); resetKvm();
 }
 
 section("Cowork (Linux): win32 refusals");

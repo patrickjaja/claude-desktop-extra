@@ -144,7 +144,9 @@
     setTimeout(function () {
       if (!search.isConnected || search.offsetParent === null) return;
       var a = document.activeElement;
-      if (a && a !== search && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+      // Only a field of our own page: the dialog's Search has the caret whenever a
+      // link opens Settings, and that is not the user's choice.
+      if (a && a !== search && a.closest(".cdbx-panel") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
       try { search.focus({ preventScroll: true }); } catch (e) {}
     }, 0);
   }
@@ -356,7 +358,16 @@
   // subtree that is no part of the nav itself. Found at click time, when layout
   // is settled. `rows` is what keeps a tall SIBLING GROUP of nav rows from being
   // mistaken for the pane - a pane never contains nav rows.
+  // Upstream has three layouts (v20.3155.2): a nav column, tabs above the page (a
+  // window of about 700 to 760 px) and one page at a time. All three mark the page
+  // with this build hook. Without it the pane is the biggest neighbour of the nav.
+  var PANE_SEL = '[data-perf-region="settings_panel"]';
   function findPane(dialog, container, rows) {
+    // One around the nav is no page: the next one is asked.
+    var marked = Array.prototype.filter.call(dialog.querySelectorAll(PANE_SEL), function (m) {
+      return !m.contains(container) && !containsAny(m, rows);
+    })[0];
+    if (marked) return scrollBody(marked) || marked;
     var node = container;
     var depth = 0;
     while (node && node !== dialog && depth++ < 12) {
@@ -369,6 +380,8 @@
         if (kid === node || kid.contains(container)) continue;
         if (kid.classList.contains("cdbx-panel") || isOurs(kid)) continue;
         if (containsAny(kid, rows)) continue;
+        // The nav's own search box is never the page.
+        if (kid.querySelector("input[data-settings-search]")) continue;
         var a = area(kid);
         if (a > bestArea) { bestArea = a; best = kid; }
       }
@@ -509,11 +522,14 @@
   }
 
   function isMarkedSelected(node) {
-    for (var i = 0; i < SEL_ATTRS.length; i++) {
-      var v = node.getAttribute(SEL_ATTRS[i]);
-      if (v && v !== "false" && v !== "inactive") return true;
-    }
-    return false;
+    return SEL_ATTRS.some(function (name) { return selValue(node, name) !== null; });
+  }
+  // The value an attribute marks the row with, or null. The tab layout's
+  // data-active has no value: it is there or not.
+  function selValue(node, name) {
+    var v = node.getAttribute(name);
+    if (v === null || v === "false" || v === "inactive" || (v === "" && name !== "data-active")) return null;
+    return v;
   }
 
   function classesOf(node) {
@@ -613,17 +629,17 @@
   var NAV_ITEMS = [
     { kind: "themes", label: "Themes", icon: ICON_THEMES },
     // Short labels: upstream's nav column is narrow and truncates anything
-    // longer, so the full name lives in a tooltip and in the panel's own h1.
-    { kind: "features", label: "Community", icon: ICON_FEATURES, tooltip: "Community Features" },
+    // longer, so a tooltip says more. The panel's h1 is this label.
+    { kind: "features", label: "Community", icon: ICON_FEATURES, tooltip: "Community: extra features from this package" },
     // Cowork and Computer Use are upstream's features, not community add-ons:
     // each gets its own entry, with its Linux status and (Computer Use) our
     // switches. Deep links and tests name the kinds. The Cowork label must never
     // be exactly upstream's own "Cowork" (NAV_LABELS), and it is not.
     { kind: "cowork", label: "Cowork (Linux)", icon: ICON_COWORK, tooltip: "Cowork on Linux" },
     { kind: "cu", label: "Computer Use", icon: ICON_CU, tooltip: "Computer Use on Linux" },
-    { kind: "models", label: "Models", icon: ICON_MODELS, tooltip: "Custom models" },
+    { kind: "models", label: "Models", icon: ICON_MODELS, tooltip: "Models from other providers" },
     { kind: "shortcuts", label: "Custom Shortcuts", icon: ICON_SHORTCUTS },
-    { kind: "flags", label: "Anthropic", icon: ICON_FLAGS, tooltip: "Anthropic Features" },
+    { kind: "flags", label: "Anthropic", icon: ICON_FLAGS, tooltip: "Anthropic's own feature flags" },
     { kind: "deploy", label: "Deployment", icon: ICON_DEPLOY }
   ];
   // On Windows (a downstream Windows build of this patch set) only custom
@@ -632,7 +648,8 @@
   // Computer Use are among them: every cdb-cu-status / cdb-cubg / cdb-cu-ax /
   // cdb-cu-ask channel answers "Linux only" on win32, so both would hold nothing.
   var WINDOWS_NAV = { models: true };
-  if (/^Win/.test((typeof navigator !== "undefined" && navigator.platform) || "")) {
+  var ON_WINDOWS = /^Win/.test((typeof navigator !== "undefined" && navigator.platform) || "");
+  if (ON_WINDOWS) {
     NAV_ITEMS = NAV_ITEMS.filter(function (it) { return WINDOWS_NAV[it.kind] === true; });
   }
 
@@ -726,6 +743,10 @@
       // A cloned <a> has had its href stripped, so it is neither focusable nor
       // keyboard-activatable on its own.
       control.setAttribute("role", "button");
+      control.setAttribute("tabindex", "0");
+    } else if (control.getAttribute("tabindex") === "-1") {
+      // Upstream's tabs share one tab stop and move with the arrows, which do not
+      // know ours.
       control.setAttribute("tabindex", "0");
     }
     return { cell: cell, control: control };
@@ -971,8 +992,8 @@
       var drop = baseClasses.filter(function (c) { return mine.indexOf(c) < 0; });
       var attrs = [];
       for (var a = 0; a < SEL_ATTRS.length; a++) {
-        var v = row.getAttribute(SEL_ATTRS[a]);
-        if (v && v !== "false" && v !== "inactive") attrs.push({ name: SEL_ATTRS[a], value: v });
+        var v = selValue(row, SEL_ATTRS[a]);
+        if (v !== null) attrs.push({ name: SEL_ATTRS[a], value: v });
       }
       var hit = { node: row, add: add, drop: drop, attrs: attrs };
       if (attrs.length && !attrHit) attrHit = hit;
@@ -1013,7 +1034,12 @@
       toastNode = el("div", "cdbx-toast");
       document.body.appendChild(toastNode);
     }
+    // Read out: at once for a problem, when the reader is idle otherwise.
+    toastNode.setAttribute("role", bad ? "alert" : "status");
+    toastNode.setAttribute("aria-live", bad ? "assertive" : "polite");
     toastNode.textContent = message;
+    // It sits outside the panel: give it the dialog's colors, or the page's.
+    paintSurface(toastNode, mounted && mounted.panel && mounted.panel.isConnected ? mounted.panel : document.body);
     toastNode.className = "cdbx-toast cdbx-toast-on" + (bad ? " cdbx-toast-bad" : "");
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
@@ -1055,8 +1081,9 @@
     return (p.r * 0.299 + p.g * 0.587 + p.b * 0.114) < 128;
   }
 
-  function paintSurface(panel) {
-    var node = panel;
+  // from: where to look for the surface, when that is not around the element itself.
+  function paintSurface(panel, from) {
+    var node = from || panel;
     var surface = "";
     var depth = 0;
     while (node && depth++ < 14) {
@@ -1068,19 +1095,35 @@
       node = node.parentElement;
     }
     var ink = "";
-    try { ink = getComputedStyle(panel).color; } catch (e2) {}
+    try { ink = getComputedStyle(from || panel).color; } catch (e2) {}
     if (surface) panel.style.setProperty("--cdbx-surface", surface);
+    else panel.style.removeProperty("--cdbx-surface");
     if (ink) panel.style.setProperty("--cdbx-ink", ink);
     // With no opaque ancestor to measure, the ink still says which side we are on.
     panel.style.colorScheme = isDark(surface || (ink && !isDark(ink) ? "rgb(0,0,0)" : "rgb(255,255,255)"))
       ? "dark" : "light";
   }
 
+  // Again after a theme change from this panel, once the new sheet is painted.
+  function repaint(panel) {
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { if (panel.isConnected) paintSurface(panel); });
+    });
+  }
+
+  // The look also changes from outside this page: the Ctrl+Shift+T gallery, a theme
+  // file on disk, light and dark. No event says so, but the theme's variables change,
+  // and an element whose colors come from them then runs its transition. Longer than
+  // the dialog's own color transition, so the surface is final when it ends.
+  function themeWatch(panel) {
+    var w = panel.appendChild(el("div", "cdbx-themewatch"));
+    w.setAttribute("aria-hidden", "true");
+    w.addEventListener("transitionend", function () { if (panel.isConnected) paintSurface(panel); });
+  }
+
   // --- file links ----------------------------------------------------------
-  // Every panel ends in the files it wrote, and those are clickable: the path
-  // opens in the desktop's default handler, the folder button shows it in the
-  // file manager. The page passes a LOCATION NAME, never a path - the main side
-  // owns the mapping, so nothing here can ask the desktop to open something else.
+  // The page passes a LOCATION NAME, never a path - the main side owns the
+  // mapping, so nothing here can ask the desktop to open something else.
 
   // Which of the two config files a path is, so the link opens the file the row
   // NAMES. Hardcoding the location name next to a path that is computed elsewhere
@@ -1089,44 +1132,909 @@
     return /\.jsonc$/.test(path || "") ? "config-jsonc" : "config-json";
   }
 
-  function pathRow(label, path, name) {
-    var row = el("div", "cdbx-pathrow");
-    if (label) row.appendChild(el("span", "cdbx-pathlbl", label));
-    var link = el("button", "cdbx-pathlink", path);
-    link.type = "button";
-    link.title = "Open " + path;
-    var folder = el("button", "cdbx-pathbtn", "folder");
-    folder.type = "button";
-    folder.title = "Show " + path + " in the file manager";
-
-    function go(how, button) {
-      if (!api || typeof api.reveal !== "function") {
-        toast("This build's preload cannot open files - copy the path instead.", true);
-        return;
-      }
-      button.disabled = true;
-      api.reveal(name, how).then(function (res) {
-        button.disabled = false;
-        if (failed(res)) { toast("Could not open " + path + ": " + reason(res), true); return; }
-        if (res.mode === "folder" && how !== "folder") {
-          toast("That file does not exist yet - opened " + res.opened + " instead");
-        }
-      }, function (err) {
-        button.disabled = false;
-        toast("Could not open " + path + ": " + (err && err.message ? err.message : String(err)), true);
-      });
+  // Opens the location `name`, or shows it in the file manager (how: "folder").
+  // `shown` is what a message calls it.
+  function revealFile(button, name, how, shown) {
+    if (!api || typeof api.reveal !== "function") {
+      toast("This build's preload cannot open files - copy the path instead.", true);
+      return;
     }
-
-    link.addEventListener("click", function () { go("open", link); });
-    folder.addEventListener("click", function () { go("folder", folder); });
-    row.appendChild(link);
-    row.appendChild(folder);
-    return row;
+    button.disabled = true;
+    api.reveal(name, how).then(function (res) {
+      button.disabled = false;
+      if (failed(res)) { toast("Could not open " + shown + ": " + reason(res), true); return; }
+      if (res.mode === "folder" && how !== "folder") {
+        toast("That file does not exist yet - opened " + res.opened + " instead");
+      }
+    }, function (err) {
+      button.disabled = false;
+      toast("Could not open " + shown + ": " + (err && err.message ? err.message : String(err)), true);
+    });
   }
 
   function reason(result) {
     if (!result) return "no response from the main process";
     return result.error || "unknown error";
+  }
+
+  // --- THE PAGE FRAME ------------------------------------------------------
+  // Every Extra page has the same parts in the same order: header (the nav label,
+  // actions at the right), one sentence with "About this page", search, notices,
+  // collapsible sections of rows, footer. The header does not scroll: the panel is
+  // a column and only .cdbx-scroll moves. That needs no background of its own, so
+  // it holds on a translucent window and across a live theme change.
+  //
+  //   var page = framePage(panel, { kind, lead, about, target });
+  //   var sec = page.section({ id, title });
+  //   sec.toggle(spec) | sec.row(spec) | sec.item(node, words) | sec.sub(title)
+  //   page.footer({ ... });
+  //
+  // Nothing in here assumes Linux: the Models page also runs on Windows.
+  var framed = null;       // the frame page on show, or null
+  var frameCarry = null;   // a notice for the page drawn next (after a reset)
+  var frameFolds = null;   // row key -> true: Details to open on the page drawn next
+  var resetPending = false;
+  var sectionOpen = {};    // kind -> section id -> open; for this run of the page
+  var restartOwed = {};    // setting -> true: saved, but the running app has the old value
+
+  function button(text, cls, fn) {
+    var b = el("button", cls || "cdbx-btn", text);
+    b.type = "button";
+    if (fn) b.addEventListener("click", function (ev) { fn(b, ev); });
+    return b;
+  }
+  function errText(err) { return (err && err.message) ? err.message : String(err); }
+  function plain(text) { return String(text).toLowerCase().replace(/\s+/g, " "); }
+
+  // For a small destructive action: the first click arms, the second one runs.
+  // `armed`: the text while armed, or a function that answers it. The button has
+  // .disarm() for a page that has another reason to call it off.
+  function confirmButton(text, armed, fn, cls) {
+    var timer = null;
+    var b = button(text, cls || "cdbx-clear", function () {
+      if (timer) { b.disarm(); fn(b); return; }
+      b.classList.add("cdbx-armed");
+      b.textContent = typeof armed === "function" ? armed() : armed;
+      timer = setTimeout(b.disarm, 6000);
+    });
+    b.disarm = function () {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      b.classList.remove("cdbx-armed");
+      b.textContent = text;
+    };
+    return b;
+  }
+
+  // options: [{ value, text, group? }]; one with a group sits in that <optgroup>.
+  function selectBox(label, options, value, fn) {
+    var s = el("select", "cdbx-select"), groups = {};
+    s.setAttribute("aria-label", label);
+    options.forEach(function (o) {
+      var opt = el("option", null, o.text), at = s;
+      opt.value = o.value;
+      if (o.group) {
+        if (!groups[o.group]) {
+          groups[o.group] = s.appendChild(el("optgroup"));
+          groups[o.group].label = o.group;
+        }
+        at = groups[o.group];
+      }
+      at.appendChild(opt);
+    });
+    s.value = value;
+    if (fn) s.addEventListener("change", function () { fn(s.value, s); });
+    return s;
+  }
+
+  // Details content. A block is a paragraph (string), a DOM node, or one of
+  // { h } small heading, { cmd, name } command with Copy, { li: [] } list,
+  // { dl: [[term, text]], mono } pairs, { href, text } web link,
+  // { button, run } button. `links` as in setLinkedText, for the strings.
+  function fillBlocks(body, blocks, links) {
+    (blocks || []).forEach(function (b) {
+      if (b === null || b === undefined || b === "") return;
+      if (typeof b === "string") setLinkedText(body.appendChild(el("p")), b, links);
+      else if (b.nodeType) body.appendChild(b);
+      else if (b.h) body.appendChild(el("h4", null, b.h));
+      else if (b.cmd) body.appendChild(codeBlock(b.cmd, b.name));
+      else if (b.button) body.appendChild(button(b.button, "cdbx-clear", b.run));
+      else if (b.href) {
+        var a = el("a", "cdbx-link", b.text || b.href);
+        a.href = b.href;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        body.appendChild(el("p")).appendChild(a);
+      } else if (b.li) {
+        var ul = body.appendChild(el("ul"));
+        b.li.forEach(function (t) { setLinkedText(ul.appendChild(el("li")), t, links); });
+      } else if (b.dl) {
+        var dl = body.appendChild(el("dl", b.mono ? "cdbx-mono" : null));
+        b.dl.forEach(function (p) {
+          dl.appendChild(el("dt", null, p[0]));
+          dl.appendChild(el("dd", null, p[1]));
+        });
+      }
+    });
+    return body;
+  }
+  // A <details> with its own label, for anything that is not a row.
+  function foldBox(label, blocks, links) {
+    var d = el("details", "cdbx-fold");
+    d.appendChild(el("summary", null, label));
+    d.appendChild(fillBlocks(el("div", "cdbx-foldbody"), blocks, links));
+    return d;
+  }
+
+  function framePage(panel, spec) {
+    // The control that had the focus goes with the old page. Losing it makes the
+    // dialog take the focus for itself, after ours: hold it on the panel meanwhile.
+    if (panel.contains(document.activeElement)) {
+      panel.tabIndex = -1;
+      panel.focus({ preventScroll: true });
+    }
+    clear(panel);
+    paintSurface(panel);
+    themeWatch(panel);
+    panel.classList.add("cdbx-frame");
+    var nav = navItemOf(spec.kind);
+    // title: a page below the nav item's own names itself.
+    var label = spec.title || (nav ? nav.label : spec.kind);
+    var page = { kind: spec.kind, label: label, panel: panel, rows: [], sections: [], goal: spec.target || null, folds: frameFolds || {} };
+    frameFolds = null;
+    framed = page;
+    page.live = function () { return framed === page && panel.isConnected; };
+
+    // 1. header
+    var head = panel.appendChild(el("div", "cdbx-head"));
+    var h1 = head.appendChild(el("h1", "cdbx-h1", label));
+    h1.tabIndex = -1;
+    if (spec.badge) h1.appendChild(experimentalBadge(spec.badge));
+    var acts = head.appendChild(el("div", "cdbx-head-act"));
+    page.action = function (text, fn, title) {
+      var b = button(text, "cdbx-btn", fn);
+      if (title) b.title = title;
+      acts.insertBefore(b, restart);
+      return b;
+    };
+    var restart = null;
+    if (api && typeof api.appRelaunch === "function") {
+      restart = acts.appendChild(restartButton());
+      restart.classList.add("cdbx-btn-main");
+      restart.hidden = true;
+    }
+
+    // 2. one sentence, and the rest behind "About this page"
+    var scroll = panel.appendChild(el("div", "cdbx-scroll"));
+    var lead = scroll.appendChild(el("p", "cdbx-lead"));
+    setLinkedText(lead, spec.lead || "", spec.links);
+    if (spec.about && spec.about.length) {
+      scroll.appendChild(foldBox("About this page", spec.about, spec.links)).classList.add("cdbx-about");
+    }
+
+    // 3. search
+    var search = null, live = el("div", "cdbx-vh");
+    live.setAttribute("role", "status");
+    if (spec.search !== false) {
+      search = scroll.appendChild(el("input", "cdbx-search"));
+      search.type = "search";
+      search.placeholder = "Search " + label;
+      search.setAttribute("aria-label", "Search " + label);
+      if (spec.target && spec.target.filter) search.value = String(spec.target.filter);
+      search.addEventListener("input", function () { page.sync(); });
+      scroll.appendChild(live);
+    }
+    page.search = search;
+
+    // 4. notices: one per key, a later one with the same key replaces it.
+    // { title, text, tone: "info" (default) | "warn", items: [], blocks: [] };
+    // null takes it away.
+    var notices = scroll.appendChild(el("div", "cdbx-notices")), byKey = {};
+    notices.setAttribute("aria-live", "polite");
+    page.notice = function (key, n) {
+      if (byKey[key]) byKey[key].remove();
+      delete byKey[key];
+      if (!n) return null;
+      var box = el("div", "cdbx-notice" + (n.tone === "warn" ? "" : " cdbx-info"));
+      box.setAttribute("data-cdbx-notice", key);
+      box.appendChild(el("div", "cdbx-notice-title", n.title));
+      if (n.text) {
+        box.appendChild(document.createTextNode(" "));
+        setLinkedText(box.appendChild(el("div", "cdbx-notice-body")), n.text, n.links);
+      }
+      if (n.items && n.items.length) {
+        var ul = box.appendChild(el("ul", "cdbx-notice-list"));
+        n.items.forEach(function (t) { ul.appendChild(el("li", null, t)); });
+      }
+      if (n.blocks) fillBlocks(box, n.blocks, n.links);
+      byKey[key] = box;
+      // The restart notice stays the last one.
+      notices.insertBefore(box, key === "restart" ? null : byKey.restart || null);
+      return box;
+    };
+    page.drawRestart = function () {
+      // Two flags of one row are one thing to the reader.
+      var names = [];
+      Object.keys(restartOwed).forEach(function (k) {
+        var name = k.replace(/ \(flag \d+\)$/, "");
+        if (names.indexOf(name) < 0) names.push(name);
+      });
+      if (restart) restart.hidden = !names.length;
+      page.notice("restart", names.length ? { title: "Restart Claude to apply your change", text: names.join(", ") } : null);
+    };
+
+    // 5. sections
+    var body = scroll.appendChild(el("div", "cdbx-body"));
+    page.body = body;
+    var empty = scroll.appendChild(el("div", "cdbx-empty cdbx-nohit"));
+    empty.hidden = true;
+    page.section = function (o) { return frameSection(page, o); };
+    // One line instead of content: while reading, or when reading failed.
+    var line = null;
+    page.wait = function (text, bad) {
+      if (line) line.remove();
+      line = text ? body.appendChild(el("div", bad ? "cdbx-error" : "cdbx-empty", text)) : null;
+      return line;
+    };
+
+    page.sync = function () { syncSearch(page, live, empty); reachGoal(page); };
+    var due = false;
+    page.touch = function () {
+      if (due) return;
+      due = true;
+      Promise.resolve().then(function () { due = false; if (page.live()) page.sync(); });
+    };
+    page.goTo = function (target) { page.goal = target || null; page.touch(); };
+    // From scratch; keepFolds: rows whose Details are open come back open.
+    // A late answer must not draw this page over the one that is open now.
+    page.redraw = function (keepFolds) {
+      if (framed !== page || !dialogOpen()) return;
+      frameFolds = keepFolds ? openFolds() : null;
+      if (paneLost()) openAt(page.kind);
+      else (PANELS[page.kind] || renderThemes)(panel);
+    };
+    function openFolds() {
+      var open = {};
+      page.rows.forEach(function (r) { if (r.fold && r.fold.open && !r.auto) open[r.key] = true; });
+      return open;
+    }
+    // Runs `draw`, which replaces rows or sections in place, and puts back what the
+    // user had: open Details, and the focus on the same control of the same row.
+    // Rows are told apart by their key (spec.key, else the title).
+    page.keep = function (draw) {
+      var open = openFolds(), at = document.activeElement, spot = null;
+      var FOCUS = "summary,button,select,input,textarea,a,[tabindex]";
+      page.rows.forEach(function (r) {
+        if (r.node.contains(at)) spot = { key: r.key, n: Array.prototype.indexOf.call(r.node.querySelectorAll(FOCUS), at) };
+      });
+      draw();
+      page.rows.forEach(function (r) { if (r.fold && open[r.key]) r.fold.open = true; });
+      if (!spot || (at.isConnected && document.activeElement === at)) return;
+      var row = page.rows.filter(function (r) { return r.key === spot.key && !r.gone; })[0];
+      if (!row) return;
+      var all = row.node.querySelectorAll(FOCUS), to = all[spot.n];
+      if (!to || to.disabled) to = row.first();
+      if (to) to.focus({ preventScroll: true });
+    };
+
+    // 6. footer
+    page.footer = function (cfg) { return frameFooter(page, scroll, cfg || {}); };
+
+    page.drawRestart();
+    var said = null;
+    if (frameCarry) {
+      said = page.notice("reset", frameCarry);
+      frameCarry = null;
+      said.tabIndex = -1;
+    }
+    if (said) said.focus({ preventScroll: true });
+    else if (search && !(page.goal && (page.goal.rowTitle || page.goal.rowKey || page.goal.section))) focusFilter(search);
+    page.touch();
+    return page;
+  }
+
+  // A setting whose saved value the running app does not use yet. Shown on every
+  // frame page until the restart, or until the value is back.
+  function oweRestart(name, owed) {
+    if (!!restartOwed[name] === !!owed) return;
+    if (owed) restartOwed[name] = true;
+    else delete restartOwed[name];
+    if (framed) framed.drawRestart();
+  }
+
+  // { id, title, open: true, count: true, action: node, before: section }
+  // id: the data-cdbx-section value a deep link names; it also keys the remembered
+  // open state. count: false for a section whose number says nothing.
+  function frameSection(page, o) {
+    var id = o.id || o.title;
+    var known = (sectionOpen[page.kind] || (sectionOpen[page.kind] = {}))[id];
+    var node = el("details", "cdbx-sect");
+    node.setAttribute("data-cdbx-section", id);
+    node.open = known === undefined ? o.open !== false : known;
+    var head = node.appendChild(el("summary", "cdbx-sec-h"));
+    var name = head.appendChild(el("span", "cdbx-sec-t", o.title));
+    name.setAttribute("role", "heading");
+    name.setAttribute("aria-level", "2");
+    var badge = o.count === false ? null : head.appendChild(el("span", "cdbx-sec-n", "0"));
+    if (o.action) {
+      var act = head.appendChild(el("span", "cdbx-sec-act"));
+      act.appendChild(o.action);
+      // A click on the control must not fold the section.
+      act.addEventListener("click", function (ev) { ev.preventDefault(); });
+    }
+    head.addEventListener("click", function (ev) {
+      if (ev.target.closest(".cdbx-sec-act") || sec.was !== null) return;
+      sectionOpen[page.kind][id] = !node.open;
+    });
+    var body = node.appendChild(el("div", "cdbx-list"));
+    page.body.insertBefore(node, o.before ? o.before.node : null);
+
+    var sub = null;
+    var sec = {
+      frame: page, id: id, node: node, body: body, badge: badge, was: null, items: [], cards: [], total: null, off: false,
+      // A page that builds its content itself (a long catalogue) sets
+      // match(words, inAll): draw what matches - words is [] without a search -
+      // and answer how many. inAll(text) says whether `text` has every word.
+      // `total` is then the number the badge shows without a search.
+      match: null,
+      // host: an element of the section the row goes into, instead of its end.
+      row: function (spec, host) {
+        var row = frameRow(sec, spec, host);
+        row.sub = sub;
+        page.rows.push(row);
+        page.touch();
+        return row;
+      },
+      // For match(): a row the search does not know, so the page draws and drops it.
+      looseRow: function (spec, host) { return frameRow(sec, spec, host); },
+      // A framed group of rows, e.g. a provider and its models. It goes while a
+      // search has none of its rows. .row(spec, host): host inside the card.
+      card: function (cls) {
+        var card = { node: body.appendChild(el("div", "cdbx-group-card" + (cls ? " " + cls : ""))) };
+        card.row = function (spec, host) {
+          var row = sec.row(spec, host || card.node);
+          row.card = card;
+          return row;
+        };
+        sec.cards.push(card);
+        return card;
+      },
+      toggle: function (spec) { return frameToggle(sec, spec); },
+      // Anything else the search shows or hides as a whole, e.g. a card. `words`
+      // is what it is found by (its own text when left out); `host` the element it
+      // goes into; `count: false` keeps it out of the section's number.
+      item: function (n, words, host, count) {
+        (host || body).appendChild(n);
+        sec.items.push({ node: n, words: words === undefined ? null : words, count: count !== false });
+        page.touch();
+        return n;
+      },
+      sub: function (title) {
+        sub = body.appendChild(el("h3", "cdbx-subh", title));
+        return sub;
+      },
+      open: function () { node.open = true; },
+      // Open, or open again once the search is over.
+      isOpen: function () { return sec.was !== null ? sec.was : node.open; },
+      // A section with nothing to say. Also from inside match().
+      show: function (on) {
+        if (sec.off === !on) return;
+        sec.off = !on;
+        page.touch();
+      },
+      remove: function () {
+        node.remove();
+        page.sections.splice(page.sections.indexOf(sec), 1);
+        page.rows = page.rows.filter(function (r) { return r.section !== sec; });
+      }
+    };
+    page.sections.push(sec);
+    page.touch();
+    return sec;
+  }
+
+  // "Set in your overrides file", with a link that opens it (file: a location of
+  // api.reveal). row.lock() shows it for a whole row.
+  function lockLine(file) {
+    var line = el("div", "cdbx-one cdbx-lock", "Set in your overrides file. ");
+    line.appendChild(button("Open the file", "cdbx-link", function (b) {
+      revealFile(b, file || "config-jsonc", "open", "claude-desktop-extra.jsonc");
+    }));
+    return line;
+  }
+
+  // One row: title, state or pill, tags; one sentence; a caution when somebody
+  // needs it BEFORE they switch; the rest in Details; the control at the right.
+  // { title, sentence, caution, tags: [], badge, pill: [kind, word], state,
+  //   details: [blocks], links, keywords, code, indent, key }
+  // key: what tells the row apart when its title does not (page.keep, a deep link).
+  function frameRow(sec, spec, host) {
+    var node = (host || sec.body).appendChild(el("div", "cdbx-row" + (spec.indent ? " cdbx-indent" : "")));
+    var main = node.appendChild(el("div", "cdbx-row-main"));
+    var aside = node.appendChild(el("div", "cdbx-row-aside"));
+    var title = main.appendChild(el("div", "cdbx-title"));
+    title.appendChild(el(spec.code ? "code" : "span", "cdbx-title-t", spec.title));
+    var pill = title.appendChild(el("span"));
+    if (spec.badge) title.appendChild(experimentalBadge(spec.badge));
+    (spec.tags || []).forEach(function (t) { title.appendChild(el("span", "cdbx-tag", t)); });
+    var state = title.appendChild(el("span", "cdbx-st"));
+
+    var one = el("div", "cdbx-one"), caution = el("div", "cdbx-caution"), more = el("span", "cdbx-more", "Details");
+    var fold = null, foldBody = null, lock = null, value = "";
+    var key = spec.key || spec.title;
+    node.setAttribute("data-cdbx-key", key);
+
+    var row = {
+      section: sec, node: node, main: main, aside: aside, title: spec.title, key: key, spec: spec, gone: false, auto: false, sub: null, card: null,
+      // What the control holds, for the search only. Never a secret.
+      setValue: function (text) { value = text || ""; },
+      // Where the focus goes when a link leads here.
+      first: function () { return node.querySelector("summary,button:not([disabled]),select:not([disabled]),input:not([disabled]),[tabindex=\"0\"]"); },
+      setState: function (text, owed) {
+        state.textContent = text || "";
+        state.classList.toggle("cdbx-owed", !!owed);
+      },
+      // kind: ok | action | na | unknown, the word is the page's.
+      setPill: function (kind, word) {
+        pill.className = kind ? "cdbx-cus-st cdbx-cus-" + kind : "";
+        pill.textContent = word || "";
+      },
+      setSentence: function (text, links) {
+        setLinkedText(one, text || "", links || spec.links);
+        if (fold) row.placeMore();
+      },
+      setCaution: function (text) {
+        caution.textContent = text || "";
+        caution.hidden = !text;
+        if (fold) row.placeMore();
+      },
+      // The sentence IS the summary of the fold: one line, all of it clickable.
+      setDetails: function (blocks, links) {
+        if (!blocks || !blocks.length) {
+          if (fold) {
+            main.insertBefore(one, fold);
+            main.insertBefore(caution, fold);
+            fold.remove();
+          }
+          fold = foldBody = row.fold = null;
+          more.remove();
+          return;
+        }
+        if (!fold) {
+          fold = row.fold = el("details", "cdbx-fold cdbx-rowfold");
+          main.insertBefore(fold, one.parentNode === main ? one : null);
+          var sum = fold.appendChild(el("summary"));
+          sum.appendChild(one);
+          sum.appendChild(caution);
+          foldBody = fold.appendChild(el("div", "cdbx-foldbody"));
+        }
+        clear(foldBody);
+        fillBlocks(foldBody, blocks, links || spec.links);
+        row.placeMore();
+      },
+      placeMore: function () {
+        var at = caution.hidden ? one : caution;
+        more.remove();
+        more.classList.toggle("cdbx-more-alone", !at.textContent);
+        at.appendChild(more);
+      },
+      // The value is in the user's own file, which wins: say so, link the file.
+      lock: function (on, file) {
+        if (lock) lock.remove();
+        lock = null;
+        if (on) lock = main.appendChild(lockLine(file));
+      },
+      control: function (n) { aside.appendChild(n); return n; },
+      below: function (n) { main.appendChild(n); return n; },
+      // A longer text behind an Edit button: { label, value, placeholder, rows,
+      // save, onSave(value, done) }. done() makes Save work again; the answer's
+      // say(text) is the line under it ("Saving...", what went wrong).
+      editor: function (o) {
+        var box = el("div", "cdbx-editor");
+        box.hidden = true;
+        var wrap = box.appendChild(el("label", null, o.label));
+        var area = wrap.appendChild(el(o.rows === 1 ? "input" : "textarea", o.rows === 1 ? "cdbx-input" : "cdbx-area"));
+        if (o.rows !== 1) area.rows = o.rows || 4;
+        if (o.placeholder) area.placeholder = o.placeholder;
+        area.value = o.value || "";
+        var save = box.appendChild(button(o.save || "Save", "cdbx-btn", function () {
+          save.disabled = true;
+          o.onSave(area.value, function () { save.disabled = false; });
+        }));
+        var edit = row.control(button("Edit", "cdbx-btn", function () {
+          box.hidden = !box.hidden;
+          edit.textContent = box.hidden ? "Edit" : "Hide";
+          edit.setAttribute("aria-expanded", String(!box.hidden));
+          if (!box.hidden) area.focus();
+        }));
+        edit.setAttribute("aria-label", "Edit: " + spec.title);
+        edit.setAttribute("aria-expanded", "false");
+        var said = box.appendChild(el("p", "cdbx-said"));
+        said.setAttribute("role", "status");
+        row.below(box);
+        return { box: box, input: area, edit: edit, save: save, say: function (text) { said.textContent = text; } };
+      },
+      // Not for this computer, or nothing to choose from.
+      show: function (on) {
+        row.gone = !on;
+        node.hidden = !on;
+        sec.frame.touch();
+      },
+      flash: function () {
+        node.classList.remove("cdbx-flash");
+        void node.offsetWidth;
+        node.classList.add("cdbx-flash");
+        setTimeout(function () { node.classList.remove("cdbx-flash"); }, 1400);
+      },
+      // What the search reads: always visible text, then the folded one.
+      words: function () {
+        return [title, one, caution, lock].map(function (n) { return n ? n.textContent : ""; }).join(" ") + " " + (spec.keywords || "") + " " + value;
+      },
+      deep: function () { return foldBody ? foldBody.textContent : ""; }
+    };
+    main.appendChild(one);
+    main.appendChild(caution);
+    row.setPill(spec.pill && spec.pill[0], spec.pill && spec.pill[1]);
+    row.setState(spec.state);
+    row.setSentence(spec.sentence);
+    row.setCaution(spec.caution);
+    row.setDetails(spec.details);
+    if (row.fold && sec.frame.folds[key]) row.fold.open = true;
+    return row;
+  }
+
+  // A switch row. On top of the row's own fields:
+  // { read, write: names of api calls; isOn(res); writeArg(next); toast(next, res);
+  //   errorPrefix; ariaLabel;
+  //   state(on, res): a short fact shown after On or Off;
+  //   restartOwed(on, res): true while the running app uses the other value. The
+  //     row then says "after a restart", is named in the restart notice, and has the
+  //     "Restart" tag (restartTag: false leaves the tag out);
+  //   blockedBy(on, res): why it cannot be used, or "" (see block());
+  //   hideIf(res), onGone(): not for this computer, the row goes;
+  //   settled(): after every write, a refused one too;
+  //   lockName: the file a lock opens, when it is not the .jsonc }
+  // Every main-side handler reports a value from the .jsonc as `lockedByJsonc`: it
+  // wins the startup merge, so the switch must not pretend it can override it.
+  function frameToggle(sec, spec) {
+    if (!api || typeof api[spec.read] !== "function" || typeof api[spec.write] !== "function") return;
+    var restarts = typeof spec.restartOwed === "function";
+    var row = sec.row(Object.assign({}, spec, {
+      state: "", tags: (restarts && spec.restartTag !== false ? ["Restart"] : []).concat(spec.tags || [])
+    }));
+    var toggle = row.control(el("button", "cdbx-switch"));
+    toggle.type = "button";
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-checked", "false");
+    toggle.setAttribute("aria-label", spec.ariaLabel || spec.title);
+    toggle.disabled = true;
+
+    var last = null, held = "", blocked = "", busy = false;
+    var me = {
+      spec: spec, row: row, toggle: toggle, onState: null,
+      isOn: function () { return toggle.getAttribute("aria-checked") === "true"; },
+      // Another setting decides right now: say which, and block the switch.
+      hold: function (text) { held = text || ""; draw(); },
+      // It cannot be used yet: the state stays, the reason is the tooltip.
+      block: function (text) { blocked = text || ""; draw(); },
+      redraw: draw,
+      refresh: read
+    };
+    function draw() {
+      if (failed(last)) return;
+      var on = me.isOn(), word = on ? "On" : "Off";
+      var owed = restarts && !!spec.restartOwed(on, last);
+      var fact = typeof spec.state === "function" ? spec.state(on, last) : "";
+      row.setState(held || (owed ? word + " after a restart" : word + (fact ? " - " + fact : "")), owed && !held);
+      if (restarts) oweRestart(spec.title, owed);
+      var why = held || (typeof spec.blockedBy === "function" && spec.blockedBy(on, last)) || blocked;
+      toggle.disabled = busy || !!why || !!last.lockedByJsonc;
+      toggle.title = why || (last.lockedByJsonc ? "Set in your overrides file" : "");
+      if (typeof me.onState === "function") me.onState(on, last);
+    }
+    function read() {
+      return api[spec.read]().then(function (res) {
+        if (typeof spec.hideIf === "function" && spec.hideIf(res)) {
+          row.show(false);
+          if (typeof spec.onGone === "function") spec.onGone();
+          return;
+        }
+        if (failed(res)) { row.setState("Unavailable: " + reason(res)); return; }
+        last = res;
+        toggle.setAttribute("aria-checked", spec.isOn(res) ? "true" : "false");
+        row.lock(!!res.lockedByJsonc, spec.lockName);
+        draw();
+      }, function (err) { row.setState("Unavailable: " + errText(err)); });
+    }
+    toggle.addEventListener("click", function () {
+      var next = !me.isOn();
+      busy = true;
+      draw();
+      function settle(problem) {
+        busy = false;
+        draw();
+        if (typeof spec.settled === "function") spec.settled();
+        if (problem) toast(spec.errorPrefix + problem, true);
+      }
+      api[spec.write](spec.writeArg(next)).then(function (r) {
+        if (failed(r)) { settle(reason(r)); return; }
+        toggle.setAttribute("aria-checked", next ? "true" : "false");
+        settle("");
+        toast(spec.toast(next, r));
+      }, function (err) { settle(errText(err)); });
+    });
+    read();
+    return me;
+  }
+
+  // --- the frame's search ---------------------------------------------------
+  // Every word has to be there: in the visible text of a row, or in its Details,
+  // which then open. The state a fold or a section had before the search comes
+  // back with the empty box.
+  function syncSearch(page, live, empty) {
+    var query = page.search ? page.search.value.trim() : "";
+    var words = plain(query).split(" ").filter(Boolean), on = words.length > 0, shown = 0;
+    function inAll(text) {
+      var t = plain(text);
+      return words.every(function (w) { return t.indexOf(w) >= 0; });
+    }
+    page.rows.forEach(function (r) {
+      var seen = !r.gone && (!on || inAll(r.words()));
+      var deep = !r.gone && !seen && inAll(r.words() + " " + r.deep());
+      r.hit = seen || deep;
+      r.node.hidden = !r.hit;
+      if (!r.fold) return;
+      if (deep) {
+        if (!r.fold.open) r.auto = true;
+        r.fold.open = true;
+      } else if (r.auto) {
+        r.fold.open = false;
+        r.auto = false;
+      }
+    });
+    page.sections.forEach(function (s) {
+      // `hits` counts what the section has to show, `counted` what its number says.
+      var all = 0, hits = 0, counted = 0;
+      page.rows.forEach(function (r) {
+        if (r.section !== s) return;
+        if (!r.gone) all++;
+        if (r.hit) { hits++; counted++; }
+      });
+      s.items.forEach(function (i) {
+        var hit = !on || inAll(i.words === null ? i.node.textContent : i.words);
+        i.node.hidden = !hit;
+        if (hit) hits++;
+        if (!i.count) return;
+        all++;
+        if (hit) counted++;
+      });
+      if (typeof s.match === "function") {
+        var more = s.match(words, inAll) || 0;
+        hits += more;
+        counted += more;
+      }
+      if (s.total !== null) all = s.total;
+      Array.prototype.forEach.call(s.body.querySelectorAll(".cdbx-subh"), function (h) {
+        h.hidden = !page.rows.some(function (r) { return r.sub === h && r.hit; });
+      });
+      if (on && s.was === null) s.was = s.node.open;
+      s.cards.forEach(function (c) {
+        var mine = page.rows.filter(function (r) { return r.card === c; });
+        c.node.hidden = mine.length > 0 && !mine.some(function (r) { return r.hit; });
+      });
+      // Without a search a section goes only when all its rows are gone.
+      var held = page.rows.some(function (r) { return r.section === s; }) || s.items.length > 0;
+      s.node.hidden = s.off || (on ? !hits : held && !hits);
+      if (on) s.node.open = hits > 0;
+      else if (s.was !== null) { s.node.open = s.was; s.was = null; }
+      if (s.badge) s.badge.textContent = on ? counted + " of " + all : String(all);
+      shown += hits;
+    });
+    empty.hidden = !on || shown > 0;
+    empty.textContent = empty.hidden ? "" : "Nothing on this page matches \"" + query + "\".";
+    live.textContent = on ? shown + (shown === 1 ? " result" : " results") : "";
+    markWords(page, words);
+  }
+  // The hits, marked with the CSS highlight API: it leaves the DOM alone.
+  function markWords(page, words) {
+    if (!window.CSS || !CSS.highlights || typeof Highlight !== "function") return;
+    CSS.highlights.delete("cdbx-find");
+    var marks = [], find = words.filter(function (w) { return w.length > 1; });
+    if (!find.length) return;
+    var walk = document.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode() && marks.length < 2000) {
+      var t = walk.currentNode, low = t.data.toLowerCase();
+      if (low.length !== t.data.length || t.parentElement.closest("[hidden],select,textarea,button.cdbx-btn")) continue;
+      find.forEach(function (w) {
+        for (var i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + w.length)) {
+          var r = document.createRange();
+          r.setStart(t, i);
+          r.setEnd(t, i + w.length);
+          marks.push(r);
+        }
+      });
+    }
+    var h = new Highlight();
+    marks.forEach(function (r) { h.add(r); });
+    CSS.highlights.set("cdbx-find", h);
+  }
+
+  // A deep link: { rowTitle }, { rowKey } or { section }. Kept until its row or section is
+  // there, because most rows arrive with a read.
+  function reachGoal(page) {
+    var goal = page.goal, want;
+    if (!goal || !(goal.rowTitle || goal.rowKey || goal.section)) return;
+    if (goal.rowTitle || goal.rowKey) {
+      want = plain(goal.rowTitle || "").trim();
+      var row = goal.rowKey ? page.rows.filter(function (r) { return !r.gone && r.key === goal.rowKey; })[0] : page.rows.filter(function (r) { return !r.gone && plain(r.title) === want; })[0] ||
+        page.rows.filter(function (r) { return !r.gone && plain(r.title).indexOf(want) === 0; })[0];
+      if (!row) return;
+      page.goal = null;
+      row.section.open();
+      if (row.fold) row.fold.open = true;
+      row.node.scrollIntoView({ block: "center" });
+      row.flash();
+      var to = row.first();
+      if (to) to.focus({ preventScroll: true });
+      return;
+    }
+    var sec = page.sections.filter(function (s) { return s.id === goal.section && !s.node.hidden; })[0];
+    if (!sec) return;
+    page.goal = null;
+    sec.open();
+    sec.node.scrollIntoView({ block: "start" });
+    sec.node.firstElementChild.focus({ preventScroll: true });
+  }
+
+  // --- the frame's footer ---------------------------------------------------
+  // {
+  //   saved: "config-json"  where this page's clicks go; footer.setSaved(name or
+  //                         file name) moves it. When that is the overrides file
+  //                         there is one line, not two for the same file.
+  //   files: [{ label, name, path, dir }]   more lines; name is a location of
+  //          api.reveal, path what is shown ("<userData>/..." allowed)
+  //   own: true             only `files`: the page writes none of our two files
+  //   nothing: "sentence"   the page stores nothing: no lines, no reset button
+  //   note: "sentence"      under the lines, instead of the usual one
+  //   reset: false          no "Reset this page" (`note` says what to use)
+  // }
+  function frameFooter(page, host, cfg) {
+    var foot = host.appendChild(el("div", "cdbx-foot"));
+    var lines = foot.appendChild(el("div", "cdbx-files")), note = foot.appendChild(el("p"));
+    var paths = null, saved = cfg.saved || "config-json";
+
+    function line(label, path, name, dir) {
+      var row = lines.appendChild(el("div", "cdbx-file"));
+      row.appendChild(el("span", "cdbx-file-l", label));
+      row.appendChild(el("code", null, path));
+      var short = path.replace(/[\/\\]+$/, "").replace(/^.*[\/\\]/, "");
+      // A folder has one way to be opened.
+      (dir ? [["Open", "open"]] : [["Open", "open"], ["Folder", "folder"]]).forEach(function (k) {
+        var b = row.appendChild(button(k[0], "cdbx-pathbtn", function () { revealFile(b, name, k[1], short); }));
+        b.setAttribute("aria-label", (k[1] === "open" ? "Open " : "Show in folder: ") + short);
+      });
+    }
+    function draw() {
+      clear(lines);
+      if (cfg.nothing) { note.textContent = cfg.nothing; return; }
+      var one = saved === "config-jsonc";
+      if (paths && !cfg.own) {
+        line("Saved by this page", one ? paths.jsonc : paths.json, saved);
+        if (!one) line("Your own overrides", paths.jsonc, "config-jsonc");
+      }
+      var ud = (paths && paths.userData) || "", sep = ud.indexOf("\\") >= 0 ? "\\" : "/";
+      (cfg.files || []).forEach(function (f) {
+        if (f.path.indexOf("<userData>") === 0 && !ud) return;
+        line(f.label, f.path.replace("<userData>/", ud + sep), f.name, f.dir);
+      });
+      note.textContent = (typeof cfg.note === "function" ? cfg.note(one) : cfg.note) || (cfg.own ? "" :
+        one ? "Your own overrides are in the same file." :
+          "A value in your own overrides wins and locks the control on this page.");
+    }
+    draw();
+    if (!cfg.nothing && api && typeof api.paths === "function") {
+      api.paths().then(function (res) {
+        if (failed(res) || !res.paths) return;
+        paths = res.paths;
+        draw();
+      }, function () {});
+    }
+
+    var act = foot.appendChild(el("div", "cdbx-footact")), buttons = [];
+    var said = el("span", "cdbx-foot-say");
+    said.setAttribute("role", "status");
+    if (api && typeof api.resetPreview === "function" && typeof api.resetApply === "function") {
+      if (!cfg.nothing && !cfg.own && cfg.reset !== false) {
+        buttons.push(act.appendChild(button("Reset this page", "cdbx-btn", function () { runReset(page, page.kind); })));
+      }
+      act.appendChild(said);
+      buttons.push(act.appendChild(button("Reset all Extra settings", "cdbx-quiet", function () { runReset(page, "all"); })));
+    }
+    page.say = function (text) { said.textContent = text; };
+    page.syncReset = function () { buttons.forEach(function (b) { b.disabled = resetPending; }); };
+    page.syncReset();
+    return {
+      node: foot,
+      setSaved: function (name) {
+        var to = /\.?jsonc$/.test(name || "") ? "config-jsonc" : "config-json";
+        if (to === saved) return;
+        saved = to;
+        draw();
+      }
+    };
+  }
+
+  // --- reset ----------------------------------------------------------------
+  // The main process previews, asks in a system dialog and writes; this page
+  // starts it and says what came of it. Cancelled there: nothing happened, and
+  // nothing is said.
+  function runReset(page, kind) {
+    if (resetPending) return;
+    var from = document.activeElement;
+    resetPending = true;
+    page.say("");
+    page.notice("reset", null);
+    page.syncReset();
+
+    function over() {
+      resetPending = false;
+      if (framed) framed.syncReset && framed.syncReset();
+    }
+    function refused(title, text) {
+      over();
+      if (!page.live()) { toast(title + " " + text, true); return; }
+      var n = page.notice("reset", { tone: "warn", title: title, text: text });
+      n.tabIndex = -1;
+      n.scrollIntoView({ block: "nearest" });
+      n.focus({ preventScroll: true });
+    }
+    function broke(r) {
+      refused("Could not reset.", reason(r) + (r && r.backupDir ? " A copy of your old settings is in " + r.backupDir + "." : ""));
+    }
+
+    // Through a promise first: a bridge call that throws is a failed reset too.
+    Promise.resolve().then(function () { return api.resetPreview(kind); }).then(function (p) {
+      if (failed(p)) { broke(p); return null; }
+      // Also when leftover default values are stored: no system dialog for nothing.
+      if (p.nothing) {
+        over();
+        page.say("Nothing to reset.");
+        if (page.live() && from && from.isConnected) from.focus({ preventScroll: true });
+        return null;
+      }
+      return Promise.resolve(api.resetApply(kind, p.token)).then(function (r) {
+        if (r && r.ok === true) { over(); resetDone(r); return; }
+        if (r && r.cancelled) {
+          over();
+          if (page.live() && from && from.isConnected) from.focus({ preventScroll: true });
+          return;
+        }
+        if (r && r.changed) refused("Nothing was reset.", reason(r) + " Press the reset button to see it.");
+        else if (r && r.busy) refused("Nothing was reset.", reason(r));
+        else broke(r);
+      });
+    }).then(null, function (err) { broke({ error: errText(err) }); });
+  }
+  function resetDone(r) {
+    var rest = [], bad = [];
+    (r.results || []).forEach(function (x) {
+      // Only what has a restart left is owed; a value that is back owes nothing.
+      if (x.state === "done" || x.state === "restart") oweRestart(x.label, x.state === "restart");
+      if (x.state === "done") rest.push(x.label + ": back to default.");
+      else if (x.state === "restart") rest.push(x.label + ": back to default after a restart.");
+      else if (x.state === "waiting") bad.push(x.label + ": " + (x.reason || "waiting"));
+      else bad.push(x.label + " could not be reset: " + (x.reason || "unknown error"));
+    });
+    var title = r.failed ? "Some values could not be reset." : r.pending ? "Not everything is reset yet." : "Reset.";
+    var copy = r.backupDir ? "A copy of your old settings is in " + r.backupDir + "." : "";
+    var now = framed && framed.live() ? framed : null;
+    if (!now) { toast(title + (copy ? " " + copy : "") + (bad.length ? "\n" + bad.join("\n") : ""), bad.length > 0); return; }
+    frameCarry = {
+      tone: r.failed ? "warn" : "info", title: title, text: copy, items: bad,
+      blocks: rest.length ? [foldBox("What was reset (" + rest.length + ")", [{ li: rest }])] : null
+    };
+    now.redraw();
+    repaint(now.panel);
   }
 
   // --- themes panel --------------------------------------------------------
@@ -1210,161 +2118,25 @@
     return b;
   }
 
-  // --- ONE TOGGLE ROW, EVERY COMMUNITY FEATURE -----------------------------
-  // Every one of our own switches (Source control, Layout, Motion, Shortcuts)
-  // is the same widget: a section heading, a titled row with a note and a state
-  // line, a role="switch" button, a read call that fills it in, and a write call
-  // that flips it and toasts. The only real differences are the strings, the two
-  // bridge method names, and how a response maps to on/off. Those are the spec
-  // below.
-  //
-  // ONE SPELLING FOR THE LOCK. Every main-side handler reports a hand-edited
-  // .jsonc as `lockedByJsonc` - the page previously spoke of `locked` for one
-  // row and `lockedByJsonc` for the other, for no reason beyond the order they
-  // were written in.
-  //
-  // RESTART NOW. A row whose switch only takes effect after a restart passes
-  // spec.restartOwed(on, res): true while the saved switch differs from what the
-  // running app was started with. The row then carries a "Restart now" button
-  // next to its switch, shown exactly while that is true - so every restart row
-  // offers it in the same place, right where it was flipped, and a flip and a
-  // flip back take it away again.
-  //
-  // Returns the two nodes it appended so the panel can filter over them, or
-  // undefined when the row was skipped - callers must handle that.
-  function renderToggleRow(panel, spec) {
-    // The bridge half of these switches lives in the mainView preload. On a
-    // partially updated install (older preload, newer page) skip the row instead
-    // of throwing and taking the whole panel down with it.
-    if (!api || typeof api[spec.read] !== "function" || typeof api[spec.write] !== "function") return;
-
-    var head = el("div", "cdbx-sec-h");
-    if (spec.section) head.appendChild(el("span", "cdbx-sec-t", spec.section));
-    // spec.sharedSection: this row sits under the section header the row before
-    // it already rendered, so it gets no header of its own (head stays detached).
-    if (!spec.sharedSection) panel.appendChild(head);
-
-    var host = el("div", "cdbx-list");
-    var node = el("div", "cdbx-row");
-    var main = el("div", "cdbx-row-main");
-    var title = el("div", "cdbx-id", spec.title);
-    // spec.badge: a pill after the title ("Experimental"), see experimentalBadge().
-    if (spec.badge) title.appendChild(experimentalBadge(spec.badge));
-    main.appendChild(title);
-    var noteNode = el("div", "cdbx-note");
-    setLinkedText(noteNode, spec.note, spec.links);
-    main.appendChild(noteNode);
-    var stateLine = el("div", "cdbx-state", "Loading...");
-    main.appendChild(stateLine);
-    node.appendChild(main);
-
-    var aside = el("div", "cdbx-row-aside");
-    node.appendChild(aside);
-    var toggle = el("button", "cdbx-switch");
-    toggle.type = "button";
-    toggle.setAttribute("role", "switch");
-    toggle.setAttribute("aria-checked", "false");
-    toggle.setAttribute("aria-label", spec.ariaLabel);
-    toggle.disabled = true;
-    aside.appendChild(toggle);
-    var restart = null;
-    if (typeof spec.restartOwed === "function" && typeof api.appRelaunch === "function") {
-      restart = restartButton();
-      restart.classList.add("cdbx-hide");
-      aside.insertBefore(restart, toggle);
-    }
-
-    host.appendChild(node);
-    panel.appendChild(host);
-
-    function isOn() { return toggle.getAttribute("aria-checked") === "true"; }
-    function syncRestart(res) {
-      if (restart) restart.classList.toggle("cdbx-hide", !spec.restartOwed(isOn(), res));
-    }
-
-    api[spec.read]().then(function (res) {
-      // spec.hideIf(res): a read that says the feature does not exist on this
-      // platform removes the row instead of showing it as unavailable.
-      if (typeof spec.hideIf === "function" && spec.hideIf(res)) {
-        head.remove();
-        host.remove();
-        // A grouped page (Community Features) hides a headline whose rows
-        // are all gone: it marks the row and asks to be told (spec.onGone).
-        spec.gone = true;
-        host.style.display = "none";
-        if (typeof spec.onGone === "function") spec.onGone();
-        return;
-      }
-      if (failed(res)) {
-        stateLine.textContent = "Unavailable: " + reason(res);
-        return;
-      }
-      function describe() { return spec.describe(isOn(), res); }
-      toggle.setAttribute("aria-checked", spec.isOn(res) ? "true" : "false");
-      syncRestart(res);
-
-      // A hand-edited .jsonc wins the startup merge, so the switch must not
-      // pretend it can override it.
-      // Truthy, not === true: some handlers answer null rather than false when
-      // the .jsonc leaves the key alone.
-      if (res.lockedByJsonc) {
-        toggle.title = "Edit " + spec.lockFile + " to change this";
-        // spec.lockedText(res): a row's own words for why it is locked.
-        var own = typeof spec.lockedText === "function" ? spec.lockedText(res) : null;
-        setLinkedText(stateLine, own || describe() + " - set in " + spec.lockFile, spec.links);
-        return;
-      }
-
-      toggle.disabled = false;
-      setLinkedText(stateLine, describe(), spec.links);
-      toggle.addEventListener("click", function () {
-        if (toggle.disabled) return;
-        var next = !isOn();
-        toggle.disabled = true;
-        api[spec.write](spec.writeArg(next)).then(function (r) {
-          toggle.disabled = false;
-          // spec.settled(): after every write, refused and failed ones too, for
-          // a row whose value something else on the page reports.
-          if (typeof spec.settled === "function") spec.settled();
-          if (failed(r)) { toast(spec.errorPrefix + reason(r), true); return; }
-          toggle.setAttribute("aria-checked", next ? "true" : "false");
-          setLinkedText(stateLine, describe(), spec.links);
-          syncRestart(res);
-          node.classList.add("cdbx-flash");
-          setTimeout(function () { node.classList.remove("cdbx-flash"); }, 700);
-          toast(spec.toast(next, r));
-        }, function (err) {
-          toggle.disabled = false;
-          if (typeof spec.settled === "function") spec.settled();
-          toast(spec.errorPrefix + (err && err.message ? err.message : String(err)), true);
-        });
-      });
-    }, function (err) {
-      stateLine.textContent = "Unavailable: " + (err && err.message ? err.message : String(err));
-    });
-
-    return { head: head, host: host, spec: spec };
-  }
-
   // --- files: Ctrl+P quick open over the Files panel -------------------------
   // Ours, opt-in, and off by default: it adds a hotkey and a search box over
   // Anthropic's own Files panel and changes how the file index treats spaces.
   // The hotkey applies live; the index half applies to file-index workers
   // started after the switch flips (upstream restarts them on cwd change / idle),
   // so the note says "or after a restart" rather than pretending it is instant.
-  function renderFilesQuickOpenRow(panel) {
-    return renderToggleRow(panel, {
+  function renderFilesQuickOpenRow(sec) {
+    return sec.toggle({
       title: "Files quick open",
-      note: "Press Ctrl+P on the Code tab to jump to a file by typing part of its name. Off leaves the Files panel as Anthropic ships it. The hotkey applies live; the improved search reaches the file index after a restart.",
+      sentence: "Press Ctrl+P on the Code tab to open a file by typing part of its name.",
+      details: [
+        "The key works at once. The better search, where a space separates two search words, reaches the file index after a restart.",
+        "Off leaves the Files panel as Anthropic ships it."
+      ],
       keywords: "VS Code quick-open arrow keys Enter file tab spaces split query user service files panel filter composer @ file picker index",
       ariaLabel: "open files with Ctrl+P from a quick-open box over the Files panel",
       read: "quickOpenRead",
       write: "quickOpenSet",
-      lockFile: "claude-desktop-extra.jsonc",
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - Ctrl+P quick open, spaces split the search" : "off - stock Files panel and filter";
-      },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
@@ -1382,63 +2154,29 @@
   // toggles `customModels.enabled`; the providers and models are edited in
   // Settings > Extra > Models (or the .jsonc), so the state line says how many
   // it found and the row refuses to turn on when there is nothing to list.
-  function renderCustomModelsRow(panel) {
-    return renderToggleRow(panel, {
-      title: "Custom models",
-      note: "Adds models from Anthropic-compatible providers (DeepSeek, OpenRouter, your own gateway) to the Code tab's model picker. Sessions on them use your own key; set them up in Settings > Extra > Models. Applies live.",
-      links: [{ text: "Settings > Extra > Models", kind: "models" }],
-      keywords: "endpoint subscription routing reopen picker reload",
-      ariaLabel: "list custom Anthropic-compatible models in the Code model picker",
-      read: "customModelsRead",
-      write: "customModelsSet",
-      lockFile: "claude-desktop-extra.jsonc",
-      isOn: function (res) { return res.enabled === true; },
-      describe: function (on, res) {
-        if (!res || res.configured !== true) return "off - no model configured yet (Settings > Extra > Models)";
-        var n = typeof res.models === "number" ? res.models : 0;
-        var noKey = (res.providers || []).filter(function (p) { return p && p.keyOk !== true; })
-          .map(function (p) { return p.id; });
-        var what = n + " model" + (n === 1 ? "" : "s") + " from " + (res.providers || []).length +
-          " provider" + ((res.providers || []).length === 1 ? "" : "s") +
-          (noKey.length ? " (no API key for " + noKey.join(", ") + ")" : "");
-        if (!on) return "off - " + what + " configured";
-        var rs = res.routing;
-        return !rs || rs.ok ? "on - " + what
-          : rs.starting ? "on - " + what + " (listed once the local forwarder has started)"
-          : "on, but not listed right now - " + what + " (" + (rs.reason || "the local forwarder is not running") + ")";
-      },
-      writeArg: function (next) { return next; },
-      toast: function (next) {
-        return next
-          ? "Custom models on - reload the Code tab to see them in the picker"
-          : "Custom models off - the picker is stock again on the next reload";
-      },
-      errorPrefix: "Could not change custom models: "
-    });
-  }
+  function renderCustomModelsRow(sec) { return sec.toggle(customModelsRowSpec("features")); }
 
   // --- inference: non-Anthropic models through a third-party gateway --------
   // Ours, opt-in, and off by default: it relaxes Anthropic's own check that drops
   // a gateway model whose ID does not look Anthropic from the model list. The
   // list is built at startup, so a saved change applies on the next start; the
   // read response carries what the RUNNING app started with (activeNow) next to
-  // the saved value, so describe() says "after a restart" exactly while they
+  // the saved value, so the row says "after a restart" exactly while they
   // differ - the same arrangement as the transcript limits row below.
-  function renderDevToolsRow(panel) {
-    return renderToggleRow(panel, {
+  function renderDevToolsRow(sec) {
+    return sec.toggle({
       title: "Developer tools",
-      note: "Lets Ctrl+Alt+I open the browser developer tools for the focused window. The shortcut applies live; the app menu entry appears after a restart, and an organization that turned developer mode off keeps it off.",
-      keywords: "Chromium DevTools Toggle Dev Tools developer_settings.json profile directory official build",
+      sentence: "Press Ctrl+Alt+I to open the browser developer tools for the current window.",
+      details: [
+        "The key works at once; the entry in the app menu appears after a restart. If your organization turned developer mode off, it stays off.",
+        "This switch is saved in Claude's own developer_settings.json, not in the file shown at the end of this page."
+      ],
+      keywords: "Chromium DevTools Toggle Dev Tools developer_settings.json profile directory official build inspector",
       ariaLabel: "allow developer tools (Ctrl+Alt+I)",
       read: "devToolsRead",
       write: "devToolsSet",
-      lockFile: "developer_settings.json",
       // Opt-in: only an explicit true is on, exactly like upstream's own check.
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - Ctrl+Alt+I opens DevTools"
-          : "off - DevTools stay disabled, as in the official build";
-      },
       writeArg: function (next) { return next; },
       toast: function (next, r) {
         var label = next ? "Developer tools allowed - Ctrl+Alt+I opens them"
@@ -1492,13 +2230,6 @@
       ? "On this KDE session a change takes effect after a restart: Computer Use picked its mode when the app started."
       : "Applies live, from the next Computer Use start - no restart.";
   }
-  function cubgNote(res) {
-    return "Claude clicks, types and takes screenshots on a second display you start yourself (Xvfb, " +
-      "Xephyr or a headless sway) while you keep working on your own desktop. Choose that display " +
-      "with Set up. " + cubgApplies(res) + " While it is on and that display is not running, Computer " +
-      "Use refuses to act rather than fall back to your desktop.";
-  }
-
   function cubgName(kind, display) {
     return (kind === "x11" ? "X11 display " : "Wayland display ") + display;
   }
@@ -1510,35 +2241,32 @@
     // The setup page needs every channel; an older preload gets no row at all.
     if (!cubgApiOk()) return;
     var lastRes = null;
-    var noteNode = null;
-    var row = renderToggleRow(host, {
-      section: "Options",
+    var row = host.toggle({
       title: "Computer Use on a background display",
-      // Under the Options heading renderCu draws.
-      sharedSection: true,
       badge: "Experimental",
-      note: cubgNote(null),
+      sentence: "Claude works on a second, separate display, so you can keep using your mouse and windows.",
+      caution: "Computer Use refuses to act while that display is not running.",
+      details: cubgDetails(null),
+      keywords: "xvfb xephyr headless sway display 2 virtual",
       ariaLabel: "let Computer Use work on a background display instead of your desktop",
       read: "cuBackgroundRead",
       write: "cuBackgroundSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // The downstream Windows build carries this page; its main side answers
       // "Linux only" and the row must not appear there.
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (res) {
         lastRes = res;
-        // The note says where a change applies, which the read just told us.
-        if (noteNode && cubgKwin(res)) noteNode.textContent = cubgNote(res);
         return res.enabled === true;
       },
-      restartOwed: cubgRestartOwed,
-      describe: function (on, res) {
+      state: function (on, res) {
         var cfg = res && res.config;
-        var tail = cubgRestartOwed(on, res) ? " - after a restart (this KDE session chose its Computer Use mode at startup)" : "";
-        if (on && res && res.valid === false) return "on but invalid: " + res.error + " - Computer Use refuses to act" + tail;
-        if (!cfg) return (on ? "on" : "off - no display chosen yet (Set up)") + tail;
-        return (on ? "on - " : "off - ") + cubgName(cfg.kind, cfg.display) + (on ? "" : " saved") + tail;
+        if (on && res && res.valid === false) return "setting invalid, Computer Use refuses to act";
+        if (!cfg) return on ? "" : "no display chosen yet (Set up)";
+        return cubgName(cfg.kind, cfg.display) + (on ? "" : " saved");
       },
+      // Owed only on a KDE session that chose its mode at startup: no standing tag.
+      restartOwed: cubgRestartOwed,
+      restartTag: false,
       // Only `enabled` travels: the main side keeps the chosen display.
       writeArg: function (next) { return { enabled: next }; },
       toast: function (next) {
@@ -1549,14 +2277,20 @@
       errorPrefix: "Could not change the background display: "
     });
     if (!row) return;
-    noteNode = row.host.querySelector(".cdbx-note");
-    var aside = row.host.querySelector(".cdbx-row-aside");
-    var setup = el("button", "cdbx-btn", "Set up");
-    setup.type = "button";
+    row.onState = function (on, res) {
+      row.row.setDetails(cubgDetails(res).concat(on && res && res.valid === false ? ["Invalid setting: " + res.error] : []));
+    };
+    var setup = button("Set up", "cdbx-btn", function () { renderCuBackground(panel); });
     setup.title = "Choose the display, preview it, test it";
-    setup.addEventListener("click", function () { renderCuBackground(panel); });
-    if (aside) aside.insertBefore(setup, aside.firstChild);
+    row.row.aside.insertBefore(setup, row.row.aside.firstChild);
     return row;
+  }
+  function cubgDetails(res) {
+    return [
+      "You start that display yourself (Xvfb, Xephyr or a headless sway) and choose it with Set up, where the commands are.",
+      "While this is on and the display is not running, Computer Use refuses to act; it never falls back to your own desktop.",
+      cubgApplies(res)
+    ];
   }
 
   // --- Computer Use: wlroots-bridge on other Wayland compositors (#400) ----
@@ -1569,50 +2303,42 @@
   }
   function renderCuWlrootsRow(host, panel, ctx) {
     var lastRes = null;
-    var sess = el("div", "cdbx-note cdbx-hide");
+    var sess = el("p");
     sess.setAttribute("data-cdbx-wlr-session", "1");
-    var row = renderToggleRow(host, {
-      section: "Options",
-      // Under the Options heading renderCu draws.
-      sharedSection: true,
+    sess.hidden = true;
+    var limits = el("p", null, "What such a session does not get: screenshots are not filtered by app, " +
+      "clicks are not checked against the window under them, and there is no Escape stop key. Cloud Cowork and " +
+      "Dispatch are offered the computer tools on this session too.");
+    limits.setAttribute("data-cdbx-wlr-limits", "1");
+    var row = host.toggle({
       title: "Use wlroots-bridge on other Wayland compositors",
-      note: "For Wayland compositors other than sway, Hyprland, niri and Umbriel that offer the wlroots protocols " +
-        "(for example labwc). When the app starts, it asks wlroots-bridge whether it can serve this session and uses " +
-        "it if so. Otherwise Computer Use keeps its fallback (XWayland or ydotool). Not used on GNOME or KDE. " +
-        "Takes effect after a restart.",
-      keywords: "labwc owlbox river wayfire wlroots bridge wayland compositor xwayland fallback probe computeruse",
+      sentence: "Tries a direct way to control the screen on lesser-known Wayland desktops such as labwc.",
+      details: [
+        "It is for compositors other than sway, Hyprland, niri and Umbriel that offer the wlroots protocols. " +
+        "When Claude starts, it asks wlroots-bridge whether it can serve the session and uses it if so. " +
+        "Otherwise Computer Use keeps its fallback (XWayland or ydotool).",
+        "It is not used on GNOME or KDE. Your choice is kept.",
+        limits,
+        sess
+      ],
+      keywords: "labwc owlbox river wayfire wlroots bridge wayland compositor xwayland fallback probe ydotool computeruse",
       ariaLabel: "use wlroots-bridge on other Wayland compositors",
       read: "cuWlrRead",
       write: "cuWlrSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // The downstream Windows build carries this page; its main side answers
       // "Linux only" and the row must not appear there.
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (res) {
         lastRes = res;
-        if (res.eligible === false) {
-          var lost = res.lost;
-          sess.textContent = "On this session" + (res.session ? " (" + res.session + ")" : "") + " this switch has no " +
-            "effect: " + (lost
-              ? "the desktop is named " + lost.desk + ", but " + lost.name + " is not set in Claude's environment. Start " +
-                "Claude from inside the " + lost.desk + " session; on another compositor, the desktop has to carry its " +
-                "own name. Your choice is kept."
-              : "it is only for Wayland sessions other than GNOME and KDE where none of sway, Hyprland, niri or " +
-                "Umbriel was recognised and no background display is set. Your choice is kept.");
-          sess.classList.remove("cdbx-hide");
-        }
         return res.enabled === true;
       },
       restartOwed: cuWlrRestartOwed,
       // "This desktop" speaks about this switch: read the status again.
       settled: function () { if (ctx && ctx.reread) ctx.reread(); },
-      // A .jsonc that does not parse locks the row without having set anything.
-      lockedText: function (res) { return res.broken ? "off - " + res.broken : null; },
-      describe: function (on, res) {
-        // Where the switch has no effect (the note above says why), never a promise.
-        var used = res && res.eligible === false ? "not used on this session" : "wlroots-bridge is used where it can serve the session";
-        return (on ? "on - " + used : "off - no other compositor is asked") +
-          (cuWlrRestartOwed(on, res) ? " - after a restart" : "");
+      // Where the switch has no effect (Details say why), never a promise.
+      state: function (on, res) {
+        if (res && res.eligible === false) return "not used on this desktop";
+        return on ? "used where it can serve the session" : "";
       },
       writeArg: function (next) { return next; },
       toast: function (next) {
@@ -1621,23 +2347,35 @@
       errorPrefix: "Could not change the setting: "
     });
     if (!row) return;
-    var main = row.host.querySelector(".cdbx-row-main");
-    var state = main.querySelector(".cdbx-state");
-    var limits = el("div", "cdbx-note", "What such a session does not get: screenshots are not filtered by app, " +
-      "clicks are not checked against the window under them, and there is no Escape stop key. Cloud Cowork and " +
-      "Dispatch are offered the computer tools on this session too.");
-    limits.setAttribute("data-cdbx-wlr-limits", "1");
-    main.insertBefore(limits, state);
-    main.insertBefore(sess, state);
+    row.onState = function (on, res) {
+      // A .jsonc that does not parse locks the row without having set anything.
+      if (res.broken) {
+        row.row.lock(false);
+        row.row.setState("Off - " + res.broken);
+        row.toggle.title = res.broken;
+      }
+      if (res.eligible !== false) return;
+      var lost = res.lost;
+      sess.textContent = "On this session" + (res.session ? " (" + res.session + ")" : "") + " this switch has no " +
+        "effect: " + (lost
+          ? "the desktop is named " + lost.desk + ", but " + lost.name + " is not set in Claude's environment. Start " +
+            "Claude from inside the " + lost.desk + " session; on another compositor, the desktop has to carry its " +
+            "own name. Your choice is kept."
+          : "it is only for Wayland sessions other than GNOME and KDE where none of sway, Hyprland, niri or " +
+            "Umbriel was recognised and no background display is set. Your choice is kept.");
+      sess.hidden = false;
+      // Only this case has something the user can do about it: keep it visible.
+      row.row.setCaution(lost ? lost.name + " is not set: start Claude from inside the " + lost.desk + " session." : "");
+    };
     return row;
   }
 
   // --- Cowork (Linux) and Computer Use (two Extra entries) ------------------
   // Cowork and Computer Use are upstream features everyone expects to work, so
   // they have their own pages rather than rows among the community add-ons.
-  //   "Cowork (Linux)" (kind "cowork"): Cloud Cowork (the device key (TPM),
-  //   cloud Cowork and Dispatch) and Local Cowork VM (KVM, vhost-vsock, the VM
-  //   tools, whether the VM runs).
+  //   "Cowork (Linux)" (kind "cowork"): two outcomes (cloud tasks, the VM) with
+  //   one "Set up" button, and every check and command under "Manual setup and
+  //   details" (renderCowork and the CW_ tables).
   //   "Computer Use" (kind "cu"): Status (policy, this desktop, who uses it) and
   //   Options (our Computer Use switches).
   // Both draw from the same status read, each only its own sections and the
@@ -1652,30 +2390,28 @@
   var CUS_TITLES = { desktop: "This desktop", tpm: "Device key (TPM)", cloud: "Cloud Cowork and Dispatch",
     kvm: "KVM (/dev/kvm)", vsock: "VM socket (/dev/vhost-vsock)", vmTools: "QEMU, OVMF and virtiofsd", vm: "Local VM",
     lock: "In use by a session", ssh: "Sessions over SSH" };
-  // KVM access: the same buttons as TPM; an older preload without these gets
-  // the command to run instead of a button.
-  var CUS_KVM_API = ["cuStatusKvmEnable", "cuStatusKvmDisable"];
-  // What enabling exposes, shown in full next to Enable. Main's confirmation
-  // dialog (__cdbEx_CUS_TPM_CONFIRM) is the consent and stays short: it points
-  // here for this text and the exact command.
-  var CUS_RISK = "This applies to every account that logs in at this computer's screen (the active local seat), and only to /dev/tpmrm0, never /dev/tpm0. Any program such an account runs can then use the TPM, including clearing it (which destroys TPM-sealed keys such as LUKS/systemd-cryptenroll or BitLocker keys), triggering its dictionary-attack lockout, or setting its owner or lockout password. If the TPM's lockout or owner authorization is empty, set one first: tpm2_changeauth -c lockout and tpm2_changeauth -c owner.";
-  var CUS_SECURITY = CUS_RISK + " Details: docs/computer-use.md in the claude-desktop-extra repository.";
-  // The same for Enable KVM access (main's dialog: __cdbEx_CUS_KVM_CONFIRM).
-  var CUS_KVM_RISK = "This applies to every account that logs in at this computer's screen (the active local seat), and only to /dev/kvm and /dev/vhost-vsock. Any program such an account runs can then start hardware-accelerated virtual machines, which exposes the kernel's KVM code to it; many distributions already grant /dev/kvm to every local user. It does not give root access.";
-  var CUS_KVM_SECURITY = CUS_KVM_RISK + " Details: docs/cowork.md in the claude-desktop-extra repository.";
+  // What enabling exposes, in full: Details of "TPM access" and "VM access (KVM)".
+  // Main's dialogs (__cdbEx_SETUP_TEXT, __cdbEx_CUS_TPM_CONFIRM) are the consent
+  // and stay short; the advice about the lockout password is only here.
+  var CUS_TPM_RISK = [
+    "This gives access to every account that logs in at this computer's screen (the active local seat), and only to /dev/tpmrm0, never to /dev/tpm0.",
+    "Any program such an account runs can then use the TPM. That includes clearing it, which destroys keys sealed in it, such as LUKS (systemd-cryptenroll) or BitLocker disk-encryption keys. It also includes triggering its dictionary-attack lockout, or setting its owner or lockout password.",
+    "To stop other programs from clearing the TPM, set a lockout password and keep it safe: sudo tpm2_changeauth -c lockout YOUR_PASSWORD. Do not set an owner password for this: it does not prevent clearing, and Claude's device key can stop working after the next start."
+  ];
+  var CUS_VM_RISK = [
+    "This gives access to every account that logs in at this computer's screen (the active local seat), and only to /dev/kvm and /dev/vhost-vsock.",
+    "Any program such an account runs can then start hardware-accelerated virtual machines, which exposes the kernel's KVM code to it. Many distributions already give /dev/kvm to every local user. It does not give root access."
+  ];
 
   function cuStatusApiOk() {
     return !!api && CUS_API.every(function (n) { return typeof api[n] === "function"; });
-  }
-  function cusKvmApiOk() {
-    return !!api && CUS_KVM_API.every(function (n) { return typeof api[n] === "function"; });
   }
 
   // The Computer Use switches, under Options on the Computer Use page.
   var CU_ROWS = [
     renderCuCodeSessionsRow,
     renderCuAskRow,
-    renderCuEscapeAbortCuRow,
+    renderCuEscapeAbortRow,
     renderCuBackgroundRow,
     renderCuWlrootsRow,
     renderCuAxRow,
@@ -1713,115 +2449,12 @@
     return "Screenshots: unknown - Computer Use did not start in this run.";
   }
 
-  // One status row: the word, the fact line, the explanation, its actions.
-  function cusRow(host, key, row) {
-    var r = row && typeof row === "object" ? row : { status: "unknown", fact: "no answer for this row", note: "" };
-    var status = CUS_WORD[r.status] ? r.status : "unknown";
-    var node = el("div", "cdbx-row cdbx-cus-row");
-    node.setAttribute("data-cus", key);
-    var main = el("div", "cdbx-row-main");
-    var title = el("div", "cdbx-id", CUS_TITLES[key]);
-    var word = el("span", "cdbx-cus-st cdbx-cus-" + status, CUS_WORD[status]);
-    title.appendChild(word);
-    main.appendChild(title);
-    main.appendChild(el("div", "cdbx-cus-fact", r.fact));
-    if (r.note) main.appendChild(el("div", "cdbx-note", r.note));
-    node.appendChild(main);
-    var aside = el("div", "cdbx-row-aside");
-    node.appendChild(aside);
-    host.appendChild(node);
-    return { node: node, main: main, aside: aside };
-  }
-
-  function cusButton(text, title) {
-    var b = el("button", "cdbx-btn", text);
-    b.type = "button";
-    if (title) b.title = title;
-    return b;
-  }
-
-  // A copyable command with one line saying where it runs.
-  function cusCommand(host, lead, text) {
-    var box = el("div", "cdbx-cus-cmd");
-    box.appendChild(el("div", "cdbx-note", lead));
-    box.appendChild(codeBlock(text));
-    host.appendChild(box);
-  }
   function cusWhere(act) {
     return act.where === "host"
       ? "Run this on the host, not inside this container or sandbox:"
       : "Run this in a terminal:";
   }
 
-  // An Enable/Disable button's transparency block: the exact command it runs
-  // (main's own string, never rebuilt here), and in "What this does" the file
-  // it changes, the rule, the udev reload and how to undo it. Every command is
-  // copyable, so a user can run them in a terminal instead of clicking.
-  // `what` is "TPM" (default) or "KVM"; KVM adds its modules-load.d link.
-  function cusPkexecInfo(host, verb, act, what) {
-    if (typeof act.command !== "string" || !act.command) return;
-    var kvm = what === "KVM";
-    var name = kvm ? "KVM" : "TPM";
-    var enable = verb === "enable";
-    var box = el("div", "cdbx-cus-cmd cdbx-cus-pk");
-    box.setAttribute("data-verb", verb);
-    if (kvm) box.setAttribute("data-access", "kvm");
-    box.appendChild(el("div", "cdbx-note", (enable ? "Enable" : "Disable") +
-      " " + name + " access runs this command, which you can also run in a terminal yourself:"));
-    box.appendChild(codeBlock(act.command));
-    var what2 = el("details", "cdbx-cus-what");
-    what2.appendChild(el("summary", "cdbx-note", "What this does"));
-    function say(text, code) {
-      what2.appendChild(el("div", "cdbx-note", text));
-      if (code) what2.appendChild(codeBlock(code));
-    }
-    if (enable) {
-      say("It links this package's udev rule into udev's rules directory (link -> rule file):",
-        String(act.link || "") + " -> " + String(act.target || ""));
-      say(kvm ? "The rule gives the user at the active local seat access to /dev/kvm and /dev/vhost-vsock, and nothing else:"
-        : "The rule gives the user at the active local seat access to the TPM resource manager, and nothing else:",
-        String(act.rule || ""));
-      if (kvm && act.mlink) {
-        say("It also links this package's modules-load.d entry, so the vhost_vsock module loads at every boot (link -> file):",
-          String(act.mlink) + " -> " + String(act.mtarget || ""));
-      }
-    } else if (kvm) {
-      say("It removes these links, and only while they point at claude-desktop-extra files:",
-        String(act.link || "") + (act.mlink ? "\n" + String(act.mlink) : ""));
-    } else {
-      say("It removes this link, and only while it points at a claude-desktop-extra rule:", String(act.link || ""));
-    }
-    if (act.apply) {
-      if (kvm) {
-        say(enable ? "Then it loads vhost_vsock now, reloads udev and re-applies the rules to both devices, so access applies now without logging out:"
-          : "Then it reloads udev:", String(act.apply));
-      } else {
-        say("Then it reloads udev and re-applies the rules to the TPM device" +
-          (enable ? ", so access applies now without logging out:" : ":"), String(act.apply));
-      }
-    }
-    if (enable) {
-      if (kvm) {
-        what2.appendChild(el("div", "cdbx-note",
-          "Claude checks for the local VM once per run: restart it afterwards (Restart now appears on this page)."));
-      }
-      say("To undo it: Disable " + name + " access on this page, or run:", String(act.undo || ""));
-      if (act.undoManual) say(kvm ? "or remove the links by hand:" : "or remove the link by hand:", String(act.undoManual));
-    } else {
-      what2.appendChild(el("div", "cdbx-note", kvm
-        ? "Disable removes the rule and clears the access entry right away; it takes effect after restarting Claude, no relogin or reboot. The vhost_vsock module stays loaded. To turn it on again: Enable KVM access."
-        : "Disable removes the rule and clears the access entry right away; it takes effect after restarting Claude, no relogin or reboot. To turn it on again: Enable TPM access."));
-    }
-    box.appendChild(what2);
-    host.appendChild(box);
-  }
-
-  // The status block: the rows and their actions, drawn into the section
-  // hosts (`hosts.status` takes the wait line and a failed read, the others
-  // their section's rows). A page passes only the hosts of its own sections:
-  // cloud and local (Cowork (Linux)) or cu (Computer Use).
-  // `scope` is the element whose buttons a running
-  // action disables; `recheck` the page's Re-check button.
   // Policy restrictions on Computer Use (cdb-cu-status:read `policy`): every
   // gate of upstream's enable gate that is active, one sentence each saying
   // what, who set it and what the user can do. "none" and "unknown" draw
@@ -1875,283 +2508,204 @@
     }
     return out;
   }
-  function cusPolicyNote(host, policy) {
-    var list = cusPolicyTexts(policy);
-    if (!list.length) return 0;
-    var box = el("div", "cdbx-note cdbx-warn cdbx-cus-policy");
-    box.setAttribute("role", "note");
-    box.appendChild(el("div", "cdbx-cus-policy-lead", "Computer Use is off on this computer:"));
-    var ul = el("ul", "cdbx-cubg-restr");
-    list.forEach(function (r) {
-      var li = el("li", null, r.text);
-      li.setAttribute("data-policy", r.key);
-      ul.appendChild(li);
-    });
-    box.appendChild(ul);
-    host.appendChild(box);
-    return list.length;
-  }
-
-  function renderCuStatusBlock(scope, hosts, recheck, onState) {
+  // The Computer Use page's status read. wait: the element for the wait line and
+  // a failed read; view: { reset(), draw(st, rows, acts, actions) }, the page's own
+  // rows (cuStatusRows); onState(st): after every read. Answers Re-check.
+  function renderCuStatusBlock(wait, view, recheck, onState) {
     var running = false;
-    var all = [hosts.status, hosts.cloud, hosts.local, hosts.cu].filter(Boolean);
-    function setBusy(on) {
-      running = on;
-      Array.prototype.forEach.call(scope.querySelectorAll(".cdbx-cus .cdbx-btn, .cdbx-cus-top .cdbx-btn"), function (b) {
-        if (!b.classList.contains("cdbx-cubg-copy")) b.disabled = on || b.hasAttribute("data-off");
-      });
-    }
-
-    // failure: the last Enable/Disable that did not change anything,
-    // {on: "tpm" | "kvm", r}, shown under that row until the next Re-check.
     var slowTimer = null;
     // Only the newest read draws: an older one may answer after it.
     var reads = 0;
     function stopSlowTimer() { if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; } }
-    function clearAll() { all.forEach(clear); }
-    function load(failure) {
+    function load() {
       stopSlowTimer();
-      clearAll();
-      var wait = el("div", "cdbx-empty cdbx-cus-wait");
-      wait.setAttribute("role", "status");
-      wait.setAttribute("aria-busy", "true");
-      wait.appendChild(el("span", "cdbx-spin"));
-      var waitText = el("span", "cdbx-cus-wait-t", "Checking this desktop...");
-      wait.appendChild(waitText);
-      hosts.status.appendChild(wait);
+      clear(wait);
+      view.reset();
+      var line = wait.appendChild(el("div", "cdbx-empty cdbx-cus-wait"));
+      line.setAttribute("role", "status");
+      line.setAttribute("aria-busy", "true");
+      line.appendChild(el("span", "cdbx-spin"));
+      var text = line.appendChild(el("span", "cdbx-cus-wait-t", "Checking this desktop..."));
       // One timer: the bridge check normally answers at once; only a hung
       // portal makes it run to main's 8 s timeout.
       slowTimer = setTimeout(function () {
         slowTimer = null;
-        waitText.textContent = "Checking this desktop... This can take up to 8 seconds.";
+        text.textContent = "Checking this desktop... This can take up to 8 seconds.";
       }, 2000);
       recheck.disabled = true;
       var mine = ++reads;
+      function over(why) {
+        if (mine !== reads) return false;
+        stopSlowTimer();
+        recheck.disabled = false;
+        clear(wait);
+        view.reset();
+        if (why) wait.appendChild(el("div", "cdbx-error", "The status is unavailable: " + why));
+        return !why;
+      }
       api.cuStatusRead().then(function (st) {
-        if (mine !== reads) return;
-        stopSlowTimer();
-        recheck.disabled = false;
-        clearAll();
-        if (failed(st)) {
-          hosts.status.appendChild(el("div", "cdbx-error", "The status is unavailable: " + reason(st)));
-          return;
-        }
-        draw(st, failure);
-        if (typeof onState === "function") onState(st);
-      }, function (err) {
-        if (mine !== reads) return;
-        stopSlowTimer();
-        recheck.disabled = false;
-        clearAll();
-        hosts.status.appendChild(el("div", "cdbx-error", "The status is unavailable: " + (err && err.message ? err.message : String(err))));
-      });
-    }
-
-    // Enable/Disable TPM or KVM access. Main asks for consent and runs pkexec;
-    // the page only names the action.
-    function accessAction(on, which) {
-      if (running) return;
-      var name = on === "kvm" ? "KVM" : "TPM";
-      var call = on === "kvm" ? (which === "enable" ? api.cuStatusKvmEnable : api.cuStatusKvmDisable)
-        : (which === "enable" ? api.cuStatusTpmEnable : api.cuStatusTpmDisable);
-      if (typeof call !== "function") return;
-      setBusy(true);
-      call().then(function (r) {
-        setBusy(false);
-        if (!failed(r)) {
-          toast((r.changed ? "Done: " + r.message : "No change needed: " + r.message) + (r.note ? " " + r.note : ""));
-          load(null);
-          return;
-        }
-        // cancelled (polkit), declined (main's dialog), cooldown (main refused
-        // a quick retry): a toast only, no command block under the row.
-        var quiet = r && (r.code === "cancelled" || r.code === "declined" || r.code === "cooldown");
-        if (r && r.code === "cancelled") toast("Not changed: authentication was cancelled", true);
-        else if (r && r.code === "declined") toast("Not changed: Enable " + name + " access was not confirmed", true);
-        else toast("Not changed: " + reason(r), true);
-        load(quiet ? null : { on: on, r: r });
-      }, function (err) {
-        setBusy(false);
-        toast("Not changed: " + (err && err.message ? err.message : String(err)), true);
-        load(null);
-      });
-    }
-
-    // Off-state: the button is greyed with its reason; the command block stays.
-    function offNote(row, verb, act) {
-      if (typeof act.disabled !== "string" || !act.disabled) return;
-      var n = el("div", "cdbx-note cdbx-cus-off", act.disabled);
-      n.setAttribute("data-verb", verb);
-      row.main.appendChild(n);
-    }
-    function offBtn(b, act) {
-      if (typeof act.disabled === "string" && act.disabled) { b.disabled = true; b.setAttribute("data-off", "1"); b.title = act.disabled; }
-    }
-    // The Enable / Disable pair of one access (TPM or KVM) on its row.
-    function accessActs(row, on, en, dis, security) {
-      var name = on === "kvm" ? "KVM" : "TPM";
-      var what = on === "kvm" ? "KVM" : undefined;
-      var hasCall = on === "kvm" ? cusKvmApiOk() : true;
-      if (en && typeof en === "object") {
-        row.main.appendChild(el("div", "cdbx-note cdbx-cus-sec", security));
-        if (en.kind === "pkexec" && hasCall) {
-          var enable = cusButton("Enable " + name + " access", on === "kvm"
-            ? "Asks you to confirm, then for an administrator password, then lets this session use /dev/kvm and /dev/vhost-vsock"
-            : "Asks you to confirm, then for an administrator password, then lets this session use the TPM");
-          enable.addEventListener("click", function () { accessAction(on, "enable"); });
-          offBtn(enable, en);
-          row.aside.appendChild(enable);
-          offNote(row, "enable", en);
-          cusPkexecInfo(row.main, "enable", en, what);
-        } else if (en.kind === "pkexec") {
-          offNote(row, "enable", en);
-          cusCommand(row.main, "Run this in a terminal:", String(en.command || ""));
-        } else if (en.kind === "nixos") {
-          offNote(row, "enable", en);
-          cusCommand(row.main, "Add this to your NixOS configuration, then rebuild and restart Claude:", String(en.text || ""));
-        } else if (en.kind === "command") {
-          offNote(row, "enable", en);
-          cusCommand(row.main, cusWhere(en), String(en.text || ""));
-        }
-      }
-      if (dis && typeof dis === "object") {
-        if (dis.kind === "pkexec" && hasCall) {
-          var disable = cusButton("Disable " + name + " access", on === "kvm"
-            ? "Removes this package's KVM rule and module links and clears the access entry; takes effect after restarting Claude"
-            : "Removes this package's TPM rule link and clears the access entry; takes effect after restarting Claude");
-          disable.addEventListener("click", function () { accessAction(on, "disable"); });
-          offBtn(disable, dis);
-          row.aside.appendChild(disable);
-          offNote(row, "disable", dis);
-          cusPkexecInfo(row.main, "disable", dis, what);
-        } else if (dis.kind === "pkexec") {
-          offNote(row, "disable", dis);
-          cusCommand(row.main, "To turn " + name + " access off again - run this in a terminal:", String(dis.command || ""));
-        } else if (dis.kind === "command") {
-          offNote(row, "disable", dis);
-          cusCommand(row.main, "To turn " + name + " access off again - " + cusWhere(dis).charAt(0).toLowerCase() + cusWhere(dis).slice(1),
-            String(dis.text || ""));
-        }
-      }
-    }
-    function failBlock(row, failure, on) {
-      if (!failure || failure.on !== on) return;
-      row.main.appendChild(el("div", "cdbx-error cdbx-cus-fail", "Not changed: " + reason(failure.r)));
-      if (typeof failure.r.command === "string" && failure.r.command) {
-        cusCommand(row.main, "Run this in a terminal instead:", failure.r.command);
-      }
-    }
-
-    function draw(st, failure) {
-      var help = scope.querySelector(".cdbx-cus-help");
-      if (help) fillCusHelp(help, st.mode);
-      var rows = st.rows || {};
-      var acts = st.actions || {};
-      var canRestart = typeof api.appRelaunch === "function";
-      var restartOk = acts.restart === true && canRestart;
-
-      // Only the sections of the page that asked are drawn.
-      if (hosts.cloud) drawCloud(rows, acts, restartOk, failure);
-      if (hosts.local) drawLocal(rows, acts, canRestart, failure);
-      if (hosts.cu) drawCu(st, rows, acts);
-    }
-
-    // Cloud Cowork: the device key (TPM) and this run's device state.
-    function drawCloud(rows, acts, restartOk, failure) {
-      var tpm = cusRow(hosts.cloud, "tpm", rows.tpm);
-      accessActs(tpm, "tpm", acts.tpmEnable, acts.tpmDisable, CUS_SECURITY);
-      if (typeof acts.tssCommand === "string" && acts.tssCommand) {
-        cusCommand(tpm.main, "This session did not get access from the rule (not the active local seat, or no logind). " +
-          "Add yourself to the TPM group instead, then log out and back in:", acts.tssCommand);
-      }
-      if (restartOk) tpm.aside.appendChild(restartButton());
-      failBlock(tpm, failure, "tpm");
-      var cloud = cusRow(hosts.cloud, "cloud", rows.cloud);
-      if (restartOk) cloud.aside.appendChild(restartButton());
-    }
-
-    // Local Cowork VM: KVM, vhost-vsock, the VM tools and whether it runs.
-    function drawLocal(rows, acts, canRestart, failure) {
-      if (rows.kvm || rows.vsock || rows.vmTools || rows.vm) {
-        var kvm = cusRow(hosts.local, "kvm", rows.kvm);
-        accessActs(kvm, "kvm", acts.kvmEnable, acts.kvmDisable, CUS_KVM_SECURITY);
-        if (typeof acts.kvmGroupCommand === "string" && acts.kvmGroupCommand) {
-          cusCommand(kvm.main, "Without a local seat (remote login, no logind) the rule gives this session nothing. " +
-            "Add yourself to the device's group instead, then log out and back in:", acts.kvmGroupCommand);
-        }
-        if (acts.vmRestart === true && canRestart) kvm.aside.appendChild(restartButton());
-        failBlock(kvm, failure, "kvm");
-        var vsock = cusRow(hosts.local, "vsock", rows.vsock);
-        if (typeof acts.vsockCommand === "string" && acts.vsockCommand) {
-          cusCommand(vsock.main, "Load the module now (Enable KVM access also loads it at every boot):", acts.vsockCommand);
-        }
-        cusRow(hosts.local, "vmTools", rows.vmTools);
-        cusRow(hosts.local, "vm", rows.vm);
-      } else {
-        hosts.local.appendChild(el("div", "cdbx-note cdbx-cus-old",
-          "This build's main side does not report the local VM - reinstall to pick it up."));
-      }
-    }
-
-    // Computer Use: policy restrictions first (they explain "off"
-    // completely), then this desktop.
-    function drawCu(st, rows, acts) {
-      var restricted = cusPolicyNote(hosts.cu, st.policy);
-      var desk = cusRow(hosts.cu, "desktop", rows.desktop);
-      if (restricted) {
-        desk.main.appendChild(el("div", "cdbx-note cdbx-cus-policy-row",
-          "Computer Use stays off while the restriction above applies; this row checks only the desktop side."));
-      }
-      // Status facts (not policies), each only when it applies.
-      var lk = st.lock && typeof st.lock === "object" ? st.lock : null;
-      if (lk && lk.state === "held") {
-        cusRow(hosts.cu, "lock", { status: "action",
-          fact: (lk.kind === "code" ? "A Code session" : "A Claude session") + " is using Computer Use right now.",
-          note: "Only one session controls this computer at a time; other sessions are refused until it is done. To free it, " +
-            "let that session's task finish or stop that session. The hold lives only in the running app: if it does not " +
-            "clear after that session has ended, restarting Claude clears it." });
-      } else if (lk && lk.state === "unknown") {
-        cusRow(hosts.cu, "lock", { status: "unknown", fact: "Could not read whether a session is using Computer Use right now.", note: "" });
-      }
-      var ssh = st.policy && st.policy.sshCli && st.policy.sshCli.state;
-      if (ssh === "on") {
-        cusRow(hosts.cu, "ssh", { status: "na",
-          fact: "Computer Use is not available to sessions whose Claude Code runs on another computer over SSH.",
-          note: "Anthropic's server has this rule on for your account. If your session runs Claude Code on a remote host " +
-            "over SSH, start a session on this computer to use Computer Use here." });
-      }
-      var shots = cusShotsLine(st.screenshots);
-      if (shots) {
-        var sl = el("div", "cdbx-note cdbx-cus-shots", shots);
-        sl.setAttribute("data-filtering", String(st.screenshots.ask === false && st.screenshots.kwin !== true ? "off" : st.screenshots.filtering));
-        desk.main.appendChild(sl);
-      }
-      if (acts.resetScreenSharing === true) {
-        var reset = cusButton("Reset screen sharing", "Forget the remembered screen-sharing choice; the next Computer Use task asks again");
-        reset.addEventListener("click", function () {
-          if (running) return;
-          setBusy(true);
-          api.cuStatusResetScreenSharing().then(function (r) {
-            setBusy(false);
-            if (failed(r)) toast("Could not reset screen sharing: " + reason(r), true);
-            else toast((r.lines || []).join("\n") || "Screen sharing reset");
-            load(null);
-          }, function (err) {
-            setBusy(false);
-            toast("Could not reset screen sharing: " + (err && err.message ? err.message : String(err)), true);
-            load(null);
-          });
+        if (!over(failed(st) ? reason(st) : "")) return;
+        view.draw(st, st.rows || {}, st.actions || {}, {
+          running: function () { return running; }, busy: function (on) { running = on; }, reload: load
         });
-        desk.aside.appendChild(reset);
-      }
+        if (typeof onState === "function") onState(st);
+      }, function (err) { over(errText(err)); });
     }
-
     // Re-check, also for a switch whose change the status reports (the caller
     // gets it); while an action runs, its own end reads again.
-    function reread() { if (!running) load(null); }
+    function reread() { if (!running) load(); }
     recheck.addEventListener("click", reread);
-    load(null);
+    load();
     return reread;
+  }
+
+  // --- Computer Use: the Status rows on the page frame ----------------------
+  // One set of rows, filled by every status read (renderCuStatusBlock calls
+  // reset() before a read and draw() with its answer). Policy restrictions are a
+  // notice: they explain "off" completely.
+  var CUS_DESK_SENTENCE = { ok: "Claude can see and control this desktop.",
+    action: "Computer Use needs your attention on this desktop.",
+    na: "Computer Use is not available on this desktop.",
+    unknown: "Claude could not check this desktop." };
+  var CUS_SESSION_LINE = "Only one session can control the computer at a time; others are refused until it is done.";
+
+  function cuStatusRows(page, sec) {
+    function statusRow(key, title) {
+      var row = sec.row({ title: title, sentence: "", keywords: key });
+      row.node.setAttribute("data-cus", key);
+      row.node.classList.add("cdbx-cus-row");
+      row.show(false);
+      return row;
+    }
+    var desk = statusRow("desktop", CUS_TITLES.desktop);
+    var lock = statusRow("lock", CUS_TITLES.lock);
+    var ssh = statusRow("ssh", CUS_TITLES.ssh);
+
+    var shotsLine = el("p", "cdbx-cus-shots");
+    var io = null;
+    var reset = button("Reset screen sharing", "cdbx-btn", function () {
+      if (!io || io.running()) return;
+      var act = io;
+      act.busy(true);
+      reset.disabled = true;
+      function done() { act.busy(false); reset.disabled = false; act.reload(); }
+      api.cuStatusResetScreenSharing().then(function (r) {
+        if (failed(r)) toast("Could not reset screen sharing: " + reason(r), true);
+        else toast((r.lines || []).join("\n") || "Screen sharing reset");
+        done();
+      }, function (err) {
+        toast("Could not reset screen sharing: " + errText(err), true);
+        done();
+      });
+    });
+    reset.title = "Forget the remembered screen-sharing choice; the next Computer Use task asks again";
+    reset.hidden = true;
+    desk.control(reset);
+
+    // Tasks in Anthropic's cloud need the device key too, which is Cowork's page.
+    var cloud = sec.row({ title: "Cloud tasks", keywords: "device key tpm cowork dispatch cloud",
+      sentence: "Whether tasks in Anthropic's cloud can use this screen." });
+    var cross = el("span");
+    cross.setAttribute("data-cdbx-cross", "cowork");
+    cross.appendChild(inlineLink({ text: "Open Cowork (Linux)", kind: "cowork", section: "cloud" }));
+    cloud.control(cross);
+    var KEY_LINE = "They use a device key kept in this computer's TPM.";
+    cloud.setDetails([KEY_LINE]);
+
+    function fill(row, r, sentence) {
+      var status = CUS_WORD[r.status] ? r.status : "unknown";
+      row.setPill(status, CUS_WORD[status]);
+      row.setSentence(sentence || r.fact);
+      row.show(true);
+    }
+
+    return {
+      reset: function () {
+        [desk, lock, ssh].forEach(function (row) { row.show(false); });
+        cloud.setPill("");
+        page.notice("policy", null);
+      },
+      draw: function (st, rows, acts, actions) {
+        io = actions;
+        var policy = cusPolicyTexts(st.policy);
+        if (policy.length) {
+          var ul = el("ul", "cdbx-notice-list");
+          policy.forEach(function (p) {
+            ul.appendChild(el("li", null, p.text)).setAttribute("data-policy", p.key);
+          });
+          page.notice("policy", { tone: "warn", title: "Computer Use is off on this computer", blocks: [ul] });
+        }
+
+        var d = rows.desktop && typeof rows.desktop === "object" ? rows.desktop
+          : { status: "unknown", fact: "no answer for this row", note: "" };
+        var status = CUS_WORD[d.status] ? d.status : "unknown";
+        var fact = String(d.fact || "");
+        // The main side's fact is the next step; a long one goes to Details only.
+        var shown = status === "ok" && !/^background display/.test(fact) ? CUS_DESK_SENTENCE.ok
+          : fact && fact.split(/\s+/).length <= 25 ? fact : CUS_DESK_SENTENCE[status];
+        fill(desk, d, shown);
+        desk.setCaution(policy.length ? "Computer Use stays off while the restriction above applies." : "");
+
+        var shots = cusShotsLine(st.screenshots);
+        var whole = false;
+        desk.setState("");
+        if (shots) {
+          var s = st.screenshots;
+          var filtering = s.ask === false && s.kwin !== true ? "off" : s.filtering;
+          shotsLine.textContent = shots;
+          shotsLine.setAttribute("data-filtering", String(filtering));
+          whole = filtering === "off" || filtering === "whole";
+          var gaps = filtering === "filtered" && /Not covered on this desktop/.test(shots);
+          desk.setState(whole ? "Screenshots: whole screen" : gaps ? "Screenshots: some surfaces not covered"
+            : filtering === "filtered" ? "Screenshots: approved apps only" : "Screenshots: unknown", whole || gaps);
+        }
+        var offered = acts.resetScreenSharing === true;
+        reset.hidden = !offered;
+        desk.setDetails([
+          shown !== fact ? fact : "", d.note || "",
+          offered ? "Reset screen sharing forgets the remembered permission; the next task asks you again." : "",
+          CUS_SESSION_LINE,
+          policy.length ? "Computer Use stays off while the restriction above applies; this row checks only the desktop side." : "",
+          shots ? shotsLine : null
+        ]);
+
+        var lk = st.lock && typeof st.lock === "object" ? st.lock : null;
+        if (lk && lk.state === "held") {
+          fill(lock, { status: "action",
+            fact: (lk.kind === "code" ? "A Code session" : "A Claude session") + " is using Computer Use right now." });
+          lock.setDetails(["Only one session controls this computer at a time; other sessions are refused until it is done. To free it, " +
+            "let that session's task finish or stop that session. The hold lives only in the running app: if it does not " +
+            "clear after that session has ended, restarting Claude clears it."]);
+        } else if (lk && lk.state === "unknown") {
+          fill(lock, { status: "unknown", fact: "Could not read whether a session is using Computer Use right now." });
+          lock.setDetails([]);
+        }
+        if (st.policy && st.policy.sshCli && st.policy.sshCli.state === "on") {
+          fill(ssh, { status: "na",
+            fact: "Computer Use is not available to sessions whose Claude Code runs on another computer over SSH." });
+          ssh.setDetails(["Anthropic's server has this rule on for your account. If your session runs Claude Code on a remote host " +
+            "over SSH, start a session on this computer to use Computer Use here."]);
+        }
+
+        var c = rows.cloud && typeof rows.cloud === "object" ? rows.cloud : null;
+        if (st.mode === "3p") {
+          cloud.setPill("na", "Not used");
+          cloud.setSentence("Cloud tasks are not available in 3P mode.");
+          cloud.setDetails([KEY_LINE]);
+        } else {
+          var cs = c && CUS_WORD[c.status] ? c.status : "";
+          cloud.setPill(cs, cs ? CUS_WORD[cs] : "");
+          cloud.setSentence(cs === "ok" ? "Tasks in Anthropic's cloud can use this screen."
+            : cs === "na" ? "Tasks in Anthropic's cloud cannot use this screen; see Details."
+              : cs !== "action" ? "Claude does not know yet whether tasks in Anthropic's cloud can use this screen."
+                // What an Enable or a group gives; the other causes are in Details.
+                : /^(needs|noseat|seat|foreign|nixos-on)$/.test(st.setup && st.setup.cloud) ? "Tasks in Anthropic's cloud need one more permission to use this screen."
+                  : "Tasks in Anthropic's cloud need one more step to use this screen; see Details.");
+          cloud.setDetails([KEY_LINE, c && c.fact ? String(c.fact) : ""]);
+        }
+        page.touch();
+      }
+    };
   }
 
   // "How Cowork chooses where a task runs": a closed help block at the top of
@@ -2165,138 +2719,423 @@
     ["Admin settings - Capabilities", "https://claude.ai/admin-settings/capabilities"],
     ["docs/cowork.md", CUS_HELP_DOC]
   ];
-  var CUS_HELP_LOCAL = "Local: the VM on this computer. It needs KVM (see Local Cowork VM below), and it is the only option in 3P mode.";
-  var CUS_HELP_1P = [
-    "Cloud: Anthropic's cloud VM. It reaches this computer's files and commands through the device link; Computer Use (screen and input) also needs the device key (see Cloud Cowork below).",
-    CUS_HELP_LOCAL,
-    "The header icon tells you which: a laptop marked \"Connected\" is a cloud task linked to this computer; a slashed cloud, \"Only on this computer\", is a local task.",
-    "Switching: if your organization offers the choice, a cloud / local toggle (Beta) sits above the composer of a new task. Otherwise the app decides: a task with a local folder or Space, Dispatch, or an Auto or Skip-approvals mode the cloud cannot run runs locally; plain chats and tasks run in the cloud. A running task can be moved with \"Continue in cloud...\" or back to this computer.",
-    "Organization admins control this in claude.ai Admin settings: Cowork -> \"Cowork in the cloud\" (and \"Chat and Cowork unified\": when on, chat and Cowork are one surface and no separate toggle is shown), and Capabilities -> Remote sessions -> \"Computer access\" and \"Require trusted devices\" (trusted devices = the device key)."
+
+  // Extra -> Cowork (Linux). Two outcomes, what is left to do for them, and the
+  // whole of it by hand in a folded section. Main says which state each outcome is
+  // in (cdb-cu-status:read `setup`), what is missing and how it can be set here;
+  // this page has the words. "Set up" names nothing: main looks again, asks in a
+  // system dialog and runs the helper (cdb-cu-status:setup).
+  var CW_CLOUD = "Cloud tasks can use this computer";
+  var CW_VM = "Tasks can run in a VM on this computer";
+  var CW_SETUP = "Set up Cowork on this computer";
+  var CW_SET = ["action", "Restart needed", "The permission is set; it takes effect after a restart."];
+  var CW_SEAT = ["action", "Needs one step", "The permission is set, but it does not reach this session."];
+  var CW_NOSEAT = ["action", "Needs one step", "Claude found no login of yours at this computer's screen, so this needs a group instead."];
+  var CW_NIXON = ["action", "Needs one step", "The NixOS option is on, but there is no access yet; rebuild and restart the computer."];
+  var CW_NIXMORE = "If this stays, run claude-desktop --diagnose in a terminal.";
+  var CW_FOREIGN = ["action", "Needs one step", "Another file sits where the permission rule belongs, and it is not replaced."];
+  var CW_LATER = ["unknown", "Unknown", "Claude has not reported this yet; open Cowork once, then Re-check."];
+  // "claude-desktop --diagnose" for the profile that runs, once a status read named it.
+  var diagCmd = "claude-desktop --diagnose";
+  function noteDiag(st) {
+    if (st && /^claude-desktop --diagnose( --profile=[A-Za-z0-9_-]+)?$/.test(st.diagnose)) diagCmd = st.diagnose;
+  }
+  function withDiag(text) { return typeof text === "string" ? text.replace("claude-desktop --diagnose", diagCmd) : text; }
+  // state -> [pill, its word, one sentence, more for Details]
+  var CW_CLOUD_STATES = {
+    needs: ["action", "Needs setup", "Cloud tasks can work with your files, but need one permission to use the screen, mouse and keyboard."],
+    session: ["action", "Needs setup", "This works now, but no rule keeps it; it can end when you log out."],
+    restart: CW_SET, seat: CW_SEAT, foreign: CW_FOREIGN, noseat: CW_NOSEAT, "nixos-on": CW_NIXON.concat(CW_NIXMORE),
+    ok: ["ok", "Ready", "Cloud tasks can use the screen, mouse and keyboard of this computer."],
+    notpm: ["na", "Not possible", "This computer has no TPM 2.0; cloud tasks still work with your files."],
+    "3p": ["na", "Not used", "Cloud tasks are not available in 3P mode."],
+    register: ["action", "Needs one step", "Open the Cowork tab once so that Anthropic registers this computer.",
+      "Then press Re-check. If this stays, run claude-desktop --diagnose in a terminal."],
+    held: ["na", "Not possible", "Computer Use is switched off, by you, your organization or Anthropic."],
+    nobridge: ["na", "Not possible", "Cloud tasks can work with your files, but Claude cannot control the screen on this Wayland desktop."],
+    unreported: CW_LATER.concat("Claude reports it when it connects this computer. That does not happen while you are signed out, or while your organization has remote tools off."),
+    rotated: ["unknown", "Unknown", "Claude's log began again since it started; restart Claude to see this."],
+    "log-error": ["unknown", "Unknown", "Claude's log could not be read, so this is not known."],
+    unreachable: ["action", "Needs one step", "Claude could not look up this computer's key at claude.ai; check the connection, then restart Claude."],
+    keyless: ["action", "Needs one step", "Claude can use the TPM but has no device key; run claude-desktop --diagnose in a terminal to see why."],
+    "key-owner": ["action", "Needs one step", "The TPM has an owner password, so Claude cannot create its device key."],
+    "key-unusable": ["action", "Needs one step", "Claude can open the TPM but could not use it; an owner password on the TPM is a known cause."],
+    "tpm-error": ["unknown", "Unknown", "Claude could not read the TPM device, so this is not known."]
+  };
+  // Details for "key-owner" and "key-unusable".
+  function cwKeyBlocks(key) {
+    return [key === "owner" ? "Claude creates its device key with the TPM's empty owner password, so it fails while another one is set."
+      : "Possible cause: the TPM has an owner password. Claude creates its device key with the empty one.",
+      "To remove the owner password, run this in a terminal with the password that is set now. Then restart Claude:", { cmd: "sudo tpm2_changeauth -c owner -p OLD_PASSWORD" },
+      "Other programs may use that password: ask whoever set it. It can also stay if a suitable storage key is stored in the TPM at 0x81000001.",
+      key === "owner" ? "" : withDiag("If there is no owner password, run claude-desktop --diagnose in a terminal for the full report.")];
+  }
+  var CW_VM_STATES = {
+    needs: ["action", "Needs setup", "Claude has no permission yet to start a virtual machine."],
+    restart: CW_SET, seat: CW_SEAT, foreign: CW_FOREIGN, noseat: CW_NOSEAT, "nixos-on": CW_NIXON.concat(CW_NIXMORE),
+    ok: ["ok", "Ready", "The VM starts when you open Cowork or when a scheduled task runs."],
+    packages: ["action", "Packages missing", ""],
+    module: ["action", "Needs one step", "The kernel module vhost_vsock is not loaded; Claude talks to the VM through it."],
+    modfail: ["action", "Needs one step", "The kernel module vhost_vsock did not load; Claude talks to the VM through it."],
+    novirt: ["na", "Not possible", "Turn on virtualization (VT-x or AMD-V) in the firmware settings of this computer.",
+      "The device /dev/kvm is missing. That is also so inside a virtual machine that does not pass virtualization on."],
+    nokernel: ["na", "Not possible", "The running Linux kernel has no vhost-vsock; if it was just updated, restart the computer."],
+    debian12: ["na", "Not possible", "Debian 12 has no usable virtiofsd, so the VM is not available here."],
+    unreported: CW_LATER,
+    noprobe: ["unknown", "Unknown", "Claude's own check of the VM cannot be read in this build."],
+    "kvm-error": ["unknown", "Unknown", "Claude could not read the KVM devices, so this is not known."]
+  };
+  // What it means for tasks that the VM cannot be used, from upstream's own rule
+  // (`vmApartFromTasks` / whyTasksHaveNoShell, v20.10192.0). 3P keeps Claude Code
+  // outside the VM, so its tasks run on and only their commands are missing. 1P has no
+  // local tasks then, only the cloud. Not for a state that says "Unknown".
+  var CW_NOVM_3P = "Tasks still run here, but without a shell.";
+  var CW_NOVM_MORE = {
+    "3p": "Without the VM, a task can still read and change files, but it cannot run commands.",
+    "1p": "Without the VM, tasks can run only in Anthropic's cloud, not on this computer."
+  };
+  var CW_CHECKS = [
+    ["tpm", "Claude keeps this computer's identity key in the TPM; cloud tasks trust only a device with that key."],
+    ["cloud", "Cloud tasks reach this screen only through a device with that key that offers computer tools."],
+    ["kvm", "The VM needs KVM; without it Claude offers only cloud Cowork; in 3P mode tasks still run here, without a shell."],
+    ["vsock", "Claude talks to the VM through this device."],
+    ["vmTools", "The programs the VM needs, as Claude found them when it started."],
+    ["vm", "Whether the VM is running at this moment."]
   ];
-  var CUS_HELP_3P = [CUS_HELP_LOCAL, "Cloud Cowork is not available in 3P mode."];
-
-  // Fills the help block for "1p" or "3p", keeping whether it is open.
-  function fillCusHelp(box, mode) {
-    var m = mode === "3p" ? "3p" : "1p";
-    if (box.getAttribute("data-mode") === m) return;
-    box.setAttribute("data-mode", m);
-    var open = box.open;
-    clear(box);
-    box.appendChild(el("summary", "cdbx-note", "How Cowork chooses where a task runs"));
-    (m === "3p" ? CUS_HELP_3P : CUS_HELP_1P).forEach(function (t) { box.appendChild(el("div", "cdbx-note", t)); });
-    var links = el("div", "cdbx-note cdbx-cus-help-links");
-    (m === "3p" ? [["docs/cowork.md", CUS_HELP_DOC]] : CUS_HELP_LINKS_1P).forEach(function (l, i) {
-      if (i) links.appendChild(document.createTextNode(" - "));
-      var a = el("a", "cdbx-cus-help-link", l[0]);
-      a.href = l[1];
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      links.appendChild(a);
-    });
-    box.appendChild(links);
-    box.open = open;
+  // Seen next to a command that replaces the button (the button's own dialog names
+  // the same risks, __cdbEx_SETUP_TEXT in main).
+  var CW_RISK_LINE = {
+    tpm: "Everyone who logs in at this screen, and any program they run, can then use the TPM - and could clear it, which destroys disk-encryption keys stored in it.",
+    kvm: "Everyone who logs in at this screen can then start virtual machines; it gives no administrator rights."
+  };
+  // "Manual setup and details": each access, what it changes and how to undo it.
+  // The commands and the rule are main's own strings.
+  var CW_ACCESS = {
+    tpm: { title: "TPM access", name: "TPM", keywords: "udev rule tss",
+      sentence: "Lets everyone who logs in at this screen use the TPM, and even clear it; cloud tasks need it to use the screen.",
+      risk: CUS_TPM_RISK,
+      rule: "The rule gives the user at the active local seat access to the TPM resource manager, and nothing else:",
+      apply: "Then it reloads udev, so access starts without logging out:",
+      undo: "This removes the link, only while it points at this package's rule, and every extra access entry (ACL) on the device, also one you set yourself; a udev rule that still applies gives its access back.",
+      after: "Claude itself notices after it restarts; no new login is needed.",
+      doc: "docs/computer-use.md" },
+    kvm: { title: "VM access (KVM)", name: "KVM", keywords: "udev rule kvm vhost_vsock module",
+      sentence: "Lets everyone who logs in at this screen start virtual machines, so that tasks can run here.",
+      risk: CUS_VM_RISK,
+      rule: "The rule gives the user at the active local seat access to these two devices, and nothing else:",
+      apply: "Then it loads the module and reloads udev, so access starts without logging out:",
+      undo: "This removes both links, only while they point at this package's files, and every extra access entry (ACL) on the devices, also one you set yourself; a udev rule that still applies gives its access back.",
+      after: "Claude itself notices after it restarts; the vhost_vsock module stays loaded.",
+      doc: "docs/cowork.md" }
+  };
+  // Next to the commands that undo it by hand (they end with setfacl -b).
+  function cwByHand(cmd) {
+    return /\bsetfacl -b\b/.test(cmd) ? "The commands remove the rule and end the access at once. The last one, setfacl -b, removes every extra access entry (ACL) on the device, " +
+      "also one that another rule or you set. A rule that still applies gives its access back at the next event of the device. " +
+      "If setfacl is not installed, install the acl package and run the last line again, or restart the computer." : "";
   }
-
-  // The parts both pages share: the title with Re-check, the sub text, and one
-  // element per section. hosts.status holds the wait line and a failed read;
-  // the others (cusHost) take their section's rows.
-  function cusPage(panel, title, sub) {
-    clear(panel);
-    var top = el("div", "cdbx-cus-top");
-    top.appendChild(el("div", "cdbx-h1", title));
-    var recheck = cusButton("Re-check", "Run the checks again");
-    top.appendChild(recheck);
-    panel.appendChild(top);
-    panel.appendChild(el("div", "cdbx-sub", sub));
-    return recheck;
-  }
-  function cusStatusHost(panel, hosts, recheck) {
-    if (cuStatusApiOk()) {
-      hosts.status = el("div", "cdbx-cus cdbx-cus-status");
-      panel.appendChild(hosts.status);
-      return true;
+  function cwAccessBlocks(a, en, dis) {
+    var out = [{ h: "Before you enable it" }].concat(a.risk);
+    if (en) {
+      out.push({ h: "Enable" });
+      if (en.disabled) out.push(en.disabled + ".");
+      if (en.kind === "pkexec") {
+        out.push(en.disabled ? "This is the command:" : "The button runs this command; you can also run it in a terminal:", { cmd: en.command },
+          "It links this package's rule into udev's folder (link -> rule file):", { cmd: en.link + " -> " + en.target }, a.rule, { cmd: en.rule });
+        if (en.mlink) {
+          out.push("It also links a file that loads the vhost_vsock module at every start of the computer:", { cmd: en.mlink + " -> " + en.mtarget });
+        }
+        out.push(a.apply, { cmd: en.apply });
+      } else if (en.kind === "noseat") {
+        out.push("The permission rule helps only the person at this computer's screen, and Claude found no login of yours there.");
+        if (en.text) out.push("Join the device's group instead, then log out and back in:", { cmd: en.text });
+        else out.push("The device has no group you could join: log in at this computer's screen and set it up there.");
+      } else {
+        out.push(en.kind === "nixos" ? "Add this to your NixOS configuration, then rebuild and restart Claude:" : cusWhere(en), { cmd: en.text });
+      }
+      if (a.name === "KVM") out.push("Claude looks for the VM once per run, so restart it afterwards.");
     }
-    recheck.remove();
-    panel.appendChild(el("div", "cdbx-error",
-      "This build's preload does not expose the Cowork and Computer Use status bridge - reinstall to pick it up."));
-    return false;
-  }
-  // `id` is the data-cdbx-section value a deep link scrolls to.
-  function cusSection(panel, id, title) {
-    var wrap = el("div", "cdbx-cus-section");
-    wrap.setAttribute("data-cdbx-section", id);
-    var head = el("div", "cdbx-sec-h");
-    head.appendChild(el("span", "cdbx-sec-t", title));
-    wrap.appendChild(head);
-    panel.appendChild(wrap);
-    return wrap;
-  }
-  function cusHost(wrap) {
-    var host = el("div", "cdbx-cus");
-    wrap.appendChild(host);
-    return host;
-  }
-  // One line that links to the other page (setLinkedText).
-  function cusCrossNote(host, text, link) {
-    var note = el("div", "cdbx-note cdbx-cus-foot");
-    note.setAttribute("data-cdbx-cross", link.kind);
-    setLinkedText(note, text, [link]);
-    host.appendChild(note);
-  }
-  function cusDiagnoseNote(host) {
-    var note = el("div", "cdbx-note cdbx-cus-foot",
-      "Full report for an issue: run claude-desktop --diagnose in a terminal.");
-    note.setAttribute("data-cdbx-diagnose", "");
-    host.appendChild(note);
-  }
-  // A search result opens the page at one of its rows or sections.
-  function cusGoTo(panel, target) {
-    if (!target) return;
-    if (target.rowTitle) {
-      flashRowByTitle(panel, target.rowTitle);
-    } else if (target.section) {
-      var secNode = panel.querySelector('[data-cdbx-section="' + target.section + '"]');
-      if (secNode) {
-        try { secNode.scrollIntoView({ block: "start" }); } catch (e) {}
+    if (dis) {
+      out.push({ h: "Undo" });
+      if (dis.disabled) out.push(dis.disabled + ".");
+      if (dis.kind === "pkexec") {
+        out.push((dis.disabled ? "" : a.undo + " ") + a.after, { cmd: dis.command });
+        if (en && en.undoManual) out.push("Or by hand:", { cmd: en.undoManual }, cwByHand(en.undoManual));
+      } else {
+        out.push(cwByHand(dis.text) || a.undo, a.after, cusWhere(dis), { cmd: dis.text });
       }
     }
+    out.push("More: " + a.doc + " in the claude-desktop-extra repository.");
+    return out;
+  }
+  function cwChoiceBlocks(mode) {
+    if (mode === "3p") {
+      return ["Commands of a task run in the VM on this computer, which needs KVM. " + CW_NOVM_MORE["3p"], "Cloud tasks are not available in 3P mode.", { href: CUS_HELP_DOC, text: "docs/cowork.md" }];
+    }
+    return [{ dl: [
+      ["Cloud", "Anthropic's cloud VM. It reaches this computer's files and commands through the device link; using the screen, mouse and keyboard also needs the device key in the TPM."],
+      ["Local", "The VM on this computer. It needs KVM; without it, tasks can run only in the cloud."],
+      ["Which one is it?", "Look at the icon in the header: a laptop marked \"Connected\" is a cloud task linked to this computer; a slashed cloud, \"Only on this computer\", is a local task."],
+      ["Switching", "If your organization offers the choice, a cloud / local toggle (Beta) is above the message box of a new task. Otherwise Claude decides: a task with a local folder or Space, Dispatch, or an Auto or Skip-approvals mode the cloud cannot run runs locally; plain chats and tasks run in the cloud. A running task can be moved with \"Continue in cloud...\" or back to this computer."],
+      ["Organization admins", "claude.ai Admin settings: Cowork -> \"Cowork in the cloud\" and \"Chat and Cowork unified\" (when on, chat and Cowork are one surface without a separate toggle), and Capabilities -> Remote sessions -> \"Computer access\" and \"Require trusted devices\" (trusted devices = the device key)."]
+    ] }].concat(CUS_HELP_LINKS_1P.map(function (l) { return { href: l[1], text: l[0] }; }));
   }
 
-  // Extra -> Cowork (Linux): the help block, then Cloud Cowork and Local Cowork
-  // VM. It has no switches, so no jsonc footnote either.
+  // Main's reason as a sentence of its own. A helper's line stays as it is.
+  function cwSentence(text) {
+    var t = String(text || "").trim();
+    if (!/^cdb-/.test(t)) t = t.charAt(0).toUpperCase() + t.slice(1);
+    return /[.!?]$/.test(t) || !t ? t : t + ".";
+  }
+
   function renderCowork(panel, target) {
-    var recheck = cusPage(panel, "Cowork (Linux)",
-      "Cowork runs each task in Anthropic's cloud or in a VM on this computer. Cloud tasks reach this desktop only " +
-      "when it connects as a device with a key kept in its TPM; the local VM needs KVM.");
-
-    var help = el("details", "cdbx-cus-what cdbx-cus-help");
-    fillCusHelp(help, null);
-    panel.appendChild(help);
-
-    var hosts = {};
-    var apiOk = cusStatusHost(panel, hosts, recheck);
-    var cloud = cusSection(panel, "cloud", "Cloud Cowork");
-    var local = cusSection(panel, "local", "Local Cowork VM");
-    if (apiOk) {
-      hosts.cloud = cusHost(cloud);
-      hosts.local = cusHost(local);
+    // The sections of the old page are the two outcomes now.
+    var to = target && target.section === "cloud" ? { rowTitle: CW_CLOUD } : target && target.section === "local" ? { rowTitle: CW_VM } : target;
+    var page = framePage(panel, {
+      kind: "cowork", target: to,
+      lead: "Cowork runs tasks in Anthropic's cloud or in a virtual machine (VM) on this computer."
+    });
+    page.footer({ nothing: "This page saves no settings, so there is nothing to reset. System permissions are undone under Manual setup and details." });
+    if (!cuStatusApiOk()) {
+      page.wait("This build's preload does not expose the Cowork and Computer Use status bridge - reinstall to pick it up.", true);
+      return;
     }
-    cusCrossNote(panel, "Computer Use on this desktop and its switches: Settings > Extra > Computer Use.",
-      { text: "Settings > Extra > Computer Use", kind: "cu" });
-    if (apiOk) {
-      cusDiagnoseNote(panel);
-      renderCuStatusBlock(panel, hosts, recheck);
+    var recheck = page.action("Re-check", function () { page.notice("setup", null); load(null); }, "Run the checks again");
+    var running = false, reads = 0;
+
+    // instead: the command to show in place of the button, after a run found no
+    // password window. Until the next Re-check.
+    function load(instead, focus) {
+      var mine = ++reads;
+      recheck.disabled = true;
+      if (!page.sections.length) page.wait("Checking this computer... This can take a few seconds.");
+      function over(why) {
+        if (mine !== reads || !page.live()) return false;
+        recheck.disabled = false;
+        page.wait(null);
+        if (why) {
+          page.sections.slice().forEach(function (s) { s.remove(); });
+          page.wait("The status is unavailable: " + why, true);
+        }
+        return true;
+      }
+      api.cuStatusRead().then(function (st) {
+        if (!over(failed(st) ? reason(st) : "") || failed(st)) return;
+        noteDiag(st);
+        draw(st, instead);
+        if (focus && (!document.activeElement || document.activeElement === document.body)) recheck.focus({ preventScroll: true });
+      }, function (err) { over(errText(err)); });
     }
-    cusGoTo(panel, target);
+
+    // One change at a time: every button waits for it, and it ends with a read.
+    function run(call, done) {
+      if (running) return;
+      running = true;
+      // A read still under way must not draw live buttons over this.
+      reads++;
+      page.notice("setup", null);
+      recheck.disabled = true;
+      page.sections.forEach(function (s) {
+        Array.prototype.forEach.call(s.node.querySelectorAll(".cdbx-row-aside .cdbx-btn"), function (b) { b.disabled = true; });
+      });
+      function over(r) {
+        running = false;
+        load(done(r) || null, true);
+      }
+      Promise.resolve().then(call).then(over, function (err) { over({ ok: false, code: "error", error: errText(err) }); });
+    }
+    function say(n) {
+      if (page.live()) page.notice("setup", n);
+      else toast([n.title, n.text].concat(n.items || []).filter(Boolean).join(" "), n.tone === "warn");
+    }
+    function setUp() {
+      run(function () { return api.cuStatusSetup(); }, function (r) {
+        var parts = (r && r.parts) || [], lines = parts.map(function (p) { return p.line; }).filter(Boolean);
+        var set = parts.filter(function (p) { return p.result === "done" || p.result === "unchanged"; }).length;
+        var code = (r && r.code) || "error";
+        if (!failed(r)) {
+          say({ title: parts.some(function (p) { return p.result === "done"; })
+            ? (set > 1 ? "Both permissions are set." : "The permission is set.") : "This was already set.",
+            blocks: [foldBox("What the setup reported", [{ li: lines }])] });
+          return null;
+        }
+        if (!set && /^(cancelled|declined|cooldown|busy|nothing-to-do)$/.test(code)) {
+          toast("Nothing was changed. " + cwSentence(reason(r)), !/^(cancelled|declined)$/.test(code));
+          return null;
+        }
+        // Cancelled on Plasma, or a wrong password: nothing is wrong with the setup.
+        say({ tone: code === "not-authorized" ? "info" : "warn",
+          title: code === "unknown" ? "Claude cannot tell whether the setup finished." : set ? "Only one permission is set." :
+            code === "failed" ? "The setup is not complete." : "Nothing was changed.",
+          text: code === "failed" ? "" : cwSentence(reason(r)) + (code === "unknown" ? " Below is what this computer reports now." : ""),
+          items: lines,
+          blocks: r.command && code !== "no-agent" ? ["Run this in a terminal instead:", { cmd: r.command }]
+            : code === "failed" ? ["For more, run this in a terminal:", { cmd: diagCmd }] : null });
+        return code === "no-agent" ? r.command : null;
+      });
+    }
+    function access(name, verb, method) {
+      return button(verb + " " + name + " access", "cdbx-btn", function () {
+        run(function () { return api[method](); }, function (r) {
+          if (!failed(r)) {
+            toast((r.changed ? "Done: " : "No change needed: ") + r.message + (r.note ? " " + r.note : ""));
+          } else if (r && r.command) {
+            say({ tone: "warn", title: verb + " " + name + " access did not work.", text: cwSentence(reason(r)),
+              blocks: ["Run this in a terminal instead:", { cmd: r.command }] });
+          } else {
+            toast("Nothing was changed. " + cwSentence(reason(r)), !(r && /^(cancelled|declined|not-authorized)$/.test(r.code)));
+          }
+          return null;
+        });
+      });
+    }
+
+    function draw(st, instead) {
+      // Drawn new from each read.
+      page.keep(function () {
+        page.sections.slice().forEach(function (s) { s.remove(); });
+        drawTop(st, st.setup || {}, instead);
+        drawManual(st, st.setup || {});
+      });
+      if (page.search && page.search.value) page.sync();
+    }
+
+    function drawTop(st, s, instead) {
+      var sec = page.section({ id: "setup", title: "This computer", count: false });
+      var c = (CW_CLOUD_STATES[s.cloud] || CW_LATER).map(withDiag), v = (CW_VM_STATES[s.vm] || CW_LATER).map(withDiag), miss = s.missing || [];
+      var cu = { text: "Settings > Extra > Computer Use", kind: "cu" };
+      var cloud = sec.row({ title: CW_CLOUD, pill: c, sentence: c[2], links: [cu], keywords: "cloud cowork dispatch device key tpm computer use",
+        details: (/^key-/.test(s.cloud) ? cwKeyBlocks(s.key) : [c[3]]).concat("Files and commands of this computer work in cloud tasks without the permission. The screen, mouse and keyboard need it: it lets Claude keep a device key in the TPM, and Anthropic's servers offer them only to a computer with that key.",
+          "The same key decides whether chats can be linked to this computer again and whether it can connect to threads.",
+          "Computer Use on this desktop and its switches: Settings > Extra > Computer Use.") });
+      if (s.cloud === "unreachable" || s.cloud === "rotated" || /^key-/.test(s.cloud)) cloud.control(restartButton());
+      var owed = s.restart || {}, mode = st.mode === "3p" ? "3p" : "1p";
+      // Access that went away while Claude runs changes nothing before the restart.
+      var noVm = /^(action|na)$/.test(v[0]) && !(owed.vm === true && s.vm !== "restart");
+      sec.row({ title: CW_VM, pill: v, keywords: "local cowork vm virtual machine kvm vsock qemu ovmf virtiofsd shell commands",
+        sentence: (s.vm === "packages" ? "Claude did not find " + miss.join(", ").replace(/, ([^,]*)$/, " and $1") + " when it started." : v[2]) +
+          (noVm && mode === "3p" ? " " + CW_NOVM_3P : ""),
+        details: [v[3], noVm ? CW_NOVM_MORE[mode] : ""].filter(Boolean) });
+      oweRestart(CW_CLOUD, owed.cloud === true);
+      oweRestart(CW_VM, owed.vm === true);
+
+      var parts = s.parts || [];
+      if (parts.length) {
+        var can = s.kind === "button" && !instead && typeof api.cuStatusSetup === "function";
+        if (can) {
+          sec.row({ title: CW_SETUP, keywords: "tpm kvm permission password enable",
+            sentence: parts.length < 2 ? "Claude shows what it allows, then you enter your password once." : s.via === "single"
+              ? "You choose what to allow, then enter your password twice, once per permission." : "You choose what to allow, then enter your password once.",
+            details: ["Claude asks you first. Then it runs " + (s.via === "single" && parts.length > 1 ? "these commands" : "this command") + ", which you can also run in a terminal:", { cmd: s.command },
+              "What it changes and how to undo it: TPM access and VM access (KVM) under Manual setup and details."]
+          }).control(button("Set up", "cdbx-btn cdbx-btn-main", setUp));
+        } else {
+          terminal(sec, CW_SETUP, s.why === "nixos" ? "Add this to your NixOS configuration, then rebuild and restart Claude:"
+            : s.why === "container" ? "Run this on the host, not inside this container or sandbox, then restart Claude:"
+              : s.why === "appimage" ? "The AppImage cannot change system settings itself. Run this in a terminal, then restart Claude:"
+                : "Claude cannot ask for your password here. Run this in a terminal, then restart Claude:",
+            parts.map(function (p) { return CW_RISK_LINE[p]; }), instead || s.command,
+            parts.length > 1 ? ["Only one of the two, and how to undo them: Manual setup and details below."] : null);
+        }
+      }
+      if (s.group) {
+        terminal(sec, "Join the device groups", s.nixos ? "Add this to your NixOS configuration, rebuild, then log in again:" : "Run this, then log out and back in:",
+          [], s.group, ["Your account gets the access through the group. It is for your account only, and it stays when you log in remotely."]);
+      }
+      if (s.nogroup) {
+        var other = s.foreign || [];
+        if (other.length) terminal(sec, "Check the other rule file", "If you do not need this file, remove it, then press Re-check:", ["A device here has no group you could join, so only our permission rule can help."], other.join("\n"));
+        else terminal(sec, "Log in at this computer's screen", "A device here has no group you could join; log in at this computer's screen and set it up there.", [], null);
+      }
+      if (s.modfail) {
+        terminal(sec, "Check the kernel module", "If the kernel was just updated, restart the computer. Otherwise check whether this kernel has the module:", [s.modfail], "modinfo vhost_vsock");
+      }
+      if (s.modprobe) terminal(sec, "Load the kernel module", "Run this in a terminal, then press Re-check:", [], s.modprobe);
+      if (miss.length) {
+        var p = s.packages, say1 = "Install " + miss.join(", ") + " with your package manager, then restart Claude.";
+        var row = terminal(sec, "Install the VM packages", !p ? say1
+          : p.kind === "ostree" ? "Run this in a terminal, then restart the computer:"
+            : p.kind === "nixos" ? "In your NixOS configuration, " + p.text + ", then rebuild and restart Claude."
+              : "Run this in a terminal, then restart Claude:", [], p && p.kind !== "nixos" ? p.text : null);
+        if (!owed.vm && !owed.cloud && !(p && p.kind === "ostree")) row.control(restartButton());
+      }
+    }
+    // A step for the terminal: the sentence says when and what then, the command is
+    // below it, always visible.
+    function terminal(sec, title, sentence, notes, cmd, details) {
+      var row = sec.row({ title: title, sentence: sentence, details: details, keywords: "terminal command" });
+      if (notes.length || cmd) row.below(fillBlocks(el("div", "cdbx-foldbody"), notes.concat(cmd ? [{ cmd: cmd }] : [])));
+      return row;
+    }
+
+    function drawManual(st, s) {
+      var rows = st.rows || {}, acts = st.actions || {}, man = s.manual || {};
+      var sec = page.section({ id: "manual", title: "Manual setup and details", open: false, count: false });
+      sec.sub("What Claude checked");
+      CW_CHECKS.forEach(function (c) {
+        var r = rows[c[0]] || { status: "unknown", fact: "no answer for this row" };
+        var status = CUS_WORD[r.status] ? r.status : "unknown";
+        // The VM is not wanted all the time: its word is the fact.
+        var vm = c[0] === "vm" && (status === "ok" ? "Running" : status === "na" ? "Not running" : "");
+        sec.row({ title: CUS_TITLES[c[0]], pill: [status, vm || CUS_WORD[status]], state: vm ? "" : r.fact, sentence: c[1],
+          details: c[0] === "tpm" && s.key ? cwKeyBlocks(s.key) : null });
+      });
+
+      sec.sub("Do it by hand, or undo it");
+      [["tpm", acts.tpmEnable, acts.tpmDisable, "cuStatusTpmEnable", "cuStatusTpmDisable"],
+        ["kvm", acts.kvmEnable, acts.kvmDisable, "cuStatusKvmEnable", "cuStatusKvmDisable"]].forEach(function (x) {
+        var a = CW_ACCESS[x[0]], en = x[1], dis = x[2];
+        if (!en && !dis) return;
+        var row = sec.row({ title: a.title, sentence: a.sentence, keywords: a.keywords, details: cwAccessBlocks(a, en, dis) });
+        if (en && en.kind === "pkexec" && !en.disabled && typeof api[x[3]] === "function") row.control(access(a.name, "Enable", x[3]));
+        if (dis && dis.kind === "pkexec" && !dis.disabled && typeof api[x[4]] === "function") row.control(access(a.name, "Disable", x[4]));
+      });
+      sec.row({ title: "Remote login, or no logind", sentence: "If you are not logged in at this screen, join the device groups instead.", keywords: "ssh group usermod tss kvm seat",
+        details: ["The rules above help only the active local seat. Add yourself to the groups, then log out and back in. This access is for your account only, and it stays when you log in remotely:",
+          { cmd: acts.tssCommand && acts.kvmGroupCommand ? acts.tssCommand + "\n" + acts.kvmGroupCommand : "sudo usermod -aG tss \"$USER\"\nsudo usermod -aG kvm \"$USER\"" },
+          "If /dev/vhost-vsock is missing, load its module now:", { cmd: "sudo modprobe vhost_vsock" }] });
+
+      sec.sub("By distribution");
+      sec.row({ title: "Packages for the VM", sentence: "The install command for QEMU, UEFI firmware and virtiofsd on each distribution.", keywords: "arch fedora debian ubuntu gentoo rhel rocky alma bazzite aarch64 arm64",
+        details: [{ mono: true, dl: [["Arch", "sudo pacman -S --needed qemu-system-x86 edk2-ovmf virtiofsd"], ["Debian, Ubuntu", "sudo apt install qemu-system-x86 ovmf virtiofsd"],
+          ["Fedora", "sudo dnf install qemu-system-x86 edk2-ovmf virtiofsd"], ["RHEL 9, Rocky, Alma", "sudo dnf install qemu-kvm edk2-ovmf virtiofsd"],
+          ["Gentoo", "sudo emerge --ask app-emulation/qemu app-emulation/virtiofsd"], ["Bazzite, Silverblue, Kinoite", "rpm-ostree install --idempotent --allow-inactive qemu-system-x86 virtiofsd, then reboot"]] },
+        "Restart Claude afterwards. Ubuntu 22.04 needs no virtiofsd package. Debian 12 has no usable virtiofsd, so the VM is not available there.",
+        "ARM (aarch64) package names: docs/cowork.md."] });
+      sec.row({ title: "AppImage, or no password window", sentence: "Without a system install or a polkit agent, run the setup in a terminal.", keywords: "sudo polkit agent terminal",
+        details: (man.sudo ? ["With a .deb, .rpm or pacman install but no polkit agent:", { cmd: man.sudo }] : [])
+          .concat(man.tpm ? ["With the AppImage, write the rules yourself. TPM:", { cmd: man.tpm }] : [], man.kvm ? ["KVM:", { cmd: man.kvm }] : []) });
+      sec.row({ title: "NixOS", sentence: "Turn both permissions on in your NixOS configuration, then rebuild and restart Claude.", keywords: "nix module options",
+        details: [man.nixos ? { cmd: man.nixos } : null, "This needs imports = [ claude-desktop-extra.nixosModules.default ];"] });
+      sec.row({ title: "Containers and sandboxes", sentence: "Run the setup commands on the host, not inside the container.", keywords: "docker podman flatpak distrobox",
+        details: ["Use the AppImage commands above on the host."] });
+
+      sec.sub("More");
+      sec.row({ title: "How Cowork chooses where a task runs", keywords: "cloud local toggle admin settings switching",
+        sentence: st.mode === "3p" ? "In 3P mode every task runs on this computer." : "Some tasks run in the cloud, others on this computer; the icon in the header shows which.",
+        details: cwChoiceBlocks(st.mode) });
+      sec.row({ title: "Full report for an issue", sentence: "Prints everything Claude knows about this computer's setup.",
+        details: ["Run this in a terminal:", { cmd: diagCmd }] });
+    }
+
+    load(null);
   }
 
   // Extra -> Computer Use: Status (this desktop), then Options (our switches).
   function renderCu(panel, target) {
-    var recheck = cusPage(panel, "Computer Use",
-      "With Computer Use, Claude sees and controls the apps on this desktop. Code sessions and local Cowork use it " +
-      "directly; cloud Cowork and Dispatch also need this computer's device key.");
+    var DIAG_LINE = "Full report for an issue: run claude-desktop --diagnose in a terminal.", diagLine = el("p", null, withDiag(DIAG_LINE));
+    var page = framePage(panel, {
+      kind: "cu", target: target,
+      lead: "Computer Use lets Claude see your screen and use your mouse and keyboard.",
+      about: [
+        "Code sessions and local Cowork tasks use it directly. Cloud Cowork and Dispatch also need this computer's " +
+          "device key, see Cowork (Linux).",
+        "Your organization can switch Computer Use off or limit it to some apps; then a notice at the top says who " +
+          "set it and whom to ask.",
+        diagLine
+      ]
+    });
 
-    var hosts = {};
     // What the status read answered, for rows that need a session fact:
     // watch(fn) calls fn with the latest read now and after every Re-check.
     // glowOn / onGlow: the glow switch's state (null until its read lands),
@@ -2316,28 +3155,30 @@
         ctx.glowWatchers.forEach(function (fn) { fn(on); });
       }
     };
-    var apiOk = cusStatusHost(panel, hosts, recheck);
-    var status = cusSection(panel, "status", "Status");
-    if (apiOk) hosts.cu = cusHost(status);
-    cusCrossNote(status, "Device key for cloud Cowork and Dispatch: Settings > Extra > Cowork (Linux) > Cloud Cowork.",
-      { text: "Settings > Extra > Cowork (Linux) > Cloud Cowork", kind: "cowork", section: "cloud" });
+    var apiOk = cuStatusApiOk();
+    var recheck = apiOk ? page.action("Re-check", null, "Run the checks again") : null;
+    var status = page.section({ id: "status", title: "Status" });
+    // The wait line and a failed read go above the rows.
+    var wait = apiOk ? status.body.appendChild(el("div", "cdbx-cus cdbx-cus-status")) : null;
+    var statusRows = cuStatusRows(page, status);
     if (apiOk) {
-      cusDiagnoseNote(status);
-      ctx.reread = renderCuStatusBlock(panel, hosts, recheck, function (st) {
+      ctx.reread = renderCuStatusBlock(wait, statusRows, recheck, function (st) {
         ctx.status = st;
+        noteDiag(st);
+        diagLine.textContent = withDiag(DIAG_LINE);
         ctx.watchers.forEach(function (fn) { fn(st); });
       });
+    } else {
+      page.notice("status", { tone: "warn", title: "Status unavailable",
+        text: "This build's preload does not expose the Cowork and Computer Use status bridge - reinstall to pick it up." });
     }
 
-    // The switches share this one "Options" heading (each row passes
-    // sharedSection); it goes again when no switch row is there to carry it.
     // The background-display row opens its setup page in the whole panel.
-    var opts = cusSection(panel, "options", "Options");
+    var opts = page.section({ id: "options", title: "Options" });
     var rows = 0;
     CU_ROWS.forEach(function (render) { if (render(opts, panel, ctx)) rows++; });
     if (!rows) opts.remove();
-    jsoncFootnote(panel);
-    cusGoTo(panel, target);
+    page.footer({});
   }
 
   function copyTextWithFallback(text, selectNode) {
@@ -2362,23 +3203,19 @@
   // A copyable command block. There is no other copy button on these pages;
   // the clipboard API can be refused (no focus, permissions), so a failure
   // selects the text instead and says so.
-  function codeBlock(text) {
+  // name: what the button copies, for a reader who does not see the block.
+  function codeBlock(text, name) {
     var wrap = el("div", "cdbx-cubg-code");
     var pre = el("pre", "cdbx-cubg-pre", text);
     var copy = el("button", "cdbx-btn cdbx-cubg-copy", "Copy");
     copy.type = "button";
+    copy.setAttribute("aria-label", "Copy " + (name || "the command: " + String(text).split("\n")[0].slice(0, 80)));
     copy.addEventListener("click", function () {
       copyTextWithFallback(text, pre);
     });
     wrap.appendChild(pre);
     wrap.appendChild(copy);
     return wrap;
-  }
-
-  function cubgSection(host, text) {
-    var head = el("div", "cdbx-sec-h");
-    head.appendChild(el("span", "cdbx-sec-t", text));
-    host.appendChild(head);
   }
 
   // Package names per distro family, for a recipe whose tool is not installed.
@@ -2394,7 +3231,7 @@
   // The recipes, built for what is installed: the window manager line uses
   // one that is there, the display numbers avoid the ones in use, and a recipe
   // whose tool is missing says which package brings it.
-  function cubgRecipes(host, tools, candidates) {
+  function cubgRecipes(sec, tools, candidates) {
     tools = tools || {};
     var used = {};
     (candidates || []).forEach(function (c) { if (c.kind === "x11") used[c.display] = true; });
@@ -2408,12 +3245,9 @@
     var ed = freeX(98);
 
     function recipe(title, note, code, missing) {
-      var box = el("div", "cdbx-cubg-recipe");
-      box.appendChild(el("div", "cdbx-id", title));
-      if (note) box.appendChild(el("div", "cdbx-note", note));
-      missing.forEach(function (m) { box.appendChild(el("div", "cdbx-note cdbx-cubg-pkg", "Install " + CUBG_PKGS[m])); });
-      box.appendChild(codeBlock(code));
-      host.appendChild(box);
+      var row = sec.row({ title: title, sentence: note, state: missing.length ? "Not installed" : "",
+        details: missing.map(function (m) { return "Install " + CUBG_PKGS[m]; }).concat([{ cmd: code }]) });
+      row.node.classList.add("cdbx-cubg-recipe");
     }
     var x11Missing = [];
     if (!tools.Xvfb) x11Missing.push("Xvfb");
@@ -2477,47 +3311,48 @@
   // that page. Every block fills in from its own async call, so
   // one slow probe never holds up the rest.
   function renderCuBackground(panel) {
-    clear(panel);
-    var back = el("button", "cdbx-btn cdbx-cubg-back", "Back to Computer Use");
-    back.type = "button";
-    back.addEventListener("click", function () { renderCu(panel); });
-    panel.appendChild(back);
-    var h1 = el("div", "cdbx-h1", "Computer Use on a background display");
-    h1.appendChild(experimentalBadge());
-    panel.appendChild(h1);
-    var intro = "Display 1 is your desktop, where you chat with Claude and keep working. Display 2 is a separate " +
-      "display that Claude clicks, types and takes screenshots on, so it never moves your mouse or " +
-      "steals your focus. You start display 2 yourself (recipes below) and stop it when you are done; " +
-      "this page only chooses it. ";
-    var sub = el("div", "cdbx-sub", intro + cubgApplies(null));
-    panel.appendChild(sub);
+    var page = framePage(panel, {
+      kind: "cu", search: false, title: "Computer Use on a background display", badge: "Experimental",
+      lead: "Claude works on a second, separate display, so you can keep using your mouse and windows.",
+      about: [
+        "Display 1 is your desktop, where you chat with Claude and keep working. Display 2 is a separate display " +
+          "that Claude clicks, types and takes screenshots on, so it never moves your mouse or steals your focus.",
+        "You start display 2 yourself (recipes below) and stop it when you are done; this page only chooses it."
+      ]
+    });
+    page.action("Back", function () { renderCu(panel); }, "Back to Computer Use").classList.add("cdbx-cubg-back");
     if (!cubgApiOk()) {
-      panel.appendChild(el("div", "cdbx-error",
-        "This build's preload does not expose the background display bridge - reinstall to pick it up."));
+      page.notice("status", { tone: "warn", title: "Unavailable",
+        text: "This build's preload does not expose the background display bridge - reinstall to pick it up." });
+      page.footer({ own: true });
       return;
     }
-    var page = el("div", "cdbx-cubg");
-    panel.appendChild(page);
-    var status = el("div", "cdbx-empty", "Reading the configuration...");
-    page.appendChild(status);
+    page.wait("Reading the configuration...");
     api.cuBackgroundRead().then(function (st) {
-      status.remove();
+      if (!page.live()) return;
       if (failed(st)) {
-        page.appendChild(el("div", "cdbx-error", "The configuration is unavailable: " + reason(st)));
+        page.wait("The configuration is unavailable: " + reason(st), true);
+        page.footer({ own: true });
         return;
       }
-      sub.textContent = intro + cubgApplies(st);
+      page.wait(null);
       drawCuBackground(panel, page, st);
     }, function (err) {
-      status.className = "cdbx-error";
-      status.textContent = "The configuration is unavailable: " + (err && err.message ? err.message : String(err));
+      page.wait("The configuration is unavailable: " + errText(err), true);
+      page.footer({ own: true });
     });
   }
 
   function drawCuBackground(panel, page, st) {
     var locked = !!st.lockedByJsonc;
     var cfg = st.config;
-    function redraw() { renderCuBackground(panel); }
+    var TITLE = "Computer Use on a background display";
+    // Only while this page is open: the answer to a click can come after Back.
+    function redraw() {
+      if (!page.live()) return;
+      if (paneLost()) openAt("cu");
+      else renderCuBackground(panel);
+    }
     function save(arg, okText) {
       return api.cuBackgroundSet(arg).then(function (r) {
         if (failed(r)) { toast("Could not save: " + reason(r), true); return; }
@@ -2526,78 +3361,51 @@
         toast(okText + (r.envDropped ? " - the env map in the settings file was for the previous display and was removed" : ""));
         redraw();
       }, function (err) {
-        toast("Could not save: " + (err && err.message ? err.message : String(err)), true);
+        toast("Could not save: " + errText(err), true);
       });
     }
 
     if (locked) {
-      var lock = el("div", "cdbx-notice cdbx-info cdbx-cubg-locked");
-      lock.appendChild(el("div", "cdbx-notice-title", "Set in claude-desktop-extra.jsonc - read-only here"));
-      lock.appendChild(el("div", "cdbx-notice-body",
-        "The hand-edited file wins over this page. Edit computerUseBackgroundDisplay there to change it; " +
-        "previews and Test still work."));
-      if (st.path) lock.appendChild(pathRow("", st.path, cfgLocation(st.path)));
-      page.appendChild(lock);
+      page.notice("locked", { title: "Set in claude-desktop-extra.jsonc - read-only here",
+        text: "The hand-edited file wins over this page. Edit computerUseBackgroundDisplay there to change it; " +
+          "previews and Test still work." });
     }
-
+    // The .jsonc could not be read at all: the setting comes from the .json.
+    if (st.note) page.notice("filenote", { tone: "warn", title: "Settings file", text: st.note });
     // A KDE session that chose its executor at startup needs a restart for a
     // change made here (or with the switch) to take effect.
-    if (cubgRestartOwed(!!st.enabled, st) && typeof api.appRelaunch === "function") {
-      var rn = el("div", "cdbx-notice cdbx-info cdbx-cubg-restart");
-      rn.appendChild(el("div", "cdbx-notice-title", "Restart to apply"));
-      rn.appendChild(el("div", "cdbx-notice-body",
-        "This KDE session chose its Computer Use mode when the app started, so the switch takes effect " +
-        "after a restart. Until then Computer Use keeps the mode it started with, or refuses with a restart hint."));
-      rn.appendChild(restartButton());
-      page.appendChild(rn);
-    }
-
-    // The .jsonc could not be read at all: the setting comes from the .json.
-    if (st.note) page.appendChild(el("div", "cdbx-note cdbx-warn cdbx-cubg-filenote", st.note));
+    var owed = cubgRestartOwed(!!st.enabled, st);
+    oweRestart(TITLE, owed);
 
     // --- status of the configured display ---------------------------------
-    cubgSection(page, "Status");
-    var stList = el("div", "cdbx-list");
-    var stRow = el("div", "cdbx-row");
-    var stMain = el("div", "cdbx-row-main");
-    stMain.appendChild(el("div", "cdbx-id", cfg ? cubgName(cfg.kind, cfg.display) : "No display chosen"));
-    var stLine = el("div", "cdbx-state cdbx-cubg-status");
-    stMain.appendChild(stLine);
-    stMain.appendChild(el("div", "cdbx-note",
-      "While the switch is on, Computer Use works only on this display. If it is not running, every " +
-      "Computer Use action is refused - it never falls back to your desktop. Turn the switch off to " +
-      "use your desktop again."));
-    stRow.appendChild(stMain);
-    var stAside = el("div", "cdbx-row-aside");
-    var test = el("button", "cdbx-btn cdbx-cubg-test", "Test");
-    test.type = "button";
+    var status = page.section({ id: "cubg-status", title: "Status", count: false });
+    var row = status.row({
+      title: cfg ? cubgName(cfg.kind, cfg.display) : "No display chosen",
+      sentence: "While the switch is on, Computer Use works only on this display.",
+      caution: "If it is not running, every Computer Use action is refused.",
+      details: ["It never falls back to your desktop. Turn the switch off to use your desktop again.", cubgApplies(st),
+        cubgKwin(st) ? "This KDE session chose its Computer Use mode when the app started, so the switch takes effect " +
+          "after a restart. Until then Computer Use keeps the mode it started with, or refuses with a restart hint." : ""]
+    });
+    var stLine = row.below(el("div", "cdbx-one cdbx-cubg-status"));
+    var testOut = row.below(el("div", "cdbx-cubg-testout"));
+    var test = row.control(button("Test", "cdbx-btn cdbx-cubg-test"));
     test.disabled = !cfg;
     test.title = cfg ? "Take a screenshot and move the pointer on " + cfg.display : "Choose a display first";
-    var refresh = el("button", "cdbx-btn cdbx-cubg-refresh", "Refresh");
-    refresh.type = "button";
-    refresh.addEventListener("click", redraw);
-    stAside.appendChild(test);
-    stAside.appendChild(refresh);
+    row.control(button("Refresh", "cdbx-btn cdbx-cubg-refresh", redraw));
     if (st.enabled && !locked) {
-      var off = el("button", "cdbx-btn", "Turn off");
-      off.type = "button";
-      off.addEventListener("click", function () {
+      var off = row.control(button("Turn off", "cdbx-btn", function () {
         off.disabled = true;
         save({ enabled: false }, "Background display off - " + (cubgKwin(st)
           ? "restart the app for it to take effect on this KDE session" : "applies from the next Computer Use start"));
-      });
-      stAside.appendChild(off);
+      }));
     }
-    stRow.appendChild(stAside);
-    stList.appendChild(stRow);
-    page.appendChild(stList);
-    var testOut = el("div", "cdbx-cubg-testout");
-    page.appendChild(testOut);
 
     var sw = st.enabled ? "On" : "Off";
+    function warn(on) { stLine.style.color = on ? "var(--cdbx-amber)" : ""; stLine.classList.toggle("cdbx-warn", !!on); }
     if (st.enabled && st.valid === false) {
       stLine.textContent = "On, but the setting is invalid: " + st.error + " - Computer Use refuses to act until it is fixed or switched off.";
-      stLine.classList.add("cdbx-warn");
+      warn(true);
     } else if (!cfg) {
       stLine.textContent = sw + " - choose a display below.";
     } else {
@@ -2606,16 +3414,16 @@
         var running = !failed(p) && p.running === true;
         stLine.textContent = sw + " - " + (running ? (p.supported ? "running" : "running but not supported") : "not running") +
           ": " + cubgProbeLine(p) + (st.enabled && !(running && p.supported) ? ". Computer Use refuses to act until it runs." : "");
-        stLine.classList.toggle("cdbx-warn", !!st.enabled && !(running && p.supported));
+        warn(st.enabled && !(running && p.supported));
       }, function (err) {
-        stLine.textContent = sw + " - could not check: " + (err && err.message ? err.message : String(err));
+        stLine.textContent = sw + " - could not check: " + errText(err);
       });
     }
 
     test.addEventListener("click", function () {
       test.disabled = true;
       clear(testOut);
-      testOut.appendChild(el("div", "cdbx-note", "Testing " + cfg.display + "..."));
+      testOut.appendChild(el("div", "cdbx-one", "Testing " + cfg.display + "..."));
       api.cuBackgroundTest().then(function (r) {
         test.disabled = false;
         clear(testOut);
@@ -2628,28 +3436,25 @@
           ul.appendChild(el("li", s.ok ? null : "cdbx-warn",
             (s.ok ? "ok   " : "FAIL ") + s.name + " (" + s.ms + " ms)" + (s.detail ? " - " + s.detail : "")));
         });
-        testOut.appendChild(el("div", r.ok ? "cdbx-note" : "cdbx-note cdbx-warn",
+        testOut.appendChild(el("div", r.ok ? "cdbx-one" : "cdbx-one cdbx-warn",
           r.ok ? "Test passed - Computer Use can work on " + r.display + "." : "Test failed: " + reason(r)));
         testOut.appendChild(ul);
         cubgImage(testOut, r.dataUrl, "Screenshot of " + r.display);
       }, function (err) {
         test.disabled = false;
         clear(testOut);
-        testOut.appendChild(el("div", "cdbx-error", "Test failed: " + (err && err.message ? err.message : String(err))));
+        testOut.appendChild(el("div", "cdbx-error", "Test failed: " + errText(err)));
       });
     });
 
     // --- the displays on this machine --------------------------------------
-    cubgSection(page, "Displays");
-    var list = el("div", "cdbx-list cdbx-cubg-cands");
-    var listNote = el("div", "cdbx-empty", "Looking for displays...");
-    page.appendChild(listNote);
-    page.appendChild(list);
+    var list = page.section({ id: "cubg-displays", title: "Displays" });
+    var listNote = list.body.appendChild(el("div", "cdbx-empty", "Looking for displays..."));
 
     // --- recipes ------------------------------------------------------------
-    cubgSection(page, "Start display 2");
-    var recipes = el("div", "cdbx-cubg-recipes");
-    page.appendChild(recipes);
+    var recipes = page.section({ id: "cubg-start", title: "Start display 2" });
+    page.footer({ own: true, files: locked && st.path
+      ? [{ label: "Your own overrides", name: cfgLocation(st.path), path: st.path }] : [] });
 
     api.cuBackgroundCandidates().then(function (cr) {
       if (failed(cr)) {
@@ -2661,13 +3466,13 @@
       var others = cands.filter(function (c) { return !c.own; });
       if (others.length) listNote.remove();
       else listNote.textContent = "No second display found. Start one with a recipe below, then Refresh.";
-      cands.forEach(function (c) { list.appendChild(candidateRow(c)); });
+      cands.forEach(candidateRow);
       api.cuBackgroundTools().then(function (tr) {
         cubgRecipes(recipes, failed(tr) ? {} : tr.tools, cands);
       }, function () { cubgRecipes(recipes, {}, cands); });
     }, function (err) {
       listNote.className = "cdbx-error";
-      listNote.textContent = "Could not list displays: " + (err && err.message ? err.message : String(err));
+      listNote.textContent = "Could not list displays: " + errText(err);
     });
 
     // Candidate probes, two at a time: each one runs up to five bridge
@@ -2690,47 +3495,34 @@
     }
 
     function candidateRow(c) {
-      var wrap = el("div", "cdbx-cubg-cand" + (c.own ? " cdbx-cubg-own" : ""));
-      wrap.setAttribute("data-display", c.display);
-      var node = el("div", "cdbx-row");
-      var main = el("div", "cdbx-row-main");
       var chosen = cfg && cfg.kind === c.kind && cfg.display === c.display;
-      main.appendChild(el("div", "cdbx-id", (c.own ? "Display 1 - your desktop (" + c.display + ")" : cubgName(c.kind, c.display)) +
-        (chosen ? " - chosen" : "")));
-      var line = el("div", "cdbx-state");
-      main.appendChild(line);
-      node.appendChild(main);
-      wrap.appendChild(node);
+      var line = list.row({ title: (c.own ? "Display 1 - your desktop (" + c.display + ")" : cubgName(c.kind, c.display)) +
+        (chosen ? " - chosen" : "") });
+      line.node.classList.add("cdbx-cubg-cand");
+      line.node.setAttribute("data-display", c.display);
       if (c.own || !c.selectable) {
-        line.textContent = "Where you chat and work - never used as display 2.";
-        return wrap;
+        line.node.classList.add("cdbx-cubg-own");
+        line.setSentence("Where you chat and work - never used as display 2.");
+        return;
       }
-      var aside = el("div", "cdbx-row-aside");
-      var prev = el("button", "cdbx-btn cdbx-cubg-preview", "Show preview");
-      prev.type = "button";
-      var pick = el("button", "cdbx-btn cdbx-cubg-select", chosen ? "Chosen" : "Select");
-      pick.type = "button";
+      var prev = line.control(button("Show preview", "cdbx-btn cdbx-cubg-preview"));
+      var pick = line.control(button(chosen ? "Chosen" : "Select", "cdbx-btn cdbx-cubg-select"));
       pick.disabled = locked || chosen;
       if (locked) pick.title = "Set in claude-desktop-extra.jsonc - edit that file to change it";
-      aside.appendChild(prev);
-      aside.appendChild(pick);
-      node.appendChild(aside);
-      var extra = el("div", "cdbx-cubg-extra");
-      wrap.appendChild(extra);
-      var shot = el("div", "cdbx-cubg-shot");
-      wrap.appendChild(shot);
+      var extra = line.below(el("div", "cdbx-cubg-extra"));
+      var shot = line.below(el("div", "cdbx-cubg-shot"));
 
-      line.textContent = "Checking...";
+      line.setSentence("Checking...");
       probeLimited(c.kind, c.display).then(function (p) {
-        line.textContent = cubgProbeLine(p);
+        line.setSentence(cubgProbeLine(p));
         if (!failed(p) && p.running === true && p.supported === false) {
-          line.classList.add("cdbx-warn");
+          line.setState("Not supported", true);
           pick.disabled = true;
           pick.title = p.reason || "not supported";
         }
         if (!failed(p) && p.running === true) cubgRestrictions(extra, p);
       }, function (err) {
-        line.textContent = "Could not check: " + (err && err.message ? err.message : String(err));
+        line.setSentence("Could not check: " + errText(err));
       });
 
       // On demand only: a screenshot of every display on open would be a
@@ -2738,17 +3530,17 @@
       prev.addEventListener("click", function () {
         prev.disabled = true;
         clear(shot);
-        shot.appendChild(el("div", "cdbx-note", "Taking a screenshot..."));
+        shot.appendChild(el("div", "cdbx-one", "Taking a screenshot..."));
         api.cuBackgroundThumbnail(c.kind, c.display).then(function (t) {
           prev.disabled = false;
           prev.textContent = "Refresh preview";
           clear(shot);
-          if (failed(t)) { shot.appendChild(el("div", "cdbx-note cdbx-warn", "No preview: " + reason(t))); return; }
+          if (failed(t)) { shot.appendChild(el("div", "cdbx-one cdbx-warn", "No preview: " + reason(t))); return; }
           cubgImage(shot, t.dataUrl, "Preview of " + c.display);
         }, function (err) {
           prev.disabled = false;
           clear(shot);
-          shot.appendChild(el("div", "cdbx-note cdbx-warn", "No preview: " + (err && err.message ? err.message : String(err))));
+          shot.appendChild(el("div", "cdbx-one cdbx-warn", "No preview: " + errText(err)));
         });
       });
 
@@ -2759,33 +3551,24 @@
           c.display + " chosen and switched on - " + (cubgKwin(st)
             ? "restart the app for it to take effect on this KDE session" : "applies from the next Computer Use start"));
       });
-      return wrap;
     }
   }
 
-  function renderAllowNonAnthropicModelsRow(panel) {
-    return renderToggleRow(panel, {
+  function renderAllowNonAnthropicModelsRow(sec) {
+    return sec.toggle({
       title: "Allow non-Anthropic models",
-      note: "Keeps models such as DeepSeek, Qwen, GLM or Kimi in the model list when you use a third-party (3P) gateway. 3P mode only: set it while in 3P mode. Takes effect after a restart.",
-      keywords: "gpt-oss model IDs filter gateway Claude-3p default model fallback",
+      sentence: "Keeps models such as DeepSeek, Qwen, GLM or Kimi in the model list of your own gateway.",
+      tags: ["3P mode only"],
+      details: ["Claude normally drops models from the list whose name does not look like Anthropic's. This works only in third-party (3P) mode, and has to be switched on while the app runs in 3P mode."],
+      keywords: "gpt-oss model IDs filter gateway Claude-3p default model fallback third-party inference",
       ariaLabel: "allow non-Anthropic models from a third-party gateway in the model list",
       read: "allowNonAnthropicModelsRead",
       write: "allowNonAnthropicModelsSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // Opt-in: only an explicit true is on, so a shape we do not understand
       // renders as off rather than claiming a feature that is not running.
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on, res) {
-        // `on` is the switch as shown now; res.activeNow is what the running app
-        // was started with - they differ for exactly as long as a restart is owed.
-        var pending = on !== (res.activeNow === true);
-        if (on) {
-          return pending ? "on - non-Anthropic gateway models after a restart"
-            : "on - the model list keeps non-Anthropic gateway models";
-        }
-        return pending ? "off - filtered to Anthropic models after a restart"
-          : "off - the model list is filtered to Anthropic models";
-      },
+      // res.activeNow is what the running app was started with - the switch and
+      // it differ for exactly as long as a restart is owed.
       restartOwed: function (on, res) { return on !== (res.activeNow === true); },
       writeArg: function (next) { return next; },
       // r.pendingRestart is the main side's answer; only an explicit false (the
@@ -2800,194 +3583,100 @@
     });
   }
 
-  function makeCollapsible(rowNode, aside, bodyId, openLabel, closeLabel) {
-    if (!rowNode || !aside) return null;
-    rowNode.classList.add("cdbx-row-wide");
-    var btn = el("button", "cdbx-btn cdbx-fold-btn");
-    btn.type = "button";
-    btn.setAttribute("aria-expanded", "false");
-    btn.setAttribute("aria-controls", bodyId);
-    var lbl = document.createElement("span");
-    lbl.textContent = openLabel;
-    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "cdbx-fold-chev");
-    svg.setAttribute("viewBox", "0 0 12 12");
-    svg.setAttribute("aria-hidden", "true");
-    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M3 4.5l3 3 3-3");
-    path.setAttribute("fill", "none");
-    path.setAttribute("stroke", "currentColor");
-    path.setAttribute("stroke-width", "1.5");
-    path.setAttribute("stroke-linecap", "round");
-    path.setAttribute("stroke-linejoin", "round");
-    svg.appendChild(path);
-    btn.appendChild(lbl);
-    btn.appendChild(svg);
-    aside.insertBefore(btn, aside.firstChild);
-    var body = el("div", "cdbx-fold-body");
-    body.id = bodyId;
-    body.hidden = true;
-    rowNode.appendChild(body);
-    var open = false;
-    function setOpen(next) {
-      open = !!next;
-      body.hidden = !open;
-      btn.setAttribute("aria-expanded", open ? "true" : "false");
-      lbl.textContent = open ? closeLabel : openLabel;
-    }
-    btn.addEventListener("click", function () { setOpen(!open); });
-    return { btn: btn, body: body, isOpen: function () { return open; }, setOpen: setOpen };
-  }
-
   // --- Code: explicit additional authors, scoped to a GitHub server ---------
-  function renderAutoFixAuthorRow(panel) {
-    var api = window.cdbExtra;
+  function renderAutoFixAuthorRow(sec) {
     if (!api || typeof api.autoFixAuthorRead !== "function" || typeof api.autoFixAuthorSet !== "function") return;
-    var spec = {
+    var row = sec.row({
       title: "Trusted Auto-fix PR authors",
-      note: "Lets Auto-fix also handle PRs opened by other GitHub users or bots. Empty by default, so only " +
-        "the signed-in gh user counts; add one host/login per line, for example github.com/my-app[bot]. " +
-        "Applies live to future attempts.",
+      sentence: "Lets Auto-fix also work on pull requests opened by the people or bots you list.",
+      details: ["An empty list means only the GitHub user signed in to gh counts. Write one host/login per line, for example github.com/my-app[bot]. The list does not switch Auto-fix on, and a change applies to future attempts."],
       keywords: "binding discovery branch model-requested authentication PR scope origin age consent race " +
-        "checks URLs wildcards GitHub App does not enable Auto-fix"
-    };
-    var head = el("div", "cdbx-sec-h");
-    var host = el("div", "cdbx-list");
-    var row = el("div", "cdbx-row");
-    var main = el("div", "cdbx-row-main");
-    main.appendChild(el("div", "cdbx-id", spec.title));
-    main.appendChild(el("div", "cdbx-note", spec.note));
-    var label = el("label", "cdbx-note", "Additional trusted authors (one host/login per line)");
-    label.htmlFor = "cdbx-autofix-authors";
-    var area = el("textarea", "cdbx-area");
-    var editor = el("div", "cdbx-areawrap");
-    editor.appendChild(area);
-    area.id = label.htmlFor;
-    area.rows = 4;
-    area.maxLength = 18000;
-    area.spellcheck = false;
-    area.placeholder = "github.com/my-app[bot]";
-    area.disabled = true;
-    var save = el("button", "cdbx-btn", "Save trusted authors");
-    save.type = "button";
-    save.disabled = true;
-    var state = el("div", "cdbx-state", "Loading...");
-    state.setAttribute("role", "status");
-    state.setAttribute("aria-live", "polite");
-    main.appendChild(state);
-    row.appendChild(main);
-    var aside = el("div", "cdbx-row-aside");
-    row.appendChild(aside);
-    var fold = makeCollapsible(row, aside, "cdbx-autofix-authors-body", "Edit", "Hide");
-    fold.body.appendChild(label); fold.body.appendChild(editor); fold.body.appendChild(save);
-    host.appendChild(row); panel.appendChild(head); panel.appendChild(host);
-    var busy = false, locked = true;
-    function show(res) {
-      if (failed(res) || !Array.isArray(res.entries)) {
-        state.textContent = "Unavailable: " + reason(res); return;
-      }
-      locked = !!res.lockedByJsonc;
-      area.value = res.entries.join("\n");
-      area.disabled = locked; save.disabled = locked;
-      state.textContent = (res.warning || (res.entries.length + " additional trusted author(s)")) +
-        (locked ? " - set in claude-desktop-extra.jsonc; edit that file to change this" : " - applies live");
-    }
-    api.autoFixAuthorRead().then(show, function (e) { state.textContent = "Unavailable: " + String(e); });
-    save.addEventListener("click", function () {
-      if (busy || locked) return;
-      var entries = area.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-      busy = true; save.disabled = true; area.disabled = true; state.textContent = "Saving...";
-      api.autoFixAuthorSet(entries).then(function (res) {
-        busy = false;
-        if (failed(res)) {
-          area.disabled = locked; save.disabled = locked;
-          state.textContent = "Could not save trusted authors: " + reason(res); return;
-        }
-        show(res);
-        toast("Trusted Auto-fix authors saved");
-      }, function (e) {
-        busy = false; area.disabled = locked; save.disabled = locked;
-        state.textContent = "Could not save trusted authors: " + String(e);
-      });
+        "checks URLs wildcards GitHub App does not enable Auto-fix bot trust"
     });
-    return { head: head, host: host, spec: spec };
+    var busy = false, locked = true;
+    var ed = row.editor({
+      label: "Trusted authors, one host/login per line", rows: 4, save: "Save trusted authors",
+      placeholder: "github.com/my-app[bot]",
+      onSave: function (value, done) {
+        if (busy || locked) return;
+        var entries = value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+        busy = true; ed.input.disabled = true; ed.say("Saving...");
+        function broke(why) {
+          busy = false; done(); ed.input.disabled = false;
+          ed.say("Could not save trusted authors: " + why);
+        }
+        api.autoFixAuthorSet(entries).then(function (res) {
+          if (failed(res)) { broke(reason(res)); return; }
+          busy = false; ed.say(""); show(res);
+          toast("Trusted Auto-fix authors saved");
+        }, function (e) { broke(String(e)); });
+      }
+    });
+    ed.input.id = "cdbx-autofix-authors";
+    ed.input.maxLength = 18000;
+    ed.input.spellcheck = false;
+    ed.input.disabled = ed.save.disabled = true;
+    function show(res) {
+      if (failed(res) || !Array.isArray(res.entries)) { row.setState("Unavailable: " + reason(res)); return; }
+      locked = !!res.lockedByJsonc;
+      ed.input.value = res.entries.join("\n");
+      ed.input.disabled = ed.save.disabled = locked;
+      var n = res.entries.length;
+      row.setState(res.warning || (n ? n + " author" + (n === 1 ? "" : "s") : "None"));
+      row.lock(locked);
+    }
+    api.autoFixAuthorRead().then(show, function (e) { row.setState("Unavailable: " + String(e)); });
+    return row;
   }
 
   // --- Code: text added to every new Code session's system prompt -----------
   // An editor whose empty state is upstream's behavior, like the trusted
   // authors above: nothing to switch on, clearing the text turns it off.
-  function renderCodeInstructionsRow(panel) {
-    var api = window.cdbExtra;
+  function renderCodeInstructionsRow(sec) {
     if (!api || typeof api.codeInstructionsRead !== "function" || typeof api.codeInstructionsSet !== "function") return;
-    var spec = {
+    var row = sec.row({
       title: "Code session instructions",
-      note: "Text added to the system prompt of every new Code session, after Anthropic's own and before " +
-        "your organization's instructions. Empty by default, which leaves sessions as Anthropic ships them. " +
-        "Applies live to the next new session; side chats do not get it.",
+      sentence: "Your own instructions for Claude, added to every new Code session.",
+      details: ["The text goes into the system prompt after Anthropic's own and before your organization's instructions. Sessions that are already open and side chats do not get it. The limit is 50,000 characters. Empty means sessions stay as Anthropic ships them."],
       keywords: "system prompt append custom instructions claude code session persona rules"
-    };
-    var head = el("div", "cdbx-sec-h");
-    var host = el("div", "cdbx-list");
-    var row = el("div", "cdbx-row");
-    var main = el("div", "cdbx-row-main");
-    main.appendChild(el("div", "cdbx-id", spec.title));
-    main.appendChild(el("div", "cdbx-note", spec.note));
-    var label = el("label", "cdbx-note", "Instructions for Claude in Code sessions");
-    label.htmlFor = "cdbx-code-instructions";
-    var area = el("textarea", "cdbx-area cdbx-area-tall");
-    var editor = el("div", "cdbx-areawrap");
-    editor.appendChild(area);
-    area.id = label.htmlFor;
-    area.rows = 6;
-    area.maxLength = 500000;
-    area.spellcheck = false;
-    area.placeholder = "Answer in Portuguese. Run the tests before you say a change works.";
-    area.disabled = true;
-    var save = el("button", "cdbx-btn", "Save instructions");
-    save.type = "button";
-    save.disabled = true;
-    var state = el("div", "cdbx-state", "Loading...");
-    state.setAttribute("role", "status");
-    state.setAttribute("aria-live", "polite");
-    main.appendChild(state);
-    row.appendChild(main);
-    var aside = el("div", "cdbx-row-aside");
-    row.appendChild(aside);
-    var fold = makeCollapsible(row, aside, "cdbx-code-instructions-body", "Edit", "Hide");
-    fold.body.appendChild(label); fold.body.appendChild(editor); fold.body.appendChild(save);
-    host.appendChild(row); panel.appendChild(head); panel.appendChild(host);
-    var busy = false, locked = true;
-    function show(res) {
-      if (failed(res) || typeof res.text !== "string") {
-        state.textContent = "Unavailable: " + reason(res); return;
-      }
-      locked = !!res.lockedByJsonc;
-      if (typeof res.max === "number" && res.max > 0) area.maxLength = res.max;
-      area.value = res.text;
-      area.disabled = locked; save.disabled = locked;
-      var used = res.text.trim() ? res.text.length + " characters added to new Code sessions" : "off - sessions are Anthropic's";
-      if (typeof res.max === "number") used += " (limit " + res.max + ")";
-      state.textContent = (res.warning || used) +
-        (locked ? " - set in claude-desktop-extra.jsonc; edit that file to change this" : "");
-    }
-    api.codeInstructionsRead().then(show, function (e) { state.textContent = "Unavailable: " + String(e); });
-    save.addEventListener("click", function () {
-      if (busy || locked) return;
-      busy = true; save.disabled = true; area.disabled = true; state.textContent = "Saving...";
-      api.codeInstructionsSet(area.value).then(function (res) {
-        busy = false;
-        if (failed(res)) {
-          area.disabled = locked; save.disabled = locked;
-          state.textContent = "Could not save the instructions: " + reason(res); return;
-        }
-        show(res);
-        toast(res.text ? "Code session instructions saved" : "Code session instructions cleared");
-      }, function (e) {
-        busy = false; area.disabled = locked; save.disabled = locked;
-        state.textContent = "Could not save the instructions: " + String(e);
-      });
     });
-    return { head: head, host: host, spec: spec };
+    var busy = false, locked = true;
+    var ed = row.editor({
+      label: "Instructions for Claude in Code sessions", rows: 6, save: "Save instructions",
+      placeholder: "Answer in Portuguese. Run the tests before you say a change works.",
+      onSave: function (value, done) {
+        if (busy || locked) return;
+        busy = true; ed.input.disabled = true; ed.say("Saving...");
+        function broke(why) {
+          busy = false; done(); ed.input.disabled = false;
+          ed.say("Could not save the instructions: " + why);
+        }
+        api.codeInstructionsSet(value).then(function (res) {
+          if (failed(res)) { broke(reason(res)); return; }
+          busy = false; ed.say(""); show(res);
+          toast(res.text ? "Code session instructions saved" : "Code session instructions cleared");
+        }, function (e) { broke(String(e)); });
+      }
+    });
+    ed.input.id = "cdbx-code-instructions";
+    ed.input.classList.add("cdbx-area-tall");
+    ed.input.maxLength = 500000;
+    ed.input.spellcheck = false;
+    ed.input.disabled = ed.save.disabled = true;
+    function show(res) {
+      if (failed(res) || typeof res.text !== "string") { row.setState("Unavailable: " + reason(res)); return; }
+      locked = !!res.lockedByJsonc;
+      var max = typeof res.max === "number" && res.max > 0 ? res.max : 0;
+      if (max) ed.input.maxLength = max;
+      ed.input.value = res.text;
+      ed.input.disabled = ed.save.disabled = locked;
+      var fact = res.text.trim() ? "On - " + res.text.length + " characters" : "Off";
+      if (max && max !== 50000) fact += " (limit " + max + ")";
+      row.setState(res.warning || fact);
+      row.lock(locked);
+    }
+    api.codeInstructionsRead().then(show, function (e) { row.setState("Unavailable: " + String(e)); });
+    return row;
   }
 
   // --- sessions: how much of a big Code session the app loads ---------------
@@ -2995,29 +3684,27 @@
   // limits are handed to Anthropic's session manager when it is constructed at
   // startup, so a saved change applies on the next start. The read response
   // carries what the RUNNING app was started with (activeNow / activeMainMiB /
-  // activeSubagentMiB) next to the saved value, so describe() can say "after a
+  // activeSubagentMiB) next to the saved value, so the row can say "after a
   // restart" for exactly as long as that is true, and stop saying it once the
   // app has been restarted. The numbers themselves stay hand-edited in the
   // .jsonc; this row only shows them.
-  function renderTranscriptLimitsRow(panel) {
-    return renderToggleRow(panel, {
+  function renderTranscriptLimitsRow(sec) {
+    return sec.toggle({
       title: "Load large sessions in full",
-      note: "Opens very large sessions in full instead of hiding their older part. It uses more memory and time on huge sessions; off keeps Anthropic's limits. Takes effect after a restart.",
-      keywords: "too large to load in full 50 MiB 32 MiB 256 MiB 192 MiB subagents browser screenshots claude-desktop-extra.jsonc memory",
+      sentence: "Shows very large sessions completely; this uses more memory and time.",
+      details: ["Without it Claude hides the older part of a very large session. On loads up to 256 MiB for the session and 192 MiB for its sub-agents. Off keeps Anthropic's limits."],
+      keywords: "too large to load in full 50 MiB 32 MiB 256 MiB 192 MiB subagents browser screenshots claude-desktop-extra.jsonc memory transcript",
       ariaLabel: "load large Code sessions in full",
       read: "transcriptLimitsRead",
       write: "transcriptLimitsSet",
-      lockFile: "claude-desktop-extra.jsonc",
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on, res) {
-        // `on` is the switch as shown now; res.activeNow is what the running app
-        // was started with - they differ for exactly as long as a restart is owed.
-        var pending = on !== (res.activeNow === true) ||
-          (on && (res.mainMiB !== res.activeMainMiB || res.subagentMiB !== res.activeSubagentMiB));
-        var sizes = res.mainMiB + " MiB main, " + res.subagentMiB + " MiB subagents";
-        if (on) return pending ? "on - " + sizes + " after a restart" : "on - up to " + sizes;
-        return pending ? "off - Anthropic's limits after a restart" : "off - Anthropic's limits";
+      // Sizes set by hand in the .jsonc; the standard ones are in Details.
+      state: function (on, res) {
+        return on && (res.mainMiB !== 256 || res.subagentMiB !== 192)
+          ? res.mainMiB + " MiB main, " + res.subagentMiB + " MiB subagents" : "";
       },
+      // res.activeNow is what the running app was started with - the switch and
+      // it differ for exactly as long as a restart is owed.
       restartOwed: function (on, res) {
         return on !== (res.activeNow === true) ||
           (on && (res.mainMiB !== res.activeMainMiB || res.subagentMiB !== res.activeSubagentMiB));
@@ -3050,16 +3737,15 @@
   // is constructed, and Electron 44 has no way back - setHasShadow(false) works
   // on a live window, but setTitleBarOverlay(false) throws and there is no
   // setFrame at all. So every note and every toast here says "restart", none
-  // of them pretends otherwise, and each row carries renderToggleRow's
-  // "Restart now" while its flip is still owed.
+  // of them pretends otherwise, and the page names the row in its restart notice
+  // while its flip is still owed.
 
   // What the native titlebar pref last read as, and the read response of each
   // row - kept because the cross-row override below outlives the moment
-  // renderToggleRow hands a response over. null means "not known yet", which is
-  // why describe() below stays neutral until it is: a state line must not claim
+  // the row hands a response over. null means "not known yet", which is
+  // why state() below stays neutral until it is: a state line must not claim
   // an override it has not seen.
   var windowNative = null;
-  var windowControlsRes = null;
   var windowNativeRes = null;
 
   // "Is the native titlebar what the window gets?" - which is the saved value
@@ -3071,39 +3757,23 @@
     return windowNative === true;
   }
 
-  function renderWindowControlsRow(panel) {
-    return renderToggleRow(panel, {
+  function renderWindowControlsRow(sec) {
+    return sec.toggle({
       title: "Hide window controls",
-      note: "Opens the main window without frame, buttons or shadow, which removes the thin border some window managers (XFCE, i3, Awesome) leave. You minimize, maximize and close through your window manager; the native titlebar wins if both are on. Takes effect after a restart.",
+      sentence: "Removes the window's frame and buttons; you then move and close it through your window manager.",
+      details: ["This also removes the shadow and the thin border that some window managers (XFCE, i3, Awesome) leave around the window. If Native titlebar is on as well, Native titlebar wins."],
       keywords: "frameless 4px border xfwm4 xfce i3 awesome overlay shadow Alt+F4 integrated titlebar",
       ariaLabel: "open the main window frameless, without window-control buttons or a shadow",
       read: "windowControlsRead",
       write: "windowControlsSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // Opt-in: only an explicit true is on, so a shape we do not understand
       // renders as off rather than claiming a feature that is not running.
-      // Called once, with the read response - which linkWindowRows() needs
-      // later than renderToggleRow keeps it, to rebuild this row's state line
-      // (lock suffix included) when the native switch moves.
-      isOn: function (res) { windowControlsRes = res; return res.enabled === true; },
-      // Reads the response out of windowControlsRes rather than its own second
-      // argument, because linkWindowRows() rebuilds this line from outside too
-      // and both paths have to reach the same facts.
-      describe: function (on) {
-        // Precedence first: while the native titlebar is what the window gets -
-        // saved on, or forced on for this run - nothing else about this row is
-        // what the user got.
-        if (nativeInForce()) {
-          return on
-            ? "on, but the native titlebar overrides it"
-            : "off - overridden by the native titlebar";
-        }
-        // A launcher flag or env var decides this run whatever is saved, so the
-        // line has to say both - the switch keeps showing the saved value.
-        if (windowControlsRes && windowControlsRes.envForced === true) {
-          return "on for this run by a launcher flag - saved: " + (on ? "on" : "off");
-        }
-        return on ? "on - no window buttons, no frame" : "off - window buttons, integrated titlebar";
+      isOn: function (res) { return res.enabled === true; },
+      // What the window really got, when that is not what the switch says: the
+      // native titlebar, or a launcher flag / env var, decides this run.
+      state: function (on, res) {
+        if (nativeInForce()) return "overridden by the native titlebar";
+        return res.envForced === true ? "forced on for this run by a launcher flag" : "";
       },
       restartOwed: windowRestartOwed,
       writeArg: function (next) { return next; },
@@ -3122,33 +3792,26 @@
   // windowTransparencyLevelPreview re-styles the window while it is dragged,
   // windowTransparencyLevelSet saves windowTransparencyLevel when it is
   // released. Blur is the compositor's job.
-  function renderWindowTransparencyRow(panel) {
-    var wtRes = null;
+  function renderWindowTransparencyRow(sec) {
     var slider = null;
 
-    var row = renderToggleRow(panel, {
+    var row = sec.toggle({
       title: "Transparent window",
-      note: "Makes the main window and its pop-out windows see-through so your desktop, or the blur your compositor adds, shows through. It has no window buttons or shadow and needs the integrated titlebar. The switch takes effect after a restart; the Transparency slider applies live.",
-      keywords: "Hyprland KWin blur compositor X11 black sidebar chat area Alt+F4 resize edge",
+      sentence: "Lets your desktop show through the window, which then has no buttons or shadow.",
+      details: ["It covers the main window and its pop-out windows. If your compositor blurs what is behind a window, you see the blur. It works only without Native titlebar. The slider changes the window at once; the switch needs a restart."],
+      keywords: "Hyprland KWin blur compositor X11 black sidebar chat area Alt+F4 resize edge opacity transparency",
       ariaLabel: "make the main window transparent",
       read: "windowTransparencyRead",
       write: "windowTransparencySet",
-      lockFile: "claude-desktop-extra.jsonc",
       isOn: function (res) {
-        wtRes = res;
         if (slider) slider.load(res);
         return res.enabled === true;
       },
-      describe: function (on, res) {
-        if (res && res.envForced === true) {
-          return "decided for this run by CLAUDE_WINDOW_TRANSPARENCY - saved: " + (on ? "on" : "off");
-        }
-        // The native titlebar won when this window was built, so `active` is
-        // false and a restart alone would not apply it.
-        if (on && res && res.nativeTitlebar === true) return "on - inactive while the native titlebar is on";
-        var line = on ? "on - see-through main window" : "off - opaque window";
-        if (res && typeof res.active === "boolean" && res.active !== on) line += " (restart to apply)";
-        return line;
+      state: function (on, res) {
+        if (res.envForced === true) return "decided for this run by CLAUDE_WINDOW_TRANSPARENCY";
+        // The native titlebar won when this window was built, so a restart
+        // alone would not apply it.
+        return on && res.nativeTitlebar === true ? "inactive while the native titlebar is on" : "";
       },
       // The window-mode test, minus an "on" the native titlebar blocks - a
       // restart would not close that gap either.
@@ -3163,14 +3826,9 @@
       },
       errorPrefix: "Could not change the transparent window: "
     });
-    if (!row) return row;
-
-    var node = row.host.querySelector(".cdbx-row");
-    var main = node && node.querySelector(".cdbx-row-main");
-    if (main && typeof api.windowTransparencyLevelPreview === "function" &&
+    if (row && typeof api.windowTransparencyLevelPreview === "function" &&
         typeof api.windowTransparencyLevelSet === "function") {
-      slider = renderTransparencySlider(main);
-      if (wtRes) slider.load(wtRes);
+      slider = renderTransparencySlider(row.row.main);
     }
     return row;
   }
@@ -3196,10 +3854,10 @@
     wrap.appendChild(input);
     wrap.appendChild(value);
     main.appendChild(wrap);
-    var hint = el("div", "cdbx-state cdbx-range-hint", "");
+    var hint = el("div", "cdbx-one cdbx-range-hint", "");
     main.appendChild(hint);
 
-    var res = null;
+    var res = null, lock = null;
     var saved = 0.2;
     var inFlight = false;
     var queued = null;
@@ -3266,39 +3924,39 @@
           ? r.levelSetBy : "windowTransparencyLevel";
         var why = r.levelEnvForced === true
           ? "Set by " + envName + " - unset it to change this here"
-          : (r.levelLocked === true ? "Set by " + keyName + " in claude-desktop-extra.jsonc - edit that file to change this" : "");
+          : (r.levelLocked === true ? "Set by " + keyName + " in claude-desktop-extra.jsonc" : "");
         input.disabled = !!why;
         input.title = why;
-        hint.textContent = why || idleHint();
+        if (lock) lock.remove();
+        lock = why && r.levelEnvForced !== true ? main.appendChild(lockLine()) : null;
+        // The older setting has another name than the one people look for.
+        hint.textContent = !lock ? why || idleHint() : keyName === "windowTransparencyLevel" ? "" : "The key there is " + keyName + ".";
       }
     };
   }
 
   // The mode that hands the whole titlebar back to the window manager. It wins
-  // over the row above, which is why its own describe() says nothing about what
+  // over the row above, which is why its own state() says nothing about what
   // happens when it is off - that is the other row's line to write.
-  function renderNativeTitlebarRow(panel) {
-    return renderToggleRow(panel, {
+  function renderNativeTitlebarRow(sec) {
+    return sec.toggle({
       title: "Native titlebar",
-      note: "Uses your system's own window frame and titlebar instead of the app's. It adds a second bar above the app's header and wins over \"Hide window controls\". Takes effect after a restart.",
+      sentence: "Uses your system's own window frame and title bar instead of the app's.",
+      details: ["The system's bar is added above the app's own header, so you see two bars. It wins over Hide window controls and switches Transparent window off."],
       keywords: "integrated titlebar xfwm4 xfce i3 awesome 4px border frameless window manager right-click menu",
       ariaLabel: "use the system window frame instead of this app's integrated titlebar",
       read: "nativeTitlebarRead",
       write: "nativeTitlebarSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // Opt-in, and the value the row above reports its override from - so it is
-      // recorded here, where it is first known, rather than read back out of the
-      // DOM. The whole response is kept for nativeInForce()'s envForced half.
+      // recorded here, where it is first known. The whole response is kept for
+      // nativeInForce()'s envForced half.
       isOn: function (res) {
         windowNativeRes = res;
         windowNative = res.enabled === true;
         return windowNative;
       },
-      describe: function (on) {
-        if (windowNativeRes && windowNativeRes.envForced === true) {
-          return "on for this run by a launcher flag - saved: " + (on ? "on" : "off");
-        }
-        return on ? "on - system window frame" : "off - the titlebar is this app's own";
+      state: function (on, res) {
+        return res.envForced === true ? "forced on for this run by a launcher flag" : "";
       },
       restartOwed: windowRestartOwed,
       writeArg: function (next) { return next; },
@@ -3320,14 +3978,14 @@
     return !!res && typeof res.active === "boolean" && res.envForced !== true && on !== res.active;
   }
 
-  // The "Restart now" button of every restart row (renderToggleRow's
-  // restartOwed slot): app.relaunch() through the bridge, and the button back
+  // The "Restart now" button of the page header: app.relaunch() through the bridge, and the button back
   // with a toast when that fails.
   function restartButton() {
     var restart = el("button", "cdbx-btn", "Restart now");
     restart.type = "button";
-    restart.title = "Relaunches the app directly, skipping your desktop launcher's systemd scope " +
-      "and environment - quitting and reopening from the launcher is the cleanest way";
+    restart.title = ON_WINDOWS ? "Closes Claude and opens it again"
+      : "Relaunches the app directly, skipping your desktop launcher's systemd scope " +
+        "and environment - quitting and reopening from the launcher is the cleanest way";
     restart.addEventListener("click", function () {
       restart.disabled = true;
       restart.textContent = "Restarting...";
@@ -3346,19 +4004,9 @@
     return restart;
   }
 
-  // The cross-row wiring for the Window group. renderToggleRow renders each row
-  // on its own and only ever rewrites its OWN state line, so the one thing these
-  // two rows cannot say alone - the override - is done from the outside, on the
-  // nodes it hands back. windowNative is filled in by the native row's isOn (and by
-  //     our own read below, in case that row is missing), so describe() can
-  //     speak to it; every later move of the native switch - which
-  //     renderToggleRow only sets after a write succeeds - is picked up and the
-  //     other line rewritten. While native wins, the overridden switch is
-  //     disabled, because flipping it would write a pref that changes nothing
-  //     about the window you get.
-  // Nothing here writes a pref: the three modes are resolved by the window
-  // patch, this only reports it. A browser without MutationObserver gets the
-  // one-shot version: correct on load, stale only after a flip.
+  // The cross-row wiring for the Window group: a saved native titlebar overrides
+  // the row above it, which neither row can say alone. Nothing here writes a pref:
+  // the window patch resolves the three modes, this only reports it.
   function linkWindowRows(rows) {
     var native = null;
     var controls = null;
@@ -3366,100 +4014,54 @@
       if (row.spec.read === "nativeTitlebarRead") native = row;
       if (row.spec.read === "windowControlsRead") controls = row;
     });
+    if (!controls) return;
 
-    var toggle = controls ? controls.host.querySelector(".cdbx-switch") : null;
-    var stateLine = controls ? controls.host.querySelector(".cdbx-state") : null;
-    var nativeToggle = native ? native.host.querySelector(".cdbx-switch") : null;
-    if (!toggle) return;
-
-    function syncOverride() {
-      // Not known yet, or this row's own read has not landed / has failed -
-      // in either case its line is not ours to rewrite.
-      if (!toggle || !stateLine || windowNative === null) return;
-      var text = stateLine.textContent || "";
-      if (text === "Loading..." || text.indexOf("Unavailable") === 0) return;
-
-      var locked = !!(windowControlsRes && windowControlsRes.lockedByJsonc);
-      var on = toggle.getAttribute("aria-checked") === "true";
-      // describe() takes its facts from windowControlsRes, so the rebuild here
-      // says exactly what the row's own read path would have said.
-      var want = controls.spec.describe(on) +
-        (locked ? " - set in " + controls.spec.lockFile : "");
-      if (stateLine.textContent !== want) stateLine.textContent = want;
-
-      // Assign only on a real change: this row's own switch is observed below,
-      // and rewriting an attribute with the value it already has would notify
-      // us right back.
-      //
-      // Disabled for a SAVED native titlebar, not for a forced one. A saved
-      // native is something the user can undo right here, so blocking a write
-      // that would change nothing is a kindness; a launcher flag is not, and
-      // taking the switch away then would leave no way to set the saved value
-      // up for a launch without the flag. The state line tells the truth in
-      // both cases regardless.
-      var off = windowNative === true || locked;
-      if (toggle.disabled !== off) toggle.disabled = off;
-      var title = windowNative === true
-        ? "The native titlebar is on, and it wins over this"
-        : (locked ? "Edit " + controls.spec.lockFile + " to change this" : "");
-      if (toggle.title !== title) toggle.title = title;
-    }
-
-    // The native row may be absent on a partially updated install (older
-    // preload, newer page) - then this read is the only source for the
-    // override. It never overwrites what the row's own isOn already
-    // established, so with the row present it cannot race it.
-    if (api && typeof api.nativeTitlebarRead === "function") {
-      api.nativeTitlebarRead().then(function (res) {
-        if (!failed(res) && windowNativeRes === null) {
-          windowNativeRes = res;
-          windowNative = res.enabled === true;
-        }
-        syncOverride();
-      }, function () {});
-    }
-
-    if (typeof MutationObserver !== "function") return;
-    var observer = new MutationObserver(function (records) {
-      // aria-checked on the native switch is a value renderToggleRow writes
-      // only from its read or after a write it saw succeed, so every record on
-      // it is committed truth - and the ONLY way this page hears about a flip,
-      // since isOn() runs once per row.
-      for (var i = 0; i < records.length; i++) {
-        if (nativeToggle && records[i].target === nativeToggle) {
-          windowNative = nativeToggle.getAttribute("aria-checked") === "true";
-        }
+    // Held for a SAVED native titlebar, not for a forced one. A saved native is
+    // something the user can undo right here, so blocking a write that would
+    // change nothing is a kindness; a launcher flag is not, and taking the
+    // switch away then would leave no way to set the saved value up for a
+    // launch without the flag. The row's state() tells the truth either way.
+    // Keyed, because hold() draws and draw() calls onState again.
+    var shown = null;
+    function sync() {
+      var text = "";
+      if (windowNative === true) {
+        text = controls.isOn() ? "On, but the native titlebar overrides it" : "Off - overridden by the native titlebar";
       }
-      syncOverride();
-    });
-    // The native switch: its read filling in, and every successful flip after.
-    if (nativeToggle) {
-      observer.observe(nativeToggle, { attributes: true, attributeFilter: ["aria-checked"] });
+      var key = text + "|" + nativeInForce() + "|" + controls.isOn();
+      if (key === shown) return;
+      shown = key;
+      controls.hold(text);
     }
-    // And the other one, so its late read - which enables the switch and writes
-    // the line itself - does not undo the override.
-    if (toggle) {
-      observer.observe(toggle, { attributes: true, attributeFilter: ["aria-checked", "disabled"] });
+    controls.onState = sync;
+    if (native) {
+      native.onState = function (on) { windowNative = on; sync(); };
+    } else if (api && typeof api.nativeTitlebarRead === "function") {
+      // The native row may be absent on a partially updated install (older
+      // preload, newer page) - then this read is the only source.
+      api.nativeTitlebarRead().then(function (res) {
+        if (failed(res)) return;
+        windowNativeRes = res;
+        windowNative = res.enabled === true;
+        sync();
+      }, function () {});
     }
   }
 
   // --- tray: always the white glyph -----------------------------------------
   // Off by default, which keeps upstream's own choice. Linux only, like the
   // whole Community panel (not in WINDOWS_NAV).
-  function renderTrayIconRow(panel) {
-    return renderToggleRow(panel, {
+  function renderTrayIconRow(sec) {
+    return sec.toggle({
       title: "Always use the white tray icon",
-      note: "Keeps the tray icon white instead of following the theme. Off follows the theme like the stock app. Applies live.",
+      sentence: "Keeps the tray icon white instead of changing it with the theme.",
+      details: ["Useful when your panel is dark while the theme is light. Off follows the theme, like the stock app."],
       keywords: "tray glyph dark light panel color scheme black icon GNOME",
       ariaLabel: "always show the white tray icon",
       read: "trayIconRead",
       write: "trayIconSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // Opt-in: only an explicit true is on.
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - always the white icon" : "off - follows the theme";
-      },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
@@ -3471,63 +4073,58 @@
   }
 
   // Reuse existing row/form styles; no independent visual design or theme.
-  function renderAutoArchiveGraceRow(panel) {
-    var api = window.cdbExtra;
+  function renderAutoArchiveGraceRow(sec) {
     if (!api || typeof api.autoArchiveGraceRead !== "function" || typeof api.autoArchiveGraceSet !== "function") return;
-    var spec = { title: "Auto-archive delay after a PR merges or closes",
-      note: "Waits a chosen time after a PR merges or closes before its Code session is archived. Only used " +
-        "while PR auto-archive is on; the Code session also shows the time left and a Keep this " +
-        "session button. Applies live.",
-      keywords: "grace native sweep 5 minutes safety checks inactivity rule recalculates disabling cancels persists restarts" };
-    var head = el("div", "cdbx-sec-h");
-    var host = el("div", "cdbx-list"), row = el("div", "cdbx-row"), main = el("div", "cdbx-row-main");
-    main.appendChild(el("div", "cdbx-id", spec.title)); main.appendChild(el("div", "cdbx-note", spec.note));
-    var label = el("label", "cdbx-note", "Delay after merged or closed PR confirmation");
-    label.htmlFor = "cdbx-archive-grace-preset";
-    var select = el("select", "cdbx-select"); select.id = label.htmlFor;
-    [["0", "Immediately (default)"], ["5", "5 minutes"], ["15", "15 minutes"], ["30", "30 minutes"],
-      ["60", "1 hour"], ["custom", "Custom minutes"]].forEach(function (pair) {
-      var option = el("option", "", pair[1]); option.value = pair[0]; select.appendChild(option);
+    var row = sec.row({
+      title: "Auto-archive delay after a PR merges or closes",
+      sentence: "How long a Code session stays in the list after its pull request is merged or closed.",
+      details: ["It works only while Anthropic's own setting to archive sessions after a pull request is on. During the delay the session shows the time left and a Keep this session button. Custom takes 1 to 10,080 whole minutes."],
+      keywords: "grace native sweep 5 minutes safety checks inactivity rule recalculates disabling cancels persists restarts countdown"
     });
-    var customLabel = el("label", "cdbx-note", "Custom delay (1-10080 whole minutes)");
+    var select = row.control(selectBox("Delay after merged or closed PR confirmation", [
+      ["0", "Immediately"], ["5", "5 minutes"], ["15", "15 minutes"], ["30", "30 minutes"],
+      ["60", "1 hour"], ["custom", "Custom..."]
+    ].map(function (p) { return { value: p[0], text: p[1] }; }), "0", controls));
+    select.id = "cdbx-archive-grace-preset";
+    var save = row.control(button("Save", "cdbx-btn", submit));
+    save.setAttribute("aria-label", "Save archive delay");
+    var box = row.below(el("div", "cdbx-editor"));
+    var customLabel = box.appendChild(el("label", null, "Custom delay (1-10080 whole minutes)"));
     customLabel.htmlFor = "cdbx-archive-grace-custom";
-    var custom = el("input", "cdbx-input"); custom.id = customLabel.htmlFor;
+    var custom = box.appendChild(el("input", "cdbx-input")); custom.id = customLabel.htmlFor;
     custom.type = "number"; custom.min = "1"; custom.max = "10080"; custom.step = "1";
-    var save = el("button", "cdbx-btn", "Save archive delay"); save.type = "button";
-    var state = el("div", "cdbx-state", "Loading..."); state.setAttribute("role", "status"); state.setAttribute("aria-live", "polite");
+    var said = row.below(el("p", "cdbx-said"));
+    said.setAttribute("role", "status");
     var busy = false, locked = true;
     function controls() {
       var isCustom = select.value === "custom";
-      custom.hidden = customLabel.hidden = !isCustom;
+      box.hidden = custom.hidden = customLabel.hidden = !isCustom;
       select.disabled = save.disabled = busy || locked; custom.disabled = busy || locked || !isCustom;
     }
     function show(res) {
-      if (failed(res)) { state.textContent = "Unavailable: " + reason(res); controls(); return; }
+      if (failed(res)) { row.setState("Unavailable: " + reason(res)); controls(); return; }
       locked = !!res.lockedByJsonc;
       select.value = [0, 5, 15, 30, 60].indexOf(res.minutes) >= 0 ? String(res.minutes) : "custom";
       custom.value = String(res.minutes || 1); controls();
-      state.textContent = (res.warning ? res.warning + ". " : "") +
-        (res.minutes ? res.minutes + " minutes after confirmation" : "Immediate (native behavior)") +
-        (locked ? " - set in claude-desktop-extra.jsonc; edit that file to change this" : " - applies live");
+      row.setState(res.warning || "");
+      row.lock(locked);
     }
-    select.addEventListener("change", controls);
-    save.addEventListener("click", function () {
+    function submit() {
       if (busy || locked) return;
       var minutes = select.value === "custom" ? Number(custom.value) : Number(select.value);
       if (!Number.isInteger(minutes) || minutes < (select.value === "custom" ? 1 : 0) || minutes > 10080) {
-        state.textContent = "Enter a whole number from 1 to 10080 minutes."; custom.focus(); return;
+        said.textContent = "Enter a whole number from 1 to 10080 minutes."; custom.focus(); return;
       }
-      busy = true; controls(); state.textContent = "Saving...";
+      busy = true; controls(); said.textContent = "Saving...";
       api.autoArchiveGraceSet(minutes).then(function (res) {
         busy = false;
-        if (failed(res)) { controls(); state.textContent = "Could not save delay: " + reason(res); return; }
-        show(res); toast("Archive delay saved");
-      }, function (error) { busy = false; controls(); state.textContent = "Could not save delay: " + String(error); });
-    });
-    [label, select, customLabel, custom, save, state].forEach(function (node) { main.appendChild(node); });
-    row.appendChild(main); host.appendChild(row); panel.appendChild(head); panel.appendChild(host); controls();
-    api.autoArchiveGraceRead().then(show, function (error) { state.textContent = "Unavailable: " + String(error); });
-    return { head: head, host: host, spec: spec };
+        if (failed(res)) { controls(); said.textContent = "Could not save delay: " + reason(res); return; }
+        said.textContent = ""; show(res); toast("Archive delay saved");
+      }, function (error) { busy = false; controls(); said.textContent = "Could not save delay: " + String(error); });
+    }
+    controls();
+    api.autoArchiveGraceRead().then(show, function (error) { row.setState("Unavailable: " + String(error)); });
+    return row;
   }
 
   // --- Code: Auto-fix notices (ready to merge, comments after merge) -------
@@ -3535,22 +4132,17 @@
   // js/extra_settings_main.js; the wrappers in
   // patches/community/add_feature_autofix_merge_ready.nim and
   // add_feature_autofix_post_merge.nim read it on every sweep, so it applies live.
-  function renderAutoFixMergeReadyRow(panel) {
-    return renderToggleRow(panel, {
+  function renderAutoFixMergeReadyRow(sec) {
+    return sec.toggle({
       title: "Auto-fix notices: ready to merge, comments after merge",
-      note: "Tells the Code session when a PR with Auto-fix on is ready to merge, and passes on new comments after it merges. Claude only reports them and waits for you - it never merges. Costs one GitHub read per Auto-fix PR and one model turn per notice. Applies live.",
+      sentence: "Tells the Code session when its pull request can be merged or gets comments afterwards; each notice uses one model turn.",
+      details: ["Only pull requests with Auto-fix on are watched. Claude reports and then waits for you; it never merges. Besides the model turn, each watched pull request costs one GitHub read."],
       keywords: "checks green reviews done conflicts owners members collaborators bots quoted informational 7 days auto-merge replies sweep",
       ariaLabel: "Auto-fix notices: ready to merge, comments after merge",
       read: "autoFixMergeReadyRead",
       write: "autoFixMergeReadySet",
-      lockFile: "claude-desktop-extra.jsonc",
       // Opt-in: only an explicit true is on.
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on
-          ? "on - ready-to-merge and post-merge comment notices for Auto-fix PRs"
-          : "off - Auto-fix as shipped";
-      },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
@@ -3567,38 +4159,29 @@
   // time Computer Use takes its lock (every session type: the Code tab and local
   // Cowork take it at the first Computer Use action of a turn), so a flip
   // applies from the next task.
-  // One setting, two views: the same row on Community Features (its own
-  // "Computer Use" group) and on the Computer Use page under Options (cuPage).
-  // Both read and write cdb-cu-esc:* and each page reads it
-  // afresh every time it is drawn, so a flip on one shows on the other.
-  function renderCuEscapeAbortCuRow(panel) { return renderCuEscapeAbortRow(panel, true); }
-  function renderCuEscapeAbortRow(panel, cuPage) {
-    return renderToggleRow(panel, {
-      // On the Computer Use page: under the Options heading renderCu draws.
-      section: cuPage ? "Options" : void 0,
-      sharedSection: !!cuPage,
+  // One setting, one spec, two pages: Community (its "Computer Use" section) and
+  // Computer Use (Options). Each page reads the switch afresh when it is drawn.
+  function renderCuEscapeAbortRow(sec) { return sec.toggle(cuEscapeAbortSpec()); }
+  function cuEscapeAbortSpec() {
+    return {
       title: "Escape stops Computer Use",
-      note: "Press Escape anywhere to stop Computer Use while Claude is working. X11, and Hyprland 0.55 and " +
-        "newer: Escape still reaches your apps. KDE Plasma (Wayland): while Claude is working Escape only " +
-        "stops Computer Use - it does not close Overview, menus or the launcher, cancel a window move or reach " +
-        "the app (Alt+Tab and the lock screen work as usual); if another global shortcut already uses Escape, " +
-        "the stop key is not enabled. sway: Escape still reaches your apps, unless the sway configuration has " +
-        "seat * keyboard_grouping none (then it is taken while Claude is working); an Escape binding in sway's default mode keeps the stop key off. GNOME and other desktops: not available - use Stop " +
-        "sharing or Stop. Off keeps Anthropic's behavior (on X11 Escape stops Computer Use and is taken while " +
-        "Claude is working; elsewhere only Escape in Claude's own window). Applies live, from the next Computer Use task.",
+      sentence: "Press Escape anywhere to stop Claude while it uses the computer.",
+      details: ["It applies from the next Computer Use task. What Escape does depends on the desktop:", { dl: [
+        ["X11, Hyprland 0.55 or newer", "Escape stops Claude and still reaches your apps."],
+        ["KDE Plasma (Wayland)", "While Claude is working, Escape only stops Computer Use. It does not close Overview, menus or the launcher, does not cancel a window move and does not reach the app. Alt+Tab and the lock screen work as usual. If another global shortcut already uses Escape, the stop key is not enabled."],
+        ["sway", "Escape still reaches your apps, unless your sway configuration has \"seat * keyboard_grouping none\"; then it is taken while Claude is working. An Escape binding in sway's default mode keeps the stop key off."],
+        ["GNOME and other desktops", "Not available. Use Stop sharing or Stop, or set your own key under Custom Shortcuts."],
+        ["Switched off", "Anthropic's behavior: on X11 Escape stops Computer Use and is taken while Claude is working; elsewhere Escape works only in Claude's own window."]
+      ] }],
       keywords: "abort cancel keyboard shortcut kglobalaccel xinput hyprland sway kde x11 wayland",
       ariaLabel: "Escape stops Computer Use",
       read: "cuEscRead",
       write: "cuEscSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // The downstream Windows build carries this page; its main side answers
       // "Linux only" and the row must not appear there.
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       // Opt-in: only an explicit true is on.
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - Escape stops Computer Use on supported desktops" : "off - Anthropic's Escape handling";
-      },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
@@ -3606,31 +4189,39 @@
           : "Escape handling is back to Anthropic's behavior";
       },
       errorPrefix: "Could not change the setting: "
-    });
+    };
   }
 
   // --- Code: Jira issue tracker ---------------------------------------------
   // Off by default. Every channel (cdb-jira-pref:*) belongs to
   // patches/community/add_feature_jira_tracker.nim; the token is write-only.
-  function renderJiraTrackerRow(panel) {
+  function renderJiraTrackerRow(sec) {
     if (!api || typeof api.jiraPrefRead !== "function" || typeof api.jiraPrefSet !== "function" ||
         typeof api.jiraPrefTest !== "function") return;
-    var row = renderToggleRow(panel, {
+    var busy = false, last = null;
+    var row = sec.toggle({
       title: "Jira issue tracker",
-      note: "Adds a Jira row to the sidebar (or press Ctrl+Shift+J): your Jira Cloud tickets as a list, status changes, and Send to agent, which starts a Code session in a folder you pick with the ticket in its first message. Needs your Jira Cloud site, Atlassian email and an API token, stored encrypted by the system keyring for this profile. Applies live.",
+      sentence: "Shows your Jira tickets in the sidebar and lets you hand one to a Code session.",
+      details: [
+        "Ctrl+Shift+J opens it too. You see your Jira Cloud tickets as a list, can change their status, and Send to agent starts a Code session in a folder you pick, with the ticket in its first message.",
+        "It needs your Jira Cloud site, your Atlassian email and an API token. The token is encrypted by the system keyring and belongs to this profile only.",
+        "Off means no Jira row and no requests to Jira."
+      ],
       keywords: "jira atlassian ticket issue jql transition status board agent api token keyring sidebar ctrl+shift+j",
       ariaLabel: "show the Jira issue tracker",
       read: "jiraPrefRead",
       write: "jiraPrefSet",
-      lockFile: "claude-desktop-extra.jsonc",
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) { return on ? "on - Jira row in the sidebar and Ctrl+Shift+J" : "off - no Jira row and no Jira requests"; },
+      // The form's read is newer than the switch's after a save.
+      state: function (on, res) {
+        var r = last || res;
+        return r.site && r.tokenSet ? "" : "not set up";
+      },
       writeArg: function (next) { return { enabled: next }; },
       toast: function (next) { return next ? "Jira tracker on" : "Jira tracker off"; },
       errorPrefix: "Could not change the Jira setting: "
     });
-    var main = row && row.host.querySelector(".cdbx-row-main");
-    if (!main) return row;
+    if (!row) return row;
     function input(type, max) {
       var i = el("input", "cdbx-input");
       i.type = type; i.maxLength = max; i.spellcheck = false;
@@ -3639,19 +4230,19 @@
     }
     function field(id, label, control, wide) {
       var box = el("div", "cdbx-jira-field" + (wide ? " cdbx-jira-wide" : ""));
-      var l = el("label", "cdbx-note", label);
+      var l = el("label", null, label);
       l.htmlFor = id; control.id = id;
       box.appendChild(l); box.appendChild(control);
       return box;
     }
-    function btn(text) { var b = el("button", "cdbx-btn", text); b.type = "button"; return b; }
+    function btn(text) { return button(text, "cdbx-btn"); }
     var site = input("url", 300), email = input("email", 254), token = input("password", 600);
     site.placeholder = "https://your-team.atlassian.net";
     var template = el("textarea", "cdbx-area");
     template.rows = 12; template.maxLength = 10000; template.spellcheck = false;
     var save = btn("Save site, email and token"), forget = btn("Forget token"), test = btn("Test connection");
     var saveTpl = btn("Save template"), resetTpl = btn("Reset template");
-    var state = el("div", "cdbx-state", "Loading...");
+    var state = el("div", "cdbx-jira-status", "Loading...");
     state.setAttribute("role", "status"); state.setAttribute("aria-live", "polite");
     var form = el("div", "cdbx-jira-form"), actions = el("div", "cdbx-jira-actions"), tplActions = el("div", "cdbx-jira-actions");
     [save, forget, test].forEach(function (n) { actions.appendChild(n); });
@@ -3718,11 +4309,22 @@
       });
       state.parentNode.insertBefore(checks, state.nextSibling);
     }
-    var rowNode = row.host.querySelector(".cdbx-row");
-    var aside = rowNode && rowNode.querySelector(".cdbx-row-aside");
-    var fold = makeCollapsible(rowNode, aside, "cdbx-jira-config", "Configure", "Hide");
-    (fold ? fold.body : main).appendChild(form);
-    var busy = false, last = null;
+    // The form stays folded behind its own button, before the switch.
+    var config = row.row.below(el("div", "cdbx-editor"));
+    config.id = "cdbx-jira-config";
+    config.hidden = true;
+    config.appendChild(form);
+    var open = button("Set up", "cdbx-btn", function () { setOpen(config.hidden); });
+    open.setAttribute("aria-controls", config.id);
+    row.row.aside.insertBefore(open, row.row.aside.firstChild);
+    function setOpen(on) {
+      config.hidden = !on;
+      var word = on ? "Hide" : last && last.site && last.tokenSet ? "Configure" : "Set up";
+      open.textContent = word;
+      open.setAttribute("aria-label", word + ": Jira issue tracker");
+      open.setAttribute("aria-expanded", String(on));
+    }
+    setOpen(false);
     function controls() {
       var keyring = !!(last && last.keyringOk), saved = !!(last && last.tokenSet), on = !!(last && last.enabled);
       site.disabled = busy; email.disabled = busy; token.disabled = busy || !keyring; save.disabled = busy;
@@ -3739,6 +4341,8 @@
         ? "The system keyring is not available (" + (res.keyringBackend || "unknown") + "), so a token cannot be stored. Start GNOME Keyring or KWallet and restart Claude."
         : res.tokenSet ? "Token saved, encrypted by the system keyring." : "No token saved.";
       controls();
+      setOpen(!config.hidden);
+      row.redraw();
     }
     function run(promise, done) {
       busy = true; controls();
@@ -3787,11 +4391,8 @@
         show(res); toast("Prompt template reset");
       });
     });
-    var toggle = row.host.querySelector(".cdbx-switch");
-    if (toggle) toggle.addEventListener("click", function () {
-      if (fold && toggle.getAttribute("aria-checked") !== "true" && (!last || !last.site || !last.tokenSet)) {
-        fold.setOpen(true);
-      }
+    row.toggle.addEventListener("click", function () {
+      if (!row.isOn() && (!last || !last.site || !last.tokenSet)) setOpen(true);
       setTimeout(function () { api.jiraPrefRead().then(show, function () {}); }, 300);
     });
     controls();
@@ -3806,20 +4407,26 @@
   // reads the switch and the remembered approvals on every ask, so it applies
   // live. Approvals are only ever added by the native dialog; this row can show
   // how many are remembered and forget them, never add one.
-  function renderSessionStartAlwaysAllowRow(panel) {
-    var row = renderToggleRow(panel, {
+  function renderSessionStartAlwaysAllowRow(sec) {
+    var count = el("p", null, "");
+    count.setAttribute("role", "status");
+    var forget = button("Forget remembered approvals", "cdbx-btn");
+    forget.disabled = true;
+    var canForget = !!api && typeof api.sessionStartAlwaysAllowForget === "function";
+    var row = sec.toggle({
       title: "Native dialog with 'Allow always' for starting other sessions",
-      note: "Asks with a system dialog (Deny, Allow once, Allow always) when Claude wants to start another Code session. Off (the default) keeps Anthropic's in-chat card, and turning it off forgets every remembered approval. Applies live.",
-      keywords: "native dialog asking project displayed local destination different folder asks separately permission mode nothing inside host environment preset cloud hidden minimized",
+      sentence: "Asks in a system dialog, with an Allow always choice, when Claude wants to start another Code session.",
+      caution: "Switching this off forgets every remembered approval.",
+      details: [
+        "The dialog offers Deny, Allow once and Allow always. Allow always is remembered for that project and its default destination only; another folder asks again.",
+        "Off keeps Anthropic's card in the chat. Switching it off also forgets every remembered approval."
+      ].concat(canForget ? [count, forget] : []),
+      keywords: "native dialog asking project displayed local destination different folder asks separately permission mode nothing inside host environment preset cloud hidden minimized approvals grants deny allow once",
       ariaLabel: "use a native dialog with Allow always for starting other sessions",
       read: "sessionStartAlwaysAllowRead",
       write: "sessionStartAlwaysAllowSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // Opt-in: only an explicit true is on.
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - native dialog with Allow always" : "off - Anthropic's in-chat card";
-      },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
@@ -3828,18 +4435,7 @@
       },
       errorPrefix: "Could not change the setting: "
     });
-    if (!row || typeof api.sessionStartAlwaysAllowForget !== "function") return row;
-    var rowNode = row.host.querySelector(".cdbx-row");
-    var main = rowNode && rowNode.querySelector(".cdbx-row-main");
-    var aside = rowNode && rowNode.querySelector(".cdbx-row-aside");
-    if (!main || !aside) return row;
-    var count = el("div", "cdbx-note", "");
-    count.setAttribute("role", "status");
-    main.appendChild(count);
-    var forget = el("button", "cdbx-btn", "Forget remembered approvals");
-    forget.type = "button";
-    forget.disabled = true;
-    aside.insertBefore(forget, aside.firstChild);
+    if (!row || !canForget) return row;
     function show(res) {
       if (failed(res)) { count.textContent = ""; forget.disabled = true; return; }
       var n = typeof res.grants === "number" ? res.grants : 0;
@@ -3850,8 +4446,7 @@
     function refresh() { api.sessionStartAlwaysAllowRead().then(show, function () { show({ ok: false }); }); }
     refresh();
     // The switch's own click handler writes; re-read the count after it settles.
-    var toggle = aside.querySelector(".cdbx-switch");
-    if (toggle) toggle.addEventListener("click", function () { setTimeout(refresh, 300); });
+    row.toggle.addEventListener("click", function () { setTimeout(refresh, 300); });
     forget.addEventListener("click", function () {
       forget.disabled = true;
       api.sessionStartAlwaysAllowForget().then(function (res) {
@@ -3859,7 +4454,7 @@
         show(res);
         toast("Remembered session-start approvals forgotten");
       }, function (err) {
-        toast("Could not forget the approvals: " + (err && err.message ? err.message : String(err)), true);
+        toast("Could not forget the approvals: " + errText(err), true);
         refresh();
       });
     });
@@ -3869,27 +4464,27 @@
   // --- Computer Use: ask before controlling an app --------------------------
   // On by default (main answers enabled unless the key is false). Main side:
   // cdb-cu-ask:* in js/extra_settings_main.js; the tool side js/cu_consent.js.
-  function renderCuAskRow(panel) {
-    return renderToggleRow(panel, {
-      section: "Options",
+  function renderCuAskRow(sec, panel, ctx) {
+    var CAUTION = "Off: screenshots show the whole screen.";
+    var row = sec.toggle({
       title: "Ask before Computer Use controls an app",
-      // Under the Options heading renderCu draws.
-      sharedSection: true,
-      note: "Claude names the apps it wants to use and you approve them in a card in the chat. Approved " +
-        "apps get full control (clicks and typing); clicks and typing on other apps are refused. Where this " +
-        "desktop can filter screenshots they show only the approved apps - the status above says what this " +
-        "session does. Off: every app can be controlled without asking. On KDE Plasma (Wayland) Claude always asks.",
+      sentence: "Claude asks you before it uses an app; when off, it can use every app without asking.",
+      caution: CAUTION,
+      details: [
+        "Claude names the apps it wants in a card in the chat. Approved apps get full control, clicks and typing; " +
+          "clicks and typing in other apps are refused.",
+        "Where the desktop can filter screenshots, they show only the approved apps; see This desktop above.",
+        "Off: every app can be controlled without asking, and screenshots show the whole screen.",
+        "KDE Plasma (Wayland) always asks, whatever this switch says."
+      ],
+      keywords: "approve consent permission card",
       ariaLabel: "ask before Computer Use controls an app",
       read: "cuAskRead",
       write: "cuAskSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // The downstream Windows build carries this page; its main side answers
       // "Linux only" and the row must not appear there.
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - Claude asks which apps it may control" : "off - every app can be controlled without asking";
-      },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
@@ -3898,31 +4493,34 @@
       },
       errorPrefix: "Could not change the setting: "
     });
+    if (row && ctx && typeof ctx.watch === "function") {
+      ctx.watch(function (st) {
+        row.row.setCaution(st.screenshots && st.screenshots.kwin === true
+          ? "KDE Plasma (Wayland) always asks, whatever this switch says." : CAUTION);
+      });
+    }
+    return row;
   }
 
   // --- Computer Use: read app controls through accessibility (#306) --------
-  function renderCuAxRow(panel) {
-    return renderToggleRow(panel, {
-      section: "Options",
+  function renderCuAxRow(sec) {
+    return sec.toggle({
       title: "Computer Use: read app controls (accessibility)",
-      // Under the Options heading renderCu draws.
-      sharedSection: true,
       badge: "Experimental",
-      note: "Lets Claude find and press buttons and fill fields through the desktop accessibility " +
-        "service instead of only screenshots. Works best with GTK, Qt, Firefox and LibreOffice apps; " +
-        "Electron and Chromium apps usually expose nothing. Turns the desktop accessibility service on " +
-        "during Computer Use sessions and restores it afterwards. Applies to new Computer Use sessions.",
+      sentence: "Lets Claude find buttons and fields by name instead of only from screenshots.",
+      details: [
+        "It works best with GTK, Qt, Firefox and LibreOffice apps; Electron and Chromium apps usually show nothing. " +
+          "It switches the desktop's accessibility service on while Claude works and restores it afterwards. " +
+          "It applies to new Computer Use sessions."
+      ],
+      keywords: "at-spi atspi a11y accessibility gtk qt firefox libreoffice tree",
       ariaLabel: "let Computer Use read app controls through the accessibility service",
       read: "cuAxRead",
       write: "cuAxSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // The downstream Windows build carries this page; its main side answers
       // "Linux only" and the row must not appear there.
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (res) { return res.enabled === true; },
-      describe: function (on) {
-        return on ? "on - for new Computer Use sessions" : "off - screenshots only";
-      },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
@@ -3937,19 +4535,17 @@
   // The one row here that is ON unless you say otherwise: the shortcut is how a
   // fresh install finds the themes at all, so an absent key means on and only an
   // explicit false takes it away.
-  function renderThemePickerRow(panel) {
-    return renderToggleRow(panel, {
+  function renderThemePickerRow(sec) {
+    return sec.toggle({
       title: "Theme picker",
-      note: "Press Ctrl+Shift+T to open a searchable gallery of themes and apply one with a click. While this is on, the shortcut opens the gallery instead of Anthropic's \"Reopen Closed Session\", which stays in the File menu on the Code tab. Applies live.",
+      sentence: "Press Ctrl+Shift+T to choose a theme from a gallery you can search.",
+      caution: "Takes Ctrl+Shift+T from Anthropic's Reopen Closed Session.",
+      details: ["While this is on, the key opens the gallery instead of Anthropic's Reopen Closed Session. That command stays in the File menu on the Code tab. It is on by default."],
       keywords: "shortcut hotkey gallery card palette",
       ariaLabel: "open the theme gallery with Ctrl+Shift+T",
       read: "pickerRead",
       write: "pickerSet",
-      lockFile: "claude-desktop-extra.jsonc",
       isOn: function (res) { return res.enabled !== false; },
-      describe: function (on) {
-        return on ? "on - Ctrl+Shift+T opens the gallery" : "off - Ctrl+Shift+T is left to Claude";
-      },
       writeArg: function (next) { return next; },
       toast: function (next) {
         return next
@@ -3960,330 +4556,62 @@
     });
   }
 
-  function renderCustomShortcutsRow(panel) {
-    return renderToggleRow(panel, {
-      title: "Custom shortcuts",
-      note: "Assign custom keyboard shortcuts for Voice mode, New voice chat, Read Aloud, Send now on queued messages, Cancel Quick write, and Stop Computer Use. Configure bindings in Settings > Extra > Custom Shortcuts. Off and unbound by default; applies live.",
+  function renderCustomShortcutsRow(sec) {
+    return sec.toggle(customShortcutsSpec({
+      sentence: "Lets you use your own keys for voice, Read aloud, Send now and stopping Claude.",
+      details: [
+        "The actions are Voice mode, New voice chat, Read aloud, Send now on queued messages, Cancel Quick write and Stop Computer Use. No key is set until you choose one.",
+        "Choose the keys in Settings > Extra > Custom Shortcuts."
+      ],
       links: [{ text: "Settings > Extra > Custom Shortcuts", kind: "shortcuts" }],
-      keywords: "hotkey keybind voice mode speech tts read aloud dictate send now queue queued cancel quick write stop computer use escape shortcut",
-      ariaLabel: "enable custom keyboard shortcuts",
-      read: "customShortcutsRead",
-      write: "customShortcutsSet",
-      lockFile: "claude-desktop-extra.jsonc",
-      isOn: function (res) { return res.enabled === true; },
-      describe: function (on, res) {
-        var bound = res && typeof res.boundCount === "number" ? res.boundCount : 0;
-        if (!bound) {
-          return on
-            ? "on - no shortcut keys assigned yet (Settings > Extra > Custom Shortcuts)"
-            : "off - no shortcut keys assigned yet (Settings > Extra > Custom Shortcuts)";
-        }
-        var what = bound + " shortcut" + (bound === 1 ? "" : "s") + " assigned";
-        return on ? "on - " + what : "off - " + what;
-      },
-      writeArg: function (next) { return next; },
-      toast: function (next) {
-        return next
-          ? "Custom shortcuts on - configured keys are active now"
-          : "Custom shortcuts off - configured keys stay saved but inactive";
-      },
-      errorPrefix: "Could not change custom shortcuts: "
-    });
+      keywords: "hotkey keybind voice mode speech tts read aloud dictate send now queue queued cancel quick write stop computer use escape shortcut"
+    }));
   }
 
-  // --- the theme overlay row ------------------------------------------------
-  // `themeOverlay` merges one theme's tokens over whatever theme is active; the
-  // matugen/pywal recipes drive it. Without this row the grid shows the picked
-  // theme as active while something else recolors the app and the only way out
-  // is the config file. Active: name + Turn off. Inactive with candidates
-  // (user/generator themes, hidden ones first): a select + Apply. Inactive with
-  // nothing to pick: no row. The bridge half is newer than the page's first
-  // release, so a preload without the three calls means no row, not an error.
-  function renderOverlayRow(panel, before, onChange) {
-    if (!api || typeof api.themesOverlay !== "function" ||
-        typeof api.themesOverlays !== "function" || typeof api.themesSetOverlay !== "function") return;
-
-    var head = el("div", "cdbx-sec-h cdbx-hide");
-    head.appendChild(el("span", "cdbx-sec-t", "Overlay"));
-    var host = el("div", "cdbx-list cdbx-hide");
-    panel.insertBefore(head, before);
-    panel.insertBefore(host, before);
-
-    var state = { overlay: null, entries: [] };
-
-    function labelOf(name) {
-      for (var i = 0; i < state.entries.length; i++) {
-        if (state.entries[i].name === name) return state.entries[i].displayName || name;
-      }
-      return name;
-    }
-
-    function fetchState() {
-      return Promise.all([api.themesOverlay(), api.themesOverlays()]).then(function (res) {
-        var o = res[0], l = res[1];
-        state.overlay = (!failed(o) && o.overlay) ? String(o.overlay) : null;
-        state.entries = (!failed(l) && Array.isArray(l.entries)) ? l.entries : [];
-      }, function () {
-        state.overlay = null;
-        state.entries = [];
-      });
-    }
-
-    function draw() {
-      clear(host);
-      var show = !!state.overlay || state.entries.length > 0;
-      head.classList.toggle("cdbx-hide", !show);
-      host.classList.toggle("cdbx-hide", !show);
-      if (onChange) onChange(state.overlay, state.overlay ? labelOf(state.overlay) : "");
-      if (!show) return;
-
-      var node = el("div", "cdbx-row cdbx-overlay-row");
-      var main = el("div", "cdbx-row-main");
-      var aside = el("div", "cdbx-row-aside");
-      node.appendChild(main);
-      node.appendChild(aside);
-      host.appendChild(node);
-
-      function busy(on) {
-        var controls = aside.querySelectorAll("button,select");
-        for (var i = 0; i < controls.length; i++) controls[i].disabled = on;
-      }
-      function set(name) {
-        busy(true);
-        api.themesSetOverlay(name).then(function (r) {
-          if (failed(r)) {
-            busy(false);
-            toast("Could not change the overlay: " + reason(r), true);
-            return;
-          }
-          fetchState().then(function () {
-            draw();
-            var where = r.saved || "the config file";
-            toast(state.overlay ? "Overlay " + labelOf(state.overlay) + " on - saved to " + where
-                                : "Overlay off - saved to " + where);
-          });
-        }, function (err) {
-          busy(false);
-          toast("Could not change the overlay: " + (err && err.message ? err.message : String(err)), true);
-        });
-      }
-
-      if (state.overlay) {
-        main.appendChild(el("div", "cdbx-id", "Overlay: " + labelOf(state.overlay)));
-        main.appendChild(el("div", "cdbx-note",
-          "Merges its colors over every theme you pick, so the active theme below is not quite what is on screen."));
-        main.appendChild(el("div", "cdbx-state", "set as themeOverlay in the config file"));
-        var off = el("button", "cdbx-btn", "Turn off");
-        off.type = "button";
-        off.addEventListener("click", function () { set(""); });
-        aside.appendChild(off);
-        return;
-      }
-
-      main.appendChild(el("div", "cdbx-id", "Overlay"));
-      main.appendChild(el("div", "cdbx-note",
-        "Merge a generated theme's colors over whatever theme you pick - the way a wallpaper-driven " +
-        "palette (matugen, pywal, wallust) follows the theme you like."));
-      main.appendChild(el("div", "cdbx-state", "off"));
-      var select = el("select", "cdbx-select");
-      select.setAttribute("aria-label", "theme to merge over the active theme");
-      var none = el("option", null, "none");
-      none.value = "";
-      select.appendChild(none);
-      state.entries.forEach(function (e) {
-        var opt = el("option", null, e.displayName || e.name);
-        opt.value = e.name;
-        select.appendChild(opt);
-      });
-      var go = el("button", "cdbx-btn", "Apply");
-      go.type = "button";
-      go.disabled = true;
-      select.addEventListener("change", function () { go.disabled = !select.value; });
-      go.addEventListener("click", function () { if (select.value) set(select.value); });
-      aside.appendChild(select);
-      aside.appendChild(go);
-    }
-
-    fetchState().then(draw);
-  }
-
-  // --- the theme backdrop row -----------------------------------------------
-  // `activeBackdrop` chooses the animated SVG backdrop + frosted glass behind
-  // Chat, Cowork and Code: "" (follow active theme's paired scene), "off"
-  // (solid surfaces), or any scene id from the 27-scene library.
-  function renderBackdropRow(panel, before) {
-    if (!api || typeof api.themesBackdrop !== "function" ||
-        typeof api.themesBackdrops !== "function" || typeof api.themesSetBackdrop !== "function") return null;
-
-    var head = el("div", "cdbx-sec-h cdbx-hide");
-    head.appendChild(el("span", "cdbx-sec-t", "Backdrop"));
-    var host = el("div", "cdbx-list cdbx-hide");
-    panel.insertBefore(head, before);
-    panel.insertBefore(host, before);
-
-    var state = { backdrop: "", effective: null, entries: [] };
-
-    function entryOf(id) {
-      for (var i = 0; i < state.entries.length; i++) {
-        if (state.entries[i].id === id) return state.entries[i];
-      }
-      return null;
-    }
-
-    function fetchState() {
-      return Promise.all([api.themesBackdrop(), api.themesBackdrops()]).then(function (res) {
-        var b = res[0], l = res[1];
-        state.backdrop = (!failed(b) && typeof b.backdrop === "string") ? b.backdrop : "";
-        state.effective = (!failed(b) && b.effective) ? String(b.effective) : null;
-        state.entries = (!failed(l) && Array.isArray(l.entries)) ? l.entries : [];
-      }, function () {
-        state.backdrop = "";
-        state.effective = null;
-        state.entries = [];
-      });
-    }
-
-    function draw() {
-      clear(host);
-      var show = state.entries.length > 0;
-      head.classList.toggle("cdbx-hide", !show);
-      host.classList.toggle("cdbx-hide", !show);
-      if (!show) return;
-
-      var node = el("div", "cdbx-row cdbx-backdrop-row");
-      var main = el("div", "cdbx-row-main");
-      var aside = el("div", "cdbx-row-aside");
-      node.appendChild(main);
-      node.appendChild(aside);
-      host.appendChild(node);
-
-      var eff = state.effective ? entryOf(state.effective) : null;
-      var titleText = state.backdrop === "off"
-        ? "Animated backdrop: Off"
-        : state.backdrop
-          ? "Animated backdrop: " + ((eff && eff.displayName) || state.backdrop)
-          : "Animated backdrop" + (eff ? " (" + eff.displayName + ")" : "");
-      main.appendChild(el("div", "cdbx-id", titleText));
-      main.appendChild(el("div", "cdbx-note",
-        eff && eff.blurb
-          ? eff.blurb + " — animated SVG backdrop and frosted glass across Chat, Cowork and Code."
-          : "Animated SVG backdrop and frosted glass behind Chat, Cowork and Code. Follow the active theme's paired scene, pick any scene over your current palette, or turn backdrops off for solid surfaces."));
-      var stateDesc = state.backdrop === "off"
-        ? "off - solid surfaces"
-        : state.backdrop
-          ? "pinned to " + ((eff && eff.displayName) || state.backdrop)
-          : (eff ? "following active theme (" + eff.displayName + ")" : "following active theme (no scene paired)");
-      main.appendChild(el("div", "cdbx-state", stateDesc));
-
-      var select = el("select", "cdbx-select");
-      select.setAttribute("aria-label", "animated backdrop scene");
-      var follow = el("option", null, "Follow theme");
-      follow.value = "";
-      select.appendChild(follow);
-      var off = el("option", null, "Off (solid surfaces)");
-      off.value = "off";
-      select.appendChild(off);
-
-      var linuxGroup = el("optgroup");
-      linuxGroup.label = "Linux Scenes";
-      var scenesGroup = el("optgroup");
-      scenesGroup.label = "Animated Scenes";
-      var gamingGroup = el("optgroup");
-      gamingGroup.label = "Gaming Scenes";
-      state.entries.forEach(function (e) {
-        var opt = el("option", null, e.displayName || e.id);
-        opt.value = e.id;
-        if (e.category === "linux") linuxGroup.appendChild(opt);
-        else if (e.category === "gaming") gamingGroup.appendChild(opt);
-        else scenesGroup.appendChild(opt);
-      });
-      if (linuxGroup.children.length) select.appendChild(linuxGroup);
-      if (scenesGroup.children.length) select.appendChild(scenesGroup);
-      if (gamingGroup.children.length) select.appendChild(gamingGroup);
-      select.value = state.backdrop || "";
-
-      select.addEventListener("change", function () {
-        var val = select.value;
-        select.disabled = true;
-        api.themesSetBackdrop(val).then(function (r) {
-          if (failed(r)) {
-            select.disabled = false;
-            toast("Could not change the backdrop: " + reason(r), true);
-            return;
-          }
-          fetchState().then(function () {
-            draw();
-            var where = r.saved || "the config file";
-            var chosen = state.effective ? entryOf(state.effective) : null;
-            var msg = state.backdrop === "off"
-              ? "Backdrop off - saved to " + where
-              : state.backdrop
-                ? "Backdrop " + ((chosen && chosen.displayName) || state.backdrop) + " - saved to " + where
-                : "Backdrop follows theme - saved to " + where;
-            toast(msg);
-          });
-        }, function (err) {
-          select.disabled = false;
-          toast("Could not change the backdrop: " + (err && err.message ? err.message : String(err)), true);
-        });
-      });
-      aside.appendChild(select);
-    }
-
-    fetchState().then(draw);
-    return { refresh: function () { fetchState().then(draw); } };
-  }
-
-  function renderTransparentChatComposerRow(panel) {
-    return renderToggleRow(panel, {
-      section: "Message input appearance",
+  function renderTransparentChatComposerRow(sec) {
+    return sec.toggle({
       title: "Frosted message input",
-      note: "Replace the solid strip with a rounded frosted input panel. Applies live, with themes on or off. Approval cards keep their backgrounds. Scrolling text may show behind surrounding controls.",
+      sentence: "Gives the message box a rounded, frosted look instead of the solid strip.",
+      details: ["Works with themes on or off. Approval cards keep their backgrounds. Text that scrolls by may show behind the controls around the box."],
       keywords: "composer chat bar blur glass translucent footer strip",
       ariaLabel: "Frosted message input",
       read: "transparentChatComposerRead", write: "transparentChatComposerSet",
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (r) { return r.enabled === true; },
       writeArg: function (on) { return on; },
-      describe: function (on) { return on ? "on - rounded frosted input panel" : "off - original message input appearance"; },
-      lockFile: "claude-desktop-extra.jsonc",
       errorPrefix: "Could not change message input appearance: ",
       toast: function (on) { return on ? "Frosted message input enabled" : "Original message input appearance restored"; }
     });
   }
 
-  function renderFrostedReplyFieldRow(panel) {
-    return renderToggleRow(panel, {
-      section: "Message input appearance",
-      sharedSection: true,
+  function renderFrostedReplyFieldRow(sec) {
+    return sec.toggle({
       title: "Frost only the input field",
-      note: "Keep frost inside the rounded input field instead of the larger panel. Requires Frosted message input. Applies live; off uses the rounded outer panel.",
+      sentence: "Keeps the frosted look inside the input field instead of the larger panel around it.",
+      tags: ["Needs Frosted message input"],
+      details: ["It has an effect only while Frosted message input is on. Off uses the rounded outer panel."],
       keywords: "composer chat bar blur glass translucent footer strip",
       ariaLabel: "Frost only the input field",
       read: "frostedReplyFieldRead", write: "frostedReplyFieldSet",
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (r) { return r.enabled === true; },
       writeArg: function (on) { return on; },
-      describe: function (on) { return on ? "on - compact input-field frost" : "off - outer-panel frost"; },
-      lockFile: "claude-desktop-extra.jsonc",
       errorPrefix: "Could not change frost placement: ",
       toast: function (on) { return on ? "Input-field frost enabled" : "Outer-panel frost restored"; }
     });
   }
 
-  function renderSidebarSessionsRow(panel) {
-    return renderToggleRow(panel, {
+  function renderSidebarSessionsRow(sec) {
+    return sec.toggle({
       title: "Sessions in the sidebar",
-      note: "Add a Sessions row under Search in the Chat and Code tab sidebars (manageable in Edit sidebar and More). " +
-        "Opens the full list with Active and Archived tabs. Applies live.",
+      sentence: "Adds a Sessions row to the sidebar that opens the full list, archived sessions included.",
+      details: ["The row is under Search in the sidebars of the Chat and Code tabs. You can move or hide it in Edit sidebar and More. The list has an Active and an Archived tab."],
       keywords: "sessions archived archive list view all history sidebar nav chat recents",
       ariaLabel: "Sessions in the sidebar",
       read: "sidebarSessionsRead", write: "sidebarSessionsSet",
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (r) { return r.enabled === true; },
       writeArg: function (on) { return on; },
-      describe: function (on) { return on ? "on - Sessions row in the sidebar" : "off - upstream sidebar"; },
-      lockFile: "claude-desktop-extra.jsonc",
       errorPrefix: "Could not change the Sessions row: ",
       toast: function (on) { return on ? "Sessions row added to the sidebar" : "Sessions row removed"; }
     });
@@ -4292,45 +4620,39 @@
   // System section in the Code side panel, with its temperature unit. Main
   // side: cdb-system-info:* in js/extra_settings_main.js; the page script in
   // js/system_info_page.js reads both on every page load, so they apply live.
-  function renderSystemInfoRow(panel) {
-    var row = renderToggleRow(panel, {
+  function renderSystemInfoRow(sec) {
+    var row = sec.toggle({
       title: "System info in the side panel",
-      note: "Add a System section with CPU, memory and disk use under Changes in a local Code session's side panel. " +
-        "Show more adds use per thread, load, CPU temperature, swap and disk size. Applies live.",
+      sentence: "Shows CPU, memory and disk use in the side panel of a Code session on this computer.",
+      details: ["The System section is under Changes. Show more adds use per thread, load, CPU temperature, swap and disk size."],
       keywords: "system cpu memory ram disk storage space usage load temperature swap monitor side panel rail",
       ariaLabel: "System info in the side panel",
       read: "systemInfoRead", write: "systemInfoSet",
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (r) { return r.enabled === true; },
       writeArg: function (on) { return on; },
-      describe: function (on) { return on ? "on - System section in the side panel" : "off - upstream side panel"; },
-      lockFile: "claude-desktop-extra.jsonc",
       errorPrefix: "Could not change System info: ",
       toast: function (on) { return on ? "System section added to the side panel" : "System section removed"; }
     });
     if (!row || typeof api.systemInfoUnitRead !== "function" || typeof api.systemInfoUnitSet !== "function") return row;
 
-    var node = el("div", "cdbx-row"), main = el("div", "cdbx-row-main"), aside = el("div", "cdbx-row-aside");
-    main.appendChild(el("div", "cdbx-id", "Temperature unit"));
-    main.appendChild(el("div", "cdbx-note", "Unit of the CPU temperature in the System section's details. Applies live."));
-    var state = el("div", "cdbx-state", "Loading...");
-    main.appendChild(state);
-    var select = el("select", "cdbx-select");
-    select.setAttribute("aria-label", "Temperature unit");
-    [["F", "Fahrenheit (\u00b0F)"], ["C", "Celsius (\u00b0C)"]].forEach(function (pair) {
-      var option = el("option", "", pair[1]); option.value = pair[0]; select.appendChild(option);
+    var unit = sec.row({
+      title: "Temperature unit",
+      sentence: "The unit of the CPU temperature in System info.",
+      details: ["The temperature is shown after Show more."],
+      keywords: "temperature unit fahrenheit celsius degrees cpu system info"
     });
+    var select = unit.control(selectBox("Temperature unit",
+      [{ value: "F", text: "Fahrenheit (\u00b0F)" }, { value: "C", text: "Celsius (\u00b0C)" }], "F"));
     select.disabled = true;
-    aside.appendChild(select);
-    node.appendChild(main); node.appendChild(aside);
-    row.host.appendChild(node);
-
-    function describe(unit) { return unit === "C" ? "Celsius" : "Fahrenheit (default)"; }
     api.systemInfoUnitRead().then(function (res) {
-      if (failed(res)) { state.textContent = "Unavailable: " + reason(res); return; }
+      if (failed(res)) {
+        if (/Linux only/.test(reason(res))) unit.show(false);
+        else unit.setState("Unavailable: " + reason(res));
+        return;
+      }
       select.value = res.unit === "C" ? "C" : "F";
-      if (res.lockedByJsonc) { state.textContent = describe(select.value) + " - set in claude-desktop-extra.jsonc"; return; }
-      state.textContent = describe(select.value);
+      if (res.lockedByJsonc) { unit.lock(true); return; }
       select.disabled = false;
       select.addEventListener("change", function () {
         var next = select.value === "C" ? "C" : "F";
@@ -4343,239 +4665,290 @@
         api.systemInfoUnitSet(next).then(function (r) {
           if (failed(r)) { fail(reason(r)); return; }
           select.disabled = false;
-          state.textContent = describe(next);
           toast(next === "C" ? "Temperature in Celsius" : "Temperature in Fahrenheit");
-        }, function (err) { fail(err && err.message ? err.message : String(err)); });
+        }, function (err) { fail(errText(err)); });
       });
-    }, function (err) { state.textContent = "Unavailable: " + (err && err.message ? err.message : String(err)); });
+    }, function (err) { unit.setState("Unavailable: " + errText(err)); });
     return row;
   }
 
-  function renderGithubAlertsRow(panel) {
-    return renderToggleRow(panel, {
-      section: "Chat appearance",
+  function renderGithubAlertsRow(sec) {
+    return sec.toggle({
       title: "GitHub alert callouts",
-      note: "Render markdown alerts (a blockquote opening with [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or " +
-        "[!CAUTION]) as coloured callouts with a label instead of the literal marker. Applies live to open chats.",
+      sentence: "Shows notes and warnings written in GitHub style as colored boxes.",
+      details: ["It covers quotes that start with [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION]. Without it you see the marker as plain text. Open chats change at once."],
       keywords: "markdown alert note tip warning caution callout blockquote github admonition",
       ariaLabel: "GitHub alert callouts",
       read: "githubAlertsRead", write: "githubAlertsSet",
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (r) { return r.enabled === true; },
       writeArg: function (on) { return on; },
-      describe: function (on) { return on ? "on - alerts render as callouts" : "off - alert markers stay literal text"; },
-      lockFile: "claude-desktop-extra.jsonc",
       errorPrefix: "Could not change alert rendering: ",
       toast: function (on) { return on ? "GitHub alert callouts enabled" : "Alert rendering restored"; }
     });
   }
 
-  function renderGithubAlertIconsRow(panel) {
-    return renderToggleRow(panel, {
-      section: "Chat appearance",
-      sharedSection: true,
+  function renderGithubAlertIconsRow(sec) {
+    return sec.toggle({
       title: "Alert icons",
-      note: "Show a small icon before the label of every callout. Off by default: the accent bar and the label " +
-        "highlight the alert on their own. Requires GitHub alert callouts. Applies live.",
+      sentence: "Adds a small icon before the label of each colored box.",
+      tags: ["Needs GitHub alert callouts"],
+      details: ["Off shows the colored bar and the label only."],
       keywords: "markdown alert callout icon glyph label",
       ariaLabel: "Alert icons",
       read: "githubAlertIconsRead", write: "githubAlertIconsSet",
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
       isOn: function (r) { return r.enabled === true; },
       writeArg: function (on) { return on; },
-      describe: function (on) { return on ? "on - icon before each label" : "off - label only"; },
-      lockFile: "claude-desktop-extra.jsonc",
       errorPrefix: "Could not change alert icons: ",
       toast: function (on) { return on ? "Alert icons enabled" : "Alert icons off"; }
     });
   }
 
-  function renderThemes(panel, target) {
-    clear(panel);
-    panel.appendChild(el("div", "cdbx-h1", "Themes"));
-    panel.appendChild(el("div", "cdbx-sub",
-      "Every theme this build knows about: built-ins, the bundled community palettes and your own. " +
-      "Colors apply live in every window; a theme's custom spinner shape needs a restart."));
+  // The first card of the gallery: no theme of ours, so Anthropic's own look.
+  // Same entry, name and "" as the Ctrl+Shift+T gallery (js/theme_picker_page.html).
+  var STOCK_THEME = { name: "", displayName: "Claude default",
+    light: ["#faf9f5", "#141413", "#d97757"], dark: ["#262624", "#faf9f5", "#d97757"],
+    sub: "Anthropic's own look, without a theme.",
+    words: "claude default stock none original anthropic reset off no theme" };
 
-    renderTransparentChatComposerRow(panel);
-    renderFrostedReplyFieldRow(panel);
-    if (target && target.rowTitle) flashRowByTitle(panel, target.rowTitle);
-
-    var status = el("div", "cdbx-empty", "Loading themes...");
-    panel.appendChild(status);
-
-    api.themesList().then(function (result) {
-      if (failed(result)) {
-        status.className = "cdbx-error";
-        status.textContent = "Themes are unavailable: " + reason(result);
-        return;
-      }
-      status.remove();
-
-      var search = el("input", "cdbx-search");
-      search.type = "search";
-      search.placeholder = "Filter " + result.entries.length + " themes";
-      panel.appendChild(search);
-      if (!(target && target.rowTitle)) focusFilter(search);
-
-      var host = el("div", "cdbx-sections");
-      panel.appendChild(host);
-
-      // The backdrop and overlay rows sit above the filter.
-      var backdropCtrl = renderBackdropRow(panel, search);
-      var overlayName = null;
-      renderOverlayRow(panel, search, function (name) {
-        if (name === overlayName) return;
-        overlayName = name;
-        if (typeof draw === "function") draw(search.value);
-      });
-
-      // The file a click here writes to. Which of the two it is depends on what
-      // exists on disk, so it comes from the main process and the link follows
-      // it - and an apply reports the file it really wrote, which wins.
-      var savePath = result.savePath || result.configPath;
-      var saveRow = null;
-      function drawSaveRow() {
-        var row = savePath ? pathRow("Your choice is saved to", savePath, cfgLocation(savePath)) : null;
-        if (saveRow && row) panel.replaceChild(row, saveRow);
-        else if (row) panel.appendChild(row);
-        saveRow = row;
-      }
-      drawSaveRow();
-
-      var active = result.active || null;
-
-      function card(entry) {
-        var node = el("button", "cdbx-card" + (entry.name === active ? " cdbx-on" : ""));
-        node.type = "button";
-
-        var dots = el("div", "cdbx-dots");
-        (entry.light || []).forEach(function (color) {
-          var dot = el("span", "cdbx-dot");
-          dot.style.background = color;
-          dots.appendChild(dot);
-        });
-        if ((entry.light || []).length && (entry.dark || []).length) {
-          dots.appendChild(el("span", "cdbx-dots-sep"));
+  // `activeBackdrop` chooses the animated scene and frosted glass behind Chat,
+  // Cowork and Code: "" (the active theme's own scene), "off" (solid surfaces) or
+  // a scene id. `themeOverlay` merges one theme's tokens over whatever theme is
+  // active; the matugen/pywal recipes drive it. Both are a select that applies on
+  // change. `io`: { get: () -> { value, options, state, details } | null (no row),
+  // set(value) -> the bridge's answer, said(value, state) -> toast, error, done(r) }.
+  function themeSelectRow(section, spec, io) {
+    var row = section.row(spec), now = { value: "" };
+    row.show(false);
+    function draw(saved) {
+      return io.get(saved).then(function (s) {
+        clear(row.aside);
+        row.show(!!s);
+        now = s || { value: "" };
+        if (s) {
+          row.setState(s.state);
+          row.setDetails((s.details || []).concat(spec.details));
+          row.control(selectBox(spec.title, s.options, s.value, function (value, box) {
+            box.disabled = true;
+            function broke(why) {
+              box.disabled = false;
+              box.value = now.value;
+              toast(io.error + why, true);
+            }
+            io.set(value).then(function (r) {
+              if (failed(r)) { broke(reason(r)); return; }
+              draw(value).then(function () {
+                // The new select takes over the focus of the one that was used.
+                var next = row.aside.querySelector("select");
+                if (next && document.activeElement === document.body) next.focus({ preventScroll: true });
+                toast(io.said(value, now) + " - saved to " + (r.saved || "the config file"));
+                io.done(r);
+              });
+            }, function (err) { broke(errText(err)); });
+          }));
         }
-        (entry.dark || []).forEach(function (color) {
-          var dot = el("span", "cdbx-dot");
-          dot.style.background = color;
-          dots.appendChild(dot);
-        });
-        node.appendChild(dots);
-        node.appendChild(el("div", "cdbx-cardname", entry.displayName));
-        node.appendChild(el("div", "cdbx-badge",
-          entry.source + (entry.name === active ? (overlayName ? " - active + overlay" : " - active") : "")));
+        io.drawn(now);
+      });
+    }
+    draw();
+    return { value: function () { return now.value; }, refresh: function () { return draw(); } };
+  }
 
-        node.addEventListener("click", function () {
-          api.themesApply(entry.name).then(function (res) {
-            if (failed(res)) {
-              toast("Could not apply " + entry.displayName + ": " + reason(res), true);
-              return;
-            }
-            active = entry.name;
-            draw(search.value);
-            if (backdropCtrl && typeof backdropCtrl.refresh === "function") backdropCtrl.refresh();
-            // The engine reports the file it actually wrote; if that is not the
-            // one we predicted, the row follows it rather than staying wrong.
-            if (res.saved && res.saved !== savePath) {
-              savePath = res.saved;
-              drawSaveRow();
-            }
-            toast("Applied " + entry.displayName + " - saved to " + (res.saved || "the config file"));
-          }, function (err) {
-            toast("Could not apply " + entry.displayName + ": " + (err && err.message ? err.message : String(err)), true);
-          });
-        });
-        return node;
-      }
-
-      // One pass per keystroke: bucket the matching entries, then render the
-      // sections that have any. The filter searches every section at once and a
-      // section whose matches are all filtered out disappears with its heading.
-      function draw(filter) {
-        clear(host);
-        var needle = (filter || "").trim().toLowerCase();
-        var buckets = {};
-        var shown = 0;
-        result.entries.forEach(function (entry) {
-          var catMatch =
-            entry.category === "linux" && "linux distro distros".indexOf(needle) >= 0;
-          if (needle &&
-              (entry.displayName || "").toLowerCase().indexOf(needle) < 0 &&
-              (entry.name || "").toLowerCase().indexOf(needle) < 0 &&
-              (entry.category || "").toLowerCase().indexOf(needle) < 0 &&
-              !catMatch &&
-              (entry.backdrop || "").toLowerCase().indexOf(needle) < 0 &&
-              (entry.blurb || "").toLowerCase().indexOf(needle) < 0) return;
-          var key = themeBucket(entry);
-          if (!buckets[key]) buckets[key] = [];
-          buckets[key].push(entry);
-          shown++;
-        });
-
-        THEME_SECTIONS.forEach(function (section) {
-          var list = buckets[section.key];
-          if (!list || !list.length) return;
-          list.sort(function (a, b) {
-            var an = themeName(a), bn = themeName(b);
-            return an < bn ? -1 : an > bn ? 1 : 0;
-          });
-          var head = el("div", "cdbx-sec-h");
-          head.appendChild(el("span", "cdbx-sec-t", section.label));
-          head.appendChild(el("span", "cdbx-sec-n", String(list.length)));
-          host.appendChild(head);
-          var grid = el("div", "cdbx-grid");
-          list.forEach(function (entry) { grid.appendChild(card(entry)); });
-          host.appendChild(grid);
-        });
-
-        if (!shown) host.appendChild(el("div", "cdbx-empty", "No theme matches that filter."));
-      }
-
-      search.addEventListener("input", function () { draw(search.value); });
-      var initFilter = (target && target.filter) ? String(target.filter) : "";
-      if (initFilter) search.value = initFilter;
-      draw(initFilter);
-      if (target && target.rowTitle) {
-        setTimeout(function () { flashRowByTitle(panel, target.rowTitle); }, 0);
-      }
-    }, function (err) {
-      status.className = "cdbx-error";
-      status.textContent = "Themes are unavailable: " + (err && err.message ? err.message : String(err));
+  function themeBackdropRow(section, on) {
+    if (typeof api.themesBackdrop !== "function" || typeof api.themesBackdrops !== "function" ||
+        typeof api.themesSetBackdrop !== "function") return null;
+    var GROUPS = { linux: "Linux scenes", gaming: "Gaming scenes" };
+    return themeSelectRow(section, {
+      title: "Animated backdrop",
+      sentence: "Shows a moving scene behind Chat, Cowork and Code.",
+      keywords: "scene svg frosted glass animation wallpaper",
+      details: [
+        "Follow theme uses the scene that belongs to the theme you picked; many themes have none.",
+        "You can also pick any scene for your current colors, or turn backdrops off for solid surfaces. The surfaces in front of a scene are frosted glass."
+      ]
+    }, {
+      get: function () {
+        return Promise.all([api.themesBackdrop(), api.themesBackdrops()]).then(function (res) {
+          var b = failed(res[0]) ? {} : res[0], list = !failed(res[1]) && Array.isArray(res[1].entries) ? res[1].entries : [];
+          if (!list.length) return null;
+          var value = typeof b.backdrop === "string" ? b.backdrop : "";
+          var scene = list.filter(function (e) { return e.id === b.effective; })[0];
+          var order = ["linux", "", "gaming"];
+          function group(e) { return GROUPS[e.category] ? e.category : ""; }
+          return {
+            value: value,
+            state: !value && scene ? scene.displayName || scene.id : "",
+            details: scene && scene.blurb ? [scene.blurb] : [],
+            options: [{ value: "", text: "Follow theme" }, { value: "off", text: "Off (solid surfaces)" }].concat(
+              list.slice().sort(function (x, y) { return order.indexOf(group(x)) - order.indexOf(group(y)); }).map(function (e) {
+                return { value: e.id, text: e.displayName || e.id, group: GROUPS[e.category] || "Animated scenes" };
+              }))
+          };
+        }).then(null, function () { return null; });
+      },
+      set: function (value) { return api.themesSetBackdrop(value); },
+      said: function (value, s) {
+        if (value === "off") return "Backdrop off";
+        if (!value) return "Backdrop follows the theme";
+        return "Backdrop " + s.options.filter(function (o) { return o.value === value; }).map(function (o) { return o.text; }).concat(value)[0];
+      },
+      error: "Could not change the backdrop: ",
+      drawn: on.drawn, done: on.done
     });
   }
 
-  // --- community features panel --------------------------------------------
-  // Only our own switches live here, and all but the two window modes apply
-  // live - which is why this panel has no standing restart notice, only the
-  // per-row "Restart now" each restart row shows while the running app and the
-  // saved setting disagree. Anthropic's own flags, which always need a restart,
-  // are a nav entry of their own and carry a permanent notice.
-  //
-  // "Applies live" was verified per row, not assumed - each live row's note says
-  // so, and this is where each one gets it from:
-  //   * theme picker - the hotkey re-reads the config file on every press.
-  //   * tray icon - the set handler re-runs upstream's crash-contained tray
-  //     update (globalThis.__cdbTrayRefresh), which re-asks the patched selector.
-  //
-  // The two exceptions are the Window rows, and they are exceptions in the
-  // other direction, verified just as concretely: frame, controls overlay and
-  // native titlebar are all BrowserWindow constructor options, and Electron 44
-  // has no live setter for any of them - setHasShadow(false) works, but
-  // setTitleBarOverlay(false) throws and setFrame does not exist. So those two
-  // notes and toasts say "after a restart", and each row's "Restart now"
-  // appears for exactly as long as that restart is still owed. The same goes for
-  // the transparent window, the transcript limits and the non-Anthropic models
-  // rows, which are read once at startup.
+  function themeOverlayRow(section, on) {
+    if (typeof api.themesOverlay !== "function" || typeof api.themesOverlays !== "function" ||
+        typeof api.themesSetOverlay !== "function") return null;
+    return themeSelectRow(section, {
+      title: "Overlay",
+      sentence: "Lays the colors of a generated theme, for example from your wallpaper, over the theme you picked.",
+      keywords: "matugen pywal wallust merge themeOverlay",
+      details: [
+        "Made for palettes that matugen, pywal or wallust write for you.",
+        "While an overlay is on, the theme marked active below is not exactly what you see on screen. With Claude default an overlay has no effect."
+      ]
+    }, {
+      // The engine reports the overlay in effect. With Claude default that is none,
+      // so the one just saved is passed in and stays selected.
+      get: function (saved) {
+        return Promise.all([api.themesOverlay(), api.themesOverlays()]).then(function (res) {
+          var value = (!failed(res[0]) && res[0].overlay) || saved || "";
+          var list = !failed(res[1]) && Array.isArray(res[1].entries) ? res[1].entries : [];
+          if (!value && !list.length) return null;
+          var options = [{ value: "", text: "None" }].concat(list.map(function (e) {
+            return { value: e.name, text: e.displayName || e.name };
+          }));
+          if (!options.some(function (o) { return o.value === value; })) options.push({ value: value, text: value });
+          return { value: value, inUse: !failed(res[0]) && !!res[0].overlay, options: options };
+        }).then(null, function () { return null; });
+      },
+      set: function (value) { return api.themesSetOverlay(value); },
+      said: function (value, s) {
+        if (!value) return "Overlay off";
+        return "Overlay " + s.options.filter(function (o) { return o.value === value; }).map(function (o) { return o.text; }).concat(value)[0] +
+          (s.inUse ? " on" : " waits for a theme");
+      },
+      error: "Could not change the overlay: ",
+      drawn: on.drawn, done: on.done
+    });
+  }
 
-  // Three headlined groups, in this order. A group's `items` are row renderers
-  // or one nested group (the Pull requests subgroup under Code). The headline
-  // replaces what used to be a per-row section label; nothing here changes what
-  // a row does.
+  function renderThemes(panel, target) {
+    var page = framePage(panel, {
+      kind: "themes", target: target,
+      lead: "Pick a color theme; it changes every open window at once.",
+      about: [
+        "Shown here: Claude's own look, the themes in this package and themes you made yourself.",
+        "Colors apply at once. A theme's own loading animation needs a restart.",
+        "Your own theme files are never changed or removed by this page."
+      ]
+    });
+    var foot = page.footer({
+      files: [{ label: "Your own themes", name: "themes-dir", path: "<userData>/themes.d", dir: true }],
+      note: function (one) {
+        return one ? "Your own overrides are in the same file. The two message box switches are saved in claude-desktop-extra.json." : "";
+      }
+    });
+
+    var active = null, overlay = false, cards = [];
+    function saved(r) { foot.setSaved(r.saved); repaint(panel); }
+
+    var looks = page.section({ id: "looks", title: "Backdrop, overlay and message box" });
+    var backdrop = themeBackdropRow(looks, { done: saved, drawn: function () { hint(); } });
+    themeOverlayRow(looks, { done: saved, drawn: function (s) { overlay = !!s.inUse; mark(); } });
+    var frost = [renderTransparentChatComposerRow(looks), renderFrostedReplyFieldRow(looks)].filter(Boolean);
+    frost.forEach(function (t) { t.onState = function () { hint(); }; });
+
+    var stock = page.section({ id: "stock", title: "Stock" });
+    addCard(stock, STOCK_THEME, STOCK_THEME.words);
+    // The card changes the theme only, as the gallery does. What is set apart from
+    // the theme stays, and this line says so.
+    var still = stock.body.appendChild(el("div", "cdbx-one cdbx-still"));
+    function hint() {
+      var on = frost.filter(function (t) { return t.isOn(); }).map(function (t) { return t.spec.title; });
+      var scene = backdrop ? backdrop.value() : "";
+      if (scene && scene !== "off") on.unshift("Animated backdrop");
+      still.hidden = active !== "" || !on.length;
+      still.textContent = still.hidden ? "" : "Still on: " + on.join(", ") + ". \"Reset this page\" below turns " +
+        (on.length > 1 ? "them" : "it") + " off too.";
+    }
+
+    function addCard(section, entry, words) {
+      if (!section.grid) section.grid = section.body.appendChild(el("div", "cdbx-grid"));
+      var node = button("", "cdbx-card", function () { apply(entry); });
+      var dots = node.appendChild(el("div", "cdbx-dots"));
+      dots.setAttribute("aria-hidden", "true");
+      [entry.light || [], entry.dark || []].forEach(function (colors, i) {
+        if (i && colors.length && dots.firstChild) dots.appendChild(el("span", "cdbx-dots-sep"));
+        colors.forEach(function (color) { dots.appendChild(el("span", "cdbx-dot")).style.background = color; });
+      });
+      node.appendChild(el("div", "cdbx-cardname", entry.displayName));
+      if (entry.sub) node.appendChild(el("div", "cdbx-cardsub", entry.sub));
+      cards.push({ name: entry.name, node: node, badge: null });
+      section.item(node, words, section.grid);
+    }
+    function mark() {
+      cards.forEach(function (c) {
+        var on = c.name === active;
+        c.node.classList.toggle("cdbx-on", on);
+        c.node.setAttribute("aria-pressed", String(on));
+        if (c.badge) c.badge.remove();
+        c.badge = on ? c.node.appendChild(el("div", "cdbx-badge", overlay && c.name ? "Active + overlay" : "Active")) : null;
+      });
+      hint();
+    }
+    function apply(entry) {
+      var broke = "Could not apply " + entry.displayName + ": ";
+      api.themesApply(entry.name).then(function (res) {
+        if (failed(res)) { toast(broke + reason(res), true); return; }
+        active = entry.name;
+        mark();
+        if (backdrop) backdrop.refresh();
+        saved(res);
+        toast((entry.name ? "Applied " + entry.displayName : "Claude's own look is back") + " - saved to " + (res.saved || "the config file"));
+      }, function (err) { toast(broke + errText(err), true); });
+    }
+    function unavailable(why) {
+      stock.remove();
+      page.wait("Themes are unavailable: " + why, true);
+    }
+
+    page.wait("Loading themes...");
+    api.themesList().then(function (result) {
+      if (failed(result)) { unavailable(reason(result)); return; }
+      page.wait(null);
+      // Which of the two files a click writes depends on what is on disk.
+      foot.setSaved(result.savePath || result.configPath);
+      active = result.active || "";
+      THEME_SECTIONS.forEach(function (s) {
+        var list = result.entries.filter(function (e) { return themeBucket(e) === s.key; });
+        if (!list.length) return;
+        var section = page.section({ id: s.key, title: s.label });
+        list.sort(function (a, b) {
+          var an = themeName(a), bn = themeName(b);
+          return an < bn ? -1 : an > bn ? 1 : 0;
+        }).forEach(function (e) {
+          addCard(section, e, [e.displayName, e.name, e.category, s.label, e.category === "linux" ? "distro distros" : "", e.backdrop, e.blurb].join(" "));
+        });
+      });
+      mark();
+    }, function (err) { unavailable(errText(err)); });
+  }
+
+  // --- community features panel --------------------------------------------
+  // Only our own switches live here; Anthropic's own flags are a nav entry of
+  // their own. All apply live except the rows with a Restart tag (restartOwed):
+  // frame, controls overlay and native titlebar are BrowserWindow constructor
+  // options with no live setter on Electron 44, and the transcript limits and
+  // non-Anthropic models are read once at startup.
+
+  // Four sections, in this order. A group's `items` are row renderers or one
+  // nested group (the Pull requests subheading under Code). `id` is the deep
+  // link name of the section (SECTIONS).
   var FEATURE_GROUPS = [
-    { title: "Code", sub: "Code tab: panels, files and sessions", items: [
+    { id: "code", title: "Code", items: [
       renderSidebarSessionsRow,
       renderSystemInfoRow,
       renderFilesQuickOpenRow,
@@ -4583,13 +4956,13 @@
       renderCodeInstructionsRow,
       renderSessionStartAlwaysAllowRow,
       renderJiraTrackerRow,
-      { title: "Pull requests", sub: "Auto-fix and auto-archive for your GitHub PRs", items: [
+      { title: "Pull requests", items: [
         renderAutoFixAuthorRow,
         renderAutoFixMergeReadyRow,
         renderAutoArchiveGraceRow
       ] }
     ] },
-    { title: "App and window", sub: "Look and behavior of the app window, tray and theme", items: [
+    { id: "app", title: "App and window", items: [
       renderWindowControlsRow,
       renderNativeTitlebarRow,
       renderWindowTransparencyRow,
@@ -4602,126 +4975,50 @@
       renderGithubAlertIconsRow,
       renderDevToolsRow
     ] },
-    { title: "Models and 3P", sub: "Extra models and gateway options", items: [
+    { id: "models", title: "Models and 3P", items: [
       renderCustomModelsRow,
       renderAllowNonAnthropicModelsRow
     ] },
-    { title: "Computer Use", sub: "Computer Use on Linux", items: [
+    { id: "computer-use", title: "Computer Use", items: [
       renderCuEscapeAbortRow
     ] }
   ];
 
   function renderFeatures(panel, target) {
-    clear(panel);
-    panel.appendChild(el("div", "cdbx-h1", "Community Features"));
-    panel.appendChild(el("div", "cdbx-sub",
-      "Optional features this package adds on top of the official build - each applies live unless its " +
-      "row says it needs a restart."));
-
-    var search = el("input", "cdbx-search");
-    search.type = "search";
-    panel.appendChild(search);
-
-    var rows = [];
-    // Renders one group into `parent`; answers the node and its rows so the
-    // filter can hide a headline whose rows are all hidden.
-    function buildGroup(parent, group, nested) {
-      var node = el("div", nested ? "cdbx-group cdbx-group-sub" : "cdbx-group");
-      node.appendChild(el("div", nested ? "cdbx-sec-h cdbx-sec-h2 cdbx-grouphdr cdbx-grouphdr-sub" : "cdbx-sec-h cdbx-grouphdr", group.title));
-      node.appendChild(el("div", "cdbx-sub", group.sub));
-      parent.appendChild(node);
-      var g = { node: node, rows: [], kids: [] };
-      group.items.forEach(function (item) {
+    var page = framePage(panel, {
+      kind: "features", target: target,
+      lead: "Extra features from this package; everything is optional and changes at once unless a row says Restart.",
+      about: [
+        "None of these switches is part of Anthropic's own app. Switching one off brings back Claude's normal behavior for that part.",
+        "Rows marked Restart are read once when Claude starts."
+      ]
+    });
+    page.footer();
+    // A row renderer answers nothing when the bridge half of it is missing
+    // (older preload, newer page); a toggle handle is kept for the window rows.
+    var handles = [];
+    FEATURE_GROUPS.forEach(function (group) {
+      var sec = page.section({ id: group.id, title: group.title });
+      function add(item) {
         if (typeof item !== "function") {
-          var kid = buildGroup(node, item, true);
-          g.kids.push(kid);
+          sec.sub(item.title);
+          item.items.forEach(add);
           return;
         }
-        // renderToggleRow answers nothing when the bridge half of a row is missing
-        // (older preload, newer page) - such a row is simply not there to filter.
-        var row = item(node);
-        if (!row) return;
-        // The group headline stands in for the per-row label.
-        row.head.remove();
-        // A row whose read says it does not exist on this platform (hideIf,
-        // e.g. a Linux-only switch on the downstream Windows build) is gone:
-        // draw again so its headline hides when nothing else is left in it.
-        row.spec.onGone = function () { draw(search.value); };
-        g.rows.push(row);
-        rows.push(row);
-      });
-      return g;
-    }
-    var groups = FEATURE_GROUPS.map(function (group) { return buildGroup(panel, group, false); });
-    // The two Window rows are three mutually exclusive modes and the only rows
-    // that outlive a flip, so they are the one pair here that cannot report
-    // itself row by row.
-    linkWindowRows(rows);
-    search.placeholder = "Filter " + rows.length + " features by name or description";
-    // Nothing to filter is not a filter bar: an install whose preload predates
-    // every one of these switches gets the explanation below instead.
-    if (!rows.length) search.style.display = "none";
-    else if (!(target && target.rowTitle)) focusFilter(search);
-
-    var empty = el("div", "cdbx-empty", rows.length
-      ? "No feature matches that filter."
-      : "No community features are available in this build - reinstall to pick them up.");
-    empty.style.display = "none";
-    panel.appendChild(empty);
-
-    // Hide, never re-render: each row fills itself in from an async read over
-    // IPC, so redrawing on every keystroke would re-fire all of them and reset
-    // switches the user just flipped.
-    function draw(filter) {
-      var needle = (filter || "").trim().toLowerCase();
-      var shown = 0;
-      rows.forEach(function (row) {
-        var hay = (row.spec.title + " " + row.spec.note + " " + (row.spec.keywords || "")).toLowerCase();
-        var hit = !row.spec.gone && (!needle || hay.indexOf(needle) >= 0);
-        row.head.style.display = hit ? "" : "none";
-        row.host.style.display = hit ? "" : "none";
-        if (hit) shown++;
-      });
-      // A headline hides when none of its rows (own or in a subgroup) match.
-      function sync(g) {
-        var any = g.rows.some(function (row) { return row.host.style.display !== "none"; });
-        g.kids.forEach(function (kid) { if (sync(kid)) any = true; });
-        g.node.style.display = any ? "" : "none";
-        return any;
+        var h = item(sec);
+        if (h && h.spec && h.hold) handles.push(h);
       }
-      groups.forEach(sync);
-      empty.style.display = shown ? "none" : "";
-    }
-
-    search.addEventListener("input", function () { draw(search.value); });
-    var initFilter = (target && target.filter) ? String(target.filter) : "";
-    if (initFilter) search.value = initFilter;
-    draw(initFilter);
-    if (target && target.rowTitle) flashRowByTitle(panel, target.rowTitle);
-
-    jsoncFootnote(panel);
-  }
-
-  // The config file a switch page answers to, presented exactly as the other
-  // panels present theirs: ONLY the .jsonc is linked, because that is the file
-  // a human edits and the one whose value wins per key - a switch it sets
-  // renders locked and says so. The .json these switches are persisted to is
-  // internal bookkeeping and is deliberately not advertised, the same call the
-  // flag list makes. Appended last, after the rows, so it reads as a footnote;
-  // a failure is silent because a missing footnote is not worth an error box.
-  function jsoncFootnote(panel) {
-    if (!api || typeof api.paths !== "function") return;
-    api.paths().then(function (res) {
-      if (failed(res)) return;
-      var paths = (res && res.paths) || {};
-      if (!paths.jsonc) return;
-      panel.appendChild(pathRow("Switches you set by hand here win over this page",
-        paths.jsonc, cfgLocation(paths.jsonc)));
-    }, function () {});
+      group.items.forEach(add);
+      if (!page.rows.some(function (r) { return r.section === sec; })) sec.remove();
+    });
+    // The two Window rows are three mutually exclusive modes, so they are the
+    // one pair here that cannot report itself row by row.
+    linkWindowRows(handles);
+    if (!page.rows.length) page.wait("No community features are available in this build - reinstall to pick them up.");
   }
 
   // --- models: Anthropic-compatible endpoints in the Code picker -------------
-  // The editor behind the "Custom models" switch of Community Features: the
+  // The editor behind the "Custom models" switch of the Community page: the
   // providers (endpoint + key) and the models each one serves. Everything the
   // panel writes goes to claude-desktop-extra.json, except the key, which the
   // main side keeps in a 0600 secrets file and never sends back here - the
@@ -4729,34 +5026,98 @@
   // that lives in the hand-edited .jsonc is shown locked.
   var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
-  function renderModels(panel) {
-    clear(panel);
-    panel.appendChild(el("div", "cdbx-h1", "Custom models"));
-    panel.appendChild(el("div", "cdbx-sub",
-      "Models from Anthropic-compatible endpoints (DeepSeek, OpenRouter, a gateway) in the Code tab's model " +
-      "picker, next to Anthropic's. A session on one of them talks to that provider with your key; everything " +
-      "else stays on your subscription. Sub-agents and workflows can use them too."));
+  // The "Custom models" switch is on this page and on the Community page: one
+  // spec, so both show the same switch and state. `where` is the page ("models"
+  // or anything else), which decides the sentence; `more` overrides fields.
+  var CM_3P = "Custom models do not work in 3P mode";
+  // Main's word for what keeps them off (blockedFor in js/custom_models_main.js). The
+  // address and the file it found come only with the switch on, as `routing.reason`.
+  var CM_BLOCKED = {
+    env: "Claude's own environment already sends Code sessions to another gateway or cloud provider; unset that before you start Claude",
+    settings: "Your Claude Code settings file already sends Code sessions to another gateway or cloud provider; remove that from its \"env\" section"
+  };
+  function customModelsRowSpec(where, more) {
+    var here = where === "models";
+    return Object.assign({
+      title: "Custom models",
+      sentence: here ? "Lists the models below in the Code tab's model picker."
+        : "Adds models from other providers to the Code tab's model picker, paid with your own key.",
+      details: here ? [
+        "While this is on, the requests of the Code tab pass through a small forwarder inside the app: requests for these models go to their provider, all others go on to Anthropic unchanged.",
+        "Off: nothing on this page is used, and your providers are kept.",
+        "Reload the Code tab to see new models in the picker; open sessions keep running."
+      ] : ["Works with providers that speak Anthropic's API, for example OpenRouter, DeepSeek or your own gateway. The picker shows a change after the Code tab reloads.",
+        "Set up providers and models in Settings > Extra > Models."],
+      links: here ? null : [{ text: "Settings > Extra > Models", kind: "models" }],
+      keywords: here ? "forwarder routing on off picker" : "endpoint subscription routing gateway picker reload reopen",
+      ariaLabel: "list custom Anthropic-compatible models in the Code model picker",
+      read: "customModelsRead",
+      write: "customModelsSet",
+      isOn: function (res) { return res.enabled === true; },
+      // The read answers a model count per provider, the configuration a list.
+      state: function (on, res) {
+        if (res && res.blocked && res.blocked.kind === "3p") return "not available in 3P mode";
+        if (!res || res.configured !== true) return "no model yet";
+        var list = res.providers || [];
+        var n = typeof res.models === "number" ? res.models : 0;
+        var used = list.filter(function (p) { return p && (Array.isArray(p.models) ? p.models.length : p.models); }).length;
+        var what = n + " model" + (n === 1 ? "" : "s") + ", " + used + " provider" + (used === 1 ? "" : "s");
+        var noKey = here ? [] : list.filter(function (p) { return p && p.keyOk === false; }).map(function (p) { return p.id; });
+        if (noKey.length) what += " (no API key for " + noKey.join(", ") + ")";
+        if (!on) return what + " configured, not in use";
+        var rs = res.routing;
+        return !rs || rs.ok ? what
+          : what + (rs.starting ? ", listed once the local forwarder has started"
+            // The reason: a notice on the Models page, here elsewhere.
+            : ", not listed right now" + (here ? "" : " (" + (rs.reason || "the local forwarder is not running") + ")"));
+      },
+      writeArg: function (next) { return next; },
+      // In 3P mode nothing of it runs; a switch that is on can still be put off.
+      blockedBy: function (on, res) { return !on && res.blocked && res.blocked.kind === "3p" ? CM_3P : ""; },
+      toast: function (next, r) {
+        return next
+          ? r && r.blocked ? "Custom models on, but not listed right now" : "Custom models on - reload the Code tab to see them in the picker"
+          : here ? "Custom models off - open sessions stop routing now; the picker is stock again on the next reload"
+            : "Custom models off - the picker is stock again on the next reload";
+      },
+      errorPrefix: "Could not change custom models: "
+    }, more || {});
+  }
+
+  function renderModels(panel, target) {
+    var links = [{ text: "Deployment", kind: "deploy" }];
+    var page = framePage(panel, {
+      kind: "models", target: target, links: links,
+      lead: "Use models from other providers in Code sessions, next to Anthropic's and with your own key.",
+      about: [
+        "A session on one of these models talks to that provider with your key; everything else stays on your subscription. Sub-agents and workflows can use them too.",
+        { h: "Limits" },
+        { li: MODEL_LIMITS },
+        { h: "When a change takes effect" },
+        "A key, a model or a provider: at once, in open sessions too. New models in the picker: after the Code tab reloads. " +
+          "Sub-agent types, the default sub-agent model, the small/fast model and the system prompt line: when a session opens. " +
+          "A session opened while custom models were off needs reopening.",
+        { h: "API keys" },
+        "A key you type here is stored in custom-models/secrets.json in this profile, which only you can read, never in the two config files."
+      ]
+    });
+    page.footer({
+      files: [{ label: "Stored API keys", name: "custom-models-dir", path: "<userData>/custom-models", dir: true }],
+      note: "This page never writes API keys into the two config files. A value in your own overrides wins and locks the control."
+    });
 
     if (!api || typeof api.customModelsConfig !== "function") {
-      panel.appendChild(el("div", "cdbx-error",
-        "This build's preload does not expose the custom models bridge - reinstall to pick it up."));
+      page.wait("This build's preload does not expose the custom models bridge - reinstall to pick it up.", true);
       return;
     }
 
-    var status = el("div", "cdbx-empty", "Reading the configuration...");
-    panel.appendChild(status);
+    page.wait("Reading the configuration...");
+    var broke = function (why) { page.wait("The configuration is unavailable: " + why, true); };
     api.customModelsConfig().then(function (state) {
-      if (failed(state)) {
-        status.className = "cdbx-error";
-        status.textContent = "The configuration is unavailable: " + reason(state);
-        return;
-      }
-      status.remove();
-      drawModels(panel, state);
-    }, function (err) {
-      status.className = "cdbx-error";
-      status.textContent = "The configuration is unavailable: " + (err && err.message ? err.message : String(err));
-    });
+      if (failed(state)) { broke(reason(state)); return; }
+      page.wait(null);
+      drawModels(page, state);
+    }, function (err) { broke(errText(err)); });
   }
 
   // Context sizes offered on the model form (js/custom_models_main.js
@@ -4832,7 +5193,7 @@
     var models = o.models.filter(function (m) { return m && typeof m.name === "string" && validOllamaContext(m.context); });
     var text = "Ollama " + o.version + " answers at this address.";
     if (!models.length) {
-      return { bad: false, text: text + " No model is loaded right now: send a first message, then use \"check again\" to see the context it runs with." };
+      return { bad: false, text: text + " No model is loaded right now: send a first message, then use \"Check again\" to see the context it runs with." };
     }
     if (models.length === 1) {
       text += " Loaded now: " + ollamaShown(models[0].name) + " with a context of " + fmtTokens(models[0].context) + " tokens.";
@@ -4849,7 +5210,7 @@
     return { bad: bad, text: text };
   }
   var MODEL_LIMITS = [
-    "Custom models run in local Code sessions on this computer only - not in Chat, SSH, WSL or Cowork sessions. To run Chat and Cowork on your own models, use third-party inference (Extra -> Deployment); it replaces the claude.ai login for this profile.",
+    "Custom models run only in Code sessions on this computer - not in Chat, SSH, WSL or Cowork sessions. To run Chat and Cowork on your own models, use third-party inference" + (navItemOf("deploy") ? " (Deployment)" : "") + "; it replaces the claude.ai login for this profile.",
     "A Code session has either custom models or Remote Control. Turning Remote Control on in a session on a Claude model restarts it without custom models; its background shell commands stop. A session on a custom model cannot turn it on.",
     "Programs started inside a Code session (shell commands, hooks, MCP servers) can reach the local forwarder and use these providers.",
     "Custom models that are not listed as 1M share one context size per session: the smallest one declared."
@@ -4862,28 +5223,24 @@
     h = h.replace(/\.$/, "");
     return h === "localhost" || h === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
   }
-  function drawModels(panel, state) {
-    var host = el("div", "cdbx-models");
-    panel.appendChild(host);
-
+  function drawModels(page, state) {
     // The last state drawn, for messages that depend on the switch.
-    var lastState = state;
+    var lastState = state, sections = [], fieldCount = 0;
     function offHint() {
       return lastState && lastState.configured && !lastState.enabled ? " - turn custom models on above to list it" : "";
     }
-    // Every write comes back with the fresh state, so the panel simply
+    // Every write comes back with the fresh state, so the page simply
     // redraws from what the main side reports rather than patching the DOM.
     function refresh(res) {
       if (failed(res)) { toast("Could not save: " + reason(res), true); return false; }
       lastState = res;
-      clear(host);
-      draw(res);
+      if (page.live()) draw(res);
       return true;
     }
     function call(name) {
       var args = Array.prototype.slice.call(arguments, 1);
       return api[name].apply(api, args).then(refresh, function (err) {
-        toast("Could not save: " + (err && err.message ? err.message : String(err)), true);
+        toast("Could not save: " + errText(err), true);
         return false;
       });
     }
@@ -4894,509 +5251,304 @@
       var pr = p.preset && (st.presets || []).filter(function (x) { return x.id === p.preset; })[0];
       return pr && pr.context ? pr.context : "";
     }
-    function draw(st) {
-      // --- the switch: the Community Features row, drawn here too -------------
-      // Same row, same switch; off but configured, a warning says nothing on
-      // the page is in use, so a configured page is never mistaken for a live one.
-      var stList = el("div", "cdbx-list");
-      var stRow = el("div", "cdbx-row cdbx-models-status");
-      var stMain = el("div", "cdbx-row-main");
-      stMain.appendChild(el("div", "cdbx-id", "Custom models"));
-      var stateLine = el("div", "cdbx-state");
-      var n = st.models;
-      var usable = (st.providers || []).filter(function (p) { return p.models.length; }).length;
-      if (!st.configured) {
-        stateLine.textContent = "No model configured yet - add a provider and a model below.";
-      } else if (st.enabled) {
-        // Agrees with the routing state: models are only in the picker while
-        // the local forwarder routes them.
-        var what = n + " model" + (n === 1 ? "" : "s") + " from " + usable + " provider" + (usable === 1 ? "" : "s");
-        var rs = st.routing;
-        stateLine.textContent = (!rs || rs.ok ? "On - " + what + " in the Code picker"
-          : rs.starting ? "On - " + what + "; they are listed once the local forwarder has started"
-          : "On, but not listed right now - " + what + " configured; the note below says why") +
-          (st.lockedByJsonc ? " (switch set in claude-desktop-extra.jsonc)" : "");
-      } else {
-        stateLine.textContent = "Off - " + n + " model" + (n === 1 ? "" : "s") + " configured but not listed" +
-          (st.lockedByJsonc ? " (switch set in claude-desktop-extra.jsonc)" : "");
-      }
-      stMain.appendChild(stateLine);
-      if (st.configured && !st.enabled) {
-        stMain.appendChild(el("div", "cdbx-note cdbx-models-off",
-          "Nothing on this page is in use while the switch is off: the picker does not list these models and " +
-          "no session is routed. The settings below are kept for when it is on."));
-      }
-      // Routing: say that the Code tab's requests pass through the app (and
-      // what that costs), that it is starting, or why the models are not
-      // listed (another gateway, no socket...).
-      if (st.enabled && st.routing) {
-        stMain.appendChild(st.routing.ok
-          ? el("div", "cdbx-note cdbx-models-routing",
-            "While Custom models is on, the Code tab's requests pass through a local forwarder inside this app: " +
-            "requests for these models go to their providers, every other request goes on to Anthropic unchanged.")
-          : st.routing.starting
-            ? el("div", "cdbx-note cdbx-models-routing", "The local forwarder for these models is starting.")
-            : el("div", "cdbx-note cdbx-models-warn cdbx-models-routing",
-              "These models are not listed right now: " + (st.routing.reason || "the local forwarder is not running") + "."));
-      }
-      stRow.appendChild(stMain);
-      var stAside = el("div", "cdbx-row-aside");
-      var flip = el("button", "cdbx-switch cdbx-models-switch");
-      flip.type = "button";
-      flip.setAttribute("role", "switch");
-      flip.setAttribute("aria-checked", st.enabled ? "true" : "false");
-      flip.setAttribute("aria-label", "custom models in the Code model picker");
-      flip.disabled = !st.configured || !!st.lockedByJsonc;
-      if (!st.configured) flip.title = "Add a provider and a model first";
-      else if (st.lockedByJsonc) flip.title = "Set in claude-desktop-extra.jsonc - edit that file to change it";
-      flip.addEventListener("click", function () {
-        if (flip.disabled) return;
-        flip.disabled = true;
-        api.customModelsSet(!st.enabled).then(function (r) {
-          if (failed(r)) { flip.disabled = false; toast("Could not change custom models: " + reason(r), true); return; }
-          toast(st.enabled ? "Custom models off - open sessions stop routing now; the picker is stock again on the next reload"
-            : "Custom models on - reload the Code tab to see them in the picker");
-          call("customModelsConfig");
-        });
-      });
-      stAside.appendChild(flip);
-      stRow.appendChild(stAside);
-      stList.appendChild(stRow);
-      host.appendChild(stList);
-      // What custom models cannot do, always in view - switch on or off.
-      var limits = el("div", "cdbx-note cdbx-models-limits");
-      limits.setAttribute("role", "note");
-      var limitList = el("ul", "cdbx-cubg-restr");
-      MODEL_LIMITS.forEach(function (t) {
-        var li = el("li", null);
-        setLinkedText(li, t, [{ text: "Deployment", kind: "deploy" }]);
-        limitList.appendChild(li);
-      });
-      limits.appendChild(limitList);
-      host.appendChild(limits);
-      if (st.configured && !st.lockedByJsonc) {
-        // The picker is drawn from the page's bootstrap: a new model shows up
-        // there after a reload of the Code tab (the routing itself is live).
-        var reload = el("button", "cdbx-btn cdbx-models-reload", "Reload the Code tab");
-        reload.type = "button";
-        reload.title = "Reloads this page so the model picker lists the current models. Open sessions keep running.";
-        reload.addEventListener("click", function () {
-          // Close the settings dialog first (Escape, as the user would), or the
-          // reloaded page opens it again on its first section.
-          try { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true })); } catch (e) {}
-          // Cancelable: the DOM tests listen and stop the real reload.
-          if (!document.dispatchEvent(new CustomEvent("cdbx:reload", { cancelable: true }))) return;
-          setTimeout(function () {
-            try { window.location.reload(); } catch (e) { toast("Could not reload: " + (e && e.message ? e.message : String(e)), true); }
-          }, 120);
-        });
-        host.appendChild(reload);
+
+    function section(o) {
+      var sec = page.section(o);
+      sections.push(sec);
+      return sec;
+    }
+    // A row, or a card's row, whose Details stay open over a redraw.
+    function keyed(at, key, spec, host) { return at.row(Object.assign({ key: key }, spec), host); }
+
+    function draw(st) { page.keep(function () { drawState(st); }); }
+    function drawState(st) {
+      sections.forEach(function (s) { s.remove(); });
+      sections = [];
+      var providers = st.providers || [];
+
+      // Why the models are not listed, when the switch is on and they are not.
+      var rs = st.routing;
+      // Something that keeps them off for every session is said before that, too.
+      var off = st.blocked;
+      page.notice("routing", off && off.kind === "3p" ? {
+        tone: "warn", title: CM_3P,
+        text: "Your 3P provider serves every model here" + (navItemOf("deploy") ? "; choose them in Deployment" : "") + ". You can edit this page and use Test and " +
+          "Fetch models, but no session uses these models.",
+        links: [{ text: "Deployment", kind: "deploy" }]
+      } : off || (st.enabled && rs && !rs.ok && !rs.starting) ? {
+        tone: "warn", title: "These models are not listed right now",
+        text: (st.enabled && rs && rs.reason || (off && (CM_BLOCKED[off.kind] || "Another gateway is configured")) || "the local forwarder is not running") + "."
+      } : null);
+
+      // --- the switch: the Community row, drawn here too ----------------------
+      var main = section({ id: "status", title: "Custom models", count: false });
+      var sw = main.toggle(customModelsRowSpec("models", {
+        read: "customModelsConfig", ariaLabel: "custom models in the Code model picker",
+        settled: function () {
+          api.customModelsConfig().then(function (res) { if (!failed(res)) refresh(res); }, function () {});
+        }
+      }));
+      if (sw) {
+        sw.row.node.classList.add("cdbx-models-status");
+        sw.toggle.classList.add("cdbx-models-switch");
+        if (!st.configured) sw.block("Add a provider and a model first");
+        if (st.configured && !st.lockedByJsonc) {
+          // The picker is drawn from the page's bootstrap: a new model shows up
+          // there after a reload of the Code tab (the routing itself is live).
+          var reload = button("Reload the Code tab", "cdbx-btn cdbx-models-reload", function () {
+            // Close the settings dialog first (Escape, as the user would), or the
+            // reloaded page opens it again on its first section.
+            try { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true })); } catch (e) {}
+            // Cancelable: the DOM tests listen and stop the real reload.
+            if (!document.dispatchEvent(new CustomEvent("cdbx:reload", { cancelable: true }))) return;
+            setTimeout(function () {
+              try { window.location.reload(); } catch (e) { toast("Could not reload: " + errText(e), true); }
+            }, 120);
+          });
+          reload.title = "Reloads this page so the model picker lists the current models. Open sessions keep running.";
+          sw.row.aside.insertBefore(reload, sw.toggle);
+        }
       }
 
       // --- providers ----------------------------------------------------------
-      var h = el("div", "cdbx-sec-h");
-      h.appendChild(el("span", "cdbx-sec-t", "Providers"));
-      h.appendChild(el("span", "cdbx-sec-n", String((st.providers || []).length)));
-      host.appendChild(h);
-      if (!(st.providers || []).length) {
-        host.appendChild(el("div", "cdbx-empty", "None yet."));
-      }
-      (st.providers || []).forEach(function (p) { host.appendChild(providerCard(p, st)); });
-
-      // --- add a provider: a button, the form opens under it like Add a model
-      var addProv = el("button", "cdbx-btn cdbx-models-add-provider", "Add a provider");
-      addProv.type = "button";
-      addProv.addEventListener("click", function () {
-        if (host.querySelector(".cdbx-models-form-provider-new")) return;
+      var list = section({ id: "providers", title: "Providers", count: false });
+      if (!providers.length) list.item(el("div", "cdbx-empty", "None yet."), null, null, false);
+      providers.forEach(function (p) { providerCard(list, p, st); });
+      var more = keyed(list, "add-more", {
+        title: "Add more",
+        sentence: "Get the provider's model list, or type a model or provider yourself.",
+        details: ["Fetch models asks the provider which models it serves; you tick the ones you want."],
+        keywords: "add a provider new endpoint"
+      });
+      // the form opens under the row, like Add a model
+      more.control(button("Add a provider", "cdbx-btn cdbx-models-add-provider", function () {
+        if (list.body.querySelector(".cdbx-models-form-provider-new")) return;
         var f = providerForm(null, st);
         f.classList.add("cdbx-models-form-provider-new");
-        host.insertBefore(f, addProv.nextSibling);
-      });
-      host.appendChild(addProv);
+        list.body.insertBefore(f, more.node.nextSibling);
+      }));
 
-      // --- web search: one app-wide choice ------------------------------------
+      var back = section({ id: "background", title: "Background work" });
+      // Every configured model, then the Anthropic ones when the slot takes them.
+      function choices(first, anthropic, filter) {
+        var out = [{ value: "", text: first }];
+        providers.forEach(function (p) {
+          p.models.forEach(function (m) {
+            if (!filter || filter(m)) out.push({ value: m.alias, text: p.id + " / " + m.name });
+          });
+        });
+        if (anthropic) (st.anthropicModels || []).forEach(function (m) { out.push({ value: m.id, text: "Anthropic / " + m.name }); });
+        return out;
+      }
+      function pick(o) {
+        var row = keyed(back, o.cls, o.row);
+        var sel = selectBox(o.row.title, o.options, o.value, function (value, s) {
+          s.disabled = true;
+          call(o.write, value).then(function (okd) {
+            if (okd) toast(value ? o.to + s.options[s.selectedIndex].textContent : o.back);
+            else s.disabled = false;
+          });
+        });
+        if (sel.value !== o.value) sel.value = "";
+        sel.classList.add(o.cls);
+        sel.disabled = !!o.locked;
+        if (o.locked) sel.title = "Set in your overrides file";
+        row.lock(!!o.locked);
+        row.control(sel);
+        return row;
+      }
       // The CLI answers every web search with a separate one-tool request to a
       // small Anthropic model, whatever the session's model. This picks the
-      // custom model that request goes to instead - or leaves it to Anthropic.
-      var hw = el("div", "cdbx-sec-h");
-      hw.appendChild(el("span", "cdbx-sec-t", "Web search"));
-      host.appendChild(hw);
-      var wsRow = el("div", "cdbx-row");
-      var wsMain = el("div", "cdbx-row-main");
-      wsMain.appendChild(el("div", "cdbx-id", "Web search model"));
-      wsMain.appendChild(el("div", "cdbx-note",
-        "Every web search in a Code session is a separate request the CLI sends to a small Anthropic model. " +
-        "Send it to one of your custom models instead, or to another Claude model. Only models with the web " +
-        "search tool are offered. Applies at once, open sessions included."));
-      if (st.searchConflict) wsMain.appendChild(el("div", "cdbx-note cdbx-models-warn", st.searchConflict));
-      wsRow.appendChild(wsMain);
-      var wsAside = el("div", "cdbx-row-aside");
-      var wsSel = el("select", "cdbx-select cdbx-models-websearch");
-      var wsNone = el("option", "", "Anthropic's default");
-      wsNone.value = "";
-      wsSel.appendChild(wsNone);
-      (st.providers || []).forEach(function (p) {
-        p.models.forEach(function (m) {
-          if (m.webSearch === false) return;
-          var o = el("option", "", p.id + " / " + m.name);
-          o.value = m.alias;
-          wsSel.appendChild(o);
-        });
+      // model that request goes to instead - or leaves it to Anthropic.
+      var web = pick({
+        cls: "cdbx-models-websearch", write: "customModelsWebSearchSet",
+        row: {
+          title: "Web search model", sentence: "The model that runs web searches in Code sessions.",
+          details: ["Every web search is a separate request to a small Anthropic model. You can send it to one of your models, or to another Claude model. Only models with the web search tool are offered. A change applies at once, in open sessions too."],
+          keywords: "websearch search tool"
+        },
+        options: choices("Anthropic's default", true, function (m) { return m.webSearch !== false; }),
+        value: st.webSearch || "", locked: st.webSearchLocked,
+        to: "Web searches now go to ", back: "Web searches back on Anthropic's default"
       });
-      (st.anthropicModels || []).forEach(function (m) {
-        var o = el("option", "", "Anthropic / " + m.name);
-        o.value = m.id;
-        wsSel.appendChild(o);
+      if (st.searchConflict) web.below(el("div", "cdbx-note cdbx-models-warn", st.searchConflict));
+      // The CLI's ANTHROPIC_SMALL_FAST_MODEL slot: WebFetch page synthesis, the
+      // mid-turn intent classifier and, with no web search model, the web search.
+      pick({
+        cls: "cdbx-models-smallfast", write: "customModelsSmallFastSet",
+        row: {
+          title: "Small / fast model", sentence: "The model for light background work, such as summarizing web pages.",
+          details: ["It also runs the classifier during a turn, and web searches when no web search model is set. A custom model keeps this work off your subscription. A change applies when a session opens."],
+          keywords: "haiku webfetch classifier subscription"
+        },
+        options: choices("Anthropic's default", true),
+        value: (st.smallFastModel || "").replace(/\[1m\]$/, ""), locked: st.smallFastModelLocked,
+        to: "Small/fast work now goes to ", back: "Small/fast work back on Anthropic's default"
       });
-      wsSel.value = st.webSearch || "";
-      if (wsSel.value !== (st.webSearch || "")) wsSel.value = "";
-      wsSel.disabled = !!st.webSearchLocked;
-      if (st.webSearchLocked) wsSel.title = "Set in claude-desktop-extra.jsonc - edit that file to change it";
-      wsSel.addEventListener("change", function () {
-        wsSel.disabled = true;
-        call("customModelsWebSearchSet", wsSel.value).then(function (okd) {
-          if (okd) toast(wsSel.value ? "Web searches now go to " + wsSel.options[wsSel.selectedIndex].textContent
-            : "Web searches back on Anthropic's default");
-          else wsSel.disabled = false;
-        });
-      });
-      wsAside.appendChild(wsSel);
-      wsRow.appendChild(wsAside);
-      host.appendChild(wsRow);
-
-      // --- small/fast model: the CLI's ANTHROPIC_SMALL_FAST_MODEL slot --------
-      // Covers WebFetch page synthesis, the mid-turn intent classifier, and -
-      // when the web-search model above is unset - the web-search sub-request.
-      var hf = el("div", "cdbx-sec-h");
-      hf.appendChild(el("span", "cdbx-sec-t", "Small / fast model"));
-      host.appendChild(hf);
-      var sfRow = el("div", "cdbx-row");
-      var sfMain = el("div", "cdbx-row-main");
-      sfMain.appendChild(el("div", "cdbx-id", "Small / fast model"));
-      sfMain.appendChild(el("div", "cdbx-note",
-        "The model the CLI uses for light background work: WebFetch's page summary, the classifier that runs " +
-        "during a turn, and web searches when no web search model is set above. Point it at a custom model to " +
-        "keep that work off your subscription, or at another Claude model. Takes effect when a session opens."));
-      sfRow.appendChild(sfMain);
-      var sfAside = el("div", "cdbx-row-aside");
-      var sfSel = el("select", "cdbx-select cdbx-models-smallfast");
-      var sfNone = el("option", "", "Anthropic's default");
-      sfNone.value = "";
-      sfSel.appendChild(sfNone);
-      (st.providers || []).forEach(function (p) {
-        p.models.forEach(function (m) {
-          var o = el("option", "", p.id + " / " + m.name);
-          o.value = m.alias;
-          sfSel.appendChild(o);
-        });
-      });
-      (st.anthropicModels || []).forEach(function (m) {
-        var o = el("option", "", "Anthropic / " + m.name);
-        o.value = m.id;
-        sfSel.appendChild(o);
-      });
-      var sfCur = (st.smallFastModel || "").replace(/\[1m\]$/, "");
-      sfSel.value = sfCur;
-      if (sfSel.value !== sfCur) sfSel.value = "";
-      sfSel.disabled = !!st.smallFastModelLocked;
-      if (st.smallFastModelLocked) sfSel.title = "Set in claude-desktop-extra.jsonc - edit that file to change it";
-      sfSel.addEventListener("change", function () {
-        sfSel.disabled = true;
-        call("customModelsSmallFastSet", sfSel.value).then(function (okd) {
-          if (okd) toast(sfSel.value ? "Small/fast work now goes to " + sfSel.options[sfSel.selectedIndex].textContent
-            : "Small/fast work back on Anthropic's default");
-          else sfSel.disabled = false;
-        });
-      });
-      sfAside.appendChild(sfSel);
-      sfRow.appendChild(sfAside);
-      host.appendChild(sfRow);
-
-      // --- sub-agents ---------------------------------------------------------
       // Each model is also a sub-agent type Claude launches by name (its row
-      // says which; the model form edits it). Two app-wide choices here: the
-      // model of the sub-agents that name none, and the system-prompt line.
-      // Both are handed to the CLI when a session opens, unlike the routing.
-      var hs = el("div", "cdbx-sec-h");
-      hs.appendChild(el("span", "cdbx-sec-t", "Sub-agents"));
-      host.appendChild(hs);
-      var saRow = el("div", "cdbx-row");
-      var saMain = el("div", "cdbx-row-main");
-      saMain.appendChild(el("div", "cdbx-id", "Default sub-agent model"));
-      saMain.appendChild(el("div", "cdbx-note",
-        "Every model above is also a sub-agent type Claude can launch by name. This sets the model of " +
-        "sub-agents that name none: Claude Code's general-purpose and Plan types, and a workflow's agent() " +
-        "without a model. Explore is pinned to the session's model. Read when a session opens."));
-      saRow.appendChild(saMain);
-      var saAside = el("div", "cdbx-row-aside");
-      var saSel = el("select", "cdbx-select cdbx-models-subagent");
-      var saNone = el("option", "", "Claude Code's default");
-      saNone.value = "";
-      saSel.appendChild(saNone);
-      (st.providers || []).forEach(function (p) {
-        p.models.forEach(function (m) {
-          var o = el("option", "", p.id + " / " + m.name);
-          o.value = m.alias;
-          saSel.appendChild(o);
-        });
+      // says which; the model form edits it). This is the model of the
+      // sub-agents that name none; handed to the CLI when a session opens.
+      pick({
+        cls: "cdbx-models-subagent", write: "customModelsSubagentSet",
+        row: {
+          title: "Default sub-agent model", sentence: "The model for helpers that Claude starts without naming a model.",
+          details: ["This covers Claude Code's general-purpose and Plan types and a workflow's agent() without a model. Explore always uses the session's model. Every model above is also a sub-agent type that Claude can start by name. A change applies when a session opens."],
+          keywords: "subagent workflow plan explore general-purpose"
+        },
+        options: choices("Claude Code's default", false),
+        value: (st.subagentModel || "").replace(/\[1m\]$/, ""), locked: st.subagentModelLocked,
+        to: "New sessions run unnamed sub-agents on ", back: "Unnamed sub-agents back on Claude Code's default"
       });
-      var saCur = (st.subagentModel || "").replace(/\[1m\]$/, "");
-      saSel.value = saCur;
-      if (saSel.value !== saCur) saSel.value = "";
-      saSel.disabled = !!st.subagentModelLocked;
-      if (st.subagentModelLocked) saSel.title = "Set in claude-desktop-extra.jsonc - edit that file to change it";
-      saSel.addEventListener("change", function () {
-        saSel.disabled = true;
-        call("customModelsSubagentSet", saSel.value).then(function (okd) {
-          if (okd) toast(saSel.value ? "New sessions run unnamed sub-agents on " + saSel.options[saSel.selectedIndex].textContent
-            : "Unnamed sub-agents back on Claude Code's default");
-          else saSel.disabled = false;
-        });
-      });
-      saAside.appendChild(saSel);
-      saRow.appendChild(saAside);
-      host.appendChild(saRow);
 
-      var anRow = el("div", "cdbx-row");
-      var anMain = el("div", "cdbx-row-main");
-      anMain.appendChild(el("div", "cdbx-id", "Tell Claude about custom models"));
-      anMain.appendChild(el("div", "cdbx-note",
-        "Adds one line to the system prompt of every new session: the ids, the sub-agent types and how to use " +
-        "them in the Agent tool and in workflows. Without it Claude only knows what your CLAUDE.md says."));
-      if (st.announce && st.announceText) {
-        var anText = el("div", "cdbx-note cdbx-models-announce", st.announceText);
-        anMain.appendChild(anText);
+      function flag(o) {
+        var row = keyed(back, o.cls, o.row);
+        var box = row.control(el("button", "cdbx-switch " + o.cls));
+        box.type = "button";
+        box.setAttribute("role", "switch");
+        box.setAttribute("aria-checked", String(o.on));
+        box.setAttribute("aria-label", o.aria);
+        box.disabled = !!o.locked;
+        if (o.locked) box.title = "Set in your overrides file";
+        row.lock(!!o.locked);
+        row.setState(o.on ? "On" : "Off");
+        box.addEventListener("click", function () {
+          if (box.disabled) return;
+          box.disabled = true;
+          var want = box.getAttribute("aria-checked") !== "true";
+          call(o.write, want).then(function (okd) {
+            if (okd) toast(want ? o.to : o.back);
+            else box.disabled = false;
+          });
+        });
       }
-      anRow.appendChild(anMain);
-      var anAside = el("div", "cdbx-row-aside");
-      var anBox = el("button", "cdbx-switch cdbx-models-announce-box");
-      anBox.type = "button";
-      anBox.setAttribute("role", "switch");
-      anBox.setAttribute("aria-checked", st.announce !== false ? "true" : "false");
-      anBox.setAttribute("aria-label", "tell Claude about custom models in the system prompt");
-      anBox.disabled = !!st.announceLocked;
-      if (st.announceLocked) anBox.title = "Set in claude-desktop-extra.jsonc - edit that file to change it";
-      anBox.addEventListener("click", function () {
-        if (anBox.disabled) return;
-        anBox.disabled = true;
-        var want = anBox.getAttribute("aria-checked") !== "true";
-        call("customModelsAnnounceSet", want).then(function (okd) {
-          if (okd) toast(want ? "New sessions are told about the custom models" : "New sessions are not told - CLAUDE.md is on its own");
-          else anBox.disabled = false;
-        });
+      var told = ["The line names the ids, the sub-agent types and how to use them in the Agent tool and in workflows. Without it Claude knows only what your CLAUDE.md says."];
+      if (st.announce && st.announceText) told.push(el("div", "cdbx-note cdbx-models-announce", st.announceText));
+      flag({
+        cls: "cdbx-models-announce-box", write: "customModelsAnnounceSet", on: st.announce !== false, locked: st.announceLocked,
+        aria: "tell Claude about custom models in the system prompt",
+        row: {
+          title: "Tell Claude about custom models",
+          sentence: "Adds one line to new Code sessions so that Claude knows these models exist.",
+          details: told, keywords: "announce system prompt CLAUDE.md"
+        },
+        to: "New sessions are told about the custom models", back: "New sessions are not told - CLAUDE.md is on its own"
       });
-      anAside.appendChild(anBox);
-      anRow.appendChild(anAside);
-      host.appendChild(anRow);
-
       // A Code session has custom models or Remote Control, never both. Off
       // (default): upstream behavior. On: the app's own "Remote Control on by
       // default" wins for new sessions on a Claude model.
-      var rcRow = el("div", "cdbx-row");
-      var rcMain = el("div", "cdbx-row-main");
-      rcMain.appendChild(el("div", "cdbx-id", "Prefer Remote Control in new sessions"));
-      rcMain.appendChild(el("div", "cdbx-note",
-        "A Code session has either custom models or Remote Control. With this on and the app's own " +
-        "\"Remote Control on by default\" setting, new sessions on a Claude model start without custom models, " +
-        "so that Remote Control can connect. Sessions you start on a custom model keep custom models."));
-      rcRow.appendChild(rcMain);
-      var rcAside = el("div", "cdbx-row-aside");
-      var rcBox = el("button", "cdbx-switch cdbx-models-prefer-rc-box");
-      rcBox.type = "button";
-      rcBox.setAttribute("role", "switch");
-      rcBox.setAttribute("aria-checked", st.preferRemoteControl === true ? "true" : "false");
-      rcBox.setAttribute("aria-label", "prefer Remote Control in new sessions");
-      rcBox.disabled = !!st.preferRemoteControlLocked;
-      if (st.preferRemoteControlLocked) rcBox.title = "Set in claude-desktop-extra.jsonc - edit that file to change it";
-      rcBox.addEventListener("click", function () {
-        if (rcBox.disabled) return;
-        rcBox.disabled = true;
-        var want = rcBox.getAttribute("aria-checked") !== "true";
-        call("customModelsPreferRemoteControlSet", want).then(function (okd) {
-          if (okd) toast(want ? "New sessions on a Claude model start without custom models, for Remote Control" : "New sessions start with custom models");
-          else rcBox.disabled = false;
-        });
+      flag({
+        cls: "cdbx-models-prefer-rc-box", write: "customModelsPreferRemoteControlSet",
+        on: st.preferRemoteControl === true, locked: st.preferRemoteControlLocked,
+        aria: "prefer Remote Control in new sessions",
+        row: {
+          title: "Prefer Remote Control in new sessions",
+          sentence: "Starts new sessions on a Claude model without custom models, so that Remote Control can connect.",
+          details: ["A Code session has either custom models or Remote Control. It works together with the app's own setting \"Remote Control on by default\". Sessions you start on a custom model keep custom models."],
+          keywords: "phone mobile"
+        },
+        to: "New sessions on a Claude model start without custom models, for Remote Control", back: "New sessions start with custom models"
       });
-      rcAside.appendChild(rcBox);
-      rcRow.appendChild(rcAside);
-      host.appendChild(rcRow);
-
-      var files = el("div", "cdbx-note cdbx-models-files",
-        "Keys are stored in " + (st.paths && st.paths.secrets) + " (0600), never in the files below. " +
-        "Routing changes (a key, a model, a provider) reach open sessions at once. " +
-        "New models show in the picker after the Code tab reloads. Sub-agent types, the default sub-agent " +
-        "model, the small/fast model and the system-prompt line are handed to each session as it opens. A " +
-        "session opened while custom models were off needs reopening.");
-      host.appendChild(files);
-      // Every panel ends in the files behind it, as links (see pathRow).
-      if (st.paths && st.paths.json) {
-        host.appendChild(pathRow("Providers and models (written by this page)", st.paths.json, cfgLocation(st.paths.json)));
-      }
-      if (st.paths && st.paths.jsonc) {
-        host.appendChild(pathRow("Providers set by hand here are shown locked", st.paths.jsonc, cfgLocation(st.paths.jsonc)));
-      }
     }
 
-    function providerCard(p, st) {
-      var card = el("div", "cdbx-models-card" + (p.locked ? " cdbx-models-locked" : ""));
-      var head = el("div", "cdbx-row");
-      var main = el("div", "cdbx-row-main");
-      main.appendChild(el("div", "cdbx-id", p.id + (p.locked ? " - set in claude-desktop-extra.jsonc" : "")));
-      main.appendChild(el("div", "cdbx-note", p.baseUrl +
-        (p.native ? " - Anthropic's API on your API credit: the CLI's requests go as they are (prompt caching kept), " +
-          "Claude models listed as claude-" + p.id + "-<model> next to the subscription's" : "") +
-        (p.locked ? " - locked: this provider and its models are edited in that file, not here" : "")));
-      var keyLine = p.keyNotNeeded === true || (p.noKey && p.keySource === "none") ? "API key: not needed"
-        : p.keyOk
-        ? "API key: " + ({ value: "in the config file", env: "from the environment", file: "from a key file", stored: "stored" })[p.keySource]
-        : "API key: MISSING - sessions on these models fail until one is set";
-      main.appendChild(el("div", "cdbx-state" + (p.keyOk ? "" : " cdbx-models-warn"), keyLine +
-        " - effort levels " + (p.effort || []).join("/") +
-        (p.sessionHeader ? " - session header " + p.sessionHeader : "")));
+    // Where the key of provider p is, or that there is none.
+    function keyInfo(p, st) {
+      if (p.keyNotNeeded === true || (p.noKey && p.keySource === "none")) {
+        return { state: "No key needed", text: "API key: not needed." };
+      }
+      if (!p.keyOk) {
+        return { state: "Key missing", text: "API key: MISSING - sessions on these models fail until one is set.",
+          caution: "Sessions on these models fail until a key is set." };
+      }
+      var secrets = (st.paths && st.paths.secrets) || "custom-models/secrets.json";
+      return ({
+        value: { state: "Key in the config file", text: "API key: in the config file." },
+        env: { state: "Key from the environment", text: "API key: from the environment." },
+        file: { state: "Key from a key file", text: "API key: from a key file." }
+      })[p.keySource] || { state: "Key stored",
+        text: "The key is stored in " + secrets + ", which only you can read, never in the files at the end of this page." +
+          (p.locked ? "" : " Remove also deletes the stored key.") };
+    }
+
+    function providerCard(sec, p, st) {
+      var group = sec.card("cdbx-models-card" + (p.locked ? " cdbx-models-locked" : "")), card = group.node;
+      var key = keyInfo(p, st);
+      var shadowed = p.shadowed && p.shadowed.length ? shadowedNote(p) : null;
+      var details = [key.text, "Effort levels: " + (p.effort || []).join(", ") + "."];
+      if (p.sessionHeader) details.push("Session header: " + p.sessionHeader + ".");
       // What else goes out with the requests, set in the file or by the
       // preset: names only, the values never reach this page.
       var sent = [];
       [["header", p.headerNames, "request"], ["body field", p.extraBody, "model request"]].forEach(function (x) {
         if (Array.isArray(x[1]) && x[1].length) sent.push(x[0] + (x[1].length === 1 ? " " : "s ") + x[1].join(", ") + " with every " + x[2]);
       });
-      if (sent.length) main.appendChild(el("div", "cdbx-note cdbx-models-sent",
-        "Also sent to this provider: " + sent.join("; ") + "."));
-      // Keyless, but not on this machine: say what that means.
-      if (p.noKeyRemote) main.appendChild(el("div", "cdbx-note cdbx-models-warn cdbx-models-nokey-remote", NO_KEY_REMOTE));
-      // Models skipped because even under this provider's prefix they would
-      // be listed with one of Anthropic's own ids (a provider named "opus"):
-      // they are not in the list below, so they are named here, with a way
-      // to drop them from the file.
-      if (p.shadowed && p.shadowed.length) {
-        var one = p.shadowed.length === 1;
-        var sh = el("div", "cdbx-note cdbx-models-warn cdbx-models-shadowed", "Skipped: " + p.shadowed.join(", ") +
-          " - listed under this provider's id, " + (one ? "it" : "they") + " would still carry one of Anthropic's own " +
-          "model ids and take those sessions away from your subscription. Give the provider another id" +
-          (p.locked ? " in claude-desktop-extra.jsonc." : ", or remove " + (one ? "it" : "them") + "."));
-        if (!p.locked) {
-          var shRm = el("button", "cdbx-clear", one ? "remove it" : "remove them");
-          shRm.type = "button";
-          shRm.addEventListener("click", function () {
-            var chain = Promise.resolve(true);
-            p.shadowed.forEach(function (id) {
-              chain = chain.then(function (okd) { return okd ? call("customModelsModelDelete", p.id, id) : false; });
-            });
-            chain.then(function (okd) { if (okd) toast("Removed " + p.shadowed.join(", ") + " from " + p.id); });
-          });
-          sh.appendChild(shRm);
-        }
-        main.appendChild(sh);
+      if (sent.length) details.push(el("p", "cdbx-models-sent", "Also sent to this provider: " + sent.join("; ") + "."));
+      if (p.native) {
+        details.push("Anthropic's API on your API credit: the CLI's requests go as they are (prompt caching kept), " +
+          "Claude models listed as claude-" + p.id + "-<model> next to the subscription's.");
       }
+      if (p.locked) details.push("This provider and its models are edited in claude-desktop-extra.jsonc, not here.");
+      if (shadowed) details.push(shadowed);
+      var row = keyed(group, "provider:" + p.id, {
+        title: p.id, sentence: p.baseUrl, details: details,
+        // Keyless, but not on this machine: say what that means.
+        caution: key.caution || (shadowed ? "Some models are skipped; see Details." : p.noKeyRemote ? NO_KEY_REMOTE : ""),
+        keywords: "provider api key endpoint base url"
+      });
+      row.setState(key.state, !!key.caution);
+      row.lock(!!p.locked);
+
       // The result of the last test, on the card itself: a toast alone is
       // gone in seconds and sits far from the button.
-      var testLine = el("div", "cdbx-note cdbx-models-testline");
+      var testLine = row.below(el("div", "cdbx-note cdbx-models-testline"));
       testLine.hidden = true;
-      main.appendChild(testLine);
-      head.appendChild(main);
-      var aside = el("div", "cdbx-row-aside");
-      var test = el("button", "cdbx-clear", "test");
-      test.type = "button";
-      test.title = "Send a minimal request to the first model" + (p.keyNotNeeded === true || (p.noKey && p.keySource === "none") ? " (no key needed)" : " with the stored key");
       function showTest(text, bad) {
         testLine.textContent = text;
         testLine.className = "cdbx-note cdbx-models-testline" + (bad ? " cdbx-models-warn" : "");
         testLine.hidden = false;
         toast(text, bad);
       }
-      test.addEventListener("click", function () {
+      var test = row.control(button("Test", "cdbx-clear", function () {
         // Never a silent button: what is missing is said instead.
         if (!p.keyOk) { showTest("Provider " + p.id + ": no API key - edit the provider and paste one", true); return; }
         if (!p.models.length) { showTest("Provider " + p.id + ": add a model first (test sends a minimal request to the first model)", true); return; }
         test.disabled = true;
-        test.textContent = "testing...";
+        test.textContent = "Testing...";
         api.customModelsTest(p.id).then(function (r) {
           test.disabled = false;
-          test.textContent = "test";
+          test.textContent = "Test";
           if (failed(r)) showTest("Provider " + p.id + ": " + reason(r), true);
           else { var tt = modelsTestText(p.id, r); showTest(tt.text, tt.bad); }
         }, function (err) {
           test.disabled = false;
-          test.textContent = "test";
-          showTest("Provider " + p.id + ": " + (err && err.message ? err.message : String(err)), true);
+          test.textContent = "Test";
+          showTest("Provider " + p.id + ": " + errText(err), true);
         });
-      });
-      aside.appendChild(test);
+      }));
+      test.title = "Send a minimal request to the first model" + (p.keyNotNeeded === true || (p.noKey && p.keySource === "none") ? " (no key needed)" : " with the stored key");
       if (!p.locked) {
-        var edit = el("button", "cdbx-clear", "edit");
-        edit.type = "button";
-        edit.addEventListener("click", function () {
-          if (card.querySelector(".cdbx-models-form")) return;
-          card.appendChild(providerForm(p, st));
-        });
-        aside.appendChild(edit);
-        var del = el("button", "cdbx-clear", "remove");
-        del.type = "button";
-        del.title = "Removes the provider, its models and its stored key";
-        // Two clicks within 15 s: long enough to read the label, short
-        // enough that a stray click a minute later removes nothing.
-        del.addEventListener("click", function () {
-          if (!del.classList.contains("cdbx-armed")) {
-            del.classList.add("cdbx-armed");
-            del.textContent = "remove? click again";
-            setTimeout(function () { del.classList.remove("cdbx-armed"); del.textContent = "remove"; }, 15000);
-            return;
-          }
+        row.control(button("Edit", "cdbx-clear", function () {
+          if (card.querySelector(".cdbx-models-form-provider")) return;
+          var f = providerForm(p, st);
+          f.classList.add("cdbx-models-form-provider");
+          card.insertBefore(f, row.node.nextSibling);
+        }));
+        var del = row.control(confirmButton("Remove", "Click again to remove", function () {
           call("customModelsProviderDelete", p.id).then(function (okd) {
             if (okd) toast("Provider " + p.id + " removed");
           });
-        });
-        aside.appendChild(del);
+        }));
+        del.title = "Removes the provider, its models and its stored key";
       }
-      head.appendChild(aside);
-      card.appendChild(head);
 
       // models of this provider
-      var list = el("div", "cdbx-list cdbx-models-list");
+      var list = card.appendChild(el("div", "cdbx-models-list"));
       if (!p.models.length) list.appendChild(el("div", "cdbx-empty", "No model yet - the provider is idle until one is added."));
-      p.models.forEach(function (m) {
-        var row = el("div", "cdbx-row");
-        var rm = el("div", "cdbx-row-main");
-        rm.appendChild(el("div", "cdbx-id", m.name + (m.name !== m.id && m.name.indexOf(m.id + " (") !== 0 ? "  (" + m.id + ")" : "")));
-        var traits = [];
-        traits.push("in the picker as " + (Array.isArray(m.listedAs) && m.listedAs.length ? m.listedAs.join(" and ") : m.alias));
-        traits.push(m.context === "1m" ? "1M context" : m.context === "both" ? "200k and a 1M twin" : (m.context || "200k") + " context");
-        traits.push(m.thinking ? "default effort " + m.effortDefault : "no thinking");
-        traits.push(m.vision ? "images" : "no images");
-        traits.push(m.webSearch === false ? "no web search tool" : "web search tool");
-        traits.push(m.agent === false ? "no sub-agent type" : "sub-agent type " + (m.agentName || "?"));
-        if (m.badge) traits.push("badge \"" + m.badge + "\"");
-        rm.appendChild(el("div", "cdbx-note", traits.join(" - ")));
-        row.appendChild(rm);
-        if (!p.locked) {
-          var ra = el("div", "cdbx-row-aside");
-          var me = el("button", "cdbx-clear", "edit");
-          me.type = "button";
-          me.addEventListener("click", function () {
-            if (row.querySelector(".cdbx-models-form")) return;
-            row.appendChild(modelForm(p, m));
-          });
-          ra.appendChild(me);
-          var md = el("button", "cdbx-clear", "remove");
-          md.type = "button";
-          md.addEventListener("click", function () {
-            call("customModelsModelDelete", p.id, m.id).then(function (okd) {
-              if (okd) toast("Model " + m.id + " removed from " + p.id);
-            });
-          });
-          ra.appendChild(md);
-          row.appendChild(ra);
-        }
-        list.appendChild(row);
-      });
-      card.appendChild(list);
+      p.models.forEach(function (m) { modelRow(group, p, m, list); });
       if (!p.locked) {
-        var actions = el("div", "cdbx-models-actions cdbx-models-card-actions");
+        var actions = card.appendChild(el("div", "cdbx-models-actions cdbx-models-card-actions"));
         // The provider's own list: tick what to add. Effort levels follow the
         // preset's knowledge when there is any; detect covers the rest.
-        var fetchBtn = el("button", "cdbx-btn", "Fetch models");
-        fetchBtn.type = "button";
-        fetchBtn.title = "Ask the provider which models it serves";
-        fetchBtn.addEventListener("click", function () {
+        var fetchBtn = actions.appendChild(button("Fetch models", "cdbx-btn", function () {
           if (!p.keyOk) { toast("Provider " + p.id + ": no API key - edit the provider and paste one before fetching its models", true); return; }
           var old = card.querySelector(".cdbx-models-fetched");
           if (old) old.remove();
@@ -5410,22 +5562,64 @@
           }, function (err) {
             fetchBtn.disabled = false;
             fetchBtn.textContent = "Fetch models";
-            toast("Could not list models: " + (err && err.message ? err.message : String(err)), true);
+            toast("Could not list models: " + errText(err), true);
           });
-        });
-        actions.appendChild(fetchBtn);
-        var add = el("button", "cdbx-btn cdbx-models-add", "Add a model");
-        add.type = "button";
-        add.addEventListener("click", function () {
+        }));
+        fetchBtn.title = "Ask the provider which models it serves";
+        actions.appendChild(button("Add a model", "cdbx-btn cdbx-models-add", function () {
           if (card.querySelector(".cdbx-models-form-model-new")) return;
           var f = modelForm(p, null);
           f.classList.add("cdbx-models-form-model-new");
           card.insertBefore(f, actions);
-        });
-        actions.appendChild(add);
-        card.appendChild(actions);
+        }));
       }
-      return card;
+    }
+
+    // Models skipped because even under this provider's prefix they would
+    // be listed with one of Anthropic's own ids (a provider named "opus"):
+    // they are not in the list, so they are named here, with a way to drop
+    // them from the file.
+    function shadowedNote(p) {
+      var one = p.shadowed.length === 1;
+      var sh = el("div", "cdbx-models-warn cdbx-models-shadowed", "Skipped: " + p.shadowed.join(", ") +
+        " - listed under this provider's id, " + (one ? "it" : "they") + " would still carry one of Anthropic's own " +
+        "model ids and take those sessions away from your subscription. Give the provider another id" +
+        (p.locked ? " in claude-desktop-extra.jsonc." : ", or remove " + (one ? "it" : "them") + "."));
+      if (!p.locked) {
+        sh.appendChild(button(one ? "Remove it" : "Remove them", "cdbx-clear", function () {
+          var chain = Promise.resolve(true);
+          p.shadowed.forEach(function (id) {
+            chain = chain.then(function (okd) { return okd ? call("customModelsModelDelete", p.id, id) : false; });
+          });
+          chain.then(function (okd) { if (okd) toast("Removed " + p.shadowed.join(", ") + " from " + p.id); });
+        }));
+      }
+      return sh;
+    }
+
+    function modelRow(group, p, m, host) {
+      var listed = Array.isArray(m.listedAs) && m.listedAs.length ? m.listedAs.join(" and ") : m.alias;
+      var text = (m.thinking ? "Default effort " + m.effortDefault : "No thinking") + ", " +
+        (m.vision ? "images" : "no images") + ", " + (m.webSearch === false ? "no web search tool" : "web search tool") + ". " +
+        (m.agent === false ? "No sub-agent type." : "Claude can start it as the sub-agent type " + (m.agentName || "?") + ".");
+      var details = [text];
+      if (m.name !== m.id && m.name.indexOf(m.id + " (") !== 0) details.push("Model id: " + m.id + ".");
+      if (m.badge) details.push("Badge: \"" + m.badge + "\".");
+      var row = keyed(group, "model:" + p.id + "/" + m.id, {
+        title: m.name, indent: true, sentence: "In the picker as " + listed + ".", details: details,
+        keywords: p.id + " " + m.id + " model"
+      }, host);
+      row.setState(m.context === "1m" ? "1M context" : m.context === "both" ? "200k and a 1M twin" : (m.context || "200k") + " context");
+      if (p.locked) return;
+      row.control(button("Edit", "cdbx-clear", function () {
+        if (row.node.nextSibling && row.node.nextSibling.classList.contains("cdbx-models-form")) return;
+        host.insertBefore(modelForm(p, m), row.node.nextSibling);
+      }));
+      row.control(button("Remove", "cdbx-clear", function () {
+        call("customModelsModelDelete", p.id, m.id).then(function (okd) {
+          if (okd) toast("Model " + m.id + " removed from " + p.id);
+        });
+      }));
     }
 
     // The checklist of a provider's fetched models; already-configured ones
@@ -5445,7 +5639,8 @@
       // A gateway lists hundreds: a filter narrows the checklist by id or name.
       var filter = null;
       if (r.models.length > 12) {
-        filter = input("text", "", "filter (e.g. qwen, glm)");
+        filter = input("text", "", "Filter (e.g. qwen, glm)");
+        filter.setAttribute("aria-label", "Filter the models of " + p.id);
         filter.className = "cdbx-input cdbx-models-filter";
         box.appendChild(filter);
       }
@@ -5492,7 +5687,7 @@
         });
       });
       act.appendChild(addSel);
-      var close = el("button", "cdbx-clear", "close");
+      var close = el("button", "cdbx-clear", "Close");
       close.type = "button";
       close.addEventListener("click", function () { box.remove(); });
       act.appendChild(close);
@@ -5503,7 +5698,11 @@
     function field(form, label, control, note) {
       var row = el("div", "cdbx-row cdbx-models-field");
       var main = el("div", "cdbx-row-main");
-      main.appendChild(el("div", "cdbx-id", label));
+      var name = main.appendChild(el("div", "cdbx-id", label));
+      name.id = "cdbx-models-field-" + (++fieldCount);
+      control.setAttribute("aria-labelledby", name.id);
+      // Several controls under one name, e.g. the effort levels.
+      if (!/^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName)) control.setAttribute("role", "group");
       if (note) main.appendChild(el("div", "cdbx-note", note));
       row.appendChild(main);
       var aside = el("div", "cdbx-row-aside");
@@ -5553,7 +5752,7 @@
       var keyStored = !!(existing && existing.keyOk && existing.keySource !== "none");
       var key = field(form, "API key", input("password", "", keyStored ? "stored - type to replace"
           : existing && existing.noKey ? "none needed - type one only if the endpoint wants it" : "API key"),
-        "Stored in a 0600 file in this profile, never shown again, sent only to that endpoint.");
+        "Stored in this profile in a file only you can read, never shown again, sent only to that endpoint.");
       var noKey = field(form, "This endpoint needs no API key", checkbox(!!(existing && existing.noKey)),
         "On for a server that takes requests without a key (Ollama and other local servers): no key is sent and " +
         "none is asked for. A key typed above is still stored and sent.");
@@ -5598,24 +5797,24 @@
         levelsBox.appendChild(lab);
         levelBoxes[lv] = cb;
       });
-      var detect = el("button", "cdbx-clear", "detect");
+      var detect = el("button", "cdbx-clear", "Detect");
       detect.type = "button";
       detect.title = "Send one minimal request with each level to this provider's first model and tick the ones it accepts";
       detect.disabled = !(existing && existing.keyOk && existing.models.length);
       if (detect.disabled) detect.title = existing ? (existing.keyOk ? "Needs at least one model" : "Needs the key and at least one model") : "Save the provider and add a model first";
       detect.addEventListener("click", function () {
         detect.disabled = true;
-        detect.textContent = "detecting...";
+        detect.textContent = "Detecting...";
         api.customModelsEffortProbe(existing.id, "").then(function (r) {
           detect.disabled = false;
-          detect.textContent = "detect";
+          detect.textContent = "Detect";
           if (failed(r)) { toast("Could not detect: " + reason(r), true); return; }
           EFFORT_LEVELS.forEach(function (lv) { levelBoxes[lv].checked = r.accepted.indexOf(lv) !== -1; });
           var refused = Object.keys(r.rejected || {});
           toast(existing.id + " accepts " + r.accepted.join(", ") + (refused.length ? " - refused: " + refused.join(", ") : "") + " - Save to apply");
         }, function (err) {
           detect.disabled = false;
-          detect.textContent = "detect";
+          detect.textContent = "Detect";
           toast("Could not detect: " + (err && err.message ? err.message : String(err)), true);
         });
       });
@@ -5673,7 +5872,7 @@
         });
       });
       actions.appendChild(save);
-      var cancel = el("button", "cdbx-clear", "cancel");
+      var cancel = el("button", "cdbx-clear", "Cancel");
       cancel.type = "button";
       cancel.addEventListener("click", function () { form.remove(); });
       actions.appendChild(cancel);
@@ -5780,7 +5979,7 @@
         });
       });
       actions.appendChild(save);
-      var cancel = el("button", "cdbx-clear", "cancel");
+      var cancel = el("button", "cdbx-clear", "Cancel");
       cancel.type = "button";
       cancel.addEventListener("click", function () { form.remove(); });
       actions.appendChild(cancel);
@@ -5792,7 +5991,7 @@
   }
 
   // --- Anthropic flag state, shared ----------------------------------------
-  // What the Anthropic Features page and the Computer Use page's two flag rows
+  // What the Anthropic page and the Computer Use page's two flag rows
   // (Code sessions, drawn cursor) read: the maps of one cdb-flags:read answer, and the two questions
   // asked of them. One definition, so the pages cannot disagree.
   function gbFlagMaps(state) {
@@ -5843,7 +6042,7 @@
   // --- Computer Use: the drawn cursor in the glow (Anthropic flag) ----------
   // Not one of our switches: Anthropic's GrowthBook flag 1916550538, shown here
   // because it changes what Computer Use looks like. It goes through the very
-  // channels the Anthropic Features page uses (flagsRead / flagsSet /
+  // channels the Anthropic page uses (flagsRead / flagsSet /
   // flagsUnset, the one growthbookOverrides writer in the main half) and reads
   // the state through the same gbFlag* helpers, so an override made on either
   // page shows on the other the next time that page is drawn. Offered states:
@@ -5893,8 +6092,12 @@
     var known = flags.every(function (f) { return f.running !== null; });
     var pending = known && every("running") !== on;
     if (pending) line += ". Not applied yet, still " + (on ? "off" : "on") + " right now";
+    var short = pending ? "" : every("locked") ? "set in your overrides file"
+      : on && some("mine") ? "your override" : on ? "on for your account"
+      : lockedOff ? "locked off" : forcedOff ? "forced off" : partly ? "partly on, needs both flags" : "follows Anthropic";
     return {
       on: on,
+      short: short,
       line: line,
       pending: pending,
       runningKnown: known,
@@ -5910,48 +6113,35 @@
   function renderCuCodeSessionsRow(host) {
     if (!api || typeof api.flagsRead !== "function" || typeof api.flagsSet !== "function" ||
         typeof api.flagsUnset !== "function") return;
-    var list = el("div", "cdbx-list");
-    var node = el("div", "cdbx-row");
-    node.setAttribute("data-cdbx-cu-code", "1");
-    var main = el("div", "cdbx-row-main");
-    main.appendChild(el("div", "cdbx-id", "Computer Use in Code sessions"));
-    main.appendChild(el("div", "cdbx-note",
-      "Lets Code sessions on this computer use Computer Use where Anthropic has it switched on for chats only. There, " +
-      "a Code session is refused with \"Computer use is not available here right now. The user's organization may have " +
-      "turned it off ...\"."));
-    main.appendChild(el("div", "cdbx-note",
-      "On overrides two Anthropic rollout flags: " + CU_CODE_FLAGS[0] + " (Computer Use in the Code tab) and " +
-      CU_CODE_FLAGS[1] + " (Computer Use on Linux). Off follows Anthropic. With it on, a Code session can see the " +
-      "screen and control the apps you approve (any app while \"Ask before Computer Use controls an app\" is off). " +
-      "Your organization's Computer use setting, the managed computerUseEnabled setting and that approval still apply."));
-    main.appendChild(el("div", "cdbx-note",
-      "Saved at once. The app reads its flags when it starts, about once an hour and when the account changes; from " +
-      "that read on, the change also applies to Code sessions that are already open. Restart Claude Desktop to apply it now."));
-    var stateLine = el("div", "cdbx-state", "Loading...");
-    main.appendChild(stateLine);
-    node.appendChild(main);
-
-    var aside = el("div", "cdbx-row-aside");
-    node.appendChild(aside);
-    var restart = null;
-    if (typeof api.appRelaunch === "function") {
-      restart = restartButton();
-      restart.classList.add("cdbx-hide");
-      aside.appendChild(restart);
-    }
-    var clearBtn = el("button", "cdbx-clear cdbx-hide", "clear");
-    clearBtn.type = "button";
+    var TITLE = "Computer Use in Code sessions";
+    var details = [
+      "Without it such a session is refused with \"Computer use is not available here right now. The user's " +
+        "organization may have turned it off ...\".",
+      "On, a Code session can see the screen and control the apps you approve - or every app, while Ask before " +
+        "Computer Use controls an app is off.",
+      "On forces two Anthropic flags: " + CU_CODE_FLAGS[0] + " (Computer Use in the Code tab) and " + CU_CODE_FLAGS[1] +
+        " (Computer Use on Linux). Off follows Anthropic. Your organization's Computer use setting, the managed " +
+        "computerUseEnabled setting and your approval still apply.",
+      "It is saved at once. Claude reads its flags when it starts, about once an hour and when the account changes; " +
+        "then it also applies to sessions that are already open."
+    ];
+    var row = host.row({
+      title: TITLE, tags: ["Restart"], state: "Loading...",
+      sentence: "Lets Code sessions use the computer where Anthropic allows it only in chats.",
+      caution: "While Ask is off, a session can control every app.",
+      details: details,
+      keywords: CU_CODE_FLAGS.join(" ") + " not available here right now organization turned off rollout"
+    });
+    row.node.setAttribute("data-cdbx-cu-code", "1");
+    var clearBtn = row.control(button("Clear", "cdbx-clear"));
+    clearBtn.hidden = true;
     clearBtn.title = "Remove your overrides of these flags and follow Anthropic again";
-    aside.appendChild(clearBtn);
-    var toggle = el("button", "cdbx-switch");
+    var toggle = row.control(el("button", "cdbx-switch"));
     toggle.type = "button";
     toggle.setAttribute("role", "switch");
     toggle.setAttribute("aria-checked", "false");
     toggle.setAttribute("aria-label", "let Code sessions use Computer Use");
     toggle.disabled = true;
-    aside.appendChild(toggle);
-    list.appendChild(node);
-    host.appendChild(list);
 
     var maps = null;
     var storeSeen = false;
@@ -5964,15 +6154,19 @@
     }
     function sync() {
       st = cuCodeState(maps, storeSeen);
+      var owed = st.pending || (changed && !st.runningKnown);
+      var word = st.on ? "On" : "Off";
       toggle.setAttribute("aria-checked", st.on ? "true" : "false");
       toggle.disabled = !st.canToggle;
       toggle.title = st.canToggle ? ""
         : st.anyLocked ? "Edit claude-desktop-extra.jsonc to change this"
         : "Anthropic has this on for your account. To force a flag off, use the Anthropic page.";
       clearBtn.disabled = false;
-      clearBtn.classList.toggle("cdbx-hide", !st.canClear);
-      stateLine.textContent = st.line;
-      if (restart) restart.classList.toggle("cdbx-hide", !(st.pending || (changed && !st.runningKnown)));
+      clearBtn.hidden = !st.canClear;
+      row.setState(owed ? word + " after a restart" : st.short ? word + " - " + st.short : word, owed);
+      row.setDetails(details.concat(["Now: " + st.line]));
+      row.lock(st.anyLocked);
+      CU_CODE_FLAGS.forEach(function (id) { oweRestart(flagLabel(id), owed); });
     }
 
     // One flag after the other. A failed write ends in a fresh read, so the row
@@ -5993,7 +6187,7 @@
             changed = true;
             if (value) maps.overrides[id] = true;
             else delete maps.overrides[id];
-          }, function (err) { errors.push(id + ": " + (err && err.message ? err.message : String(err))); });
+          }, function (err) { errors.push(id + ": " + errText(err)); });
         });
       }, Promise.resolve()).then(function () {
         if (!errors.length) return;
@@ -6005,8 +6199,7 @@
           toast("Could not " + (value ? "switch on" : "switch off") + " completely - " + errors.join("; "), true);
           return;
         }
-        node.classList.add("cdbx-flash");
-        setTimeout(function () { node.classList.remove("cdbx-flash"); }, 700);
+        row.flash();
         toast(value ? "Computer Use in Code sessions is on - saved, restart to apply it now"
           : st.on ? "Your overrides are removed - Anthropic has both flags on for your account"
           : st.anyLocked ? "Your override is removed - claude-desktop-extra.jsonc still sets a flag"
@@ -6023,11 +6216,11 @@
       // A build that no longer knows one of the flags cannot be switched on.
       if (catalog && !failed(catalog) && Array.isArray(catalog.entries) &&
           !CU_CODE_FLAGS.every(function (id) { return catalog.entries.some(function (e) { return e && e.id === id; }); })) {
-        list.remove();
+        row.show(false);
         return;
       }
-      if (failed(state) && /Linux only/.test(reason(state))) { list.remove(); return; }
-      if (failed(state)) { stateLine.textContent = "Unavailable: " + reason(state); return; }
+      if (failed(state) && /Linux only/.test(reason(state))) { row.show(false); return; }
+      if (failed(state)) { row.setState("Unavailable: " + reason(state)); return; }
       take(state);
       sync();
       toggle.addEventListener("click", function () {
@@ -6037,9 +6230,9 @@
       });
       clearBtn.addEventListener("click", function () { if (!clearBtn.disabled) write(st.toUnset, false); });
     }, function (err) {
-      stateLine.textContent = "Unavailable: " + (err && err.message ? err.message : String(err));
+      row.setState("Unavailable: " + errText(err));
     });
-    return list;
+    return row;
   }
 
   // --- Computer Use: show the glow ----------------------------------------
@@ -6064,20 +6257,25 @@
     return "";
   }
   function renderCuGlowRow(host, panel, ctx) {
-    var row = renderToggleRow(host, {
-      section: "Options",
-      // Under the Options heading renderCu draws.
-      sharedSection: true,
+    var sess = el("p");
+    sess.setAttribute("data-cdbx-glow-session", "1");
+    sess.hidden = true;
+    var row = host.toggle({
       title: "Show the glow while Claude uses the computer",
-      note: "A thin orange rim at the screen edge shows that Claude is using the computer; with Anthropic's drawn " +
-        "cursor it also shows Claude's own arrow. X11 with a compositing manager shows Anthropic's glow; sway, " +
-        "Hyprland, niri, Umbriel, other compositors served by wlroots-bridge, KDE Plasma and GNOME (Wayland) show it when the bundled bridge can draw it. A " +
-        "KDE bridge without the glow overlay keeps drawing its own glow. Off: no glow, rim or drawn cursor; Computer Use itself " +
-        "works the same. Applies from the next Computer Use task.",
+      sentence: "Shows a thin orange rim at the edge of the screen while Claude is using it.",
+      details: [
+        "Off means you get no visible sign on the screen that Claude is working; Computer Use itself works the same. " +
+          "The drawn cursor below needs the glow.",
+        "X11 with a compositing manager shows Anthropic's glow. sway, Hyprland, niri, Umbriel, other compositors " +
+          "served by wlroots-bridge, KDE Plasma and GNOME (Wayland) show it when the bundled bridge can draw it. A " +
+          "KDE bridge without the glow overlay keeps drawing its own glow.",
+        "It applies from the next Computer Use task.",
+        sess
+      ],
+      keywords: "orange glow rim border overlay indicator",
       ariaLabel: "show the glow while Claude uses the computer",
       read: "cuGlowRead",
       write: "cuGlowSet",
-      lockFile: "claude-desktop-extra.jsonc",
       // The downstream Windows build carries this page; its main side answers
       // "Linux only" and the row must not appear there.
       hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
@@ -6085,9 +6283,6 @@
         var on = res.enabled !== false;
         if (ctx && typeof ctx.setGlow === "function") ctx.setGlow(on);
         return on;
-      },
-      describe: function (on) {
-        return on ? "on - the glow shows while Claude uses the computer" : "off - no glow, rim or drawn cursor";
       },
       writeArg: function (next) { return next; },
       toast: function (next) {
@@ -6099,16 +6294,10 @@
       errorPrefix: "Could not change the setting: "
     });
     if (!row || !ctx || typeof ctx.watch !== "function") return row;
-    var main = row.host.querySelector(".cdbx-row-main");
-    var state = main && main.querySelector(".cdbx-state");
-    if (!main || !state) return row;
-    var sess = el("div", "cdbx-note cdbx-hide");
-    sess.setAttribute("data-cdbx-glow-session", "1");
-    main.insertBefore(sess, state);
     ctx.watch(function (st) {
       var t = cusGlowLine(st);
       sess.textContent = t;
-      sess.classList.toggle("cdbx-hide", !t);
+      sess.hidden = !t;
     });
     return row;
   }
@@ -6117,48 +6306,34 @@
     if (!api || typeof api.flagsRead !== "function" || typeof api.flagsSet !== "function" ||
         typeof api.flagsUnset !== "function") return;
     var id = CU_DRAWN_CURSOR_FLAG;
-    var list = el("div", "cdbx-list");
-    var node = el("div", "cdbx-row");
-    node.setAttribute("data-cdbx-flag", id);
-    var main = el("div", "cdbx-row-main");
-    var title = el("div", "cdbx-id", "Drawn cursor in the glow");
-    title.appendChild(el("span", "cdbx-exp", "Anthropic flag " + id));
-    main.appendChild(title);
-    main.appendChild(el("div", "cdbx-note",
-      "Anthropic's GrowthBook flag " + id + ", not a switch of this package. While Claude uses the computer, the " +
-      "glow also shows an arrow: the arrow glides to each click target before the real pointer follows - about " +
-      "half a second per click - or jumps there at once when nobody is at the computer (no input of yours for 5 " +
-      "minutes, or the screen locked). It shows wherever the glow is shown: X11 with a compositing manager, and sway, " +
-      "Hyprland, niri, Umbriel, other compositors served by wlroots-bridge, KDE Plasma and GNOME (Wayland) when the bundled bridge draws the glow. It has none " +
-      "on a background display, on X11 without a compositing manager, or with the glow switched off."));
-    main.appendChild(el("div", "cdbx-note",
-      "Saved at once. Overrides are re-read on every flag load (startup, about hourly, account changes), but most " +
-      "flags are wired up while the app starts, so restart Claude Desktop to be sure a change applies. " +
-      "Without an override the flag follows Anthropic's setting for your account."));
-    var sessionNote = el("div", "cdbx-note cdbx-hide");
+    var TITLE = "Drawn cursor in the glow";
+    var sessionNote = el("p");
     sessionNote.setAttribute("data-cdbx-flag-session", "1");
-    main.appendChild(sessionNote);
-    var stateLine = el("div", "cdbx-state", "Loading...");
-    main.appendChild(stateLine);
-    node.appendChild(main);
-
-    var aside = el("div", "cdbx-row-aside");
-    node.appendChild(aside);
-    var toggle = el("button", "cdbx-switch");
+    sessionNote.hidden = true;
+    var details = [
+      "This is Anthropic's flag " + id + ", not a switch of this package. Without a change here it follows " +
+        "Anthropic's setting for your account; Clear removes your change.",
+      "The arrow jumps at once when nobody is at the computer (no input for 5 minutes, or the screen is locked).",
+      "You see it wherever the glow is shown. There is none on a background display, on X11 without a compositing " +
+        "manager, or with the glow off.",
+      sessionNote
+    ];
+    var row = host.row({
+      title: TITLE, tags: ["Anthropic flag", "Restart"], state: "Loading...",
+      sentence: "Shows an arrow that moves to each spot before Claude clicks, about half a second per click.",
+      details: details,
+      keywords: id + " pointer arrow cursor animation glide growthbook flag"
+    });
+    row.node.setAttribute("data-cdbx-flag", id);
+    var clearBtn = row.control(button("Clear", "cdbx-clear"));
+    clearBtn.hidden = true;
+    clearBtn.title = "Remove this override and follow Anthropic again";
+    var toggle = row.control(el("button", "cdbx-switch"));
     toggle.type = "button";
     toggle.setAttribute("role", "switch");
     toggle.setAttribute("aria-checked", "false");
     toggle.setAttribute("aria-label", "Anthropic flag " + id + ": drawn cursor in the glow");
     toggle.disabled = true;
-    aside.appendChild(toggle);
-    var restart = null;
-    if (typeof api.appRelaunch === "function") {
-      restart = restartButton();
-      restart.classList.add("cdbx-hide");
-      aside.insertBefore(restart, toggle);
-    }
-    list.appendChild(node);
-    host.appendChild(list);
 
     // Why this session shows no drawn cursor, if it does not: the glow switch
     // above is off, or the status block's session facts (what draws the glow
@@ -6166,30 +6341,32 @@
     var lastSt = null;
     function sessionWhy() {
       if (ctx && ctx.glowOn === false) {
-        return "The drawn cursor needs the glow, which is off (Show the glow while Claude uses the computer, above).";
+        return ["No drawn cursor: the glow is off.",
+          "The drawn cursor needs the glow, which is off (Show the glow while Claude uses the computer, above)."];
       }
       var s = lastSt && lastSt.screenshots;
-      if (!s || typeof s !== "object") return "";
+      if (!s || typeof s !== "object") return null;
       var sess = typeof s.session === "string" && s.session ? s.session : "this session";
-      if (s.glow === "kwin" || (s.kwin === true && !s.glow)) return "This session (" + sess + ") shows no drawn cursor: the KDE bridge draws its own glow, without one.";
-      if (s.glow === "none") return "This session (" + sess + ") shows no drawn cursor: no glow is drawn here.";
-      return "";
+      if (s.glow === "kwin" || (s.kwin === true && !s.glow)) {
+        return ["No drawn cursor here: KDE draws its own glow.",
+          "This session (" + sess + ") shows no drawn cursor: the KDE bridge draws its own glow, without one."];
+      }
+      if (s.glow === "none") {
+        return ["No drawn cursor here: no glow is drawn.",
+          "This session (" + sess + ") shows no drawn cursor: no glow is drawn here."];
+      }
+      return null;
     }
     function syncSessionNote() {
       var t = sessionWhy();
-      sessionNote.textContent = t;
-      sessionNote.classList.toggle("cdbx-hide", !t);
+      sessionNote.textContent = t ? t[1] : "";
+      sessionNote.hidden = !t;
+      row.setCaution(t ? t[0] : "");
     }
     if (ctx && typeof ctx.watch === "function") ctx.watch(function (st) { lastSt = st; syncSessionNote(); });
     if (ctx && typeof ctx.onGlow === "function") ctx.onGlow(syncSessionNote);
 
-    function flash() {
-      node.classList.add("cdbx-flash");
-      setTimeout(function () { node.classList.remove("cdbx-flash"); }, 700);
-    }
-    function fail(prefix, err) {
-      toast(prefix + (err && err.message ? err.message : String(err)), true);
-    }
+    function fail(prefix, err) { toast(prefix + errText(err), true); }
 
     Promise.all([
       typeof api.flagsCatalog === "function" ? api.flagsCatalog() : Promise.resolve(null),
@@ -6200,42 +6377,44 @@
       // A build that no longer knows this flag has nothing to show.
       if (catalog && !failed(catalog) && Array.isArray(catalog.entries) &&
           !catalog.entries.some(function (e) { return e && e.id === id; })) {
-        list.remove();
+        row.show(false);
         return;
       }
       // The downstream Windows build carries this page; its main side says so.
-      if (failed(state) && /Linux only/.test(reason(state))) { list.remove(); return; }
-      if (failed(state)) { stateLine.textContent = "Unavailable: " + reason(state); return; }
+      if (failed(state) && /Linux only/.test(reason(state))) { row.show(false); return; }
+      if (failed(state)) { row.setState("Unavailable: " + reason(state)); return; }
 
       var maps = gbFlagMaps(state);
       var has = function () { return Object.prototype.hasOwnProperty.call(maps.overrides, id); };
       var locked = Object.prototype.hasOwnProperty.call(maps.jsoncIds, id);
-      var clearBtn = null;
+      // What the running app had when the page was drawn: what a restart is
+      // owed against.
+      var started = gbFlagRunning(maps, id), changed = false;
       function sync() {
         var on = gbFlagIsOn(maps, id);
+        var word = on ? "On" : "Off";
+        var origin = gbFlagOrigin(maps, id);
+        var owed = started === null ? changed : started !== on;
         toggle.setAttribute("aria-checked", on ? "true" : "false");
-        stateLine.textContent = (on ? "on - " : "off - ") + gbFlagOrigin(maps, id);
-        if (has() && !clearBtn) {
-          clearBtn = el("button", "cdbx-clear", "clear");
-          clearBtn.type = "button";
-          clearBtn.title = "Remove this override and follow Anthropic again";
-          clearBtn.addEventListener("click", function () {
-            api.flagsUnset(id).then(function (res) {
-              if (failed(res)) { toast("Could not clear " + id + ": " + reason(res), true); return; }
-              delete maps.overrides[id];
-              delete maps.effective[id];
-              sync();
-              flash();
-              if (restart) restart.classList.remove("cdbx-hide");
-              toast("Cleared the override for " + id + " - restart to pick it up");
-            }, function (err) { fail("Could not clear " + id + ": ", err); });
-          });
-          aside.insertBefore(clearBtn, toggle);
-        } else if (!has() && clearBtn) {
-          clearBtn.remove();
-          clearBtn = null;
-        }
+        row.setState(owed ? word + " after a restart"
+          : locked ? word
+          : /^(on|off) for your account$/.test(origin) ? word + " for your account" : word + " - " + origin, owed);
+        clearBtn.hidden = !has() || locked;
+        row.setDetails(details.concat(["Now: " + origin]));
+        row.lock(locked);
+        oweRestart(flagLabel(id), owed);
       }
+      clearBtn.addEventListener("click", function () {
+        api.flagsUnset(id).then(function (res) {
+          if (failed(res)) { toast("Could not clear " + id + ": " + reason(res), true); return; }
+          delete maps.overrides[id];
+          delete maps.effective[id];
+          changed = true;
+          sync();
+          row.flash();
+          toast("Cleared the override for " + id + " - restart to pick it up");
+        }, function (err) { fail("Could not clear " + id + ": ", err); });
+      });
       sync();
       if (locked) {
         toggle.title = "Edit claude-desktop-extra.jsonc to change this flag";
@@ -6250,229 +6429,291 @@
           toggle.disabled = false;
           if (failed(res)) { toast("Could not save " + id + ": " + reason(res), true); return; }
           maps.overrides[id] = next;
+          changed = true;
           sync();
-          flash();
-          if (restart) restart.classList.remove("cdbx-hide");
+          row.flash();
           toast(id + " set to " + next + " - saved, restart to pick it up");
         }, function (err) { toggle.disabled = false; fail("Could not save " + id + ": ", err); });
       });
     }, function (err) {
-      stateLine.textContent = "Unavailable: " + (err && err.message ? err.message : String(err));
+      row.setState("Unavailable: " + errText(err));
     });
-    return list;
+    return row;
   }
 
   // --- anthropic features panel --------------------------------------------
   // Anthropic's own GrowthBook flags. Nothing here applies live: the app reads
   // most of them once at startup, so this panel carries the restart notice the
-  // Community Features panel does not need.
+  // Community panel does not need.
+
+  // --- long catalogues ------------------------------------------------------
+  // The Anthropic page's flags and the Deployment page's keys: closed sections
+  // that draw their rows when opened or searched, a chunk at a time.
+  var CAT_OPEN = 60, CAT_FIND = 25;
+  function hasAll(text, words) {
+    return words.every(function (w) { return text.indexOf(w) >= 0; });
+  }
+  // o: { all: every entry, shown(): those listed without a search, hay(entry):
+  // plain() text the search reads, draw(entry) -> loose row, listed(entry): it
+  // has a row in the section above, where a search finds it, version(): changes
+  // when shown() does }
+  function catalogSection(page, sec, o) {
+    var list = [], at = 0, words = [], drawn = null;
+    var more = button("Show more", "cdbx-btn", function () {
+      fill();
+      page.sync();
+      if (more.isConnected) more.focus();
+    });
+    function fill() {
+      var end = Math.min(list.length, at + (words.length ? CAT_FIND : CAT_OPEN));
+      more.remove();
+      for (; at < end; at++) {
+        var row = o.draw(list[at]);
+        if (words.length && row.fold && !hasAll(plain(row.words()), words)) row.fold.open = true;
+      }
+      if (at < list.length) {
+        more.textContent = "Show more (" + (list.length - at) + " left)";
+        sec.body.appendChild(more);
+      }
+    }
+    sec.node.addEventListener("toggle", function () { if (sec.node.open && !at) fill(); });
+    sec.match = function (w) {
+      var found = w.length ? o.all.filter(function (e) { return !o.listed(e) && hasAll(o.hay(e), w); }) : o.shown();
+      var key = w.join(" ") + "\n" + (o.version ? o.version() : "");
+      sec.total = w.length ? o.all.length : found.length;
+      sec.show(!!sec.total);
+      // Also when something it had not drawn matches now: a cleared override comes
+      // back from the section above. One that went there keeps its row until the next
+      // search, so the list does not move under the pointer.
+      var fresh = key !== drawn || (w.length > 0 && found.some(function (e) { return list.indexOf(e) < 0; }));
+      if (fresh) {
+        drawn = key;
+        words = w;
+        list = found;
+        at = 0;
+      }
+      var draw = !at && (w.length ? found.length : sec.isOpen());
+      if (!fresh && !draw) return found.length;
+      // Built out of the page: a keystroke replaces many rows at once, and each
+      // change to a list that is on show costs a style pass.
+      var next = sec.body.nextSibling;
+      sec.node.removeChild(sec.body);
+      if (fresh) sec.body.textContent = "";
+      if (draw) fill();
+      sec.node.insertBefore(sec.body, next);
+      return found.length;
+    };
+  }
+
+  // One sentence out of a catalogue note: its first clause, 24 words at most.
+  function noteSentence(note) {
+    var text = String(note || "").replace(/\s*\(new (?:in|since) v[\d.]+\)/g, "").replace(/^\(value flag[^)]*\)\s*/, "").trim();
+    var parts = text.split(/(;\s+|\.\s+(?=[A-Z(])|\s+-\s+)/), first = parts[0];
+    // Too short to say anything ("Code: Q$"): take the next clause with it.
+    for (var i = 1; i < parts.length && first.split(/\s+/).length < 4; i += 2) first += parts[i] + parts[i + 1];
+    first = first.replace(/[.;:,]+$/, "");
+    // A cut inside brackets: end before them.
+    for (var open = first.lastIndexOf("("); open > 0 && first.split("(").length > first.split(")").length; open = first.lastIndexOf("(", open - 1)) {
+      first = first.slice(0, open).trim();
+    }
+    var w = first.split(/\s+/);
+    if (w.length > 24) return w.slice(0, 24).join(" ") + "...";
+    return first ? first + "." : "";
+  }
+
+  // --- anthropic flags panel -------------------------------------------------
+  var QW_FLAG_ID = "3834698282";
+  var flagBase = {};       // id -> what the running app had before a change here
+
+  // The other page that shows this flag as a row of its own.
+  function flagTag(id) {
+    if (CU_CODE_FLAGS.indexOf(id) >= 0 || id === CU_DRAWN_CURSOR_FLAG) return "Computer Use";
+    return id === QW_FLAG_ID ? "Quick write" : "";
+  }
+  // The label of the reset registry (__cdbEx_resetFlagEntries): the restart
+  // notice is keyed by it.
+  function flagLabel(id) {
+    var row = CU_CODE_FLAGS.indexOf(id) >= 0 ? "Computer Use in Code sessions"
+      : id === CU_DRAWN_CURSOR_FLAG ? "Drawn cursor in the glow"
+      : id === QW_FLAG_ID ? "Quick write: Anthropic's own Wayland version" : "";
+    return row ? row + " (flag " + id + ")" : "Flag " + id;
+  }
 
   function renderFlags(panel, target) {
-    clear(panel);
-    panel.appendChild(el("div", "cdbx-h1", "Anthropic Features"));
-
-    panel.appendChild(el("div", "cdbx-sub",
-      "Anthropic's GrowthBook feature flags, as observed being read by this build. " +
-      "Flags already on for your account are switched on below; turning one off writes an explicit override."));
-
-    var notice = el("div", "cdbx-notice");
-    notice.appendChild(el("div", "cdbx-notice-title", "Changes here require a restart of Claude Desktop"));
-    notice.appendChild(el("div", "cdbx-notice-body",
-      "Overrides are saved immediately, but most flags are read once at startup. " +
-      "Quitting Claude Desktop and reopening it from your desktop launcher is the cleanest way: " +
-      "\"Restart now\" relaunches the app directly and so skips the launcher's systemd scope and environment."));
-    var restart = restartButton();
-    notice.appendChild(restart);
-    panel.appendChild(notice);
-
-    var status = el("div", "cdbx-empty", "Loading flags...");
-    panel.appendChild(status);
+    // A link to one flag is a search for its id.
+    if (target && target.rowTitle) target = { filter: target.rowTitle };
+    var page = framePage(panel, {
+      kind: "flags", target: target,
+      lead: "Anthropic's hidden feature switches; change one only if you know what it does.",
+      about: [
+        "These are Anthropic's own GrowthBook flags, as this build reads them. Anthropic decides which ones are on for your account; a change here overrules that on this computer.",
+        "Anthropic can rename, remove or repurpose a flag at any time.",
+        "Most flags are read once at startup. Quitting Claude and opening it from your desktop launcher is the cleanest restart."
+      ]
+    });
+    page.footer({});
+    page.wait("Loading flags...");
 
     Promise.all([api.flagsCatalog(), api.flagsRead()]).then(function (both) {
-      var catalog = both[0];
-      var state = both[1];
-      if (failed(catalog)) {
-        status.className = "cdbx-error";
-        status.textContent = "The flag catalog is unavailable: " + reason(catalog);
-        return;
-      }
-      if (failed(state)) {
-        status.className = "cdbx-error";
-        status.textContent = "Flag state is unavailable: " + reason(state);
-        return;
-      }
-      status.remove();
+      var catalog = both[0], state = both[1];
+      if (failed(catalog)) { page.wait("The flag catalog is unavailable: " + reason(catalog), true); return; }
+      if (failed(state)) { page.wait("Flag state is unavailable: " + reason(state), true); return; }
+      page.wait(null);
+      drawFlags(page, catalog, state);
+    }, function (err) { page.wait("Flags are unavailable: " + errText(err), true); });
+  }
 
-      var search = el("input", "cdbx-search");
-      search.type = "search";
-      search.placeholder = "Filter " + catalog.entries.length + " flags by id or description";
-      panel.appendChild(search);
-      focusFilter(search);
+  function drawFlags(page, catalog, state) {
+    // The maps are shared by reference with the state helpers, so a write that
+    // updates `overrides` here is what gbFlagIsOn() and gbFlagOrigin() read next.
+    var maps = gbFlagMaps(state);
+    var has = function (o, id) { return Object.prototype.hasOwnProperty.call(o, id); };
+    var saved = function (id) { return has(maps.overrides, id) || has(maps.jsoncIds, id); };
+    if (!state.storeSeen) {
+      page.notice("store", { title: "The feature store has not loaded yet",
+        text: "The switches show your saved overrides only until it has." });
+    }
 
-      var list = el("div", "cdbx-list");
-      panel.appendChild(list);
+    // Built-in Linux forces that are not in the catalog still get a row - they
+    // are flags this package changes for you.
+    var entries = catalog.entries.slice(), known = {};
+    entries.forEach(function (e) { known[e.id] = e; });
+    Object.keys(maps.builtins).forEach(function (id) {
+      if (!known[id]) entries.push(known[id] = { id: id, note: "forced on by claude-desktop-extra on Linux", valueFlag: false, warn: "" });
+    });
+    entries.forEach(function (e) { e.hay = plain(e.id + " " + (e.note || "")); });
 
-      // Only the .jsonc is linked. It is the config file of this package - the one
-      // a human edits, with the commented flag catalog in it, and whose flag ids
-      // win over this page. The .json next to it is where the switches are
-      // persisted, but that is internal bookkeeping: it exists so this page never
-      // has to rewrite the commented file, and it is not a file to send anyone to.
-      var paths = state.paths || {};
-      if (paths.jsonc) {
-        panel.appendChild(pathRow("Flags you set by hand here win over this page",
-          paths.jsonc, cfgLocation(paths.jsonc)));
-      }
-      if (!state.storeSeen) {
-        panel.appendChild(el("div", "cdbx-path",
-          "The feature store has not loaded yet in this session, so the switches below show your saved overrides only."));
-      }
+    var painters = [], mine = {};
+    var yours = page.section({ id: "overrides", title: "Your overrides" });
+    var none = yours.body.appendChild(el("div", "cdbx-one", "None. Every flag follows your account."));
 
-      // The maps are shared by reference with the state helpers below, so a
-      // write that updates `overrides` / `effective` here is what isOn() and
-      // origin() read next.
-      var maps = gbFlagMaps(state);
-      var server = maps.server;
-      var effective = maps.effective;
-      var overrides = maps.overrides;
-      var jsoncIds = maps.jsoncIds;
-      var builtins = maps.builtins;
+    function setOwed(id) {
+      var running = gbFlagRunning(maps, id);
+      if (!has(flagBase, id) && running === null) return;
+      oweRestart(flagLabel(id), gbFlagIsOn(maps, id) !== (has(flagBase, id) ? flagBase[id] : running));
+    }
+    function remember(id) {
+      if (has(flagBase, id)) return;
+      var running = gbFlagRunning(maps, id);
+      flagBase[id] = running === null ? gbFlagIsOn(maps, id) : running;
+    }
+    function changed(id) {
+      painters = painters.filter(function (p) { return p.node.isConnected; });
+      painters.forEach(function (p) { if (p.id === id) p.paint(); });
+      setOwed(id);
+      syncYours(id);
+    }
+    function syncYours(id) {
+      var on = saved(id);
+      if (on && !mine[id]) mine[id] = flagRow(known[id] || { id: id, gone: true }, yours.row);
+      else if (mine[id]) mine[id].show(on);
+      none.hidden = Object.keys(mine).some(function (k) { return saved(k); });
+      page.touch();
+    }
 
-      function isOn(id) { return gbFlagIsOn(maps, id); }
-      function origin(id) { return gbFlagOrigin(maps, id); }
-
-      function row(entry) {
-        var id = entry.id;
-        var node = el("div", "cdbx-row");
-        var main = el("div", "cdbx-row-main");
-        main.appendChild(el("div", "cdbx-id", id));
-        if (entry.note) main.appendChild(el("div", "cdbx-note" + (entry.warn ? " cdbx-warn" : ""), entry.note));
-        var stateLine = el("div", "cdbx-state", origin(id));
-        main.appendChild(stateLine);
-        node.appendChild(main);
-
-        var aside = el("div", "cdbx-row-aside");
-        node.appendChild(aside);
-
-        function flash() {
-          node.classList.add("cdbx-flash");
-          setTimeout(function () { node.classList.remove("cdbx-flash"); }, 700);
-        }
-
-        // Value-carrying flags are never switches: a bare true would replace a
-        // server-provided number/string/object with something meaningless.
-        if (entry.valueFlag) {
-          var current = effective[id] || server[id];
-          var text = current && current.value !== undefined
-            ? JSON.stringify(current.value)
-            : "not set";
-          var chip = el("div", "cdbx-value", text);
-          chip.title = text;
-          aside.appendChild(chip);
-          stateLine.textContent = origin(id) + " - value flag, read-only here";
-          return node;
-        }
-
-        var lockedJsonc = Object.prototype.hasOwnProperty.call(jsoncIds, id);
-        var toggle = el("button", "cdbx-switch");
-        toggle.type = "button";
-        toggle.setAttribute("role", "switch");
-        toggle.setAttribute("aria-checked", isOn(id) ? "true" : "false");
-        toggle.setAttribute("aria-label", "feature flag " + id);
-
-        if (entry.warn) {
-          toggle.disabled = true;
-          toggle.title = entry.note;
-          stateLine.textContent = origin(id) + " - locked by claude-desktop-extra";
-        } else if (lockedJsonc) {
-          toggle.disabled = true;
-          toggle.title = "Edit claude-desktop-extra.jsonc to change this flag";
-        }
-
-        var clearBtn = null;
-        function syncClear() {
-          var has = Object.prototype.hasOwnProperty.call(overrides, id);
-          if (has && !clearBtn) {
-            clearBtn = el("button", "cdbx-clear", "clear");
-            clearBtn.type = "button";
-            clearBtn.title = "Remove this override and follow your account again";
-            clearBtn.addEventListener("click", function () {
-              api.flagsUnset(id).then(function (res) {
-                if (failed(res)) { toast("Could not clear " + id + ": " + reason(res), true); return; }
-                delete overrides[id];
-                if (effective[id]) delete effective[id];
-                toggle.setAttribute("aria-checked", isOn(id) ? "true" : "false");
-                stateLine.textContent = origin(id);
-                syncClear();
-                flash();
-                toast("Cleared the override for " + id + " - restart to pick it up");
-              }, function (err) {
-                toast("Could not clear " + id + ": " + (err && err.message ? err.message : String(err)), true);
-              });
-            });
-            aside.insertBefore(clearBtn, toggle);
-          } else if (!has && clearBtn) {
-            clearBtn.remove();
-            clearBtn = null;
-          }
-        }
-
-        toggle.addEventListener("click", function () {
-          if (toggle.disabled) return;
-          var next = toggle.getAttribute("aria-checked") !== "true";
-          toggle.disabled = true;
-          api.flagsSet(id, next).then(function (res) {
-            toggle.disabled = false;
-            if (failed(res)) { toast("Could not save " + id + ": " + reason(res), true); return; }
-            overrides[id] = next;
-            toggle.setAttribute("aria-checked", next ? "true" : "false");
-            stateLine.textContent = origin(id);
-            syncClear();
-            flash();
-            toast(id + " set to " + next + " - saved, restart to pick it up");
-          }, function (err) {
-            toggle.disabled = false;
-            toast("Could not save " + id + ": " + (err && err.message ? err.message : String(err)), true);
-          });
-        });
-
-        aside.appendChild(toggle);
-        syncClear();
-        return node;
-      }
-
-      // Built-in Linux forces that are not in the catalog still deserve a row -
-      // they are flags this package changes for you.
-      var entries = catalog.entries.slice();
-      var known = {};
-      entries.forEach(function (entry) { known[entry.id] = 1; });
-      Object.keys(builtins).forEach(function (id) {
-        if (known[id]) return;
-        entries.push({ id: id, note: "forced on by claude-desktop-extra on Linux", valueFlag: false, warn: "" });
+    // `make` turns the spec into a row: a registered one for the overrides, a
+    // catalogue one else.
+    function flagRow(entry, make) {
+      var id = entry.id, tag = flagTag(id);
+      var sentence = entry.gone ? "Not in this build's flag list. \"Reset this page\" removes it." : noteSentence(entry.note);
+      var note = String(entry.note || "");
+      var row = make({
+        title: id, code: true, tags: tag ? [tag] : [], sentence: sentence,
+        caution: entry.warn ? "DO NOT ENABLE - locked by claude-desktop-extra." : "",
+        details: note && note !== sentence && note + "." !== sentence ? [note] : null
       });
 
-      function draw(filter) {
-        clear(list);
-        var needle = (filter || "").trim().toLowerCase();
-        var shown = 0;
-        entries.forEach(function (entry) {
-          if (needle && entry.id.indexOf(needle) < 0 &&
-              (entry.note || "").toLowerCase().indexOf(needle) < 0) return;
-          shown++;
-          list.appendChild(row(entry));
+      var toggle = null, clearBtn = null, chip = null;
+      var locked = has(maps.jsoncIds, id);
+      function write(call, done, problem) {
+        remember(id);
+        call.then(function (res) {
+          if (toggle) toggle.disabled = !!entry.warn || locked;
+          if (failed(res)) { toast(problem + reason(res), true); return; }
+          done();
+          changed(id);
+          row.flash();
+        }, function (err) {
+          if (toggle) toggle.disabled = !!entry.warn || locked;
+          toast(problem + errText(err), true);
         });
-        if (!shown) list.appendChild(el("div", "cdbx-empty", "No flag matches that filter."));
+      }
+      function paint() {
+        var origin = gbFlagOrigin(maps, id);
+        if (entry.valueFlag) origin += " - value flag, read-only here";
+        else if (entry.warn) origin += " - locked by claude-desktop-extra";
+        row.setState(origin, /applies after a restart/.test(origin));
+        if (toggle) toggle.setAttribute("aria-checked", gbFlagIsOn(maps, id) ? "true" : "false");
+        // No Clear for a flag this build does not know: main refuses the id.
+        var can = has(maps.overrides, id) && !entry.gone && !entry.valueFlag;
+        if (can && !clearBtn) {
+          clearBtn = button("Clear", "cdbx-clear", function () {
+            write(api.flagsUnset(id), function () {
+              delete maps.overrides[id];
+              toast("Cleared the override for " + id + " - restart to pick it up");
+            }, "Could not clear " + id + ": ");
+          });
+          clearBtn.title = "Remove this override and follow your account again";
+          clearBtn.setAttribute("aria-label", "Clear the override of flag " + id);
+          row.aside.insertBefore(clearBtn, toggle);
+        } else if (!can && clearBtn) {
+          clearBtn.remove();
+          clearBtn = null;
+        }
       }
 
-      search.addEventListener("input", function () { draw(search.value); });
-      var initFilter = (target && target.filter) ? String(target.filter) : "";
-      if (initFilter) search.value = initFilter;
-      draw(initFilter);
-      if (target && target.rowTitle) {
-        setTimeout(function () { flashRowByTitle(panel, target.rowTitle); }, 0);
+      // Value-carrying flags are never switches: a bare true would replace a
+      // server-provided number/string/object with something meaningless.
+      if (entry.valueFlag || entry.gone) {
+        var current = entry.gone ? { value: has(maps.jsoncIds, id) ? maps.jsoncIds[id] : maps.overrides[id] }
+          : maps.effective[id] || maps.server[id];
+        var text = current && current.value !== undefined ? JSON.stringify(current.value) : "not set";
+        chip = row.control(el("div", "cdbx-value", text));
+        chip.title = text;
+      } else {
+        toggle = row.control(el("button", "cdbx-switch"));
+        toggle.type = "button";
+        toggle.setAttribute("role", "switch");
+        toggle.setAttribute("aria-label", "feature flag " + id);
+        toggle.disabled = !!entry.warn || locked;
+        toggle.title = entry.warn ? entry.note : locked ? "Edit claude-desktop-extra.jsonc to change this flag" : "";
+        toggle.addEventListener("click", function () {
+          var next = toggle.getAttribute("aria-checked") !== "true";
+          toggle.disabled = true;
+          write(api.flagsSet(id, next), function () {
+            maps.overrides[id] = next;
+            toast(id + " set to " + next + " - saved, restart to pick it up");
+          }, "Could not save " + id + ": ");
+        });
       }
-    }, function (err) {
-      status.className = "cdbx-error";
-      status.textContent = "Flags are unavailable: " + (err && err.message ? err.message : String(err));
+      row.lock(locked);
+      paint();
+      painters.push({ id: id, node: row.node, paint: paint });
+      return row;
+    }
+
+    // Stored overrides first, in catalogue order; ids the catalogue dropped last.
+    var stored = {};
+    Object.keys(maps.overrides).concat(Object.keys(maps.jsoncIds)).forEach(function (id) { stored[id] = true; });
+    entries.filter(function (e) { return stored[e.id]; }).map(function (e) { return e.id; })
+      .concat(Object.keys(stored).filter(function (id) { return !known[id]; }))
+      .forEach(function (id) {
+        syncYours(id);
+        if (gbFlagRunning(maps, id) !== null) setOwed(id);
+      });
+    none.hidden = Object.keys(stored).length > 0;
+
+    // Grouped by what the catalogue itself says about a flag: switch or value.
+    [["switches", "Switches", false], ["values", "Values (read-only here)", true]].forEach(function (g) {
+      var list = entries.filter(function (e) { return !!e.valueFlag === g[2]; });
+      var sec = page.section({ id: g[0], title: g[1], open: false });
+      catalogSection(page, sec, {
+        all: list,
+        shown: function () { return list; },
+        hay: function (e) { return e.hay; },
+        listed: function (e) { return saved(e.id); },
+        draw: function (e) { return flagRow(e, sec.looseRow); }
+      });
     });
   }
 
@@ -6489,6 +6730,15 @@
 
   var MODE_NAME = { "1p": "Personal - claude.ai account", "3p": "Third-party inference" };
   var MODE_SHORT = { "1p": "1P", "3p": "3P" };
+  var DEPLOY_SENTENCES = {
+    inferenceProvider: "Who runs your models; this key switches third-party mode on.",
+    inferenceGatewayBaseUrl: "The web address of your gateway.",
+    inferenceGatewayApiKey: "The key Claude sends to your gateway.",
+    inferenceModels: "The models in the picker, one per line; the first is the default.",
+    coworkEgressAllowedHosts: "The internet addresses that Cowork tasks may reach, one per line.",
+    disableNonessentialTelemetry: "Stops usage reports that Claude does not need to work."
+  };
+  var DEPLOY_NOTE = "These are Claude's own deployment files, so there is no \"Reset this page\", and \"Reset all Extra settings\" leaves them alone.";
 
   function modeName(mode) {
     return MODE_NAME[mode] || "unknown";
@@ -6519,86 +6769,109 @@
   }
 
   function renderDeploy(panel, target) {
-    clear(panel);
-    panel.appendChild(el("div", "cdbx-h1", "Deployment"));
-    panel.appendChild(el("div", "cdbx-sub",
-      "Personal claude.ai (1P) or your own inference backend (3P) - Bedrock, Vertex AI, Azure AI Foundry " +
-      "or any Anthropic-compatible gateway. Both the switch and the values below are written to this " +
-      "profile's own config directory, so no root and no enterprise policy file is needed."));
-
+    var page = framePage(panel, {
+      kind: "deploy", target: target,
+      lead: "Choose between your claude.ai account (1P) and your own AI provider (3P).",
+      about: [
+        "3P works with Bedrock, Vertex AI, Azure AI Foundry or any gateway that speaks Anthropic's API.",
+        "Everything here is saved in this profile's own folder. No root rights and no company policy file are needed. If a company policy file exists, it wins and this page is read-only.",
+        "A key you leave alone is not written to the file, and Claude uses its own default."
+      ]
+    });
+    function unavailable(text) {
+      page.wait(text, true);
+      page.footer({ own: true, note: DEPLOY_NOTE });
+    }
     if (!api || typeof api.deployRead !== "function") {
-      panel.appendChild(el("div", "cdbx-error",
-        "This build's preload does not expose the deployment bridge - reinstall to pick it up."));
+      unavailable("This build's preload does not expose the deployment bridge - reinstall to pick it up.");
       return;
     }
-
-    var status = el("div", "cdbx-empty", "Reading the deployment configuration...");
-    panel.appendChild(status);
-
+    page.wait("Reading the deployment configuration...");
     api.deployRead().then(function (state) {
-      if (failed(state)) {
-        status.className = "cdbx-error";
-        status.textContent = "The deployment configuration is unavailable: " + reason(state);
-        return;
-      }
-      status.remove();
-      drawDeploy(panel, state, target);
-    }, function (err) {
-      status.className = "cdbx-error";
-      status.textContent = "The deployment configuration is unavailable: " +
-        (err && err.message ? err.message : String(err));
-    });
+      if (failed(state)) { unavailable("The deployment configuration is unavailable: " + reason(state)); return; }
+      page.wait(null);
+      drawDeploy(page, state, target);
+    }, function (err) { unavailable("The deployment configuration is unavailable: " + errText(err)); });
   }
 
-  function drawDeploy(panel, state, target) {
+  function drawDeploy(page, state, target) {
     var values = (state.local && state.local.values) || {};
     var expected = state.expected;
+    var managed = state.managed || {};
+    var readOnly = !state.editable;
+    var keyLock = readOnly ? "read-only while the managed policy file is active" : "";
 
-    // --- mode card ---------------------------------------------------------
+    // --- where the configuration comes from --------------------------------
+    if (managed.present && managed.usable) {
+      page.notice("managed", { title: "A managed policy file is active",
+        text: state.paths.etcFile + " is valid and replaces the local configuration entirely" +
+          (managed.provider ? " (provider: " + managed.provider + ")" : "") + ". " +
+          (managed.locksSignIn
+            ? "It also pins third-party mode, so this machine cannot be switched to 1P."
+            : managed.policyMode === "1p"
+              ? "It also sets Claude.ai only, so third-party mode stays off; the values below are read-only while it is in place."
+              : "You can still switch to 1P below; the values below are read-only while it is in place.") });
+    } else if (managed.present) {
+      page.notice("managed", { tone: "warn", title: "The managed policy file is being ignored",
+        text: state.paths.etcFile + " " + (managed.error || "could not be read") + ". The local configuration below is used instead." });
+    }
+    if (state.local && state.local.unknown && state.local.unknown.length) {
+      page.notice("unknown", { tone: "warn", title: "Keys this build does not know",
+        text: "Claude ignores these keys in the file: " + state.local.unknown.join(", ") });
+    }
+
+    // --- the mode card -----------------------------------------------------
+    var modeSec = page.section({ id: "mode", title: "Mode", count: false });
     var card = el("div", "cdbx-mode");
-    var live = el("div", "cdbx-mode-live");
+    var live = card.appendChild(el("div", "cdbx-mode-live"));
     live.appendChild(el("div", "cdbx-mode-now", "Running now: " + modeName(state.running)));
     live.appendChild(el("div", "cdbx-mode-path", state.paths.userData));
-    card.appendChild(live);
+    var nextLine = live.appendChild(el("div", "cdbx-one cdbx-mode-next"));
 
-    // Undoing the mode choice itself: the same "clear" the Anthropic Features panel offers
-    // for a flag override, and the same value upstream's own setDeploymentMode
-    // takes. Without it, one click on 1P or 3P is permanent - the key stays in
-    // the file forever and keeps overriding the stored configuration.
-    var modeClear = el("button", "cdbx-clear", "clear");
-    modeClear.type = "button";
-    modeClear.title = "Forget the saved choice and let the stored configuration decide again";
-    card.appendChild(modeClear);
+    // Undoing the mode choice itself, with the same value upstream's own
+    // setDeploymentMode takes. Without it, one click on 1P or 3P is permanent -
+    // the key stays in the file and keeps overriding the stored configuration.
+    var forget = card.appendChild(button("Forget mode", "cdbx-clear", function () {
+      forget.disabled = true;
+      api.deployMode("clear").then(function (res) {
+        forget.disabled = false;
+        if (failed(res)) { toast("Could not clear the saved mode: " + reason(res), true); return; }
+        state.persisted = null;
+        expected = res.expected || expected;
+        syncMode();
+        toast("The saved mode choice is gone - the stored configuration decides again");
+      }, function (err) {
+        forget.disabled = false;
+        toast("Could not clear the saved mode: " + errText(err), true);
+      });
+    }));
+    forget.title = "Forget the saved choice and let the stored configuration decide again";
 
-    var seg = el("div", "cdbx-seg");
+    var seg = card.appendChild(el("div", "cdbx-seg"));
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "deployment mode");
     var segButtons = {};
     ["1p", "3p"].forEach(function (mode) {
-      var b = el("button", "cdbx-seg-b", MODE_SHORT[mode]);
-      b.type = "button";
+      var b = segButtons[mode] = seg.appendChild(button(MODE_SHORT[mode], "cdbx-seg-b", function () {
+        if (expected === mode) return;
+        b.disabled = true;
+        api.deployMode(mode).then(function (res) {
+          b.disabled = false;
+          if (failed(res)) { toast(reason(res), true); return; }
+          expected = res.expected || mode;
+          state.persisted = mode;
+          syncMode();
+          toast(expected === state.running
+            ? "Back to " + modeName(expected) + " - no restart needed"
+            : modeName(expected) + " selected - restart to switch");
+        }, function (err) {
+          b.disabled = false;
+          toast("Could not switch mode: " + errText(err), true);
+        });
+      }));
       b.title = modeName(mode);
-      b.setAttribute("aria-pressed", expected === mode ? "true" : "false");
-      seg.appendChild(b);
-      segButtons[mode] = b;
     });
-    card.appendChild(seg);
-    panel.appendChild(card);
-
-    var nextLine = el("div", "cdbx-state");
-    panel.appendChild(nextLine);
-
-    // The restart bar: shown only while the persisted choice and the running
-    // session disagree, which is the only moment it means anything.
-    var notice = el("div", "cdbx-notice cdbx-info cdbx-hide");
-    notice.appendChild(el("div", "cdbx-notice-title", "Restart Claude Desktop to switch"));
-    notice.appendChild(el("div", "cdbx-notice-body",
-      "The mode is chosen at startup, before any window exists. Quitting and reopening from your " +
-      "desktop launcher is the cleanest way: \"Restart now\" relaunches the app directly and so skips " +
-      "the launcher's systemd scope and environment."));
-    var restart = restartButton();
-    notice.appendChild(restart);
-    panel.appendChild(notice);
+    modeSec.item(card, "deployment mode 1p 3p personal claude.ai third-party inference running next start forget");
 
     function syncMode() {
       Object.keys(segButtons).forEach(function (mode) {
@@ -6609,197 +6882,110 @@
         : "no stored configuration";
       nextLine.textContent = "Next start: " + modeName(expected) + " - decided from " + from +
         (state.persisted ? " and the saved deploymentMode \"" + state.persisted + "\"" : "");
-      if (expected === state.running) notice.classList.add("cdbx-hide");
-      else notice.classList.remove("cdbx-hide");
+      // A restart is owed while the saved choice and the running session disagree.
+      oweRestart("Deployment mode", expected !== state.running);
       // Nothing saved, nothing to clear - and with an enterprise policy forcing
       // 3P the key would not be read anyway.
-      if (state.persisted && !state.locksSignIn) modeClear.classList.remove("cdbx-hide");
-      else modeClear.classList.add("cdbx-hide");
+      forget.hidden = !state.persisted || !!state.locksSignIn;
     }
     syncMode();
 
-    modeClear.addEventListener("click", function () {
-      modeClear.disabled = true;
-      api.deployMode("clear").then(function (res) {
-        modeClear.disabled = false;
-        if (failed(res)) { toast("Could not clear the saved mode: " + reason(res), true); return; }
-        state.persisted = null;
-        expected = res.expected || expected;
-        syncMode();
-        toast("The saved mode choice is gone - the stored configuration decides again");
-      }, function (err) {
-        modeClear.disabled = false;
-        toast("Could not clear the saved mode: " +
-          (err && err.message ? err.message : String(err)), true);
-      });
-    });
-
-    Object.keys(segButtons).forEach(function (mode) {
-      segButtons[mode].addEventListener("click", function () {
-        if (expected === mode) return;
-        segButtons[mode].disabled = true;
-        api.deployMode(mode).then(function (res) {
-          segButtons[mode].disabled = false;
-          if (failed(res)) { toast(reason(res), true); return; }
-          expected = res.expected || mode;
-          state.persisted = mode;
-          syncMode();
-          toast(expected === state.running
-            ? "Back to " + modeName(expected) + " - no restart needed"
-            : modeName(expected) + " selected - restart to switch");
-        }, function (err) {
-          segButtons[mode].disabled = false;
-          toast("Could not switch mode: " + (err && err.message ? err.message : String(err)), true);
-        });
-      });
-    });
-
-    // --- where the configuration comes from --------------------------------
-    var managed = state.managed || {};
-    if (managed.present && managed.usable) {
-      var box = el("div", "cdbx-notice cdbx-info");
-      box.appendChild(el("div", "cdbx-notice-title", "A managed policy file is active"));
-      box.appendChild(el("div", "cdbx-notice-body",
-        state.paths.etcFile + " is valid and replaces the local configuration entirely" +
-        (managed.provider ? " (provider: " + managed.provider + ")" : "") + ". " +
-        (managed.locksSignIn
-          ? "It also pins third-party mode, so this machine cannot be switched to 1P."
-          : managed.policyMode === "1p"
-            ? "It also sets Claude.ai only, so third-party mode stays off; the values below are read-only while it is in place."
-            : "You can still switch to 1P above; the values below are read-only while it is in place.")));
-      panel.appendChild(box);
-    } else if (managed.present) {
-      var warn = el("div", "cdbx-notice");
-      warn.appendChild(el("div", "cdbx-notice-title", "The managed policy file is being ignored"));
-      warn.appendChild(el("div", "cdbx-notice-body",
-        state.paths.etcFile + " " + (managed.error || "could not be read") +
-        ". The local configuration below is used instead."));
-      panel.appendChild(warn);
-    }
-
     // The stored configurations upstream's own 3P Setup keeps. Applying none is
     // the non-destructive way out of 3P: every entry file stays on disk.
-    var entries = (state.local && state.local.entries) || [];
-    if (entries.length) {
-      var pick = el("div", "cdbx-row");
-      var pickMain = el("div", "cdbx-row-main");
-      pickMain.appendChild(el("div", "cdbx-label", "Active configuration"));
-      pickMain.appendChild(el("div", "cdbx-note",
-        "The stored third-party configurations of this profile. \"None\" leaves them on disk and boots 1P."));
-      pick.appendChild(pickMain);
-      var pickAside = el("div", "cdbx-row-aside");
-      var select = el("select", "cdbx-select");
-      var none = el("option", "", "None");
-      none.value = "";
-      select.appendChild(none);
-      entries.forEach(function (e) {
-        var opt = el("option", "", (e.name || "unnamed") + " (" + e.id.slice(0, 8) + ")");
-        opt.value = e.id;
-        select.appendChild(opt);
-      });
-      select.value = state.local.appliedId || "";
-      select.addEventListener("change", function () {
+    var stored = (state.local && state.local.entries) || [];
+    if (stored.length) {
+      var pick = modeSec.row({ title: "Active configuration",
+        sentence: "The stored third-party configuration in use; \"None\" starts 1P.",
+        details: ["The stored third-party configurations of this profile. \"None\" leaves them on disk and boots 1P."] });
+      var select = pick.control(selectBox("Active configuration", [{ value: "", text: "None" }].concat(stored.map(function (e) {
+        return { value: e.id, text: (e.name || "unnamed") + " (" + e.id.slice(0, 8) + ")" };
+      })), state.local.appliedId || "", function (id) {
+        var broke = "Could not change the active configuration: ";
         select.disabled = true;
-        api.deployApply(select.value).then(function (res) {
+        api.deployApply(id).then(function (res) {
           select.disabled = false;
           if (failed(res)) {
             select.value = state.local.appliedId || "";
-            toast("Could not change the active configuration: " + reason(res), true);
+            toast(broke + reason(res), true);
             return;
           }
           toast("Active configuration changed - reloading the panel");
-          renderDeploy(panel);
+          page.redraw(true);
         }, function (err) {
           select.disabled = false;
-          toast("Could not change the active configuration: " +
-            (err && err.message ? err.message : String(err)), true);
+          toast(broke + errText(err), true);
         });
-      });
-      pickAside.appendChild(select);
-      pick.appendChild(pickAside);
-      var pickHost = el("div", "cdbx-list");
-      pickHost.appendChild(pick);
-      panel.appendChild(pickHost);
+      }));
     }
 
-    // --- the key editor ----------------------------------------------------
-    var head = el("div", "cdbx-sec-h");
-    head.appendChild(el("span", "cdbx-sec-t", "Third-party configuration"));
-    var setCount = el("span", "cdbx-sec-n", "0");
-    head.appendChild(setCount);
-
-    // The batch undo. Per-key chips only exist on keys that ARE set, so without
-    // this there is no way back from a handful of accidental toggles other than
-    // finding each one again. Two clicks, because it does throw away real work.
-    var clearAll = el("button", "cdbx-clear cdbx-sec-act", "clear all");
-    clearAll.type = "button";
-    clearAll.title = "Remove every key from this configuration - the file and its name stay";
-    var armed = null;
-    function disarm() {
-      if (armed) { clearTimeout(armed); armed = null; }
-      clearAll.textContent = "clear all";
-      clearAll.classList.remove("cdbx-armed");
-    }
-    function syncSetCount() {
+    // --- the keys ------------------------------------------------------------
+    // The batch undo. Per-key "Clear" only exists on keys that ARE set, so
+    // without this there is no way back from a handful of accidental toggles
+    // other than finding each one again. Two clicks: it throws away real work.
+    var clearAll = confirmButton("Clear all", function () {
       var n = Object.keys(values).length;
-      setCount.textContent = String(n) + " set";
-      if (n && state.editable) clearAll.classList.remove("cdbx-hide");
-      else { clearAll.classList.add("cdbx-hide"); disarm(); }
-    }
-    clearAll.addEventListener("click", function () {
-      if (!armed) {
-        clearAll.textContent = "click again to clear " + Object.keys(values).length + " keys";
-        clearAll.classList.add("cdbx-armed");
-        armed = setTimeout(disarm, 5000);
-        return;
-      }
-      disarm();
+      return "Click again to clear " + n + (n === 1 ? " key" : " keys");
+    }, function () {
       clearAll.disabled = true;
       api.deployClear().then(function (res) {
         clearAll.disabled = false;
         if (failed(res)) { toast("Nothing was cleared: " + reason(res), true); return; }
         toast(res.cleared
-          ? "Cleared " + res.cleared + " key(s) - the configuration is empty again"
+          ? "Cleared " + res.cleared + (res.cleared === 1 ? " key" : " keys") + " - the configuration is empty again"
           : "There was nothing to clear");
-        renderDeploy(panel);
+        page.redraw();
       }, function (err) {
         clearAll.disabled = false;
-        toast("Nothing was cleared: " + (err && err.message ? err.message : String(err)), true);
+        toast("Nothing was cleared: " + errText(err), true);
       });
     });
-    head.appendChild(clearAll);
-    panel.appendChild(head);
-    panel.appendChild(el("div", "cdbx-sub",
-      "The keys of the managed-settings schema this build accepts. A key you leave untouched " +
-      "is simply absent from the file, and Claude Desktop " +
-      "then uses its own default. Values are saved as you change them; the app reads them at startup."));
-
-    var tools = el("div", "cdbx-tools");
-    var search = el("input", "cdbx-search cdbx-search-inline");
-    search.type = "search";
-    search.placeholder = "Filter keys";
-    tools.appendChild(search);
-    focusFilter(search);
-    var allBox = el("label", "cdbx-check");
-    var allInput = el("input");
-    allInput.type = "checkbox";
-    allBox.appendChild(allInput);
-    allBox.appendChild(el("span", "", "Show keys for every provider"));
-    tools.appendChild(allBox);
-    panel.appendChild(tools);
-
-    var host = el("div", "cdbx-sections");
-    panel.appendChild(host);
-
-    var readOnly = !state.editable;
+    clearAll.title = "Remove every key from this configuration - the file and its name stay";
+    var setSec = page.section({ id: "set", title: "Set", action: clearAll });
+    var noneSet = setSec.body.appendChild(el("div", "cdbx-one", "Nothing is set. Claude Desktop uses its own defaults."));
 
     function currentProvider() {
       return values.inferenceProvider || (managed.usable ? managed.provider : null);
     }
 
-    function rowNote(entry, value) {
-      if (entry.lock) return "read-only: " + entry.lock;
-      if (readOnly) return "read-only while the managed policy file is active";
+    // The Ollama line under "Gateway base URL" (issue #377): asked of the main
+    // side when the panel opens, when that key or the provider is saved, and
+    // on "Check again". Main reads the address itself and asks only a gateway
+    // on this machine; the answer is kept here, so drawing rows does not ask
+    // again.
+    var ollamaRes = null, ollamaSeq = 0;
+    var painters = [], setRows = {}, version = 0;
+    function ollamaApplies() {
+      return currentProvider() === "gateway" && typeof api.deployOllama === "function";
+    }
+    function paintOllama(row) {
+      var old = row.main.querySelector(".cdbx-deploy-ollama");
+      if (old) old.remove();
+      var t = deployOllamaText(ollamaRes);
+      if (!t) return;
+      var line = row.below(el("div", "cdbx-note cdbx-deploy-ollama" + (t.bad ? " cdbx-warn" : ""), t.text));
+      var again = line.appendChild(button("Check again", "cdbx-clear", function () { again.disabled = true; probeOllama(); }));
+      again.title = "Ask the Ollama server at this address again";
+    }
+    function repaintAll(key) {
+      painters = painters.filter(function (p) { return p.row.node.isConnected; });
+      painters.forEach(function (p) { if (p.key === key) p.paint(); });
+    }
+    function probeOllama() {
+      var seq = ++ollamaSeq;
+      function answer(res) {
+        if (seq !== ollamaSeq) return;
+        ollamaRes = res;
+        repaintAll("inferenceGatewayBaseUrl");
+      }
+      if (!ollamaApplies()) { answer(null); return; }
+      api.deployOllama().then(function (r) {
+        answer(!failed(r) && r && r.ollama ? r.ollama : null);
+      }, function () { answer(null); });
+    }
+
+    function rowState(entry, value) {
+      if (entry.lock) return "read-only";
+      if (keyLock) return keyLock;
       if (isSet(value)) {
         if (entry.kind === "secret") return "stored - type a new value to replace it";
         return "set in this configuration";
@@ -6809,344 +6995,239 @@
       return bits.join(" - ");
     }
 
-    // The Ollama line under "Gateway base URL" (issue #377): asked of the main
-    // side when the panel opens, when that key or the provider is saved, and
-    // on "check again". Main reads the address itself and asks only a gateway
-    // on this machine; the answer is kept here, so redrawing the rows (the
-    // filter box) does not ask again.
-    var ollamaRes = null, ollamaSeq = 0, ollamaMain = null;
-    function ollamaApplies() {
-      return currentProvider() === "gateway" && typeof api.deployOllama === "function";
-    }
-    function paintOllama() {
-      if (!ollamaMain) return;
-      var old = ollamaMain.querySelector(".cdbx-deploy-ollama");
-      if (old) old.remove();
-      var t = deployOllamaText(ollamaRes);
-      if (!t) return;
-      var line = el("div", "cdbx-note cdbx-deploy-ollama" + (t.bad ? " cdbx-warn" : ""), t.text);
-      var again = el("button", "cdbx-clear", "check again");
-      again.type = "button";
-      again.title = "Ask the Ollama server at this address again";
-      again.addEventListener("click", function () { again.disabled = true; probeOllama(); });
-      line.appendChild(again);
-      ollamaMain.appendChild(line);
-    }
-    function probeOllama() {
-      var seq = ++ollamaSeq;
-      if (!ollamaApplies()) { ollamaRes = null; paintOllama(); return; }
-      api.deployOllama().then(function (r) {
-        if (seq !== ollamaSeq) return;
-        ollamaRes = !failed(r) && r && r.ollama ? r.ollama : null;
-        paintOllama();
-      }, function () {
-        if (seq !== ollamaSeq) return;
-        ollamaRes = null;
-        paintOllama();
-      });
-    }
-
-    // One row per key. Every control commits through the same save(), so the
-    // state line, the clear chip and the restart bar stay in sync however the
-    // value was edited.
-    function keyRow(entry) {
+    // One row of one key. Every control commits through the same save().
+    function keyRow(entry, make) {
       var value = values[entry.key];
-      var node = el("div", "cdbx-row");
-      var main = el("div", "cdbx-row-main");
-      var head2 = el("div", "cdbx-label");
-      head2.appendChild(el("span", "", entry.label));
-      if (entry.scope === "3p") head2.appendChild(el("span", "cdbx-tag", "3P"));
-      else if (entry.scope === "1p") head2.appendChild(el("span", "cdbx-tag", "1P"));
-      else head2.appendChild(el("span", "cdbx-tag", "1P + 3P"));
-      main.appendChild(head2);
-      main.appendChild(el("div", "cdbx-id", entry.key));
-      if (entry.note) main.appendChild(el("div", "cdbx-note", entry.note));
-      var stateLine = el("div", "cdbx-state", rowNote(entry, value));
-      main.appendChild(stateLine);
-      node.appendChild(main);
+      var details = entry.lock ? ["Read-only: " + entry.lock + "."] : [];
+      var sentence = DEPLOY_SENTENCES[entry.key] || noteSentence(entry.note);
+      if (entry.note && entry.note !== sentence && entry.note + "." !== sentence) details.push(entry.note);
+      details.push({ dl: [["Key", entry.key]], mono: true });
+      var row = make({
+        title: entry.label, sentence: sentence, details: details, keywords: entry.key,
+        tags: [entry.scope === "3p" ? "3P" : entry.scope === "1p" ? "1P" : "1P + 3P"]
+      });
+      var clearBtn = null, control = null;
+      var fixed = readOnly || !!entry.lock;
 
-      var aside = el("div", "cdbx-row-aside");
-      node.appendChild(aside);
-
-      var clearBtn = null;
-      var control = null;
-
-      function flash() {
-        node.classList.add("cdbx-flash");
-        setTimeout(function () { node.classList.remove("cdbx-flash"); }, 700);
-      }
-
-      function syncClear() {
-        var has = isSet(values[entry.key]);
-        if (has && !clearBtn && !readOnly && !entry.lock) {
-          clearBtn = el("button", "cdbx-clear", "clear");
-          clearBtn.type = "button";
+      function paint() {
+        var v = values[entry.key];
+        row.setState(rowState(entry, v));
+        row.setValue(entry.kind === "secret" ? "" : isSet(v) ? showValue(entry, v) : "");
+        var has = isSet(v) && !fixed;
+        if (has && !clearBtn) {
+          clearBtn = button("Clear", "cdbx-clear", function () { save(entry, null, row); });
           clearBtn.title = "Remove this key from the configuration file";
-          clearBtn.addEventListener("click", function () { save(null); });
-          aside.insertBefore(clearBtn, aside.firstChild);
-        } else if ((!has || readOnly) && clearBtn) {
+          clearBtn.setAttribute("aria-label", "Clear " + entry.key);
+          row.aside.insertBefore(clearBtn, row.aside.firstChild);
+        } else if (!has && clearBtn) {
           clearBtn.remove();
           clearBtn = null;
         }
-      }
-
-      function save(next) {
-        if (readOnly || entry.lock) return;
-        api.deploySet(entry.key, next).then(function (res) {
-          if (failed(res)) {
-            toast("Could not save " + entry.key + ": " + reason(res), true);
-            paint();
-            return;
-          }
-          if (res.unchanged) return;
-          if (res.value === null || res.value === undefined) delete values[entry.key];
-          else values[entry.key] = res.value;
-          if (res.expected) { expected = res.expected; state.persisted = res.persisted; syncMode(); }
-          if (res.source) state.source = res.source;
-          paint();
-          syncClear();
-          syncSetCount();
-          flash();
-          // Only the provider changes which rows belong on screen; redrawing on
-          // every other save would tear down the row being edited.
-          if (entry.key === "inferenceProvider") draw(search.value);
-          // A new address or provider: the old answer is not shown under it
-          // while the new one is asked.
-          if (entry.key === "inferenceProvider" || entry.key === "inferenceGatewayBaseUrl") {
-            ollamaRes = null;
-            paintOllama();
-            probeOllama();
-          }
-          toast(entry.key + (isSet(values[entry.key]) ? " saved" : " removed") + " - restart to apply");
-        }, function (err) {
-          toast("Could not save " + entry.key + ": " +
-            (err && err.message ? err.message : String(err)), true);
-        });
-      }
-
-      // Repaint a control from `values` after a rejected write.
-      function paint() {
-        var v = values[entry.key];
-        stateLine.textContent = rowNote(entry, v);
-        if (!control) return;
         if (entry.kind === "bool") control.setAttribute("aria-checked", v === true ? "true" : "false");
         else if (entry.kind === "secret") {
           // The field itself never holds the credential; only the placeholder
           // says whether one is stored, so it has to follow.
           control.value = "";
           control.placeholder = isSet(v) ? "stored - type to replace" : "not set";
-        } else control.value = showValue(entry, v);
+        } else if (entry.kind !== "enum" || isSet(v)) control.value = showValue(entry, v);
+        else control.value = "";
+        if (entry.key === "inferenceGatewayBaseUrl") paintOllama(row);
       }
 
       if (entry.kind === "bool") {
-        control = el("button", "cdbx-switch");
+        control = row.control(el("button", "cdbx-switch"));
         control.type = "button";
         control.setAttribute("role", "switch");
-        control.setAttribute("aria-checked", value === true ? "true" : "false");
         control.setAttribute("aria-label", entry.key);
-        control.disabled = readOnly || !!entry.lock;
         control.addEventListener("click", function () {
-          if (control.disabled) return;
-          save(control.getAttribute("aria-checked") !== "true");
+          save(entry, control.getAttribute("aria-checked") !== "true", row);
         });
-        aside.appendChild(control);
       } else if (entry.kind === "enum") {
-        control = el("select", "cdbx-select");
-        var empty = el("option", "", "not set");
-        empty.value = "";
-        control.appendChild(empty);
-        entry.options.forEach(function (o) {
-          var opt = el("option", "", o);
-          opt.value = o;
-          control.appendChild(opt);
-        });
+        var options = [{ value: "", text: "not set" }].concat(entry.options.map(function (o) { return { value: o, text: o }; }));
+        // A stored value the catalog does not list (an old list, or a value
+        // written by hand): show it instead of a blank select, so the user sees
+        // what is stored and can replace it.
         if (isSet(value) && entry.options.indexOf(String(value)) < 0) {
-          // A stored value the catalog does not list (an old list, or a value written by hand):
-          // show it instead of a blank select, so the user sees what is stored and can replace it.
-          var stale = el("option", "", String(value) + " (not accepted by this build)");
-          stale.value = String(value);
-          control.appendChild(stale);
+          options.push({ value: String(value), text: String(value) + " (not accepted by this build)" });
         }
-        control.value = isSet(value) ? String(value) : "";
-        control.disabled = readOnly || !!entry.lock;
-        control.addEventListener("change", function () { save(control.value || null); });
-        aside.appendChild(control);
+        control = row.control(selectBox(entry.label, options, isSet(value) ? String(value) : "", function (v) {
+          save(entry, v || null, row);
+        }));
       } else if (entry.kind === "lines" || entry.kind === "models" || entry.kind === "json") {
-        control = el("textarea", "cdbx-area");
+        var wrap = el("div", "cdbx-areawrap");
+        control = wrap.appendChild(el("textarea", "cdbx-area"));
         control.rows = entry.kind === "json" ? 4 : 3;
         control.spellcheck = false;
-        control.value = showValue(entry, value);
         control.placeholder = entry.kind === "json" ? "{ }" : "one entry per line";
-        control.disabled = readOnly || !!entry.lock;
-        var saveBtn = el("button", "cdbx-clear", "save");
-        saveBtn.type = "button";
+        control.setAttribute("aria-label", entry.label);
+        var saveBtn = button("Save", "cdbx-clear", function () {
+          saveBtn.disabled = true;
+          save(entry, control.value.trim() ? control.value : null, row);
+        });
         saveBtn.disabled = true;
         control.addEventListener("input", function () {
           saveBtn.disabled = control.value === showValue(entry, values[entry.key]);
         });
-        saveBtn.addEventListener("click", function () {
-          saveBtn.disabled = true;
-          save(control.value.trim() ? control.value : null);
-        });
-        var wrap = el("div", "cdbx-areawrap");
-        wrap.appendChild(control);
-        if (!readOnly && !entry.lock) wrap.appendChild(saveBtn);
-        node.appendChild(wrap);
-        node.classList.add("cdbx-row-wide");
+        if (!fixed) wrap.appendChild(saveBtn);
+        row.below(wrap);
       } else {
-        control = el("input", "cdbx-input");
+        control = row.control(el("input", "cdbx-input"));
         control.type = entry.kind === "secret" ? "password"
           : (entry.kind === "int" || entry.kind === "num" ? "number" : "text");
         if (entry.kind === "num") control.step = "any";
-        if (entry.kind === "secret") {
-          control.value = "";
-          control.placeholder = isSet(value) ? "stored - type to replace" : "not set";
-          control.autocomplete = "off";
-        } else {
-          control.value = showValue(entry, value);
-          control.placeholder = entry.dflt !== undefined ? String(entry.dflt) : "not set";
-        }
-        control.disabled = readOnly || !!entry.lock;
+        control.setAttribute("aria-label", entry.label);
+        if (entry.kind === "secret") control.autocomplete = "off";
+        else control.placeholder = entry.dflt !== undefined ? String(entry.dflt) : "not set";
         var commit = function () {
           var raw = control.value.trim();
           if (entry.kind === "secret") {
             if (!raw) return;                       // empty means "keep it"
-            save(raw);
+            save(entry, raw, row);
             control.value = "";
             return;
           }
           if (raw === showValue(entry, values[entry.key])) return;
-          save(raw || null);
+          save(entry, raw || null, row);
         };
         control.addEventListener("blur", commit);
         control.addEventListener("keydown", function (ev) {
           if (ev.key === "Enter") { ev.preventDefault(); commit(); }
         });
-        aside.appendChild(control);
       }
-
-      syncClear();
-      if (entry.key === "inferenceGatewayBaseUrl") { ollamaMain = main; paintOllama(); }
-      return node;
+      control.disabled = fixed;
+      paint();
+      painters.push({ key: entry.key, row: row, paint: paint });
+      return row;
     }
+
+    function save(entry, next, row) {
+      if (readOnly || entry.lock) return;
+      api.deploySet(entry.key, next).then(function (res) {
+        if (failed(res)) {
+          toast("Could not save " + entry.key + ": " + reason(res), true);
+          repaintAll(entry.key);
+          return;
+        }
+        if (res.unchanged) return;
+        if (res.value === null || res.value === undefined) delete values[entry.key];
+        else values[entry.key] = res.value;
+        if (res.expected) { expected = res.expected; state.persisted = res.persisted; syncMode(); }
+        if (res.source) state.source = res.source;
+        // A new address or provider: the old answer is not shown under it
+        // while the new one is asked.
+        var asks = entry.key === "inferenceProvider" || entry.key === "inferenceGatewayBaseUrl";
+        if (asks) ollamaRes = null;
+        repaintAll(entry.key);
+        row.flash();
+        syncSet();
+        // Only the provider changes which rows are listed.
+        if (entry.key === "inferenceProvider") { version++; page.sync(); }
+        if (asks) { repaintAll("inferenceGatewayBaseUrl"); probeOllama(); }
+        toast(entry.key + (isSet(values[entry.key]) ? " saved" : " removed") + " - restart to apply");
+      }, function (err) {
+        toast("Could not save " + entry.key + ": " + errText(err), true);
+      });
+    }
+
+    function syncSet() {
+      var n = 0;
+      state.keys.forEach(function (entry) {
+        var on = isSet(values[entry.key]);
+        if (on) n++;
+        if (on && !setRows[entry.key]) setRows[entry.key] = keyRow(entry, setSec.row);
+        else if (setRows[entry.key]) setRows[entry.key].show(on);
+      });
+      noneSet.hidden = n > 0;
+      clearAll.hidden = !n || !state.editable;
+      if (clearAll.hidden) clearAll.disarm();
+      page.touch();
+    }
+    syncSet();
+
+    var tools = page.body.appendChild(el("div", "cdbx-tools"));
+    var allBox = tools.appendChild(el("label", "cdbx-check"));
+    var allInput = allBox.appendChild(el("input"));
+    allInput.type = "checkbox";
+    allBox.appendChild(el("span", "", "Show keys for every provider"));
+    allInput.checked = !!(target && target.filter);
+    allInput.addEventListener("change", function () { version++; page.sync(); });
 
     // Provider-specific keys stay out of the way until they apply, which is what
-    // keeps a gateway setup from scrolling past thirty Bedrock and Vertex fields.
-    function visible(entry, needle) {
-      if (needle) {
-        return entry.key.toLowerCase().indexOf(needle) >= 0 ||
-          entry.label.toLowerCase().indexOf(needle) >= 0 ||
-          (entry.note || "").toLowerCase().indexOf(needle) >= 0;
-      }
-      if (!entry.only) return true;
-      if (allInput.checked) return true;
-      if (isSet(values[entry.key])) return true;
-      return entry.only === currentProvider();
+    // keeps a gateway setup from scrolling past thirty Bedrock and Vertex
+    // fields. A search finds them all.
+    function listed(entry) {
+      return !entry.only || allInput.checked || isSet(values[entry.key]) || entry.only === currentProvider();
     }
-
-    function draw(filter) {
-      clear(host);
-      var needle = (filter || "").trim().toLowerCase();
-      var shown = 0;
-      state.groups.forEach(function (group) {
-        var rows = state.keys.filter(function (entry) {
-          return entry.group === group.key && visible(entry, needle);
-        });
-        if (!rows.length) return;
-        var h = el("div", "cdbx-sec-h");
-        h.appendChild(el("span", "cdbx-sec-t", group.label));
-        h.appendChild(el("span", "cdbx-sec-n", String(rows.length)));
-        host.appendChild(h);
-        var list = el("div", "cdbx-list");
-        rows.forEach(function (entry) { list.appendChild(keyRow(entry)); });
-        host.appendChild(list);
-        shown += rows.length;
+    state.groups.forEach(function (group) {
+      var all = state.keys.filter(function (entry) { return entry.group === group.key; });
+      if (!all.length) return;
+      var sec = page.section({ id: "keys-" + group.key, title: group.label, open: false });
+      catalogSection(page, sec, {
+        all: all,
+        shown: function () { return all.filter(listed); },
+        hay: function (e) { return plain([e.key, e.label, e.note, e.lock].join(" ")); },
+        listed: function (e) { return isSet(values[e.key]); },
+        version: function () { return version; },
+        draw: function (e) { return keyRow(e, sec.looseRow); }
       });
-      if (!shown) host.appendChild(el("div", "cdbx-empty", "No configuration key matches that filter."));
-    }
-
-    search.addEventListener("input", function () { draw(search.value); });
-    allInput.addEventListener("change", function () { draw(search.value); });
-    var initFilter = (target && target.filter) ? String(target.filter) : "";
-    if (initFilter) {
-      search.value = initFilter;
-      allInput.checked = true;
-    }
-    draw(initFilter);
-    syncSetCount();
+    });
     probeOllama();
 
-    // --- raw file + paths --------------------------------------------------
-    var rawHead = el("div", "cdbx-sec-h");
-    rawHead.appendChild(el("span", "cdbx-sec-t", "The file itself"));
-    panel.appendChild(rawHead);
-
-    var rawToggle = el("button", "cdbx-btn", "Show the configuration file");
-    rawToggle.type = "button";
-    panel.appendChild(rawToggle);
-    var rawBox = el("div", "cdbx-rawbox cdbx-hide");
-    panel.appendChild(rawBox);
-
+    // --- the raw file --------------------------------------------------------
+    var rawSec = page.section({ id: "file", title: "The file itself", open: false, count: false });
+    var holder = el("div");
     var rawOpen = false;
-    rawToggle.addEventListener("click", function () {
+    var rawToggle = holder.appendChild(button("Show the configuration file", "cdbx-btn", function () {
       rawOpen = !rawOpen;
       rawToggle.textContent = rawOpen ? "Hide the configuration file" : "Show the configuration file";
-      if (!rawOpen) { rawBox.classList.add("cdbx-hide"); return; }
-      rawBox.classList.remove("cdbx-hide");
+      rawBox.hidden = !rawOpen;
+      if (!rawOpen) return;
       clear(rawBox);
-      var loading = el("div", "cdbx-empty", "Reading...");
-      rawBox.appendChild(loading);
+      rawBox.appendChild(el("div", "cdbx-empty", "Reading..."));
       api.deployRaw().then(function (res) {
         clear(rawBox);
         if (failed(res)) {
           rawBox.appendChild(el("div", "cdbx-error", "Could not read the file: " + reason(res)));
           return;
         }
-        var area = el("textarea", "cdbx-area cdbx-area-tall");
+        var area = rawBox.appendChild(el("textarea", "cdbx-area cdbx-area-tall"));
         area.rows = 14;
         area.spellcheck = false;
         area.value = res.text;
         area.disabled = !res.editable;
-        rawBox.appendChild(area);
-        rawBox.appendChild(el("div", "cdbx-note",
-          "Exactly what Claude Desktop reads, except that stored secrets show as \"" +
-          state.keepToken + "\" and are written back unchanged. An unknown key is rejected rather than " +
-          "silently dropped: the same key would make a managed policy file be ignored whole."));
-        if (res.editable) {
-          var saveRaw = el("button", "cdbx-btn", "Save the file");
-          saveRaw.type = "button";
-          saveRaw.addEventListener("click", function () {
-            saveRaw.disabled = true;
-            api.deploySaveRaw(area.value).then(function (r) {
-              saveRaw.disabled = false;
-              if (failed(r)) { toast("Not saved: " + reason(r), true); return; }
-              toast("Configuration file saved - reloading the panel");
-              renderDeploy(panel);
-            }, function (err) {
-              saveRaw.disabled = false;
-              toast("Not saved: " + (err && err.message ? err.message : String(err)), true);
-            });
+        area.setAttribute("aria-label", "Configuration file");
+        rawBox.appendChild(el("div", "cdbx-one",
+          "Exactly what Claude reads; stored secrets show as \"" + state.keepToken + "\" and are written back unchanged."));
+        rawBox.appendChild(foldBox("Unknown keys", ["An unknown key is rejected rather than silently dropped: " +
+          "the same key would make a managed policy file be ignored whole."]));
+        if (!res.editable) return;
+        var saveRaw = rawBox.appendChild(button("Save the file", "cdbx-btn", function () {
+          saveRaw.disabled = true;
+          api.deploySaveRaw(area.value).then(function (r) {
+            saveRaw.disabled = false;
+            if (failed(r)) { toast("Not saved: " + reason(r), true); return; }
+            toast("Configuration file saved - reloading the panel");
+            page.redraw();
+          }, function (err) {
+            saveRaw.disabled = false;
+            toast("Not saved: " + errText(err), true);
           });
-          rawBox.appendChild(saveRaw);
-        }
+        }));
       }, function (err) {
         clear(rawBox);
-        rawBox.appendChild(el("div", "cdbx-error",
-          "Could not read the file: " + (err && err.message ? err.message : String(err))));
+        rawBox.appendChild(el("div", "cdbx-error", "Could not read the file: " + errText(err)));
       });
-    });
+    }));
+    var rawBox = holder.appendChild(el("div", "cdbx-rawbox"));
+    rawBox.hidden = true;
+    rawSec.item(holder, "the file itself configuration raw json show edit save", null, false);
 
-    panel.appendChild(pathRow("Configuration",
-      state.local.file || state.paths.libDir, "deploy-config"));
-    panel.appendChild(pathRow("Deployment mode", state.paths.modeFile, "deploy-mode"));
-    panel.appendChild(pathRow("Managed policy" + (managed.present ? "" : " (absent)"),
-      state.paths.etcFile, "managed"));
-
-    if (state.local && state.local.unknown && state.local.unknown.length) {
-      panel.appendChild(el("div", "cdbx-path",
-        "Keys in the file this build does not know and therefore ignores: " +
-        state.local.unknown.join(", ")));
-    }
+    var file = (state.local && state.local.file) || "";
+    page.footer({ own: true, note: DEPLOY_NOTE, files: [
+      { label: "Configuration", name: "deploy-config", path: file || state.paths.libDir, dir: !file },
+      { label: "Deployment mode", name: "deploy-mode", path: state.paths.modeFile },
+      { label: "Managed policy" + (managed.present ? "" : " (absent)"), name: "managed", path: state.paths.etcFile }
+    ] });
   }
 
   // --- Custom Shortcuts page -------------------------------------------------
@@ -7259,8 +7340,8 @@
     if (gs.registered === true) return "Global hotkey registered with the desktop session.";
     var inApp = act.globalOnly ? "." : "; in-app trigger still works.";
     if (gs.reason === "no-portal") {
-      if (act.globalOnly) return "This desktop has no Global keys for apps; bind the command below in your compositor.";
-      return "Global registration unavailable in this Wayland compositor; works in-app or via the compositor command below.";
+      if (act.globalOnly) return "This desktop has no Global keys for apps; bind the command from Details in your compositor.";
+      return "Global registration unavailable in this Wayland compositor; works in-app or via the compositor command in Details.";
     }
     if (gs.reason === "owned") {
       return act.accelerator + " is taken by " + gs.owner + ". Pick another key" +
@@ -7271,42 +7352,6 @@
       return "Global registration was refused (shortcut may already be held by another app)" + inApp;
     }
     return "Global registration inactive (" + String(gs.reason || "unavailable") + ")" + inApp;
-  }
-
-  // The section "Quick write keys": three rows, whatever serves this desktop. All
-  // sentences are main's (holdState in js/custom_shortcuts_main.js).
-  function drawHoldKeys(box, hk, notifyRecording, redraw) {
-    clear(box);
-    if (!hk) return;
-    var head = el("div", "cdbx-sec-h");
-    head.appendChild(el("span", "cdbx-sec-t", "Quick write keys"));
-    box.appendChild(head);
-    if (hk.line) box.appendChild(el("div", "cdbx-note cdbx-sc-hold-line", hk.line));
-    var rows = Array.isArray(hk.rows) ? hk.rows : [];
-    if (!rows.length) return;
-
-    var list = el("div", "cdbx-list");
-    rows.forEach(function (item) { list.appendChild(holdRow(item, hk, notifyRecording, redraw)); });
-    box.appendChild(list);
-
-    if (hk.confirm && hk.editable && (hk.dirty || hk.asking || hk.message)) {
-      var bar = el("div", "cdbx-sc-foot cdbx-sc-hold-bar");
-      if (hk.dirty || hk.asking) {
-        var btn = el("button", "cdbx-btn cdbx-sc-hold-apply", hk.asking ? "Waiting for " + hk.desktop + "'s window..." : "Apply (" + hk.desktop + " asks once)");
-        btn.type = "button";
-        if (hk.asking) btn.setAttribute("aria-disabled", "true");
-        btn.addEventListener("click", function () {
-          if (btn.getAttribute("aria-disabled") === "true") return;
-          btn.setAttribute("aria-disabled", "true");
-          api.customShortcutsHoldApply().then(redraw, function (err) { redraw({ ok: false, error: (err && err.message) || String(err) }); });
-        });
-        bar.appendChild(btn);
-      }
-      var said = el("span", "cdbx-state", hk.message && !hk.asking ? hk.message.text : "");
-      said.setAttribute("role", "status");
-      bar.appendChild(said);
-      box.appendChild(bar);
-    }
   }
 
   // While a row records, main and the Quick write helper hold their own keys back. A row
@@ -7336,20 +7381,34 @@
     document.addEventListener("mouseup", fn, { capture: true, once: true });
   }
 
-  function holdRow(item, hk, notifyRecording, redraw) {
-    var row = el("div", "cdbx-row cdbx-sc-row cdbx-sc-hold");
-    row.setAttribute("data-sc-action", "hold-" + item.id);
-    var main = el("div", "cdbx-row-main");
-    main.appendChild(el("div", "cdbx-id", item.title + (item.locked ? " (locked in .jsonc)" : "")));
-    if (item.note) main.appendChild(el("div", "cdbx-note", item.note));
+  // One Quick write key in its frame row, filled again from every answer. `item` is
+  // main's (holdState in js/custom_shortcuts_main.js), with all it has to say in
+  // `note`: that goes into Details.
+  var SC_HOLD = {
+    dictate: { sentence: "Hold this key and speak; Claude types what you say.", said: "Hold this key and speak. Claude types what you say." },
+    talk: { sentence: "Hold this key and say what you want written or changed.", said: "Hold this key and say what you want written or changed.", more: "The request can also rewrite the text you selected." },
+    card: { sentence: "Hold this key to open a small box and type what you want.", said: "Hold this key for a small box where you type what you want." }
+  };
+  var SC_TOGGLES = "Press it to start, press it again to stop.";
+  function holdRow(row, item, hk, notifyRecording, redraw) {
+    var text0 = SC_HOLD[item.id] || { sentence: item.title, said: "" };
+    var note = String(item.note || "");
+    if (text0.said && note.indexOf(text0.said) === 0) note = note.slice(text0.said.length).trim();
+    var more = [text0.more || "", note];
+    if (item.id === "card" && item.key === "Right Alt") more.push("On keyboards where Right Alt is AltGr, you may prefer another key.");
+    row.setSentence(text0.sentence);
+    row.setDetails(more.filter(Boolean));
+    row.setState(item.draft ? "not applied yet" : note.indexOf(SC_TOGGLES) >= 0 ? "press to start, press again to stop" : "");
+    row.lock(!!item.locked);
+    row.setValue(item.key + " quick write hold key dictate anywhere");
+
     var feedback = el("div", "cdbx-sc-err", item.error || "");
     feedback.id = "cdbx-sc-hold-err-" + item.id;
     feedback.setAttribute("role", "status");
     if (!item.error) feedback.style.display = "none";
-    main.appendChild(feedback);
-    row.appendChild(main);
+    clear(row.extra);
+    row.extra.appendChild(feedback);
 
-    var aside = el("div", "cdbx-row-aside cdbx-sc-controls");
     var shown = item.key + (item.isDefault ? " (default)" : "");
     var pill = el("div", "cdbx-sc-pill" + (item.error ? " cdbx-sc-bad" : "") + (item.editable ? "" : " cdbx-sc-locked"));
     pill.setAttribute("role", "button");
@@ -7478,54 +7537,151 @@
       });
       pill.appendChild(clr);
     }
-    aside.appendChild(pill);
-    row.appendChild(aside);
-    return row;
+    clear(row.aside);
+    row.control(pill);
+  }
+
+  // Custom shortcuts' switch, also a row of the Community page: the one spec both
+  // pages build it from. `over`: the title and the texts of the page that asks.
+  function customShortcutsSpec(over) {
+    return Object.assign({
+      title: "Custom shortcuts",
+      ariaLabel: "enable custom keyboard shortcuts",
+      read: "customShortcutsRead",
+      write: "customShortcutsSet",
+      isOn: function (res) { return res.enabled === true; },
+      state: function (on, res) {
+        var n = res && typeof res.boundCount === "number" ? res.boundCount : 0;
+        return n ? n + (n === 1 ? " key set" : " keys set") : "no keys set";
+      },
+      writeArg: function (next) { return next; },
+      toast: function (next) {
+        return next
+          ? "Custom shortcuts on - configured keys are active now"
+          : "Custom shortcuts off - configured keys stay saved but inactive";
+      },
+      errorPrefix: "Could not change custom shortcuts: "
+    }, over);
+  }
+
+  // What an action's Details say on top of the desktop's own note and the command.
+  var SC_MORE = {
+    sendNow: ["It clicks \"Send now\" on the queued message."],
+    cancelQuickWrite: [
+      "For when another app takes Escape. It works while you hold the Quick write key, after you let go, and with a card open.",
+      "It is global only: other apps do not get this key at any time, not only while you dictate."],
+    stopComputerUse: [
+      "For desktops where Escape does not stop it, for example GNOME and niri, or when you want another key.",
+      "It is global only: other apps do not get this key at any time, not only while Claude works."]
+  };
+
+  // The row about Global keys: what this desktop gives, from main's session summary.
+  function scDesktop(sess) {
+    var names = { kde: "KDE Plasma", gnome: "GNOME", hyprland: "Hyprland" };
+    var kind = sess.isWayland ? "Wayland" : sess.sessionType === "xwayland" ? "XWayland" : "X11";
+    var out = { title: (names[sess.family] || sess.desktop || "This desktop") + " (" + kind + ")", pill: ["action", "Needs a step"] };
+    if (sess.sessionType === "xwayland") out.sentence = "In-app keys work here; Global keys fire only while an X11 window has the focus.";
+    else if (!sess.isWayland) out.sentence = "";
+    else if (sess.portalAvailable === false && !sess.globalSupported) out.sentence = "In-app keys work here; for a Global key, bind its command in your compositor.";
+    else if (sess.family === "hyprland") out.sentence = "In-app keys work here; Global keys need a bind in your Hyprland configuration.";
+    else if (sess.family === "gnome") out.sentence = "In-app keys work here; GNOME asks once before a Global key works.";
+    else if (sess.family === "kde" && sess.globalSupported) out.sentence = "";
+    else { out.pill = ["unknown", "Depends"]; out.sentence = "In-app keys work here; Global keys depend on your compositor."; }
+    if (!out.sentence) { out.pill = ["ok", "Supported"]; out.sentence = "In-app and global keys both work here."; }
+    return out;
   }
 
   function renderShortcuts(panel, target) {
-    clear(panel);
-    panel.appendChild(el("div", "cdbx-h1", "Custom Shortcuts"));
-    panel.appendChild(el("div", "cdbx-sub",
-      "Assign custom keyboard shortcuts for Voice mode, Read Aloud, Send now on queued messages, cancelling Quick write, and stopping Computer Use, and choose the keys you hold for Quick write. Separate from Claude Desktop's " +
-      "built-in Desktop app shortcuts so upstream defaults and custom Linux extras stay independent."));
+    // A search result of the settings dialog names one row by its action.
+    if (target && target.actionId) target = { rowKey: target.actionId };
+    var page = framePage(panel, {
+      kind: "shortcuts", target: target,
+      lead: "Set your own keys for voice, Read aloud, Send now, Quick write and stopping Claude.",
+      about: [
+        "These keys are separate from the shortcuts under Settings > Desktop app, which stay as Anthropic ships them.",
+        "Click a key field and press the keys you want. Escape cancels, Backspace clears.",
+        "In-app works while a Claude window has the focus; Global works in every app."
+      ]
+    });
+    page.footer({});
 
     if (!api || typeof api.customShortcutsRead !== "function") {
-      panel.appendChild(el("div", "cdbx-error",
-        "This build's preload does not expose the custom shortcuts bridge - reinstall to pick it up."));
+      page.wait("This build's preload does not expose the custom shortcuts bridge - reinstall to pick it up.", true);
       return;
     }
+    page.wait("Loading custom shortcuts...");
 
-    var status = el("div", "cdbx-empty", "Loading custom shortcuts...");
-    panel.appendChild(status);
-    var host = el("div", "cdbx-shortcuts-host");
-    panel.appendChild(host);
+    var toggle = null, actSec = null, holdSec = null, deskSec = null, deskRow = null;
+    var actRows = {}, holdRows = {}, holdLine = null, holdBar = null, holdTimer = null;
+
+    function newRow(sec, id, title, caution) {
+      var row = sec.row({ title: title, caution: caution, key: id, keywords: "shortcut hotkey" });
+      row.node.setAttribute("data-sc-action", id);
+      row.extra = row.below(el("div"));
+      return row;
+    }
 
     // Quick write's own rows: drawn from every answer, and again by themselves while
     // the desktop asks the user about the keys.
-    var holdBox = el("div", "cdbx-sc-hold-host"), holdTimer = null;
     function drawHold(hk, focusId) {
       if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-      var at = document.activeElement && holdBox.contains(document.activeElement) ? document.activeElement.closest("[data-sc-action]") : null;
+      var at = document.activeElement && holdSec && holdSec.node.contains(document.activeElement) ? document.activeElement.closest("[data-sc-action]") : null;
       var id = focusId ? "hold-" + focusId : at && at.getAttribute("data-sc-action");
-      drawHoldKeys(holdBox, hk, notifyRecording, function (res, rowId) {
-        if (failed(res)) { toast("Quick write keys: " + reason(res), true); readHold(); return; }
-        // Also Reset and the other actions depend on them.
-        draw(res);
-        var again = holdBox.querySelector('[data-sc-action="hold-' + rowId + '"] .cdbx-sc-pill[tabindex="0"]');
-        if (again) try { again.focus({ preventScroll: true }); } catch (e) {}
+      if (!hk) {
+        if (holdSec) holdSec.remove();
+        holdSec = holdLine = holdBar = null;
+        holdRows = {};
+        return;
+      }
+      if (!holdSec) holdSec = page.section({ id: "hold", title: "Quick write keys", count: false, before: deskSec });
+      if (holdLine) holdLine.remove();
+      holdLine = null;
+      if (hk.line) holdLine = holdSec.body.insertBefore(el("div", "cdbx-one cdbx-sc-hold-line", hk.line), holdSec.body.firstChild);
+
+      var seen = {};
+      (Array.isArray(hk.rows) ? hk.rows : []).forEach(function (item) {
+        var row = holdRows[item.id] || (holdRows[item.id] = newRow(holdSec, "hold-" + item.id, item.title));
+        seen[item.id] = true;
+        row.show(true);
+        holdRow(row, item, hk, notifyRecording, redrawHold);
       });
-      var back = id ? holdBox.querySelector('[data-sc-action="' + id + '"] .cdbx-sc-pill[tabindex="0"]') : null;
+      Object.keys(holdRows).forEach(function (k) { if (!seen[k]) holdRows[k].show(false); });
+
+      if (holdBar) holdBar.remove();
+      holdBar = null;
+      if (Object.keys(seen).length && hk.confirm && hk.editable && (hk.dirty || hk.asking || hk.message)) {
+        holdBar = holdSec.body.appendChild(el("div", "cdbx-sc-foot cdbx-sc-hold-bar"));
+        if (hk.dirty || hk.asking) {
+          var btn = button(hk.asking ? "Waiting for " + hk.desktop + "'s window..." : "Apply (" + hk.desktop + " asks once)", "cdbx-btn cdbx-sc-hold-apply", function () {
+            if (btn.getAttribute("aria-disabled") === "true") return;
+            btn.setAttribute("aria-disabled", "true");
+            api.customShortcutsHoldApply().then(redrawHold, function (err) { redrawHold({ ok: false, error: errText(err) }); });
+          });
+          if (hk.asking) btn.setAttribute("aria-disabled", "true");
+          holdBar.appendChild(btn);
+        }
+        var said = holdBar.appendChild(el("span", "cdbx-sc-said", hk.message && !hk.asking ? hk.message.text : ""));
+        said.setAttribute("role", "status");
+      }
+      var back = id ? holdSec.node.querySelector('[data-sc-action="' + id + '"] .cdbx-sc-pill[tabindex="0"]') : null;
       if (back) try { back.focus({ preventScroll: true }); } catch (e) {}
-      if (hk && hk.asking) holdTimer = setTimeout(readHold, 1000);
+      if (hk.asking) holdTimer = setTimeout(readHold, 1000);
+      page.touch();
     }
+    function redrawHold(res, rowId) {
+      if (failed(res)) { toast("Quick write keys: " + reason(res), true); readHold(); return; }
+      // The actions and the switch read the same state.
+      draw(res);
+      var again = holdSec && holdSec.node.querySelector('[data-sc-action="hold-' + rowId + '"] .cdbx-sc-pill[tabindex="0"]');
+      if (again) try { again.focus({ preventScroll: true }); } catch (e) {}
+    }
+    // Not under the user's hands.
+    function recordingHold() { return !!holdSec && !!holdSec.node.querySelector(".cdbx-sc-recording"); }
     function readHold() {
       holdTimer = null;
-      if (!holdBox.isConnected || typeof api.customShortcutsHoldRead !== "function") return;
-      // Not under the user's hands.
-      if (holdBox.querySelector(".cdbx-sc-recording")) return;
+      if (!page.live() || typeof api.customShortcutsHoldRead !== "function" || recordingHold()) return;
       api.customShortcutsHoldRead().then(function (res) {
-        if (!failed(res) && holdBox.isConnected && !holdBox.querySelector(".cdbx-sc-recording")) drawHold(res.holdKeys);
+        if (!failed(res) && page.live() && !recordingHold()) drawHold(res.holdKeys);
       }, function () {});
     }
 
@@ -7535,404 +7691,280 @@
       }
     }
 
-    function draw(state) {
-      // The page is emptied and filled again: a layout in between scrolls it to the top.
-      var top = panel.scrollTop;
-      clear(host);
-      var actions = Array.isArray(state.actions) ? state.actions : [];
-      var sess = state.session || {};
-      var cliFlag = state.cliFlag || "--trigger-shortcut";
+    // One action: the row stays, so an open Details stays open; its controls and
+    // texts are those of this answer.
+    function drawAction(act, state) {
+      var row = actRows[act.id] || (actRows[act.id] = newRow(actSec, act.id, act.title,
+        act.globalOnly ? "Other apps cannot use this key while it is set." : ""));
+      var cmd = (state.cliCommand || "claude-desktop") + " " + (state.cliFlag || "--trigger-shortcut") + " " + act.slug;
+      var code = codeBlock(cmd, "CLI command for " + act.title);
+      row.setSentence(act.description);
+      row.setDetails([act.note || ""].concat(SC_MORE[act.id] || [], ["Command for your compositor:", code]));
+      row.lock(!!act.locked);
+      row.setValue((act.accelerator || "") + " " + act.slug);
 
-      // 1. Master switch card
-      var stHead = el("div", "cdbx-sec-h");
-      stHead.appendChild(el("span", "cdbx-sec-t", "Status"));
-      host.appendChild(stHead);
+      var gs = act.globalStatus;
+      var gMsg = state.enabled ? describeGlobalStatus(act) : "";
+      var fine = !!gMsg && !!gs && gs.registered === true;
+      row.setState(fine ? "Global key registered" : "");
+      clear(row.extra);
+      clear(row.aside);
+      if (gMsg && !fine) row.extra.appendChild(el("div", "cdbx-sc-warn", gMsg));
+      var feedback = row.feedback = row.extra.appendChild(el("div", "cdbx-sc-err"));
+      feedback.setAttribute("role", "status");
+      feedback.style.display = "none";
 
-      var stList = el("div", "cdbx-list");
-      var stRow = el("div", "cdbx-row cdbx-sc-status");
-      var stMain = el("div", "cdbx-row-main");
-      stMain.appendChild(el("div", "cdbx-id", "Enable custom shortcuts"));
-      var stLine = el("div", "cdbx-state");
-      var bound = typeof state.boundCount === "number" ? state.boundCount : 0;
-      if (state.enabled) {
-        stLine.textContent = bound
-          ? "On - " + bound + " shortcut" + (bound === 1 ? "" : "s") + " active"
-          : "On - click a shortcut pill below and press a key combination";
-      } else {
-        stLine.textContent = bound
-          ? "Off - " + bound + " shortcut" + (bound === 1 ? "" : "s") + " saved (toggle on or assign a key to activate)"
-          : "Off - unbound by default; upstream shortcuts stay untouched";
-      }
-      if (state.enabledLocked) stLine.textContent += " (set in claude-desktop-extra.jsonc)";
-      stMain.appendChild(stLine);
-      stRow.appendChild(stMain);
-
-      var stAside = el("div", "cdbx-row-aside");
-      var flip = el("button", "cdbx-switch cdbx-sc-switch");
-      flip.type = "button";
-      flip.setAttribute("role", "switch");
-      flip.setAttribute("aria-checked", state.enabled ? "true" : "false");
-      flip.setAttribute("aria-label", "enable custom keyboard shortcuts");
-      flip.disabled = !!state.enabledLocked;
-      if (state.enabledLocked) flip.title = "Edit claude-desktop-extra.jsonc to change this";
-      flip.addEventListener("click", function () {
-        if (flip.disabled || typeof api.customShortcutsSet !== "function") return;
-        flip.disabled = true;
-        api.customShortcutsSet(!state.enabled).then(function (res) {
-          if (failed(res)) {
-            flip.disabled = false;
-            toast("Could not change custom shortcuts: " + reason(res), true);
-            return;
-          }
-          toast(res.enabled ? "Custom shortcuts on" : "Custom shortcuts off");
-          draw(res);
-        }, function (err) {
-          flip.disabled = false;
-          toast("Could not change custom shortcuts: " + (err && err.message ? err.message : String(err)), true);
-        });
-      });
-      stAside.appendChild(flip);
-      stRow.appendChild(stAside);
-      stList.appendChild(stRow);
-      host.appendChild(stList);
-
-      // 2. Shortcut actions
-      var actHead = el("div", "cdbx-sec-h");
-      actHead.appendChild(el("span", "cdbx-sec-t", "Actions"));
-      actHead.appendChild(el("span", "cdbx-sec-n", actions.length + " action" + (actions.length === 1 ? "" : "s")));
-      host.appendChild(actHead);
-
-      var actList = el("div", "cdbx-list");
-      actions.forEach(function (act) {
-        var row = el("div", "cdbx-row cdbx-sc-row");
-        row.setAttribute("data-sc-action", act.id);
-        var main = el("div", "cdbx-row-main");
-        var titleText = act.title + (act.locked ? " (locked in .jsonc)" : "");
-        main.appendChild(el("div", "cdbx-id", titleText));
-        if (act.description) main.appendChild(el("div", "cdbx-note", act.description));
-        if (act.note) main.appendChild(el("div", "cdbx-note", act.note));
-
-        var gMsg = state.enabled ? describeGlobalStatus(act) : "";
-        if (gMsg) main.appendChild(el("div", "cdbx-state", gMsg));
-
-        var feedback = el("div", "cdbx-sc-err");
-        feedback.style.display = "none";
-        main.appendChild(feedback);
-        row.appendChild(main);
-
-        var aside = el("div", "cdbx-row-aside cdbx-sc-controls");
-
-        var scopeSel = el("select", "cdbx-select cdbx-sc-scope");
-        scopeSel.setAttribute("aria-label", "Scope for " + act.title);
-        var optApp = el("option", null, "In-app");
-        optApp.value = "app";
-        var optGlobal = el("option", null, "Global");
-        optGlobal.value = "global";
-        if (!act.globalOnly) scopeSel.appendChild(optApp);
-        scopeSel.appendChild(optGlobal);
-        scopeSel.value = act.scope === "global" ? "global" : "app";
-        scopeSel.disabled = !!(act.locked || act.globalOnly);
-        if (act.globalOnly) scopeSel.title = "This action works as a Global shortcut only";
-        if (act.locked) scopeSel.title = "Edit claude-desktop-extra.jsonc to change this";
-        scopeSel.addEventListener("change", function () {
-          if (act.locked || typeof api.customShortcutsScope !== "function") return;
-          var nextScope = scopeSel.value === "global" ? "global" : "app";
-          scopeSel.disabled = true;
-          api.customShortcutsScope(act.id, nextScope).then(function (res) {
-            if (failed(res)) {
-              scopeSel.disabled = false;
-              scopeSel.value = act.scope === "global" ? "global" : "app";
-              feedback.className = "cdbx-sc-err";
-              feedback.textContent = reason(res);
-              feedback.style.display = "";
-              return;
-            }
-            draw(res);
-          }, function (err) {
-            scopeSel.disabled = false;
-            scopeSel.value = act.scope === "global" ? "global" : "app";
-            feedback.className = "cdbx-sc-err";
-            feedback.textContent = (err && err.message) ? err.message : String(err);
-            feedback.style.display = "";
-          });
-        });
-        aside.appendChild(scopeSel);
-
-        var pill = el("div", "cdbx-sc-pill" + (act.accelerator ? "" : " cdbx-sc-unset") + (act.locked ? " cdbx-sc-locked" : ""));
-        pill.setAttribute("role", "button");
-        pill.setAttribute("tabindex", act.locked ? "-1" : "0");
-        pill.setAttribute("data-keyboard-shortcut-input", "");
-        pill.setAttribute("data-action-id", act.id);
-        pill.setAttribute("aria-label", "Shortcut for " + act.title + ": " + (act.accelerator || "not set"));
-        if (act.locked) {
-          pill.setAttribute("aria-disabled", "true");
-          pill.title = "Edit claude-desktop-extra.jsonc to change this";
-        } else {
-          pill.title = "Click and press your shortcut (Escape to cancel, Backspace to clear)";
-        }
-
-        var pillText = el("span", "cdbx-sc-pill-text", act.accelerator || "Click to record");
-        pill.appendChild(pillText);
-
-        var recording = false;
-        var busy = false;
-        var captureAttached = false;
-        var unwatch = null;
-
-        function setPillError(msg, warnOnly) {
-          pill.classList.toggle("cdbx-sc-bad", !warnOnly);
-          feedback.className = warnOnly ? "cdbx-sc-warn" : "cdbx-sc-err";
-          feedback.textContent = msg;
-          feedback.style.display = msg ? "" : "none";
-        }
-
-        function handleCaptureKey(ev) {
-          if (!recording || !pill.isConnected) {
-            detachCapture();
-            recording = false;
-            return;
-          }
-          if (act.locked) return;
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
-          if (ev.repeat) return;
-          var parsed = shortcutFromKeyEvent(ev);
-          if (parsed.altGr) {
-            setPillError("AltGr cannot be used in a custom shortcut", false);
-            return;
-          }
-          if (parsed.cancel) {
-            pill.classList.remove("cdbx-sc-bad");
-            feedback.style.display = "none";
-            stopRecording();
-            try { pill.blur(); } catch (e) {}
-            return;
-          }
-          if (parsed.clear) {
-            submitBind("");
-            return;
-          }
-          if (parsed.modifierOnly) {
-            pillText.textContent = parsed.preview;
-            return;
-          }
-          submitBind(parsed.accelerator);
-        }
-
-        function attachCapture() {
-          if (captureAttached) return;
-          captureAttached = true;
-          document.addEventListener("keydown", handleCaptureKey, true);
-          unwatch = watchRecorder(pill, stopRecording);
-        }
-
-        function detachCapture() {
-          if (!captureAttached) return;
-          captureAttached = false;
-          document.removeEventListener("keydown", handleCaptureKey, true);
-          if (unwatch) { unwatch(); unwatch = null; }
-        }
-
-        function stopRecording() {
-          detachCapture();
-          if (!recording) return;
-          recording = false;
-          pill.classList.remove("cdbx-sc-recording");
-          pillText.textContent = act.accelerator || "Click to record";
-          notifyRecording(false);
-        }
-
-        function startRecording() {
-          if (act.locked || busy) return;
-          recording = true;
-          attachCapture();
-          pill.classList.add("cdbx-sc-recording");
-          pill.classList.remove("cdbx-sc-bad");
-          feedback.style.display = "none";
-          pillText.textContent = "Press shortcut…";
-          notifyRecording(true);
-          try { pill.focus({ preventScroll: true }); } catch (e) { try { pill.focus(); } catch (e2) {} }
-        }
-
-        function submitBind(accel) {
-          if (busy || typeof api.customShortcutsBind !== "function") return;
-          busy = true;
-          api.customShortcutsBind(act.id, accel).then(function (res) {
-            busy = false;
-            if (failed(res)) {
-              setPillError(reason(res), false);
-              if (recording) pillText.textContent = "Press shortcut…";
-              return;
-            }
-            recording = false;
-            detachCapture();
-            notifyRecording(false);
-            var warn = res.warning || "";
-            draw(res);
-            if (warn) {
-              var newRow = host.querySelector('[data-sc-action="' + act.id + '"] .cdbx-sc-err, [data-sc-action="' + act.id + '"] .cdbx-sc-warn');
-              if (newRow) {
-                newRow.className = "cdbx-sc-warn";
-                newRow.textContent = warn;
-                newRow.style.display = "";
-              }
-            }
-          }, function (err) {
-            busy = false;
-            setPillError((err && err.message) ? err.message : String(err), false);
-            if (recording) pillText.textContent = "Press shortcut…";
-          });
-        }
-
-        pill.addEventListener("click", function () {
-          if (act.locked || busy) return;
-          if (!recording) startRecording();
-        });
-        pill.addEventListener("blur", function () {
-          stopRecording();
-          if (!busy) afterPress(function () {
-            if (recording || busy) return;
-            pill.classList.remove("cdbx-sc-bad");
-            feedback.style.display = "none";
-          });
-        });
-        pill.addEventListener("keydown", function (ev) {
-          if (act.locked || recording) return;
-          if ((ev.key === "Enter" || ev.key === " ") && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            startRecording();
-          }
-        });
-
-        if (act.accelerator && !act.locked) {
-          var clr = el("button", "cdbx-sc-clear", "×");
-          clr.type = "button";
-          clr.setAttribute("aria-label", "Clear shortcut for " + act.title);
-          clr.title = "Clear shortcut";
-          clr.addEventListener("mousedown", function (ev) {
-            ev.preventDefault();
-            ev.stopPropagation();
-          });
-          clr.addEventListener("click", function (ev) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            if (busy) return;
-            stopRecording();
-            submitBind("");
-          });
-          pill.appendChild(clr);
-        }
-
-        aside.appendChild(pill);
-        row.appendChild(aside);
-        actList.appendChild(row);
-      });
-      host.appendChild(actList);
-
-      // 3. The keys of Quick write, on their own: the switch above is not for them
-      drawHold(state.holdKeys);
-      host.appendChild(holdBox);
-
-      // 4. Linux session & compositor hotkeys
-      var sessHead = el("div", "cdbx-sec-h");
-      sessHead.appendChild(el("span", "cdbx-sec-t", "Linux session & compositor hotkeys"));
-      host.appendChild(sessHead);
-
-      var sessBox = el("div", "cdbx-sc-sess");
-      sessBox.appendChild(el("div", null,
-        sess.note || "In-app shortcuts work inside focused Claude windows on X11, XWayland, and Wayland."));
-      var cliWrap = el("div", "cdbx-sc-cli");
-      actions.forEach(function (act) {
-        var cmd = (state.cliCommand || "claude-desktop") + " " + cliFlag + " " + act.slug;
-        var cliRow = el("div", "cdbx-sc-cli-row");
-        var codeEl = el("code", null, cmd);
-        var copyBtn = el("button", "cdbx-btn", "Copy");
-        copyBtn.type = "button";
-        copyBtn.setAttribute("aria-label", "Copy CLI command for " + act.title);
-        copyBtn.addEventListener("click", function () {
-          copyTextWithFallback(cmd, codeEl);
-        });
-        cliRow.appendChild(codeEl);
-        cliRow.appendChild(copyBtn);
-        cliWrap.appendChild(cliRow);
-      });
-      sessBox.appendChild(cliWrap);
-      host.appendChild(sessBox);
-
-      // Footer: two-click Reset all + jsoncFootnote
-      var hasEditableBinding = actions.some(function (a) {
-        return !a.locked && (!!a.accelerator || (a.scope === "global" && !a.globalOnly));
-      }) || (!!state.holdKeys && !state.holdKeys.asking && (state.holdKeys.stored === true || state.holdKeys.rows.some(function (r) { return r.canReset; })));
-      var foot = el("div", "cdbx-sc-foot");
-      var resetBtn = el("button", "cdbx-btn cdbx-sc-reset", "Reset all shortcuts");
-      resetBtn.type = "button";
-      resetBtn.disabled = !hasEditableBinding || typeof api.customShortcutsReset !== "function";
-      var resetArmed = null;
-      function disarmReset() {
-        if (resetArmed) { clearTimeout(resetArmed); resetArmed = null; }
-        resetBtn.textContent = "Reset all shortcuts";
-        resetBtn.classList.remove("cdbx-armed");
-      }
-      resetBtn.addEventListener("click", function () {
-        if (resetBtn.disabled) return;
-        if (!resetArmed) {
-          resetBtn.textContent = "Click again to reset all shortcuts";
-          resetBtn.classList.add("cdbx-armed");
-          resetArmed = setTimeout(disarmReset, 5000);
+    var scopeSel = el("select", "cdbx-select cdbx-sc-scope");
+    scopeSel.setAttribute("aria-label", "Scope for " + act.title);
+    var optApp = el("option", null, "In-app");
+    optApp.value = "app";
+    var optGlobal = el("option", null, "Global");
+    optGlobal.value = "global";
+    if (!act.globalOnly) scopeSel.appendChild(optApp);
+    scopeSel.appendChild(optGlobal);
+    scopeSel.value = act.scope === "global" ? "global" : "app";
+    scopeSel.disabled = !!(act.locked || act.globalOnly);
+    if (act.globalOnly) scopeSel.title = "This action works as a Global shortcut only";
+    if (act.locked) scopeSel.title = "Edit claude-desktop-extra.jsonc to change this";
+    scopeSel.addEventListener("change", function () {
+      if (act.locked || typeof api.customShortcutsScope !== "function") return;
+      var nextScope = scopeSel.value === "global" ? "global" : "app";
+      scopeSel.disabled = true;
+      api.customShortcutsScope(act.id, nextScope).then(function (res) {
+        if (failed(res)) {
+          scopeSel.disabled = false;
+          scopeSel.value = act.scope === "global" ? "global" : "app";
+          feedback.className = "cdbx-sc-err";
+          feedback.textContent = reason(res);
+          feedback.style.display = "";
           return;
         }
-        disarmReset();
-        resetBtn.disabled = true;
-        api.customShortcutsReset().then(function (res) {
-          if (failed(res)) {
-            resetBtn.disabled = false;
-            toast("Could not reset shortcuts: " + reason(res), true);
-            return;
-          }
-          toast(typeof res.said === "string" ? res.said : "Cleared editable custom shortcuts");
-          draw(res);
-        }, function (err) {
-          resetBtn.disabled = false;
-          toast("Could not reset shortcuts: " + (err && err.message ? err.message : String(err)), true);
-        });
+        draw(res);
+      }, function (err) {
+        scopeSel.disabled = false;
+        scopeSel.value = act.scope === "global" ? "global" : "app";
+        feedback.className = "cdbx-sc-err";
+        feedback.textContent = (err && err.message) ? err.message : String(err);
+        feedback.style.display = "";
       });
-      foot.appendChild(resetBtn);
-      host.appendChild(foot);
-      jsoncFootnote(host);
-      panel.scrollTop = top;
+    });
+    row.control(scopeSel);
+
+    var pill = el("div", "cdbx-sc-pill" + (act.accelerator ? "" : " cdbx-sc-unset") + (act.locked ? " cdbx-sc-locked" : ""));
+    pill.setAttribute("role", "button");
+    pill.setAttribute("tabindex", act.locked ? "-1" : "0");
+    pill.setAttribute("data-keyboard-shortcut-input", "");
+    pill.setAttribute("data-action-id", act.id);
+    pill.setAttribute("aria-label", "Shortcut for " + act.title + ": " + (act.accelerator || "not set"));
+    if (act.locked) {
+      pill.setAttribute("aria-disabled", "true");
+      pill.title = "Edit claude-desktop-extra.jsonc to change this";
+    } else {
+      pill.title = "Click and press your shortcut (Escape to cancel, Backspace to clear)";
+    }
+
+    var pillText = el("span", "cdbx-sc-pill-text", act.accelerator || "Click to record");
+    pill.appendChild(pillText);
+
+    var recording = false;
+    var busy = false;
+    var captureAttached = false;
+    var unwatch = null;
+
+    function setPillError(msg, warnOnly) {
+      pill.classList.toggle("cdbx-sc-bad", !warnOnly);
+      feedback.className = warnOnly ? "cdbx-sc-warn" : "cdbx-sc-err";
+      feedback.textContent = msg;
+      feedback.style.display = msg ? "" : "none";
+    }
+
+    function handleCaptureKey(ev) {
+      if (!recording || !pill.isConnected) {
+        detachCapture();
+        recording = false;
+        return;
+      }
+      if (act.locked) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+      if (ev.repeat) return;
+      var parsed = shortcutFromKeyEvent(ev);
+      if (parsed.altGr) {
+        setPillError("AltGr cannot be used in a custom shortcut", false);
+        return;
+      }
+      if (parsed.cancel) {
+        pill.classList.remove("cdbx-sc-bad");
+        feedback.style.display = "none";
+        stopRecording();
+        try { pill.blur(); } catch (e) {}
+        return;
+      }
+      if (parsed.clear) {
+        submitBind("");
+        return;
+      }
+      if (parsed.modifierOnly) {
+        pillText.textContent = parsed.preview;
+        return;
+      }
+      submitBind(parsed.accelerator);
+    }
+
+    function attachCapture() {
+      if (captureAttached) return;
+      captureAttached = true;
+      document.addEventListener("keydown", handleCaptureKey, true);
+      unwatch = watchRecorder(pill, stopRecording);
+    }
+
+    function detachCapture() {
+      if (!captureAttached) return;
+      captureAttached = false;
+      document.removeEventListener("keydown", handleCaptureKey, true);
+      if (unwatch) { unwatch(); unwatch = null; }
+    }
+
+    function stopRecording() {
+      detachCapture();
+      if (!recording) return;
+      recording = false;
+      pill.classList.remove("cdbx-sc-recording");
+      pillText.textContent = act.accelerator || "Click to record";
+      notifyRecording(false);
+    }
+
+    function startRecording() {
+      if (act.locked || busy) return;
+      recording = true;
+      attachCapture();
+      pill.classList.add("cdbx-sc-recording");
+      pill.classList.remove("cdbx-sc-bad");
+      feedback.style.display = "none";
+      pillText.textContent = "Press shortcut…";
+      notifyRecording(true);
+      try { pill.focus({ preventScroll: true }); } catch (e) { try { pill.focus(); } catch (e2) {} }
+    }
+
+    function submitBind(accel) {
+      if (busy || typeof api.customShortcutsBind !== "function") return;
+      busy = true;
+      api.customShortcutsBind(act.id, accel).then(function (res) {
+        busy = false;
+        if (failed(res)) {
+          setPillError(reason(res), false);
+          if (recording) pillText.textContent = "Press shortcut…";
+          return;
+        }
+        recording = false;
+        detachCapture();
+        notifyRecording(false);
+        var warn = res.warning || "";
+        draw(res);
+        if (warn) {
+          var line = actRows[act.id] && actRows[act.id].feedback;
+          if (line) {
+            line.className = "cdbx-sc-warn";
+            line.textContent = warn;
+            line.style.display = "";
+          }
+        }
+      }, function (err) {
+        busy = false;
+        setPillError((err && err.message) ? err.message : String(err), false);
+        if (recording) pillText.textContent = "Press shortcut…";
+      });
+    }
+
+    pill.addEventListener("click", function () {
+      if (act.locked || busy) return;
+      if (!recording) startRecording();
+    });
+    pill.addEventListener("blur", function () {
+      stopRecording();
+      if (!busy) afterPress(function () {
+        if (recording || busy) return;
+        pill.classList.remove("cdbx-sc-bad");
+        feedback.style.display = "none";
+      });
+    });
+    pill.addEventListener("keydown", function (ev) {
+      if (act.locked || recording) return;
+      if ((ev.key === "Enter" || ev.key === " ") && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        startRecording();
+      }
+    });
+
+    if (act.accelerator && !act.locked) {
+      var clr = el("button", "cdbx-sc-clear", "×");
+      clr.type = "button";
+      clr.setAttribute("aria-label", "Clear shortcut for " + act.title);
+      clr.title = "Clear shortcut";
+      clr.addEventListener("mousedown", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      });
+      clr.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (busy) return;
+        stopRecording();
+        submitBind("");
+      });
+      pill.appendChild(clr);
+    }
+
+      row.control(pill);
+    }
+
+    // The Global keys row: main's own note first, then what other desktops need.
+    function drawDesktop(state) {
+      var sess = state.session || {}, d = scDesktop(sess);
+      if (!deskRow) {
+        deskRow = deskSec.row({ title: d.title, keywords: "sway hyprland gnome umbriel wayfire portal compositor bind trigger-shortcut session" });
+      }
+      var bind = codeBlock("bindsym Ctrl+Alt+J exec " + (state.cliCommand || "claude-desktop") + " " + (state.cliFlag || "--trigger-shortcut") + " stop-computer-use");
+      deskRow.setPill(d.pill[0], d.pill[1]);
+      deskRow.setSentence(d.sentence);
+      deskRow.setDetails([
+        sess.note || "In-app shortcuts work inside focused Claude windows on X11, XWayland, and Wayland.",
+        "On other desktops a global key may need one step in the compositor's settings: bind the command of the action (in its Details above), for example in sway:",
+        bind,
+        "GNOME asks once for permission. Hyprland, Umbriel and Wayfire need a bind of their own; the row then shows the exact line for your desktop."
+      ]);
+    }
+
+    function draw(state) {
+      if (!actSec) {
+        page.wait(null);
+        var sw = page.section({ id: "switch", title: "Custom shortcuts", count: false });
+        toggle = sw.toggle(customShortcutsSpec({
+          sentence: "Turns on the keys you set under Actions.",
+          details: ["Setting a key switches this on. Off keeps your keys saved but unused. The Quick write keys do not depend on it."],
+          keywords: "shortcut hotkey keybind switch status",
+          // The rows below say what is registered, which the switch decides.
+          settled: function () { api.customShortcutsRead().then(function (res) { if (!failed(res) && page.live()) draw(res); }, function () {}); }
+        }));
+        actSec = page.section({ id: "actions", title: "Actions" });
+        deskSec = page.section({ id: "global", title: "Global keys on this desktop", open: false, count: false });
+      } else if (toggle) toggle.refresh();
+      (Array.isArray(state.actions) ? state.actions : []).forEach(function (act) { drawAction(act, state); });
+      // The keys of Quick write, on their own: the switch above is not for them.
+      drawHold(state.holdKeys);
+      drawDesktop(state);
+      page.touch();
     }
 
     api.customShortcutsRead().then(function (res) {
-      if (failed(res)) {
-        status.className = "cdbx-error";
-        status.textContent = "Custom shortcuts unavailable: " + reason(res);
-        return;
-      }
-      status.remove();
+      if (failed(res)) { page.wait("Custom shortcuts unavailable: " + reason(res), true); return; }
       draw(res);
       // What the desktop can do is not known yet: the helper has a look, without
       // touching anything.
       if (res.holdKeys && res.holdKeys.provider === "extra" && !res.holdKeys.looked) readHold();
-      if (target) {
-        var hitRow = target.actionId
-          ? host.querySelector('[data-sc-action="' + target.actionId + '"]')
-          : null;
-        if (hitRow) {
-          try { hitRow.scrollIntoView({ block: "center" }); } catch (e) {}
-          hitRow.classList.remove("cdbx-flash");
-          void hitRow.offsetWidth;
-          hitRow.classList.add("cdbx-flash");
-          setTimeout(function () { hitRow.classList.remove("cdbx-flash"); }, 1400);
-        } else if (target.rowTitle) {
-          flashRowByTitle(panel, target.rowTitle);
-        }
-      }
-    }, function (err) {
-      status.className = "cdbx-error";
-      status.textContent = "Custom shortcuts unavailable: " + (err && err.message ? err.message : String(err));
-    });
+    }, function (err) { page.wait("Custom shortcuts unavailable: " + errText(err), true); });
   }
 
   var PANELS = {
@@ -8026,8 +8058,37 @@
     releaseSelection();
   }
 
+  // Settings can be closed while an answer is on its way: `mounted` stays until the
+  // next dialog, and there is nothing left to draw into.
+  function dialogOpen() { return !!mounted && mounted.dialog.isConnected; }
+  // Upstream rendered its Settings page again: our panel went with it, or the page we
+  // hid is another element now and shows next to our panel.
+  function paneLost() {
+    return !!(mounted && mounted.panel) && !(mounted.panel.isConnected && mounted.pane && mounted.pane.isConnected);
+  }
+
+  // Upstream's tabs scroll sideways in a strip of their own and only follow its own
+  // tab. Ours is brought into view by the strip's scrollLeft alone: scrollIntoView()
+  // would move the boxes around the strip as well.
+  function revealTab(tab) {
+    if (tab.getAttribute("role") !== "tab") return;
+    for (var s = tab.parentElement; s && !s.contains(mounted.pane); s = s.parentElement) {
+      if (s.scrollWidth <= s.clientWidth || getComputedStyle(s).overflowX === "visible") continue;
+      var t = tab.getBoundingClientRect(), b = s.getBoundingClientRect();
+      // Its edges fade out: a tab there is not in view.
+      var edge = Math.min(48, Math.max(0, (b.width - t.width) / 2));
+      if (t.left < b.left + edge || t.right > b.right - edge) s.scrollLeft += t.left + t.width / 2 - b.left - b.width / 2;
+      return;
+    }
+  }
+
   function show(kind, item, target) {
-    if (!mounted) return;
+    if (!dialogOpen()) return;
+    if (paneLost()) {
+      diag("remount", "[ExtraSettings] the settings page was rendered again under the Extra panel (" +
+        (mounted.panel.isConnected ? "its content" : "the panel with it") + ") - mounting again");
+      restoreUpstream();
+    }
     var pane = mounted.panel
       ? mounted.pane
       : findPane(mounted.dialog, mounted.container, mounted.rows);
@@ -8041,6 +8102,11 @@
       mounted.paneDisplay = pane.style.display;
       pane.style.display = "none";
       mounted.panel = el("div", "cdbx-panel");
+      // A deep link waits for its row, but not once the user does something here.
+      // Capture: a link on the page sets its own goal after that.
+      ["pointerdown", "keydown", "wheel", "input"].forEach(function (name) {
+        mounted.panel.addEventListener(name, function () { if (framed) framed.goal = null; }, { capture: true, passive: true });
+      });
       // A click on a headline label replays the quick sheen sweep; nothing else.
       mounted.panel.addEventListener("click", function (ev) {
         var t = ev.target;
@@ -8059,6 +8125,8 @@
       paintSurface(mounted.panel);
     }
     selectOurs(item.control);
+    revealTab(item.control);
+    framed = null;
     var render = PANELS[kind] || renderThemes;
     render(mounted.panel, target);
     if (!target) mounted.panel.scrollTop = 0;
@@ -8076,32 +8144,13 @@
   // feature flags inside the same scrolling listbox, and hide (never remove)
   // upstream's "No matching settings" empty state when Extra has matches.
 
-  function flashRowByTitle(panel, title) {
-    if (!panel || !title) return false;
-    var want = String(title).trim().toLowerCase();
-    var ids = panel.querySelectorAll(".cdbx-id");
-    for (var i = 0; i < ids.length; i++) {
-      var txt = (ids[i].textContent || "").trim().toLowerCase();
-      if (txt === want || txt.indexOf(want) === 0) {
-        var row = (ids[i].closest && ids[i].closest(".cdbx-row")) || ids[i];
-        try { row.scrollIntoView({ block: "center" }); } catch (e) {}
-        row.classList.remove("cdbx-flash");
-        void row.offsetWidth;
-        row.classList.add("cdbx-flash");
-        setTimeout(function () { row.classList.remove("cdbx-flash"); }, 1400);
-        return true;
-      }
-    }
-    return false;
-  }
-
   var EXTRA_SEARCH_SECTIONS = {
     themes: {
       title: "Themes",
       keywords: "theme themes color scheme palette dark light backdrop wallpaper overlay appearance spinner"
     },
     features: {
-      title: "Community Features",
+      title: "Community",
       keywords: "community extra optional switches tweaks customization features"
     },
     cowork: {
@@ -8113,7 +8162,7 @@
       keywords: "computer use linux desktop control screen screenshots mouse keyboard glow cursor background display"
     },
     models: {
-      title: "Custom models",
+      title: "Models",
       keywords: "models custom provider endpoint deepseek openrouter gateway api key web search subagent"
     },
     shortcuts: {
@@ -8121,7 +8170,7 @@
       keywords: "keyboard shortcuts hotkey keybind voice mode read aloud speech tts global compositor quick write hold keys dictate"
     },
     flags: {
-      title: "Anthropic Features",
+      title: "Anthropic",
       keywords: "anthropic feature flags growthbook rollout overrides experiments"
     },
     deploy: {
@@ -8131,7 +8180,7 @@
   };
 
   var EXTRA_SEARCH_STATIC = [
-    // Community Features - Code
+    // Community - Code
     { kind: "features", title: "Sessions in the sidebar", rowTitle: "Sessions in the sidebar",
       keywords: "sessions archived archive list view all history sidebar nav chat recents" },
     { kind: "features", title: "System info in the side panel", rowTitle: "System info in the side panel",
@@ -8157,7 +8206,7 @@
     { kind: "features", title: "Auto-archive delay after a PR merges or closes",
       rowTitle: "Auto-archive delay after a PR merges or closes",
       keywords: "pull request github pr grace period sweep archive inactivity" },
-    // Community Features - App and window
+    // Community - App and window
     { kind: "features", title: "Hide window controls", rowTitle: "Hide window controls",
       keywords: "frameless 4px border xfwm4 xfce i3 awesome overlay shadow alt+f4 integrated titlebar window" },
     { kind: "features", title: "Native titlebar", rowTitle: "Native titlebar",
@@ -8180,19 +8229,21 @@
       keywords: "markdown alert callout icon glyph label" },
     { kind: "features", title: "Developer tools", rowTitle: "Developer tools",
       keywords: "chromium devtools ctrl+alt+i toggle dev tools developer_settings.json inspect" },
-    // Community Features - Models and 3P
+    // Community - Models and 3P
     { kind: "features", title: "Custom models", rowTitle: "Custom models",
       keywords: "endpoint subscription routing deepseek openrouter gateway model picker" },
     { kind: "features", title: "Allow non-Anthropic models", rowTitle: "Allow non-Anthropic models",
       keywords: "gpt-oss model ids filter gateway claude-3p default model fallback" },
-    // Community Features - Computer Use
+    // Community - Computer Use
     { kind: "features", title: "Escape stops Computer Use", rowTitle: "Escape stops Computer Use",
       keywords: "escape esc abort stop cancel computer use hotkey" },
     // Cowork (Linux)
-    { kind: "cowork", title: "Cloud Cowork", section: "cloud",
-      keywords: "device key tpm dispatch cloud cowork" },
-    { kind: "cowork", title: "Local Cowork VM", section: "local",
-      keywords: "kvm /dev/kvm vsock /dev/vhost-vsock qemu ovmf virtiofsd local vm" },
+    { kind: "cowork", title: "Cloud tasks can use this computer", rowTitle: "Cloud tasks can use this computer",
+      keywords: "device key tpm dispatch cloud cowork permission set up screen mouse keyboard" },
+    { kind: "cowork", title: "Tasks can run in a VM on this computer", rowTitle: "Tasks can run in a VM on this computer",
+      keywords: "kvm /dev/kvm vsock /dev/vhost-vsock qemu ovmf virtiofsd local cowork vm set up" },
+    { kind: "cowork", title: "Manual setup and details", section: "manual",
+      keywords: "tpm kvm udev rule disable undo packages nixos appimage diagnose sudo command" },
     // Computer Use
     { kind: "cu", title: "This desktop", section: "status",
       keywords: "desktop screen sharing screenshots portal kwin wlroots x11 wayland" },
@@ -8210,13 +8261,26 @@
       keywords: "orange glow rim border overlay computer use" },
     { kind: "cu", title: "Drawn cursor in the glow", rowTitle: "Drawn cursor in the glow",
       keywords: "arrow cursor animation glide growthbook flag computer use" },
+    // Models
+    { kind: "models", title: "Web search model", rowTitle: "Web search model",
+      keywords: "websearch search tool custom models" },
+    { kind: "models", title: "Small / fast model", rowTitle: "Small / fast model",
+      keywords: "haiku webfetch classifier subscription" },
+    { kind: "models", title: "Default sub-agent model", rowTitle: "Default sub-agent model",
+      keywords: "subagent workflow plan explore general-purpose" },
+    { kind: "models", title: "Tell Claude about custom models", rowTitle: "Tell Claude about custom models",
+      keywords: "announce system prompt claude.md" },
+    { kind: "models", title: "Prefer Remote Control in new sessions", rowTitle: "Prefer Remote Control in new sessions",
+      keywords: "phone mobile remote control custom models" },
     // Themes
     { kind: "themes", title: "Overlay", rowTitle: "Overlay",
       keywords: "matugen pywal wallust wallpaper generated theme merge overlay" },
-    { kind: "themes", title: "Backdrop", rowTitle: "Backdrop",
+    { kind: "themes", title: "Claude default", section: "stock",
+      keywords: "stock none original anthropic reset no theme default look" },
+    { kind: "themes", title: "Animated backdrop", rowTitle: "Animated backdrop",
       keywords: "animated svg backdrop scene frosted glass wallpaper" },
     // Deployment
-    { kind: "deploy", title: "Deployment mode (1P / 3P)",
+    { kind: "deploy", title: "Deployment mode (1P / 3P)", section: "mode",
       keywords: "personal claude.ai third-party inference bedrock vertex foundry gateway switch" }
   ];
 
@@ -9058,7 +9122,8 @@
 
   // --- deep link: window.__cdbExtraOpen(kind, section) -----------------------
   // Opens one of our panels (a NAV_ITEMS kind) and scrolls to one of its
-  // sections: "cowork" has "cloud" | "local", "cu" (Computer Use) has "status" |
+  // sections: "themes" has "looks" | "stock", "cowork" has "cloud" | "local" (its two
+  // outcome rows) | "manual", "cu" (Computer Use) has "status" |
   // "options"; anything else opens the page at the top. Used by the Cowork
   // header icon ("cowork") and the links between the two pages.
   // With the settings dialog mounted it opens at once;
@@ -9067,7 +9132,16 @@
   // successful install() honours within PENDING_MS. No timers: the mount is
   // what finishes it.
   var PENDING_MS = 10000;
-  var SECTIONS = { cowork: { cloud: true, local: true }, cu: { status: true, options: true } };
+  var SECTIONS = {
+    themes: { looks: true, stock: true },
+    features: { code: true, app: true, models: true, "computer-use": true },
+    cowork: { cloud: true, local: true, manual: true },
+    cu: { status: true, options: true },
+    models: { status: true, providers: true, background: true },
+    shortcuts: { switch: true, actions: true, hold: true, global: true },
+    flags: { overrides: true },
+    deploy: { mode: true, set: true }
+  };
   function navItemOf(kind) {
     for (var i = 0; i < NAV_ITEMS.length; i++) if (NAV_ITEMS[i].kind === kind) return NAV_ITEMS[i];
     return null;
@@ -9083,17 +9157,8 @@
       if (mounted.items[i].kind === kind) { item = mounted.items[i]; break; }
     }
     if (!item) return false;
-    show(kind, item);
     var ok = SECTIONS[kind] && SECTIONS[kind][section] === true;
-    var node = ok && mounted.panel ? mounted.panel.querySelector('[data-cdbx-section="' + section + '"]') : null;
-    if (node) {
-      try { node.scrollIntoView({ block: "start" }); } catch (e) { /* older engines */ }
-      var head = node.querySelector(".cdbx-sec-h");
-      if (head) {
-        head.setAttribute("tabindex", "-1");
-        try { head.focus({ preventScroll: true }); } catch (e2) { head.focus(); }
-      }
-    }
+    show(kind, item, ok ? { section: section } : undefined);
     return true;
   }
   function openPending() {

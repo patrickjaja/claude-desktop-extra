@@ -58,6 +58,10 @@
   text-transform: uppercase;
 }
 
+/* Between upstream's tabs: on their text line, not with a row's space above. */
+[role="tablist"] > .cdbx-navgroup-fb { align-self: center; margin: 0; font-size: 14px; }
+[role="tablist"] > .cdbx-navgroup-fb > .cdbx-navgroup { font-size: 11px; }
+
 .cdbx-item,
 .cdbx-item-btn {
   cursor: pointer;
@@ -99,59 +103,6 @@
   font-weight: 600;
 }
 
-.cdbx-sub {
-  margin: 0 0 14px;
-  opacity: 0.62;
-  font-size: 12px;
-}
-
-.cdbx-path {
-  margin: 10px 0 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  opacity: 0.55;
-  overflow-wrap: anywhere;
-}
-
-/* A file we wrote, as a link: the path opens it, the button shows it in the file
- * manager. Monospace like .cdbx-path, but interactive, so it gets an underline on
- * hover rather than a color of its own. */
-.cdbx-pathrow {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  margin: 8px 0 0;
-  font-size: 11px;
-}
-
-.cdbx-pathlbl {
-  opacity: 0.5;
-}
-
-.cdbx-pathlink {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  text-align: left;
-  color: inherit;
-  cursor: pointer;
-  background: none;
-  border: 0;
-  opacity: 0.72;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
-  text-underline-offset: 2px;
-  overflow-wrap: anywhere;
-}
-
-.cdbx-pathlink:hover {
-  opacity: 1;
-  text-decoration-color: currentColor;
-}
-
 .cdbx-pathbtn {
   flex: 0 0 auto;
   padding: 1px 6px;
@@ -169,7 +120,6 @@
   opacity: 1;
 }
 
-.cdbx-pathlink[disabled],
 .cdbx-pathbtn[disabled] {
   cursor: progress;
 }
@@ -223,17 +173,6 @@
   margin-top: 2px;
 }
 
-/* Community Features groups: a headline with a one-line subtitle under it, and
- * the Pull requests subgroup, which only sits a little quieter. */
-.cdbx-group > .cdbx-sec-h + .cdbx-sub {
-  margin: -3px 0 8px;
-}
-
-.cdbx-sec-h2 {
-  margin-top: 13px;
-  opacity: 0.45;
-}
-
 /* Every section/group headline on every Extra page (.cdbx-sec-h; ours only, the
  * sidebar .cdbx-navgroup keeps its rainbow): accent-colored text with a periodic light sheen and a small accent bar, so they
  * read as ours next to upstream's own muted section headings. The accent is the
@@ -266,15 +205,6 @@
     color: transparent;
     -webkit-text-fill-color: transparent;
   }
-}
-
-/* The Pull requests subgroup: same effect, quieter bar and a slower sheen. */
-.cdbx-sec-h.cdbx-grouphdr-sub {
-  animation-duration: 9s;
-}
-
-.cdbx-sec-h.cdbx-grouphdr-sub::before {
-  opacity: 0.55;
 }
 
 /* Holds the plain accent for the first half of the cycle, then one sweep. */
@@ -485,12 +415,6 @@
   border-radius: 2px;
 }
 
-.cdbx-state {
-  margin-top: 2px;
-  font-size: 11px;
-  opacity: 0.5;
-}
-
 .cdbx-warn {
   color: #e5484d;
   opacity: 1;
@@ -637,10 +561,6 @@
  * derived from currentColor so both light and dark mode come out right.
  */
 
-.cdbx-hide {
-  display: none;
-}
-
 .cdbx-mode {
   display: flex;
   align-items: center;
@@ -714,11 +634,6 @@
   margin: 0 0 12px;
 }
 
-.cdbx-search-inline {
-  flex: 1 1 auto;
-  margin: 0;
-}
-
 .cdbx-check {
   flex: 0 0 auto;
   display: flex;
@@ -727,13 +642,6 @@
   font-size: 12px;
   opacity: 0.75;
   cursor: pointer;
-}
-
-.cdbx-label {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-weight: 550;
 }
 
 /* Which mode a key applies in. Sized down and outlined, never colored: it is a
@@ -807,35 +715,11 @@
 .cdbx-jira-field .cdbx-area { width: 100%; box-sizing: border-box; font-family: monospace; }
 .cdbx-jira-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.cdbx-fold-btn { display: inline-flex; align-items: center; gap: 5px; }
-.cdbx-fold-chev { width: 12px; height: 12px; flex-shrink: 0; transition: transform 140ms ease; }
-.cdbx-fold-btn[aria-expanded="true"] .cdbx-fold-chev { transform: rotate(180deg); }
-.cdbx-fold-body {
-  flex: 1 1 100%;
-  width: 100%;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-.cdbx-fold-body[hidden] { display: none; }
-.cdbx-fold-body > .cdbx-jira-form { margin-top: 0; width: 100%; }
-
-
 .cdbx-input[disabled],
 .cdbx-select[disabled],
 .cdbx-area[disabled] {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-/* A multi-line value gets the full row width, under the label rather than
- * beside it - a list of hosts or a JSON object never fits an aside. */
-.cdbx-row-wide {
-  flex-wrap: wrap;
 }
 
 .cdbx-areawrap {
@@ -879,9 +763,10 @@
   max-width: 60vw;
   padding: 9px 14px;
   font-size: 12px;
-  color: inherit;
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  backdrop-filter: blur(14px);
+  /* Opaque: it lies over any part of the app. The colors are measured (paintSurface). */
+  color: var(--cdbx-ink, CanvasText);
+  background: color-mix(in srgb, var(--cdbx-ink, CanvasText) 12%, var(--cdbx-surface, Canvas));
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.28);
   border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
   border-radius: 10px;
   opacity: 0;
@@ -900,25 +785,23 @@
   border-color: color-mix(in srgb, #e5484d 60%, transparent);
 }
 
-/* --- Custom models panel ------------------------------------------------- */
-.cdbx-models-card {
+/* --- Models panel ------------------------------------------------- */
+.cdbx-group-card {
   margin: 8px 0 14px;
-  padding: 4px 0 8px;
+  padding: 0 10px 8px;
   border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   border-radius: 10px;
 }
 .cdbx-models-card > .cdbx-row { border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
-.cdbx-models-card .cdbx-state { overflow-wrap: anywhere; }
+
 .cdbx-models-locked { opacity: 0.8; }
 .cdbx-models-list { margin: 0 8px; }
 .cdbx-models-add-provider { margin: 10px 0 4px; }
 .cdbx-models-warn { color: color-mix(in srgb, #e0a030 70%, currentColor); }
-/* Off but configured: the page is kept, nothing on it is in use. */
-.cdbx-models-off { color: color-mix(in srgb, #e0a030 70%, currentColor); margin-top: 4px; }
 .cdbx-models-reload { margin: 6px 0 4px; }
 .cdbx-models-form {
   margin: 8px 12px;
-  padding: 6px 0 8px;
+  padding: 6px 14px 10px;
   border: 1px dashed color-mix(in srgb, currentColor 22%, transparent);
   border-radius: 8px;
 }
@@ -927,7 +810,10 @@
 .cdbx-models-field .cdbx-row-aside { flex: 0 0 320px; min-width: 0; }
 .cdbx-models-field .cdbx-input, .cdbx-models-field .cdbx-select { width: 100%; max-width: 100%; }
 .cdbx-models-actions { display: flex; gap: 10px; align-items: center; padding: 6px 12px 0; }
-.cdbx-models-files { margin-top: 10px; }
+.cdbx-models-form .cdbx-models-actions { padding: 6px 2px 0; }
+/* The forms have the rows' look. */
+.cdbx-models-form .cdbx-id { font: inherit; font-size: 13px; font-weight: 550; }
+
 .cdbx-models-levels { display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: flex-end; }
 .cdbx-models-level { font-size: 12px; white-space: nowrap; }
 .cdbx-models-card-actions { padding: 8px 12px 0; }
@@ -967,10 +853,7 @@
  * widen the panel: code wraps, images scale down.
  */
 .cdbx-cubg-back { margin: 0 0 8px; }
-.cdbx-cubg .cdbx-row { flex-wrap: wrap; }
-.cdbx-cubg .cdbx-row-aside { flex-wrap: wrap; }
-.cdbx-cubg .cdbx-btn:disabled { opacity: 0.5; cursor: default; }
-.cdbx-cubg-locked { margin: 0 0 10px; }
+
 .cdbx-cubg-cand { border-top: 1px solid color-mix(in srgb, currentColor 11%, transparent); }
 .cdbx-cubg-cand:first-child { border-top: 0; }
 .cdbx-cubg-cand > .cdbx-row { border-top: 0; }
@@ -993,7 +876,7 @@
 }
 .cdbx-cubg-testout { margin: 4px 0 0; }
 .cdbx-cubg-recipe { margin: 4px 0 12px; }
-.cdbx-cubg-pkg { color: color-mix(in srgb, #e0a030 70%, currentColor); opacity: 1; }
+
 .cdbx-cubg-code {
   display: flex;
   align-items: flex-start;
@@ -1022,7 +905,7 @@
  * line and an explanation, with only the actions that apply. Commands wrap
  * instead of widening the panel (.cdbx-cubg-code).
  */
-.cdbx-cus-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
 .cdbx-cus .cdbx-row { flex-wrap: wrap; }
 .cdbx-cus .cdbx-row-aside { flex-wrap: wrap; }
 .cdbx-cus .cdbx-btn:disabled { opacity: 0.5; cursor: default; }
@@ -1037,7 +920,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cdbx-spin { animation: none; border-top-color: color-mix(in srgb, var(--cdbx-ink, CanvasText) 25%, transparent); background: color-mix(in srgb, var(--cdbx-ink, CanvasText) 55%, transparent); }
 }
-.cdbx-cus-fact { margin-top: 2px; font-size: 12px; overflow-wrap: anywhere; }
+
 .cdbx-cus-st {
   display: inline-block;
   margin-left: 7px;
@@ -1053,30 +936,9 @@
 .cdbx-cus-ok { color: color-mix(in srgb, #30a46c 75%, currentColor); border-color: color-mix(in srgb, #30a46c 45%, transparent); background: color-mix(in srgb, #30a46c 12%, transparent); }
 .cdbx-cus-action { color: color-mix(in srgb, #e0a030 70%, currentColor); border-color: color-mix(in srgb, #e0a030 45%, transparent); background: color-mix(in srgb, #e0a030 12%, transparent); }
 .cdbx-cus-na, .cdbx-cus-unknown { opacity: 0.75; }
-.cdbx-cus-sec { margin-top: 6px; }
-.cdbx-cus-cmd { margin-top: 6px; }
-.cdbx-cus-fail { margin-top: 6px; }
-.cdbx-cus-foot { margin-top: 12px; }
-/* A section of the page; a deep link scrolls it into view (scroll-margin keeps
- * its heading clear of the dialog's top edge). */
-.cdbx-cus-section { scroll-margin-top: 12px; }
+
 .cdbx-cus-status:empty { display: none; }
-.cdbx-cus-old { margin-top: 6px; }
-/* "How Cowork chooses where a task runs": closed by default, above the sections. */
-.cdbx-cus-help { margin: 8px 0 4px; }
-.cdbx-cus-help-link { color: inherit; text-decoration: underline; }
-/* "What this does" under an Enable/Disable command: closed by default. */
-.cdbx-cus-what { margin-top: 6px; }
-.cdbx-cus-what > summary { cursor: pointer; user-select: none; }
-.cdbx-cus-what > .cdbx-note { margin-top: 6px; }
-/* Custom Shortcuts panel (Settings -> Extra -> Custom Shortcuts). */
-.cdbx-sc-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
+
 .cdbx-sc-scope {
   width: auto;
   min-width: 92px;
@@ -1157,40 +1019,7 @@
   font-size: 12px;
   color: color-mix(in srgb, #e0a030 85%, currentColor);
 }
-.cdbx-sc-sess {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--cdbx-ink, CanvasText) 14%, transparent);
-  background: color-mix(in srgb, var(--cdbx-ink, CanvasText) 3%, transparent);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.cdbx-sc-cli {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-.cdbx-sc-cli-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-}
-.cdbx-sc-cli-row code {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--cdbx-ink, CanvasText) 8%, transparent);
-  overflow-wrap: anywhere;
-}
-.cdbx-sc-hold-host {
-  margin-top: 17px;
-}
-.cdbx-sc-hold-host .cdbx-sec-h {
-  margin-top: 0;
-}
+
 .cdbx-sc-hold-bar {
   justify-content: flex-start;
 }
@@ -1293,4 +1122,190 @@
   background: none;
   color: hsl(var(--accent-brand, 15 63.1% 59.6%));
   font-weight: 600;
+}
+
+/* --- the page frame ------------------------------------------------------- *
+ * One layout for every Extra page (framePage() in js/extra_settings_page.js).
+ * Rules that change a class from further up hang on .cdbx-frame, the class the
+ * frame puts on the panel. Colors: the theme's ink and accent,
+ * the measured surface, and the amber and red used further up.
+ */
+.cdbx-frame {
+  --cdbx-accent: hsl(var(--accent-brand, 15 63.1% 59.6%));
+  --cdbx-amber: color-mix(in srgb, #e0a030 70%, currentColor);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+/* The page around us is remote: its sign-in page hides every <footer>. A rule there
+ * that names an element only must not reach ours, so header and footer are plain
+ * divs and what a broad rule would change is stated for the rest. :where() keeps the
+ * second rule at the weight of three elements: above theirs, below any class of ours. */
+.cdbx-frame * { visibility: inherit; content-visibility: visible; }
+html body :where(.cdbx-frame) :is(h1, h3, h4, p, ul, dl, dt, dd, pre, details, summary) { display: block; position: static; float: none; }
+.cdbx-frame [hidden] { display: none !important; }
+.cdbx-frame :focus-visible {
+  outline: 2px solid var(--cdbx-accent);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+.cdbx-frame .cdbx-switch:focus-visible { border-radius: 999px; }
+.cdbx-frame .cdbx-card:focus-visible { border-radius: 10px; }
+/* Focused by the page, not reached with Tab. */
+.cdbx-frame h1:focus, .cdbx-frame .cdbx-notice:focus { outline: none; }
+.cdbx-vh {
+  position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+
+/* header: outside the scrolling part, so Restart now stays in reach */
+.cdbx-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 18px; }
+.cdbx-head h1 { flex: 1; min-width: 0; margin: 0; font-size: 18px; line-height: 1.3; font-weight: 600; }
+.cdbx-head-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.cdbx-scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 18px 28px; }
+
+.cdbx-frame .cdbx-btn { margin-top: 0; white-space: nowrap; }
+.cdbx-frame .cdbx-btn:disabled, .cdbx-frame .cdbx-quiet:disabled { opacity: 0.45; cursor: default; }
+.cdbx-frame .cdbx-btn-main { color: var(--cdbx-surface, Canvas); background: var(--cdbx-ink, CanvasText); border-color: transparent; }
+.cdbx-frame .cdbx-btn-main:hover { background: color-mix(in srgb, var(--cdbx-ink, CanvasText) 86%, var(--cdbx-surface, Canvas)); }
+
+.cdbx-lead { margin: 0; font-size: 13px; opacity: 0.8; }
+.cdbx-about { margin: 3px 0 0; }
+.cdbx-frame .cdbx-search { display: block; margin: 10px 0 12px; font-size: 13.5px; }
+.cdbx-frame .cdbx-search:focus { outline: 2px solid var(--cdbx-accent); outline-offset: 0; border-radius: 8px; }
+
+.cdbx-frame .cdbx-notice { margin: 0 0 12px; }
+.cdbx-frame .cdbx-notice-body { margin-top: 2px; opacity: 0.85; overflow-wrap: anywhere; }
+.cdbx-notice-list { margin: 5px 0 0; padding-left: 17px; font-size: 12px; list-style: disc; }
+.cdbx-notice .cdbx-fold { margin-top: 5px; }
+
+/* folds: every <details> that is not a section */
+.cdbx-fold > summary {
+  display: inline-flex; align-items: center; gap: 5px; list-style: none; cursor: pointer; user-select: none;
+  font-size: 12px; color: color-mix(in srgb, currentColor 75%, transparent); border-radius: 4px;
+}
+.cdbx-fold > summary::-webkit-details-marker, .cdbx-sect > summary::-webkit-details-marker { display: none; }
+.cdbx-fold > summary:hover { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.cdbx-fold > summary::before, .cdbx-sect > summary::after, .cdbx-more::after {
+  content: ""; flex: none; width: 5px; height: 5px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg); transition: transform 0.14s;
+}
+.cdbx-fold[open] > summary::before { transform: rotate(45deg); }
+.cdbx-foldbody {
+  max-width: 78ch; margin: 6px 0 8px; padding: 2px 0 2px 11px; font-size: 12.5px;
+  color: color-mix(in srgb, currentColor 86%, transparent);
+  border-left: 2px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+.cdbx-foldbody > * { margin: 0 0 7px; }
+.cdbx-foldbody > :last-child { margin-bottom: 0; }
+.cdbx-foldbody h4 { margin: 11px 0 4px; font-size: 12.5px; font-weight: 650; }
+.cdbx-foldbody h4:first-child { margin-top: 0; }
+.cdbx-foldbody ul { padding-left: 17px; list-style: disc; }
+.cdbx-foldbody li { margin-bottom: 4px; }
+.cdbx-foldbody dl { display: grid; grid-template-columns: minmax(110px, 168px) 1fr; gap: 5px 14px; }
+.cdbx-foldbody dt { font-weight: 600; }
+.cdbx-foldbody dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.cdbx-mono dd { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.cdbx-frame .cdbx-cubg-code { margin-top: 0; }
+.cdbx-frame .cdbx-cubg-pre { max-height: 172px; overflow: auto; }
+
+/* sections */
+.cdbx-sect { margin-top: 14px; scroll-margin-top: 4px; }
+.cdbx-sect > summary { list-style: none; cursor: pointer; }
+.cdbx-frame .cdbx-sect > .cdbx-sec-h { margin: 0; padding: 5px 0; font-size: 11.5px; }
+.cdbx-sect > summary::after { width: 6px; height: 6px; margin-left: 2px; border-color: var(--cdbx-hdr); }
+.cdbx-sect[open] > summary::after { transform: rotate(45deg); }
+.cdbx-frame .cdbx-sec-act { order: 1; color: var(--cdbx-ink, CanvasText); -webkit-text-fill-color: currentColor; }
+.cdbx-frame .cdbx-sec-n { text-transform: none; }
+.cdbx-subh { margin: 14px 0 2px; font-size: 12.5px; font-weight: 650; opacity: 0.9; }
+
+/* rows */
+/* The controls go under the text where both do not fit next to each other. */
+.cdbx-frame .cdbx-row { flex-wrap: wrap; padding: 10px 2px; scroll-margin: 12px; }
+.cdbx-frame .cdbx-row-main { flex: 1 1 240px; }
+.cdbx-frame .cdbx-list > .cdbx-row { border-top: 0; }
+.cdbx-frame .cdbx-list > .cdbx-row:not([hidden]) ~ .cdbx-row { border-top: 1px solid color-mix(in srgb, currentColor 11%, transparent); }
+.cdbx-frame .cdbx-tools { margin: 14px 0 0; }
+.cdbx-indent { margin-left: 18px; }
+.cdbx-title { font-size: 13.5px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
+.cdbx-title code { font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.cdbx-title .cdbx-st { margin-left: 8px; font-size: 12px; font-weight: 400; opacity: 0.7; }
+.cdbx-title .cdbx-st:empty { margin: 0; }
+.cdbx-title .cdbx-st.cdbx-owed { opacity: 1; color: var(--cdbx-amber); }
+.cdbx-title .cdbx-tag { display: inline-block; margin-left: 8px; padding: 0 7px; font-size: 10.5px; font-weight: 500; letter-spacing: 0; line-height: 16px; opacity: 0.75; vertical-align: 1px; }
+.cdbx-title .cdbx-cus-st, .cdbx-title .cdbx-exp { font-size: 10.5px; }
+.cdbx-one { max-width: 116ch; margin: 1px 0 3px; font-size: 12.5px; color: color-mix(in srgb, currentColor 82%, transparent); overflow-wrap: anywhere; }
+.cdbx-caution { margin: 0 0 3px; font-size: 12.5px; color: var(--cdbx-amber); }
+.cdbx-frame .cdbx-row-aside { flex-wrap: wrap; justify-content: flex-end; max-width: 330px; margin-left: auto; }
+.cdbx-frame .cdbx-select, .cdbx-frame .cdbx-input { min-height: 30px; }
+.cdbx-frame .cdbx-switch { width: 36px; height: 20px; }
+.cdbx-frame .cdbx-switch::after { width: 14px; height: 14px; }
+.cdbx-frame .cdbx-switch[aria-checked="true"] { background: var(--cdbx-accent); }
+.cdbx-frame .cdbx-switch[aria-checked="true"]::after { background: #fff; }
+.cdbx-frame .cdbx-clear { padding: 4px 9px; font-size: 12px; opacity: 0.85; }
+.cdbx-frame .cdbx-clear.cdbx-armed { opacity: 1; }
+.cdbx-editor { margin: 8px 0 4px; }
+.cdbx-editor label { display: block; margin-bottom: 7px; font-size: 12px; }
+.cdbx-said { margin: 5px 0 0; font-size: 12px; }
+.cdbx-said:empty { display: none; }
+.cdbx-editor textarea, .cdbx-editor input { display: block; width: 100%; max-width: 560px; margin-top: 4px; }
+/* The sentence is the summary: one line per row, all of it opens the Details. */
+.cdbx-rowfold > summary { display: block; width: fit-content; color: inherit; }
+.cdbx-rowfold > summary::before { content: none; }
+.cdbx-rowfold > summary:hover { text-decoration: none; }
+.cdbx-rowfold > summary > :last-child { margin-bottom: 0; }
+/* Plain text behind two no-break spaces: it never wraps away from the last word. */
+.cdbx-more { white-space: nowrap; color: color-mix(in srgb, var(--cdbx-accent) 82%, var(--cdbx-ink, currentColor)); }
+.cdbx-more::before { content: "\a0\a0"; }
+.cdbx-more::after { display: inline-block; margin: 0 2px 2px 7px; }
+.cdbx-more-alone::before { content: none; }
+.cdbx-rowfold[open] .cdbx-more::after { transform: rotate(45deg); }
+.cdbx-rowfold > summary:hover .cdbx-more { color: var(--cdbx-ink, currentColor); }
+::highlight(cdbx-find) { background-color: color-mix(in srgb, #e0a030 45%, transparent); }
+
+/* theme cards */
+.cdbx-frame .cdbx-grid { margin-top: 4px; }
+.cdbx-frame .cdbx-card.cdbx-on { border-color: var(--cdbx-accent); }
+.cdbx-cardsub { font-size: 11.5px; line-height: 1.35; opacity: 0.78; }
+.cdbx-frame .cdbx-card .cdbx-badge { font-size: 10.5px; letter-spacing: 0; text-transform: none; opacity: 0.88; }
+.cdbx-still { margin-top: 8px; }
+
+/* footer */
+.cdbx-foot { margin-top: 26px; padding-top: 12px; font-size: 12px; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.cdbx-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 2px 0; }
+.cdbx-file-l { flex: 0 0 130px; opacity: 0.78; }
+.cdbx-file code { flex: 1 1 200px; min-width: 0; font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; opacity: 0.88; overflow-wrap: anywhere; }
+.cdbx-file .cdbx-pathbtn { padding: 2px 9px; font-size: 11.5px; opacity: 0.88; }
+.cdbx-foot p { margin: 4px 0 0; opacity: 0.78; }
+.cdbx-foot p:empty { display: none; }
+.cdbx-footact { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+.cdbx-foot-say { flex: 1; }
+.cdbx-quiet { padding: 3px 0; font: inherit; color: inherit; cursor: pointer; background: none; border: 0; opacity: 0.75; text-decoration: underline; text-underline-offset: 2px; }
+.cdbx-quiet:hover { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cdbx-more::after, .cdbx-fold > summary::before, .cdbx-sect > summary::after,
+  .cdbx-frame .cdbx-switch, .cdbx-frame .cdbx-switch::after { transition: none; }
+}
+
+/* Text fields and selects. A theme makes every input and textarea of claude.ai
+ * transparent and borderless, with !important and five classes' weight
+ * (add_feature_custom_themes.nim). Ours are not on a card of upstream's, so they
+ * would not be seen: the id in :is() is never used, it only outweighs that rule. */
+:is(.cdbx-frame, #cdbx) :is(.cdbx-search, .cdbx-input, .cdbx-area) {
+  color: inherit !important;
+  background: color-mix(in srgb, currentColor 7%, transparent) !important;
+  border: 1px solid color-mix(in srgb, currentColor 26%, transparent) !important;
+}
+:is(.cdbx-frame, #cdbx) .cdbx-select { border-color: color-mix(in srgb, currentColor 26%, transparent) !important; }
+:is(.cdbx-frame, #cdbx) :is(.cdbx-search, .cdbx-input, .cdbx-area, .cdbx-select):focus { border-color: var(--cdbx-accent) !important; }
+.cdbx-frame .cdbx-clear { white-space: nowrap; }
+
+/* See themeWatch(). */
+.cdbx-themewatch {
+  position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none;
+  color: inherit; background-color: hsl(var(--bg-100, 0 0% 50%)); border-color: hsl(var(--bg-000, 0 0% 50%));
+  transition: color 0.3s, background-color 0.3s, border-color 0.3s !important;
 }

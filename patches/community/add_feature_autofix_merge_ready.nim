@@ -2,7 +2,7 @@
 # @patch-type: nim
 #
 # Opt-in (default OFF): wake an Auto-fix session when its PR is ready to merge.
-# Switch: Settings -> Extra -> Community Features -> "Auto-fix notices: ready
+# Switch: Settings -> Extra -> Community -> "Auto-fix notices: ready
 # to merge, comments after merge" (key `autoFixMergeReady`, read live through
 # globalThis.__cdbAutoFixMergeReadyEnabled(), defined by js/extra_settings_main.js;
 # shared with add_feature_autofix_post_merge.nim).

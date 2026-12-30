@@ -37,6 +37,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import net from "node:net";
+import { aclStubs, aclSection } from "../fixtures/udevadm-acl.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const UDEV = join(ROOT, "packaging", "udev");
@@ -107,12 +108,8 @@ stub("modprobe", 'printf \'modprobe %s\\n\' "$*" >> "$FAKE_LOG"\n' +
 stub("readlink", 'for a; do last=$a; done\n' +
   'if [ "$1" = -- ] && [ -n "${FAKE_READLINK_FAIL-}" ] && [ "$last" = "$FAKE_READLINK_FAIL" ]; then exit 1; fi\n' +
   'exec readlink "$@"\n');
-// udevadm info --query=property prints sticky TAGS and FAKE_CURRENT_TAGS (default :systemd:;
-// "none" = an old udev without CURRENT_TAGS). setfacl only logs.
-stub("udevadm", 'printf \'udevadm %s\\n\' "$*" >> "$FAKE_LOG"\n' +
-  'if [ "$1" = info ]; then echo TAGS=:seat:systemd:uaccess:; c=${FAKE_CURRENT_TAGS-:systemd:}; [ "$c" = none ] || echo "CURRENT_TAGS=$c"; fi\n' +
-  'exit "${FAKE_UDEVADM_RC-0}"\n');
-stub("setfacl", 'printf \'setfacl %s\\n\' "$*" >> "$FAKE_LOG"\nexit "${FAKE_SETFACL_RC-0}"\n');
+// udevadm, getfacl and setfacl answer from files (../fixtures/udevadm-acl.mjs).
+const S = aclStubs(STUBS, join(base, "acl"), LOG);
 // stat -c '%u %a' -- <p>: root-owned, 755/644, unless <p> is listed in FAKE_UNSAFE.
 stub("stat", [
   'if [ "$1" = -c ] && [ "$2" = "%u %a" ]; then',
@@ -341,52 +338,49 @@ section("R1: partial enable/disable still applies udev; MODPROBE_OPTIONS dropped
   rmSync(P.ETC_DIR); renameSync(P.ETC_DIR + ".real", P.ETC_DIR);
 }
 
-section("disable clears the /dev/vhost-vsock ACL unless another rule still grants uaccess; /dev/kvm never");
+section("disable clears the ACL of /dev/kvm and /dev/vhost-vsock unless another rule still grants uaccess");
 {
   // Char devices cannot be made unprivileged: the fake nodes are links to /dev/null ([ -c ] follows them).
   const VS = join(P.DEV_DIR, "vhost-vsock");
-  symlinkSync("/dev/null", VS); symlinkSync("/dev/null", join(P.DEV_DIR, "kvm"));
-  const INFO = "udevadm info --query=property --name=" + VS + "\n";
-  const SETF = "setfacl -b -- " + VS + "\n";
-  clean(); run(["enable"]);
-  let r = run(["disable"]);
-  ok(r.status === 0 && r.stdout === "cdb-kvm-access: disabled (acl cleared: " + VS + ")\n" && r.log === RELOAD + INFO + SETF,
-    "CURRENT_TAGS without uaccess: removed, reload + trigger, then setfacl -b on vhost-vsock only", J(r));
-  ok(!/setfacl[^\n]*\/kvm\b|name=[^\n]*\/kvm\n/.test(r.log), "/dev/kvm neither queried nor touched", J(r.log));
-  run(["enable"]);
-  r = run(["disable"], { FAKE_CURRENT_TAGS: ":seat:uaccess:systemd:" });
-  ok(r.status === 0 && r.stdout === "cdb-kvm-access: disabled (acl kept, another udev rule grants it: " + VS + ")\n" && r.log === RELOAD + INFO,
-    "another rule still tags uaccess: ACL kept, no setfacl", J(r));
-  r = run(["disable"], { FAKE_CURRENT_TAGS: "none" });
-  ok(r.status === 0 && r.stdout === "cdb-kvm-access: already disabled (acl kept, udev reports no CURRENT_TAGS: " + VS + ")\n" && r.log === RELOAD + INFO,
-    "udev without CURRENT_TAGS: ACL kept, said so", J(r));
-  r = run(["disable"]);
-  ok(r.status === 0 && r.stdout === "cdb-kvm-access: already disabled (acl cleared: " + VS + ")\n" && r.log === RELOAD + INFO + SETF,
-    "already disabled still clears an ACL left behind earlier", J(r));
-  run(["enable"]);
-  r = run(["disable"], { FAKE_SETFACL_RC: "1" });
-  ok(r.status === 4 && r.stdout === "" && /^cdb-kvm-access: disabled, but setfacl -b .*vhost-vsock failed \(the ACL stays until reboot\)$/m.test(r.stderr),
-    "setfacl fails: exit 4, says so", J(r));
-  // No setfacl on the system: refused before the links change.
-  run(["enable"]);
-  // A helper copy whose tool dirs are the stubs plus links to the real tools it needs, setfacl not among them.
-  rmSync(join(STUBS, "setfacl"));
+  const KV = join(P.DEV_DIR, "kvm");
+  symlinkSync("/dev/null", VS); symlinkSync("/dev/null", KV);
+  clean();
+  // A helper copy whose tool dirs are the stubs plus links to the real tools it needs, so a
+  // removed stub is a missing tool.
   const SYS = join(base, "sys");
   mkdirSync(SYS, { recursive: true });
   for (const t of ["readlink", "ln", "rm", "mkdir", "mv", "cat"]) {
     const real = ["/usr/bin", "/bin"].map((d) => d + "/" + t).find((f) => existsSync(f));
     if (real && !existsSync(join(SYS, t))) symlinkSync(real, join(SYS, t));
   }
-  writeFileSync(FHELPER, fake.replace(/^TOOL_DIRS='[^']*'$/m, "TOOL_DIRS='" + STUBS + "\n" + SYS + "'"));
+  const ntext = fake.replace(/^TOOL_DIRS='[^']*'$/m, "TOOL_DIRS='" + STUBS + "\n" + SYS + "'");
+  const h = { me: "cdb-kvm-access", a: KV, b: VS, S, run, install: (t) => writeFileSync(FHELPER, t) };
+  aclSection(h, ntext, ok, [
+    ["/dev/kvm left out", '    acl_clear "$KVM_NODE"\n', "", ["kvm, no CURRENT_TAGS line (systemd 260, 262), sticky TAGS: cleared"]],
+    ["/dev/vhost-vsock left out", '    acl_clear "$VSOCK_NODE"\n', "", ["vhost-vsock, no CURRENT_TAGS line (systemd 260, 262), sticky TAGS: cleared"]],
+  ]);
+  // Only the two nodes, and only character devices.
+  run(["enable"]);
+  rmSync(KV); writeFileSync(KV, ""); S.acl(KV, VS);
+  let r = run(["disable"]);
+  ok(r.status === 0 && r.stdout === "cdb-kvm-access: disabled (acl cleared: " + VS + ")\n" && S.hasAcl(KV), "a kvm entry that is no character device is left alone", J(r));
+  rmSync(KV); symlinkSync("/dev/null", KV);
+  // No setfacl on the system: refused before the links change, for either node.
+  S.remove("setfacl");
+  for (const [gone, left] of [[KV, "vhost-vsock"], [VS, "kvm"]]) {
+    run(["enable"]);
+    rmSync(gone);
+    r = run(["disable"]);
+    ok(r.status === 4 && r.stdout === "" && /missing tool: setfacl \(install the acl package\); nothing changed/.test(r.stderr) &&
+      target(LINK) === SRC && target(MLINK) === MSRC && r.log === "", "no setfacl, only " + left + " there: exit 4 before any change", J(r));
+    symlinkSync("/dev/null", gone);
+  }
+  rmSync(KV); rmSync(VS);
   r = run(["disable"]);
-  ok(r.status === 4 && r.stdout === "" && /missing tool: setfacl \(install the acl package\); nothing changed/.test(r.stderr) &&
-    target(LINK) === SRC && target(MLINK) === MSRC && r.log === "", "no setfacl: exit 4 before any change", J(r));
+  ok(r.status === 0 && r.stdout === "cdb-kvm-access: disabled\n" && !/udevadm info/.test(r.log), "neither node there, no setfacl: disabled without an ACL step", J(r));
+  S.setfacl(); S.noAcl(KV, VS);
   writeFileSync(FHELPER, fake);
-  stub("setfacl", 'printf \'setfacl %s\\n\' "$*" >> "$FAKE_LOG"\nexit "${FAKE_SETFACL_RC-0}"\n');
-  // enable never runs the ACL step.
-  r = run(["enable"]);
-  ok(r.status === 0 && !/setfacl|udevadm info/.test(r.log), "enable: no ACL step", J(r.log));
-  clean(); rmSync(VS); rmSync(join(P.DEV_DIR, "kvm"));
+  clean();
 }
 
 section("refusals before any change");
@@ -448,6 +442,10 @@ section("refusals before any change");
     ok(r.status === 5 && /^cdb-kvm-access: refused: .* is not an installed claude-desktop-extra rule/.test(r.stderr) && unchanged(r),
       verb + " from a tree outside the package dir: exit 5", J(r));
   }
+  const odd = join(base, "a\n\x1b[2Jb\r");
+  mkdirSync(odd); writeFileSync(join(odd, "cdb-kvm-access"), fake);
+  r = run(["enable"], {}, join(odd, "cdb-kvm-access"));
+  ok(r.status === 5 && r.stdout === "" && /^cdb-kvm-access: refused: [^\n]*\/a\?\?\[2Jb\?\/[^\n]*\n$/.test(r.stderr), "control characters in a path: one line, printed as ?", J(r));
   r = run(["enable"], {}, HELPER);
   ok(r.status === 5 && r.stdout === "", "the unmodified helper from the source tree: exit 5", J([r.status, r.stderr]));
   // udev not running (checked last: the socket goes away).
@@ -500,7 +498,7 @@ section("single sources: shipped files equal the helper's texts; policy; markers
   ok(pol.includes('<annotate key="org.freedesktop.policykit.exec.path">/usr/lib/claude-desktop/resources/linux-udev/cdb-kvm-access</annotate>'),
     "policy: exec.path is the installed helper");
   ok(/<allow_any>no<\/allow_any>\s*<allow_inactive>no<\/allow_inactive>\s*<allow_active>auth_admin<\/allow_active>/.test(pol), "policy: no / no / auth_admin");
-  ok(pol.includes("<message>Authentication is required to change whether Claude Desktop can use this computer's virtualization devices (/dev/kvm, /dev/vhost-vsock) for local Cowork</message>"),
+  ok(pol.includes("<message>Authentication is required to turn access to this computer's virtual machine devices (/dev/kvm, /dev/vhost-vsock) on or off. When on, every account that logs in at this screen, and any program it runs, can use them.</message>"),
     "policy: the C1 message");
   const tmarks = (readFileSync(TPM_HELPER, "utf8").match(/^CONTAINER_MARKERS='([^']*)'$/m) || [])[1];
   const kmarks = (htext.match(/^CONTAINER_MARKERS='([^']*)'$/m) || [])[1];

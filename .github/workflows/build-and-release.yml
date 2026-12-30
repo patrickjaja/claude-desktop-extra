@@ -354,7 +354,7 @@ jobs:
         run: |
           echo "=== Running shellcheck on shell scripts ==="
           FAILED=false
-          for f in scripts/*.sh packaging/apt/*.sh packaging/rpm/*.sh packaging/pacman/*.sh .github/scripts/*.sh packaging/udev/cdb-tpm-access packaging/udev/cdb-kvm-access; do
+          for f in scripts/*.sh packaging/apt/*.sh packaging/rpm/*.sh packaging/pacman/*.sh .github/scripts/*.sh packaging/udev/cdb-tpm-access packaging/udev/cdb-kvm-access packaging/udev/cdb-cowork-access; do
             [ -f "$f" ] || continue
             echo "Checking $f..."
             if ! shellcheck -S error "$f"; then
@@ -459,6 +459,25 @@ jobs:
           rc=0; out=$("$D/cdb-kvm-access" enable 2>/dev/null) || rc=$?
           [ "$rc" = 5 ] && [ -z "$out" ] || { echo "::error::cdb-kvm-access enable from the source tree exited $rc (stdout '$out'), expected 5 and no stdout"; exit 1; }
           echo "KVM access rule, modules-load file, helper and polkit action OK"
+
+      - name: Validate Cowork access helper and polkit action
+        run: |
+          # The combined helper of the "Set up" button: it runs the two helpers
+          # above and ships no rule of its own.
+          set -euo pipefail
+          D=packaging/udev
+          POLICY="$D/io.github.patrickjaja.claude-desktop-extra.cowork-access.policy"
+          shellcheck -S style "$D/cdb-cowork-access"
+          sudo apt-get install -y libxml2-utils
+          xmllint --noout "$POLICY"
+          grep -qF '<action id="io.github.patrickjaja.claude-desktop-extra.cowork-access">' "$POLICY"
+          grep -qF '<annotate key="org.freedesktop.policykit.exec.path">/usr/lib/claude-desktop/resources/linux-udev/cdb-cowork-access</annotate>' "$POLICY"
+          grep -qF '<allow_active>auth_admin</allow_active>' "$POLICY"
+          rc=0; "$D/cdb-cowork-access" enable bogus 2>/dev/null || rc=$?
+          [ "$rc" = 2 ] || { echo "::error::cdb-cowork-access enable bogus exited $rc, expected 2"; exit 1; }
+          rc=0; out=$("$D/cdb-cowork-access" enable tpm kvm 2>/dev/null) || rc=$?
+          [ "$rc" = 5 ] && [ -z "$out" ] || { echo "::error::cdb-cowork-access enable tpm kvm from the source tree exited $rc (stdout '$out'), expected 5 and no stdout"; exit 1; }
+          echo "Cowork access helper and polkit action OK"
 
       - name: Verify Nim patches compile
         run: |
@@ -1533,6 +1552,27 @@ jobs:
           if grep -rlE 'kvm-access|vsock|linux-udev|polkit' "$CTL"; then echo "::error::a maintainer script references the KVM access files"; exit 1; fi
           echo "KVM access files OK in $(basename "$DEB")"
 
+      - name: Check Cowork access files in the .deb (${{ matrix.arch }})
+        run: |
+          # The combined helper and its polkit action, asserted like the two single ones.
+          set -euo pipefail
+          DEB=$(ls dist/claude-desktop-extra_*_${{ matrix.arch }}.deb)
+          U=usr/lib/claude-desktop/resources/linux-udev
+          P=io.github.patrickjaja.claude-desktop-extra.cowork-access.policy
+          LIST=$(dpkg-deb -c "$DEB" | awk '{print $1, $2, $NF}' | sed 's| \./| |')
+          for want in "-rwxr-xr-x root/root $U/cdb-cowork-access" \
+                      "-rw-r--r-- root/root $U/$P" \
+                      "-rw-r--r-- root/root usr/share/polkit-1/actions/$P"; do
+            grep -qxF -- "$want" <<<"$LIST" || { echo "::error::.deb lacks '$want'"; exit 1; }
+          done
+          if grep -E ' (etc/udev|usr/lib/udev|etc/modules-load.d)/' <<<"$LIST"; then echo "::error::.deb ships udev files outside resources/"; exit 1; fi
+          dpkg-deb --fsys-tarfile "$DEB" | tar -xO "./usr/share/polkit-1/actions/$P" \
+            | grep -qF "<annotate key=\"org.freedesktop.policykit.exec.path\">/$U/cdb-cowork-access</annotate>" \
+            || { echo "::error::polkit exec.path is not /$U/cdb-cowork-access"; exit 1; }
+          CTL=$(mktemp -d); dpkg-deb -e "$DEB" "$CTL"
+          if grep -rlE 'cowork-access|linux-udev|polkit' "$CTL"; then echo "::error::a maintainer script references the Cowork access files"; exit 1; fi
+          echo "Cowork access files OK in $(basename "$DEB")"
+
       - name: Test Debian Package (${{ matrix.arch }})
         run: |
           if [ "${{ matrix.arch }}" = "arm64" ]; then
@@ -1740,6 +1780,32 @@ jobs:
               echo "KVM access files OK in $(basename "$RPM")"
             '
 
+      - name: Check Cowork access files in the .rpm (${{ matrix.arch }})
+        run: |
+          # Same assertions as the .deb.
+          docker run --rm \
+            -v "$(pwd)/dist:/dist:ro" \
+            fedora:40 \
+            bash -c '
+              set -euo pipefail
+              dnf install -y -q cpio >/dev/null
+              RPM=$(ls /dist/claude-desktop-extra-*.${{ matrix.arch }}.rpm)
+              U=usr/lib/claude-desktop/resources/linux-udev
+              P=io.github.patrickjaja.claude-desktop-extra.cowork-access.policy
+              LIST=$(rpm -qlvp "$RPM" | awk "{print \$1, \$3\"/\"\$4, \$NF}" | sed "s| /| |")
+              for want in "-rwxr-xr-x root/root $U/cdb-cowork-access" \
+                          "-rw-r--r-- root/root $U/$P" \
+                          "-rw-r--r-- root/root usr/share/polkit-1/actions/$P"; do
+                grep -qxF -- "$want" <<<"$LIST" || { echo "::error::.rpm lacks $want"; exit 1; }
+              done
+              if grep -E " (etc/udev|usr/lib/udev|etc/modules-load.d)/" <<<"$LIST"; then echo "::error::.rpm ships udev files outside resources/"; exit 1; fi
+              rpm2cpio "$RPM" | cpio -i --quiet --to-stdout "./usr/share/polkit-1/actions/$P" \
+                | grep -qF "<annotate key=\"org.freedesktop.policykit.exec.path\">/$U/cdb-cowork-access</annotate>" \
+                || { echo "::error::polkit exec.path is not /$U/cdb-cowork-access"; exit 1; }
+              if rpm -qp --scripts "$RPM" | grep -E "cowork-access|linux-udev|polkit"; then echo "::error::an rpm scriptlet references the Cowork access files"; exit 1; fi
+              echo "Cowork access files OK in $(basename "$RPM")"
+            '
+
       - name: Test RPM Package (${{ matrix.arch }})
         run: |
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
@@ -1842,6 +1908,13 @@ jobs:
             || { echo "::error::Nix output ships the polkit action (its exec.path is the /usr/lib install)"; exit 1; }
           head -1 "$U/cdb-tpm-access" | grep -q '^#!/nix/store/' \
             || { echo "::error::cdb-tpm-access shebang was not patched to the store"; exit 1; }
+          # The combined helper: in the tree and executable, without its polkit action.
+          test "$(stat -c %a "$U/cdb-cowork-access")" = 555 -o "$(stat -c %a "$U/cdb-cowork-access")" = 755 \
+            || { echo "::error::Nix output: $U/cdb-cowork-access is not executable"; exit 1; }
+          test ! -e "$U/io.github.patrickjaja.claude-desktop-extra.cowork-access.policy" \
+            || { echo "::error::Nix output ships the cowork-access polkit action (its exec.path is the /usr/lib install)"; exit 1; }
+          head -1 "$U/cdb-cowork-access" | grep -q '^#!/nix/store/' \
+            || { echo "::error::cdb-cowork-access shebang was not patched to the store"; exit 1; }
           RULES=$(nix eval --impure --raw --expr '
             let
               f = builtins.getFlake (toString ./.);
@@ -2342,6 +2415,26 @@ jobs:
             || { echo "::error::polkit exec.path is not /$U/cdb-kvm-access"; exit 1; }
           if tar --zstd -xOf "$PKG" .INSTALL | grep -E 'kvm-access|vsock|linux-udev|polkit'; then echo "::error::the .install hook references the KVM access files"; exit 1; fi
           echo "KVM access files OK in $(basename "$PKG")"
+
+      - name: Check Cowork access files in the pacman package (${{ matrix.arch }})
+        run: |
+          # Same assertions as the .deb.
+          set -euo pipefail
+          PKG=$(ls dist/claude-desktop-extra-*-${{ matrix.arch }}.pkg.tar.zst)
+          U=usr/lib/claude-desktop/resources/linux-udev
+          P=io.github.patrickjaja.claude-desktop-extra.cowork-access.policy
+          LIST=$(tar --zstd -tvf "$PKG" | awk '{print $1, $2, $NF}')
+          for want in "-rwxr-xr-x root/root $U/cdb-cowork-access" \
+                      "-rw-r--r-- root/root $U/$P" \
+                      "-rw-r--r-- root/root usr/share/polkit-1/actions/$P"; do
+            grep -qxF -- "$want" <<<"$LIST" || { echo "::error::pacman package lacks '$want'"; exit 1; }
+          done
+          if grep -E ' (etc/udev|usr/lib/udev|etc/modules-load.d)/' <<<"$LIST"; then echo "::error::pacman package ships udev files outside resources/"; exit 1; fi
+          tar --zstd -xOf "$PKG" "usr/share/polkit-1/actions/$P" \
+            | grep -qF "<annotate key=\"org.freedesktop.policykit.exec.path\">/$U/cdb-cowork-access</annotate>" \
+            || { echo "::error::polkit exec.path is not /$U/cdb-cowork-access"; exit 1; }
+          if tar --zstd -xOf "$PKG" .INSTALL | grep -E 'cowork-access|linux-udev|polkit'; then echo "::error::the .install hook references the Cowork access files"; exit 1; fi
+          echo "Cowork access files OK in $(basename "$PKG")"
 
       - name: Upload Arch package (${{ matrix.arch }})
         uses: actions/upload-artifact@v7

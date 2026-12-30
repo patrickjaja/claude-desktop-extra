@@ -3,7 +3,7 @@
 #
 # Titlebar-mode opt-ins: exposes the launcher's two titlebar flags as persisted
 # settings in claude-desktop-extra.json (both default FALSE), switched from
-# Settings -> Extra -> Community Features.
+# Settings -> Extra -> Community.
 #
 #   `nativeTitlebar`    / CLAUDE_NATIVE_TITLEBAR=1     -> the system frame
 #   `noWindowControls`  / CLAUDE_NO_WINDOW_CONTROLS=1  -> frameless, no buttons

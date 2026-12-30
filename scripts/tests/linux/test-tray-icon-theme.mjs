@@ -676,7 +676,7 @@ section("[E] Extra settings: trayIconAlwaysWhite read / write / lock");
 
   // The page row: wired to those methods, in the Community list, plain dashes.
   const page = readFileSync(join(ROOT, "js", "extra_settings_page.js"), "utf8");
-  const row = /function renderTrayIconRow\(panel\) \{[\s\S]*?\n {2}\}\n/.exec(page);
+  const row = /function renderTrayIconRow\(sec\) \{[\s\S]*?\n {2}\}\n/.exec(page);
   check("page: renderTrayIconRow exists", !!row, true);
   if (row) {
     check("page: row reads/writes the bridge methods", /read: "trayIconRead",\s*write: "trayIconSet"/.test(row[0]), true);
@@ -684,13 +684,13 @@ section("[E] Extra settings: trayIconAlwaysWhite read / write / lock");
     check("page: no em-dash in the row", row[0].includes("—"), false);
   }
   check("page: row is in FEATURE_GROUPS", /var FEATURE_GROUPS = [\s\S]*?renderTrayIconRow/.test(page), true);
-  const axRow = /function renderCuAxRow\(panel\) \{[\s\S]*?\n {2}\}\n/.exec(page);
+  const axRow = /function renderCuAxRow\(sec\) \{[\s\S]*?\n {2}\}\n/.exec(page);
   check("page: renderCuAxRow exists", !!axRow, true);
   if (axRow) {
     check("page: cu-ax row reads/writes the bridge methods", /read: "cuAxRead",\s*write: "cuAxSet"/.test(axRow[0]), true);
-    check("page: cu-ax row title and Experimental badge", /title: "Computer Use: read app controls \(accessibility\)",\s*(\/\/[^\n]*\n\s*)?sharedSection: true,\s*badge: "Experimental"/.test(axRow[0]), true);
+    check("page: cu-ax row title and Experimental badge", /title: "Computer Use: read app controls \(accessibility\)",\s*badge: "Experimental"/.test(axRow[0]), true);
     check("page: cu-ax row hidden on Linux-only refusal", /hideIf:[^\n]*Linux only/.test(axRow[0]), true);
-    check("page: cu-ax row joins the Options section (no second header)", /sharedSection: true/.test(axRow[0]) && /if \(!spec\.sharedSection\) panel\.appendChild\(head\)/.test(page), true);
+    check("page: cu-ax row is a switch row of the section it gets", /return sec\.toggle\(\{/.test(axRow[0]), true);
     check("page: no em-dash in the cu-ax row", axRow[0].includes("\u2014"), false);
   }
   // Cowork (Linux) and Computer Use have their own Extra entries, between
@@ -703,20 +703,19 @@ section("[E] Extra settings: trayIconAlwaysWhite read / write / lock");
     /\{ kind: "cowork", label: "Cowork \(Linux\)", icon: ICON_COWORK, tooltip: "Cowork on Linux" \},\s*\{ kind: "cu", label: "Computer Use", icon: ICON_CU, tooltip: "Computer Use on Linux" \}/.test(page) && /var WINDOWS_NAV = \{ models: true \};/.test(page) &&
     /cowork: renderCowork,\s*cu: renderCu,/.test(page), true);
   check("page: CU_ROWS is Code sessions, ask before control, Escape stops Computer Use, background display, wlroots-bridge, read app controls, the glow, then the drawn cursor",
-    /var CU_ROWS = \[\s*renderCuCodeSessionsRow,\s*renderCuAskRow,\s*renderCuEscapeAbortCuRow,\s*renderCuBackgroundRow,\s*renderCuWlrootsRow,\s*renderCuAxRow,\s*renderCuGlowRow,\s*renderCuDrawnCursorRow\s*\];/.test(page), true);
+    /var CU_ROWS = \[\s*renderCuCodeSessionsRow,\s*renderCuAskRow,\s*renderCuEscapeAbortRow,\s*renderCuBackgroundRow,\s*renderCuWlrootsRow,\s*renderCuAxRow,\s*renderCuGlowRow,\s*renderCuDrawnCursorRow\s*\];/.test(page), true);
   check("page: no Computer Use row left in FEATURE_GROUPS",
     /var FEATURE_GROUPS = [\s\S]*?renderCu(Status|Background|Ax)/.test(page) || /function renderCuStatusRow\b/.test(page), false);
   const cuOptionFns = ["renderCuBackgroundRow", "renderCuWlrootsRow", "renderCuAskRow", "renderCuAxRow", "renderCuGlowRow"]
     .map((fn) => new RegExp("function " + fn + "\\([\\s\\S]*?\\n {2}\\}\\n").exec(page));
   check("page: the five switches share the one Options heading",
-    (page.match(/section: "Options"/g) || []).length === 5 &&
-    cuOptionFns.every((m) => !!m && /section: "Options"/.test(m[0]) && /sharedSection: true/.test(m[0])) &&
-    !/section: "Computer Use"/.test(page), true);
+    (page.match(/title: "Options"/g) || []).length === 1 &&
+    cuOptionFns.every((m) => !!m && /(sec|host)\.toggle\(\{/.test(m[0]) && !/\.section\(/.test(m[0])), true);
   const cuPage = /function renderCu\(panel(?:, target)?\) \{[\s\S]*?\n {2}\}\n/.exec(page);
   check("page: renderCu draws the status block first, then the Options heading, then CU_ROWS",
     !!cuPage && (() => {
       const t = cuPage[0];
-      const i = [t.indexOf("renderCuStatusBlock(panel"), t.indexOf('"Options"'), t.indexOf("CU_ROWS.forEach")];
+      const i = [t.indexOf("renderCuStatusBlock(wait"), t.indexOf('"Options"'), t.indexOf("CU_ROWS.forEach")];
       return i.every((x) => x > 0) && i[0] < i[1] && i[1] < i[2];
     })(), true);
   check("page: no Back button on the Computer Use page", !!cuPage && !/cdbx-cubg-back|Back to/.test(cuPage[0]), true);

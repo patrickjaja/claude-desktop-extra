@@ -51,7 +51,7 @@ Upstream's postinst copies these out of `resources/` at configure time; the Arch
 
 ## Device access helpers
 
-TPM access (cloud Cowork / Dispatch Computer Use) and KVM access (local Cowork VM) are opt-in. The rules, the `vhost_vsock` modules-load file and their root helpers stay disabled inside `resources/linux-udev/`. The helpers' polkit actions are package files, so `pkexec` shows this package's prompts. The install hook does not touch them. File modes come from the tarball.
+TPM access (cloud Cowork / Dispatch Computer Use) and KVM access (local Cowork VM) are opt-in. The rules, the `vhost_vsock` modules-load file and their root helpers stay disabled inside `resources/linux-udev/`. `cdb-cowork-access` runs the TPM and KVM helpers together for the **Set up** button, so that one password covers both. The helpers' polkit actions are package files, so `pkexec` shows this package's prompts. The install hook does not touch them. File modes come from the tarball.
 
 ## Where the checks run
 

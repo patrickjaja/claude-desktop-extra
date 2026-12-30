@@ -621,6 +621,8 @@
   try { if (_e.nativeTheme && typeof _e.nativeTheme.on === "function") _e.nativeTheme.on("updated", function () { if (view.isOpen()) setTimeout(pushTheme, 100); }); } catch (e) {}
   register(CLAUDE, okClaude, true);
   register(PREF, okPref, false);
+  // For the page reset in js/extra_settings_main.js: main process only, no sender.
+  globalThis.__cdbJiraPrefSet = PREF["cdb-jira-pref:set"];
   register(TRACKER, okTracker, true);
 
   _e.app.on("web-contents-created", function (_ev, wc) {

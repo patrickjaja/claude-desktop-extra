@@ -9,9 +9,11 @@
 # only those two links (it never unloads the module); both then reload udev and
 # re-trigger the two misc nodes, so the ACL follows now (no relogin). udev keeps
 # a removed tag in TAGS until reboot and logind re-applies the seat ACL from it,
-# so "disable" then also clears the extended ACL of /dev/vhost-vsock with
-# setfacl -b, but only when its CURRENT_TAGS no longer contain uaccess (no other
-# rule grants it). /dev/kvm is never touched: stock systemd tags it uaccess.
+# so "disable" then also clears the extended ACL of each of the two nodes with
+# setfacl -b, but only when it has one and its CURRENT_TAGS no longer contain
+# uaccess (no other rule grants it). On systems whose own rules tag /dev/kvm
+# uaccess it therefore keeps its ACL; others only set its mode (0666 on Arch and
+# Fedora 45), and there the ACL came from our rule.
 #
 #   /etc/udev/rules.d/70-claude-desktop-extra-kvm.rules -> <this dir>/70-claude-desktop-extra-kvm.rules
 #   /etc/modules-load.d/claude-desktop-extra-vsock.conf  -> <this dir>/claude-desktop-extra-vsock.conf
@@ -27,18 +29,22 @@
 #         4 a link path was left alone (not ours, NixOS, or the system manages
 #           /etc/udev or /etc/modules-load.d) or a file operation failed;
 #           every link is classified first, so a foreign one changes nothing
+#           (also: disable with one of the two nodes present and no setfacl,
+#           checked before anything changes; or setfacl -b failed)
 #         5 this helper is not at a known install path, or the rule or conf
 #           next to it is missing, unsafe, or not byte-identical to RULE_TEXT /
 #           CONF_TEXT below
-#           (also: disable with /dev/vhost-vsock present and no setfacl,
-#           checked before anything changes; or setfacl -b failed)
 #         6 enable: both links are in place, but modprobe vhost_vsock failed
 #           (kernel without vhost-vsock); /dev/kvm still gets its ACL
 # Output: exactly one "cdb-kvm-access: ..." line, on stdout on success, on
-#         stderr (and nothing on stdout) on failure. disable and "already
+#         stderr (and nothing on stdout) on failure; a control character in it
+#         is printed as "?". disable and "already
 #         disabled" end with " (acl cleared: <node>)", " (acl kept, another udev
 #         rule grants it: <node>)" or " (acl kept, udev reports no CURRENT_TAGS:
-#         <node>)" when /dev/vhost-vsock exists. status prints
+#         <node>)" per node (kvm, then vhost-vsock) that has an ACL, joined by
+#         "; ". The last one means that this udev cannot say who grants it (older
+#         than systemd 247, or it does not know the device). A plain "already
+#         disabled" changed nothing: no link and no ACL. status prints
 #         "cdb-kvm-access: status rule=<s> modules=<s>", each <s> one of
 #           current           ours, pointing at this helper's file, which exists
 #           current-dangling  ours, pointing at this helper's file, which is gone
@@ -49,8 +55,12 @@
 #           foreign           anything else there, or a link that cannot be read
 #         enable re-points every ours-but-not-current link; disable removes it.
 #
-# Nothing is read from the environment: PATH is reset, and every tool runs by
-# an absolute path resolved from the fixed system directories below.
+# Environment: PATH, IFS, LC_ALL and the umask are reset, and every tool runs by
+# an absolute path resolved from the fixed system directories below. The rest is
+# left to the caller that made this process root: pkexec and sudo's default
+# env_reset drop it before the shell starts. No script can do that for itself:
+# where /bin/sh is bash, a function exported by the caller replaces a command of
+# the same name, and the loader has already read LD_PRELOAD.
 #
 # Known source paths (known_src), for <file> = the rule or the conf: the
 # deb/rpm/pacman install path
@@ -124,8 +134,24 @@ CONTAINER_MARKERS='/run/systemd/container
 /run/.containerenv
 /.flatpak-info'
 
+oneline() { # <text>: sets ONELINE to it with every control character (newline too) as "?"
+    _cs=$1
+    ONELINE=
+    while :; do
+        case "$_cs" in
+            *[[:cntrl:]]*)
+                ONELINE="$ONELINE${_cs%%[[:cntrl:]]*}?"
+                _cs=${_cs#*[[:cntrl:]]}
+                ;;
+            *) break ;;
+        esac
+    done
+    ONELINE=$ONELINE$_cs
+}
+
 fail() { # <exit code> <reason>
-    printf '%s: %s\n' "$ME" "$2" >&2
+    oneline "$2" # a reason may name a path or link target chosen by someone else
+    printf '%s: %s\n' "$ME" "$ONELINE" >&2
     exit "$1"
 }
 
@@ -227,8 +253,11 @@ if [ "$ACTION" = enable ]; then
     MODPROBE=$(tool modprobe) || fail 4 "missing tool: modprobe"
 fi
 VSOCK_NODE=$DEV_DIR/vhost-vsock
-# disable may have to clear the node's ACL: find setfacl before anything changes.
-if [ "$ACTION" = disable ] && [ -c "$VSOCK_NODE" ]; then
+KVM_NODE=$DEV_DIR/kvm
+# disable may have to clear the nodes' ACLs: find setfacl before anything changes.
+# getfacl (same package) only tells whether there is one: without it, there is.
+GETFACL=$(tool getfacl) || GETFACL=
+if [ "$ACTION" = disable ] && { [ -c "$KVM_NODE" ] || [ -c "$VSOCK_NODE" ]; }; then
     SETFACL=$(tool setfacl) || fail 4 "missing tool: setfacl (install the acl package); nothing changed"
 fi
 
@@ -375,33 +404,71 @@ case "$ACTION" in
 esac
 
 ACL_NOTE=
-acl_clear() { # <node>: after disable, drop the node's extended ACL unless a udev rule still tags it uaccess
+ACL_FAILED=
+has_acl() { # <node>: does it have an extended ACL? Yes when that cannot be read.
+    [ -n "$GETFACL" ] || return 0
+    _a=$("$GETFACL" -s -p -- "$1" 2>/dev/null) || return 0
+    [ -n "$_a" ]
+}
+
+granted() { # <node>: 0 a rule loaded now tags it uaccess, 1 none does, 2 udev does not say
     # TAGS is sticky until reboot and logind re-applies the seat ACL from it, so
-    # removing the rule alone does not take the ACL away. CURRENT_TAGS says
-    # whether any rule loaded now still grants uaccess; only then is the ACL kept.
-    [ -c "$1" ] || return 0
+    # removing the rule alone does not take the ACL away. CURRENT_TAGS holds the
+    # tags of the rules loaded now.
     _props=$("$UDEVADM" info --query=property --name="$1" 2>/dev/null) || _props=
-    _p="
+    _props="
 $_props
 "
-    case "$_p" in
+    case "$_props" in
         *"
 CURRENT_TAGS="*)
-            _ct=${_p#*"
+            _ct=${_props#*"
 CURRENT_TAGS="}
             _ct=${_ct%%"
 "*}
-            case "$_ct" in
-                *:uaccess:*) _r="acl kept, another udev rule grants it: $1" ;;
-                *)
-                    "$SETFACL" -b -- "$1" >&2 || fail 4 "$MSG, but setfacl -b $1 failed (the ACL stays until reboot)"
-                    _r="acl cleared: $1"
-                    ;;
-            esac
+            case "$_ct" in *:uaccess:*) return 0 ;; esac
+            return 1
+            ;;
+        # Without this line udev does not know the device or has not run its rules.
+        *"
+USEC_INITIALIZED="*) ;;
+        *) return 2 ;;
+    esac
+    # No CURRENT_TAGS line: udevadm leaves it out when the device has no current
+    # tag (measured on systemd 260 and 262). A udev older than systemd 247 never
+    # prints it, and a version number does not tell for eudev, so ask whether this
+    # udev reports the property for any device at all.
+    _db=$("$UDEVADM" info --export-db 2>/dev/null) || _db=
+    case "$_db" in
+        *"
+E: CURRENT_TAGS="*) return 1 ;;
+    esac
+    return 2
+}
+
+acl_clear() { # <node>: after disable, drop the node's extended ACL unless a udev rule still grants it
+    [ -c "$1" ] || return 0
+    has_acl "$1" || return 0
+    _g=0
+    granted "$1" || _g=$?
+    case "$_g" in
+        0) _r="acl kept, another udev rule grants it: $1" ;;
+        1)
+            if "$SETFACL" -b -- "$1" >&2; then
+                _r="acl cleared: $1"
+            else
+                ACL_FAILED=${ACL_FAILED:+$ACL_FAILED, }$1
+                return 0
+            fi
             ;;
         *) _r="acl kept, udev reports no CURRENT_TAGS: $1" ;;
     esac
     ACL_NOTE=${ACL_NOTE:+$ACL_NOTE; }$_r
+}
+
+acl_result() { # after the last acl_clear: complete MSG, or fail
+    MSG="$MSG${ACL_NOTE:+ ($ACL_NOTE)}"
+    [ -z "$ACL_FAILED" ] || fail 4 "$MSG, but setfacl -b $ACL_FAILED failed (the ACL stays until reboot)"
 }
 
 # --- apply now: load the module, reload rules, re-run them for both nodes -------
@@ -417,8 +484,9 @@ fi
     || fail 3 "$MSG, but udevadm trigger for kvm and vhost-vsock failed"
 "$UDEVADM" settle --timeout=10 >&2 || :
 if [ "$ACTION" = disable ]; then
+    acl_clear "$KVM_NODE"
     acl_clear "$VSOCK_NODE"
-    MSG="$MSG${ACL_NOTE:+ ($ACL_NOTE)}"
+    acl_result
 fi
 [ "$MOD_OK" = 1 ] \
     || fail 6 "$MSG, but modprobe $MODULE failed: this kernel may lack vhost-vsock (local Cowork needs it)"

@@ -37,6 +37,9 @@
 #                (x86_64 only; qemu pulls the UEFI firmware itself. aarch64 keeps
 #                 upstream's text: Gentoo has no AAVMF-named raw image there, so
 #                 the firmware probe finds nothing whatever is installed)
+#   Fedora image rpm-ostree install --idempotent --allow-inactive
+#   (ostree)       qemu-system-x86 [virtiofsd] (aarch64: qemu-system-aarch64);
+#                  the image ships the firmware
 #   NixOS        no command: "add qemu, OVMF[, virtiofsd] to environment.systemPackages"
 #
 # virtiofsd is listed exactly when upstream's string lists it. Never throws
@@ -45,7 +48,10 @@
 # os-release is read from /etc/os-release, else /usr/lib/os-release (the
 # os-release(5) fallback). An image-based (ostree) system - an OSTREE_VERSION
 # key, or VARIANT_ID silverblue / kinoite / sericea / onyx / iot / coreos /
-# bazzite* - keeps upstream's text: dnf cannot install into its read-only base.
+# bazzite* - gets the rpm-ostree command when its family is Fedora (neither apt nor
+# dnf can install into the read-only base) and keeps upstream's text otherwise.
+# rpm-ostree(1): --idempotent accepts a package that is requested already,
+# --allow-inactive one that the image already has; without them both are errors.
 #
 # The KVM / vhost_vsock hints are distro-neutral and untouched.
 
@@ -62,7 +68,7 @@ const WRAPPER* =
   "try{t=r.readFileSync(\"/etc/os-release\",\"utf8\")}catch(e1){t=r.readFileSync(\"/usr/lib/os-release\",\"utf8\")}" &
   "var a=/^ID=(.*)$/m.exec(t),b=/^ID_LIKE=(.*)$/m.exec(t),c=/^VARIANT_ID=(.*)$/m.exec(t)," &
   "o=/^OSTREE_VERSION=/m.test(t)||/^[\"']?(silverblue|kinoite|sericea|onyx|iot|coreos|bazzite)/.test(c?c[1].toLowerCase():\"\");" &
-  "F=o?\"\":((a?a[1]:\"\")+\" \"+(b?b[1]:\"\")).replace(/[\"']/g,\"\").toLowerCase().trim()}catch(e){}g[k]=F}" &
+  "F=(o?\"ostree \":\"\")+((a?a[1]:\"\")+\" \"+(b?b[1]:\"\")).replace(/[\"']/g,\"\").toLowerCase().trim()}catch(e){}g[k]=F}" &
   "var T=F.split(/\\s+/),f=\"\",i,x;" & "for(i=0;i<T.length&&!f;i++){x=T[i];" &
   "f=x===\"debian\"||x===\"ubuntu\"?\"deb\":" &
   "x===\"rhel\"||x===\"centos\"||x===\"rocky\"||x===\"almalinux\"||x===\"ol\"?\"rhel\":" &
@@ -70,8 +76,10 @@ const WRAPPER* =
   "x===\"arch\"||x===\"manjaro\"||x===\"endeavouros\"?\"arch\":" &
   "x===\"suse\"||x===\"sles\"||x.indexOf(\"opensuse\")===0?\"suse\":" &
   "x===\"gentoo\"?\"gentoo\":" & "x===\"nixos\"?\"nix\":\"\"}" &
+  "if(T[0]===\"ostree\")f=f===\"fed\"?\"atomic\":\"\";" &
   "var m=process.arch===\"arm64\",v=/ virtiofsd$/.test(u),z=v?\" virtiofsd\":\"\";" &
   "return f===\"fed\"?\"sudo dnf install \"+(m?\"qemu-system-aarch64 edk2-aarch64\":\"qemu-system-x86 edk2-ovmf\")+z:" &
+  "f===\"atomic\"?\"rpm-ostree install --idempotent --allow-inactive \"+(m?\"qemu-system-aarch64\":\"qemu-system-x86\")+z:" &
   "f===\"rhel\"?\"sudo dnf install \"+(m?\"qemu-kvm edk2-aarch64\":\"qemu-kvm edk2-ovmf\")+z:" &
   "f===\"arch\"?\"sudo pacman -S \"+(m?\"qemu-system-aarch64 edk2-aarch64\":\"qemu-system-x86 edk2-ovmf\")+z:" &
   "f===\"suse\"?\"sudo zypper install \"+(m?\"qemu-arm qemu-uefi-aarch64\":\"qemu-x86 qemu-ovmf-x86_64\")+z:" &

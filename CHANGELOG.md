@@ -14,6 +14,40 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **New from Anthropic, same on Linux as elsewhere:** the GitHub connector can sign in with your GitHub CLI account, the Code tab shows summaries of pull request events, and a third-party deployment can offer fast mode in the Code tab.
 - **Not on native Wayland (Anthropic's choice):** cover pictures of artifacts, now also on artifact pages that show your other artifacts. X11 and XWayland show them.
 
+### Settings -> Extra: pages that read at a glance (#410)
+
+- **One layout on every page:** a search box, sections with a count, one short sentence per setting with limits and warnings under **Details**, and a footer that opens the files the page saves to. The pages are named like the entries in the sidebar: Themes, Community, Cowork (Linux), Computer Use, Models, Custom Shortcuts, Anthropic, Deployment.
+- **Far less text on screen:** Community shows about 630 words where it showed about 1,300, Computer Use about 255 instead of 700, Models about 205 instead of 575, and Anthropic 66 instead of about 34,800. Cowork (Linux), with a permission missing, shows about 115 words instead of 430.
+- **The pages mount correctly in the tab layout** the Settings dialog uses in a window about 700 to 760 px wide.
+- **Form fields are visible under every theme.**
+- **Models says up front that custom models do not work in 3P mode,** and the switch cannot be turned on there.
+- **Claude default** is the first theme card under **Stock**; typing `claude`, `default` or `reset` finds it.
+
+### Reset the Extra settings
+
+- **Reset this page** and **Reset all Extra settings** in the page footers return settings to their defaults, values written by hand into `claude-desktop-extra.jsonc` included (comments stay). A system dialog lists what goes, and a copy of the old files is kept in `extra-backups/` in the settings folder (five newest).
+- **Kept:** API keys and model providers, Jira credentials and saved queries, your own themes, TPM and KVM access, screen-sharing permissions and the third-party deployment files.
+- **`claude-desktop --reset-extra [--profile=NAME]`** does it from a terminal when a theme or custom CSS makes the window unusable. It moves both settings files into a backup folder of its own (`..._terminal`), which the app never deletes, and starts from empty ones ([details](docs/command-line.md#resetting-the-extra-settings)).
+
+### Cowork: one "Set up" button
+
+- **One button, one password.** Settings -> Extra -> Cowork (Linux) -> **Set up** lists what is missing (TPM access for cloud tasks, KVM access for the local VM) and its risk, then asks for an administrator password once. Where a button cannot work (AppImage, NixOS, container, no polkit agent, remote login) the page shows the command or option instead; the single actions and **Disable** are under **Manual setup and details**. In 3P mode the page says that tasks still run without the VM, but without a shell ([docs](docs/cowork.md#the-set-up-button)).
+- **TPM advice corrected.** Do not set a TPM owner password: Claude's device key can stop working after the next start, and an owner password does not prevent clearing. The commands printed earlier (`tpm2_changeauth -c lockout` / `-c owner` without a value) set no password at all. To stop other programs from clearing the TPM, set a lockout password and keep it safe: `sudo tpm2_changeauth -c lockout YOUR_PASSWORD`.
+- **Disable** removes the access at once, on current systemd too, unless another udev rule grants it; when udev cannot tell, the page says that the access can last until the computer restarts. The commands to undo it by hand (AppImage, container) now end the access at once too.
+- **A TPM owner password is named as the cause of a failing device key** by the **Device key (TPM)** row and by `claude-desktop --diagnose`, with the command that removes it, however long Claude has been running.
+- **Fedora Atomic** (Silverblue, Kinoite, Bazzite): the page and the "Cowork requires QEMU" popup show `rpm-ostree install --idempotent --allow-inactive ...`.
+
+### Settings files keep their permissions and links
+
+- **A save keeps the file's permissions,** so a private `claude-desktop-extra.json` stays private, and so does its `.cdb-bak` copy.
+- **Text you stored in the settings file is kept as written** when another setting is saved, also when it contains `,]` or `,}`.
+- **A symlinked settings file stays a symlink;** the target is written. When the target cannot be written (a read-only Nix store or dotfiles checkout), the save fails with a message and the link stays.
+- **Custom Shortcuts:** a key written by hand as plain text in the settings file is kept when another key is changed in Settings.
+
+### For packagers
+
+- **Two new files in `resources/linux-udev/`:** the helper `cdb-cowork-access` and its polkit action `io.github.patrickjaja.claude-desktop-extra.cowork-access.policy`, to install like the two existing ones. Where the policy is not installed, the Cowork page uses the two existing actions, one password each.
+
 ### Custom Shortcuts: Quick write key rows
 
 - **While Quick write's helper has not answered, a key row says "Not known yet"** instead of naming a key of Anthropic's menus as the default. A helper that cannot be started is named as the reason, with `claude-desktop --diagnose`, and after Quick write gave up on its helper a line says so and what to do.

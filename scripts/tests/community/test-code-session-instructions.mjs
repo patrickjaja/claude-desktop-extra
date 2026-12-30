@@ -48,7 +48,7 @@ function loadSettings(profile = dir, platform = "linux") {
   };
   const logs = [];
   const ctx = vm.createContext({ require: m => m === "electron" ? electron : require(m),
-    process: { platform, env: {} }, console, setTimeout, clearTimeout, URL,
+    process: { platform, env: {}, uptime: () => process.uptime() }, console, setTimeout, clearTimeout, URL,
     __cdbDiag: line => logs.push(line) });
   vm.runInContext(readFileSync(join(ROOT, "js/sender_guard.js"), "utf8"), ctx);
   vm.runInContext(readFileSync(join(ROOT, "js/extra_settings_main.js"), "utf8"), ctx);

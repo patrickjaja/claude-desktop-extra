@@ -2,7 +2,7 @@
 # @patch-type: nim
 #
 # Opt-in (default immediate = upstream): delay upstream's PR auto-archive after
-# a PR merges or closes. Row: Settings -> Extra -> Community Features ->
+# a PR merges or closes. Row: Settings -> Extra -> Community ->
 # "Auto-archive delay after PR merge or close" (key `autoArchiveMergeDelayMinutes`,
 # read once per sweep through globalThis.__cdbAutoArchiveMergeDelayMinutes(),
 # defined by js/extra_settings_main.js). The inactivity rule is unchanged.

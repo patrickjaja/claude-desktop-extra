@@ -11,7 +11,7 @@
  *     Wayland sessions with org.freedesktop.portal.GlobalShortcuts); on KDE
  *     Plasma Wayland the keys come straight from kglobalaccel instead.
  *   - Sender-guarded cdb-shortcuts:* IPCs for Settings -> Extra -> Custom
- *     Shortcuts and the Community Features switch.
+ *     Shortcuts and the Community switch.
  *   - The Quick write hold keys of this package's version (customShortcuts.holdKeys):
  *     stored, checked and shown here, taken by the helper of
  *     js/quick_write_wayland.js. They are never registered as shortcuts, and the
@@ -52,28 +52,28 @@
       id: "voiceMode",
       slug: "voice-mode",
       title: "Voice mode in current chat",
-      description: "Open or exit Voice mode in the chat you have open.",
+      description: "Starts or ends Voice mode in the chat you have open.",
       focusWindow: true
     },
     {
       id: "newVoiceChat",
       slug: "new-voice-chat",
       title: "New voice chat",
-      description: "Open a new chat thread and start Voice mode immediately.",
+      description: "Opens a new chat and starts Voice mode.",
       focusWindow: true
     },
     {
       id: "readAloud",
       slug: "read-aloud",
       title: "Read aloud latest reply",
-      description: "Start, pause, or resume Read Aloud on Claude's newest reply.",
+      description: "Starts, pauses or resumes reading Claude's newest reply aloud.",
       focusWindow: false
     },
     {
       id: "sendNow",
       slug: "send-now",
       title: "Send queued message now",
-      description: "Click \"Send now\" on a queued message so Claude reads it immediately instead of waiting for the current turn.",
+      description: "Lets Claude read a waiting message at once instead of after the current turn.",
       focusWindow: false
     },
     {
@@ -82,9 +82,7 @@
       id: "cancelQuickWrite",
       slug: "cancel-quick-write",
       title: "Cancel Quick write",
-      description: "Cancel a running Quick write: nothing is typed. For when another app takes Escape. " +
-        "Global only, and the key is held all the time, not only while you dictate. " +
-        "It works while you hold the Quick write key, after you let go, and with a card open.",
+      description: "Stops a running Quick write without typing anything.",
       focusWindow: false,
       globalOnly: true,
       exampleKey: "Q"
@@ -95,9 +93,7 @@
       id: "stopComputerUse",
       slug: "stop-computer-use",
       title: "Stop Computer Use",
-      description: "Stop Computer Use while Claude is working, like Escape does. For desktops where Escape does not stop it, " +
-        "for example GNOME and niri, or when you want another key. " +
-        "Global only, and the key is held all the time, not only while Claude works.",
+      description: "Stops Claude while it uses the computer, like Escape does.",
       focusWindow: false,
       globalOnly: true,
       exampleKey: "J"
@@ -626,6 +622,59 @@
     return true;
   }
 
+  // The file to write for p: a symlinked settings file (dotfiles, a Nix store)
+  // is written through and stays a link. Throws when that target cannot be written.
+  // realpathSync.native resolves as the kernel does, "dir-link/.." included.
+  function writeTarget(p) {
+    var st;
+    try { st = _fs.lstatSync(p); } catch (e) { if (e.code === "ENOENT") return p; throw e; }
+    if (!st.isSymbolicLink()) return p;
+    var real;
+    try { real = _fs.realpathSync.native(p); }
+    catch (e2) {
+      if (e2.code !== "ENOENT") throw e2;
+      // Dangling: joined without normalising, and the parent must resolve.
+      var to = _fs.readlinkSync(p);
+      if (!_path.isAbsolute(to)) to = _path.dirname(p) + "/" + to;
+      return writeTarget(_fs.realpathSync.native(_path.dirname(to)) + "/" + _path.basename(to));
+    }
+    _fs.accessSync(real, _fs.constants.W_OK);
+    return real;
+  }
+  // Atomic, keeping the file's permission bits: a private file stays private.
+  // Throws, with no temp file left.
+  function writeKeeping(p, text) {
+    var real = writeTarget(p), mode = null;
+    try { mode = _fs.statSync(real).mode & 511; } catch (e) { if (e.code !== "ENOENT") mode = 384; }
+    // A .cdb-bak of an earlier version can be wider than the file: narrow it.
+    if (mode !== null) [p, real].forEach(function (f) {
+      try {
+        var has = _fs.statSync(f + ".cdb-bak").mode & 511;
+        if (has & ~mode) _fs.chmodSync(f + ".cdb-bak", has & mode);
+      } catch (e) {}
+    });
+    var tmp = real + ".cdb-tmp";
+    // A leftover keeps its mode and may be a link: always a new file.
+    try { _fs.unlinkSync(tmp); } catch (e) {}
+    try {
+      _fs.writeFileSync(tmp, text, { encoding: "utf8", flag: "wx", mode: mode === null ? 438 : 384 });
+      if (mode !== null) _fs.chmodSync(tmp, mode);
+      _fs.renameSync(tmp, real);
+    } catch (e2) {
+      try { _fs.unlinkSync(tmp); } catch (e3) {}
+      throw e2;
+    }
+  }
+  // The one-time copy sits next to the real file and is never wider than it.
+  function keepOriginal(p, raw) {
+    try {
+      var real = p, mode = 384;
+      try { real = _fs.realpathSync.native(p); } catch (e) {}
+      try { mode = _fs.statSync(real).mode & 511; } catch (e) {}
+      _fs.writeFileSync(real + ".cdb-bak", raw, { flag: "wx", mode: mode });
+      _fs.chmodSync(real + ".cdb-bak", mode);
+    } catch (e2) {}
+  }
   function mutateJsonConfig(fn) {
     var p = pathFor(JSON_NAME);
     if (!p) return { ok: false, error: "no userData path" };
@@ -652,7 +701,7 @@
         return { ok: false, error: p + " must contain a JSON object; nothing was written" };
       }
       if (stripped !== raw) {
-        try { _fs.writeFileSync(p + ".cdb-bak", raw, { flag: "wx" }); } catch (e3) {}
+        keepOriginal(p, raw);
       }
     }
 
@@ -662,6 +711,16 @@
     if (!cur.bindings || typeof cur.bindings !== "object" || Array.isArray(cur.bindings)) {
       cur.bindings = {};
     }
+    // A key written by hand as plain text works (normalizeBindingSpec); give it
+    // the object form before the change and the pruning below see it.
+    Object.keys(cur.bindings).forEach(function (k) {
+      var act = lookupAction(k), raw = cur.bindings[k];
+      if (!act || typeof raw !== "string") return;
+      var p = parseAccelerator(raw);
+      if (!p.ok || p.empty) return;
+      cur.bindings[k] = { accelerator: p.canonical, scope: act.globalOnly ? "global" : "app" };
+      if (digitShifted[p.key]) cur.bindings[k].digitShifted = true;
+    });
 
     var err = fn(cur);
     if (err) return { ok: false, error: err };
@@ -681,12 +740,9 @@
     if (isDefaultStoredObj(cur)) delete cfg[PREF_KEY];
     else cfg[PREF_KEY] = cur;
 
-    var tmp = p + ".cdb-tmp";
     try {
-      _fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", "utf8");
-      _fs.renameSync(tmp, p);
+      writeKeeping(p, JSON.stringify(cfg, null, 2) + "\n");
     } catch (e4) {
-      try { _fs.unlinkSync(tmp); } catch (e5) {}
       return { ok: false, error: "cannot write " + p + ": " + ((e4 && e4.message) || String(e4)) };
     }
     return { ok: true, path: p };
@@ -1780,7 +1836,7 @@
     var out = {
       provider: ours ? "extra" : theirs ? "anthropic" : "none", desktop: desktop, editable: ours && !!hk.classes, confirm: hk.confirm, line: "",
       asking: holdApplying || (hk.confirm && hk.asking), dirty: false, message: holdMessage, looked: !!st.caps, rows: [],
-      // Something for "Reset all" in here, also where the rows are read only.
+      // Something for "Reset this page" in here, also where the rows are read only.
       stored: HOLD_ROLES.some(function (role) { return holdStored(stored[role.id]); })
     };
     // The helper's own keys (niri), and none can be held before its step is done.
@@ -1789,7 +1845,7 @@
     var stepFirst = ours && enabled && !!hk.classes && !hk.confirm && !!hk.defaults && !!st.caps && st.caps.keys === "none" && stepForKeys(st);
     if (!ours && !theirs) {
       out.line = (st.helperBroken ? "Quick write's helper could not be started, so there are no keys to set. Run claude-desktop --diagnose in a terminal to see why." : "Quick write is not available on this desktop.") +
-        (out.stored ? " Your own keys " + (st.helperBroken ? "" : "for other desktops ") + "are kept. Reset all shortcuts removes them." : "");
+        (out.stored ? " Your own keys " + (st.helperBroken ? "" : "for other desktops ") + "are kept. Reset this page removes them." : "");
       return out;
     }
     if (theirs) {
@@ -1885,6 +1941,12 @@
   var HOLD_LEFT = "You also use this key for shortcuts. Holding it longer than a moment starts Quick write; pressing another key cancels it.";
 
   // Which Quick write mode has this accelerator, "" for none.
+  // Is there a Quick write key to put back? Also what no config file shows: a change
+  // not applied yet, or a key GNOME has that is not the default.
+  function holdResettable() {
+    var h = holdState();
+    return !!h && !h.asking && (h.stored === true || h.rows.some(function (row) { return row.canReset; }));
+  }
   function holdRoleWith(accel) {
     var h = holdState(), found = "";
     if (!h || h.provider !== "extra" || !accel) return "";
@@ -2289,6 +2351,8 @@
   }
 
   globalThis.__cdbCustomShortcuts = Object.freeze({
+    // The theme picker's Ctrl+Shift+T asks: while a key is recorded it goes to the recorder.
+    isRecording: isRecording,
     trigger: function (id, src) {
       return triggerAction(id, src || "cli", null);
     },
@@ -2298,6 +2362,9 @@
     holdKeysChosen: storeChosenHoldKeys,
     // For js/extra_settings_main.js.
     holdDefaultClash: holdDefaultClash,
+    // For the page reset in js/extra_settings_main.js.
+    reset: handlers["cdb-shortcuts:reset"],
+    resettable: holdResettable,
     _parseHoldKey: parseHoldKey,
     _parseAccelerator: parseAccelerator,
     _matchesInput: matchesInput,

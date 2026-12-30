@@ -270,18 +270,22 @@ install -pDm644 "$MIME_SRC" %{buildroot}/usr/share/mime/packages/com.anthropic.C
 UDEV_DIR=%{buildroot}/usr/lib/claude-desktop/resources/linux-udev
 UDEV_POLICY=io.github.patrickjaja.claude-desktop-extra.tpm-access.policy
 UDEV_KVM_POLICY=io.github.patrickjaja.claude-desktop-extra.kvm-access.policy
+UDEV_COWORK_POLICY=io.github.patrickjaja.claude-desktop-extra.cowork-access.policy
 for f in 70-claude-desktop-extra-tpm.rules cdb-tpm-access "$UDEV_POLICY" \
-        70-claude-desktop-extra-kvm.rules claude-desktop-extra-vsock.conf cdb-kvm-access "$UDEV_KVM_POLICY"; do
+        70-claude-desktop-extra-kvm.rules claude-desktop-extra-vsock.conf cdb-kvm-access "$UDEV_KVM_POLICY" \
+        cdb-cowork-access "$UDEV_COWORK_POLICY"; do
     if [ ! -f "$UDEV_DIR/$f" ]; then
         echo "ERROR: resources/linux-udev/$f missing from the tarball - rebuild it" >&2
         exit 1
     fi
 done
-chmod 0755 "$UDEV_DIR" "$UDEV_DIR/cdb-tpm-access" "$UDEV_DIR/cdb-kvm-access"
+chmod 0755 "$UDEV_DIR" "$UDEV_DIR/cdb-tpm-access" "$UDEV_DIR/cdb-kvm-access" "$UDEV_DIR/cdb-cowork-access"
 chmod 0644 "$UDEV_DIR/70-claude-desktop-extra-tpm.rules" "$UDEV_DIR/$UDEV_POLICY" \
-    "$UDEV_DIR/70-claude-desktop-extra-kvm.rules" "$UDEV_DIR/claude-desktop-extra-vsock.conf" "$UDEV_DIR/$UDEV_KVM_POLICY"
+    "$UDEV_DIR/70-claude-desktop-extra-kvm.rules" "$UDEV_DIR/claude-desktop-extra-vsock.conf" "$UDEV_DIR/$UDEV_KVM_POLICY" \
+    "$UDEV_DIR/$UDEV_COWORK_POLICY"
 install -pDm644 "$UDEV_DIR/$UDEV_POLICY" %{buildroot}/usr/share/polkit-1/actions/$UDEV_POLICY
 install -pDm644 "$UDEV_DIR/$UDEV_KVM_POLICY" %{buildroot}/usr/share/polkit-1/actions/$UDEV_KVM_POLICY
+install -pDm644 "$UDEV_DIR/$UDEV_COWORK_POLICY" %{buildroot}/usr/share/polkit-1/actions/$UDEV_COWORK_POLICY
 
 %post
 # Ensure chrome-sandbox has SUID root (required by Chromium's setuid sandbox)
@@ -381,3 +385,4 @@ fi
 /usr/share/mime/packages/com.anthropic.Claude.xml
 /usr/share/polkit-1/actions/io.github.patrickjaja.claude-desktop-extra.tpm-access.policy
 /usr/share/polkit-1/actions/io.github.patrickjaja.claude-desktop-extra.kvm-access.policy
+/usr/share/polkit-1/actions/io.github.patrickjaja.claude-desktop-extra.cowork-access.policy

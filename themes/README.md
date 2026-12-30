@@ -34,7 +34,7 @@ editing a file by hand. The picker then writes your choice into
 and leaving every comment and every other key exactly as you had them. If that file
 does not exist yet, the picker creates it with a short commented template.
 
-While the picker is switched on (Settings -> Extra -> Community Features -> **Theme
+While the picker is switched on (Settings -> Extra -> Community -> **Theme
 picker**), the chord opens the gallery instead of Anthropic's **Reopen Closed Session**,
 which stays in the File menu on the Code tab. Switched off, the chord is left to Claude.
 

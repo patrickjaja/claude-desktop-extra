@@ -161,7 +161,7 @@ a pixel region numerically for loops:
 ### DevTools without a rebuild
 
 `~/.config/Claude/developer_settings.json` -> `{"allowDevTools": true}`
-(or the Extra -> Community Features "Developer tools" row), then
+(or the Extra -> Community "Developer tools" row), then
 **Ctrl+Alt+I** on the focused window (undocked). Upstream re-reads the file
 on every press. Limits inside the console: the page CSP blocks `eval` and
 dynamic `import` of fetched code, XHR to localhost needs CORS; type or paste

@@ -1,6 +1,6 @@
 # System info in the side panel
 
-Opt-in Community feature: Settings -> Extra -> Community Features -> Code -> **System info in the side panel** (off by default, applies live). It adds a **System** section after **Changes** in a local Code session's side panel, with CPU, memory and disk use as bars.
+Opt-in Community feature: Settings -> Extra -> Community -> Code -> **System info in the side panel** (off by default, applies live). It adds a **System** section after **Changes** in a local Code session's side panel, with CPU, memory and disk use as bars.
 
 Patch: [`add_feature_system_info.nim`](../patches/community/add_feature_system_info.nim). Anchors: [baseline/SYSTEM_INFO_ANCHORS.md](../baseline/SYSTEM_INFO_ANCHORS.md).
 

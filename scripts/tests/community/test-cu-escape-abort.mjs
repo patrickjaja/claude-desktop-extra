@@ -1438,15 +1438,16 @@ console.log("\n[g] the community switch: predicate, channels, lock, win32, bridg
   if (typeof api.cuEscRead === "function") { api.cuEscRead(); api.cuEscSet("yes"); api.cuEscSet(true); }
   ok(JSON.stringify(calls) === '[["cdb-cu-esc:read"],["cdb-cu-esc:set",false],["cdb-cu-esc:set",true]]', "bridge: fixed channels, boolean only", JSON.stringify(calls));
   const page = readFileSync(join(repo, "js/extra_settings_page.js"), "utf8");
-  const row = /function renderCuEscapeAbortRow\(panel, cuPage\) \{[\s\S]*?\n {2}\}\n/.exec(page);
-  ok(/var CU_ROWS = \[\s*renderCuCodeSessionsRow,\s*renderCuAskRow,\s*renderCuEscapeAbortCuRow,/.test(page) && /function renderCuEscapeAbortCuRow\(panel\) \{ return renderCuEscapeAbortRow\(panel, true\); \}/.test(page),
-    "the same row is also on the Computer Use page (CU_ROWS, after the ask switch)");
+  const row = /function cuEscapeAbortSpec\(\) \{[\s\S]*?\n {2}\}\n/.exec(page);
+  ok(/var CU_ROWS = \[\s*renderCuCodeSessionsRow,\s*renderCuAskRow,\s*renderCuEscapeAbortRow,/.test(page) &&
+     /function renderCuEscapeAbortRow\(sec\) \{ return sec\.toggle\(cuEscapeAbortSpec\(\)\); \}/.test(page),
+    "the same row is also on the Computer Use page (CU_ROWS, after the ask switch), built from one spec");
   ok(!!row && /title: "Escape stops Computer Use"/.test(row[0]) && /read: "cuEscRead",\s*write: "cuEscSet"/.test(row[0]), "page row: title and channels");
-  const note = row ? row[0].replace(/" \+\s*"/g, "") : "";
-  ok(/X11, and Hyprland 0\.55 and newer: Escape still reaches your apps/.test(note) &&
-     /KDE Plasma \(Wayland\): while Claude is working Escape only stops Computer Use - it does not close Overview, menus or the launcher, cancel a window move or reach the app \(Alt\+Tab and the lock screen work as usual\); if another global shortcut already uses Escape, the stop key is not enabled/.test(note) &&
-     /sway: Escape still reaches your apps, unless the sway configuration has seat \* keyboard_grouping none \(then it is taken while Claude is working\); an Escape binding in sway's default mode keeps the stop key off/.test(note) &&
-     /GNOME and other desktops: not available - use Stop sharing or Stop/.test(note) && !/older Hyprland/.test(note),
+  const note = row ? row[0].replace(/\\"/g, '"') : "";
+  ok(/"X11, Hyprland 0\.55 or newer", "Escape stops Claude and still reaches your apps\."/.test(note) &&
+     /"KDE Plasma \(Wayland\)", "While Claude is working, Escape only stops Computer Use\. It does not close Overview, menus or the launcher, does not cancel a window move and does not reach the app\. Alt\+Tab and the lock screen work as usual\. If another global shortcut already uses Escape, the stop key is not enabled\."/.test(note) &&
+     /"sway", "Escape still reaches your apps, unless your sway configuration has "seat \* keyboard_grouping none"; then it is taken while Claude is working\. An Escape binding in sway's default mode keeps the stop key off\."/.test(note) &&
+     /"GNOME and other desktops", "Not available\. Use Stop sharing or Stop/.test(note) && !/older Hyprland/.test(note),
      "help text: per desktop, whether Escape still reaches apps (Hyprland 0.55+ verified; no claim about older Hyprland)");
   ok(!!row && !row[0].includes(String.fromCharCode(0x2014)), "no em-dashes");
   ok(/var FEATURE_GROUPS = [\s\S]*?renderCuEscapeAbortRow[\s\S]*?\n {2}\];/.test(page), "listed in FEATURE_GROUPS (Community Features)");

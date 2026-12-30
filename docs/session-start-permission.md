@@ -4,7 +4,7 @@ When Claude asks to start another Code session (`start_session`), upstream asks 
 
 ## The switch
 
-Settings -> Extra -> Community Features -> **Native dialog with 'Allow always' for starting other sessions** (section "Code"). Off by default: off is upstream's in-chat card, unchanged. It applies live. The setting is the `sessionStartAlwaysAllow` key in `<userData>/claude-desktop-extra.json`; a boolean for the same key in the hand-owned `claude-desktop-extra.jsonc` wins and locks the switch. Linux only.
+Settings -> Extra -> Community -> **Native dialog with 'Allow always' for starting other sessions** (section "Code"). Off by default: off is upstream's in-chat card, unchanged. It applies live. The setting is the `sessionStartAlwaysAllow` key in `<userData>/claude-desktop-extra.json`; a boolean for the same key in the hand-owned `claude-desktop-extra.jsonc` wins and locks the switch. Linux only.
 
 ## The dialog
 

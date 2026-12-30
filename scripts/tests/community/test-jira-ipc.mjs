@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
+import { checkSettingsWriter } from "../lib/settings-writer.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const TOKEN = "jira-test-token-0123456789abcdef", EMAIL = "dev@example.com";
@@ -1484,6 +1485,16 @@ try {
     w.claude.js.length = 0;
     w.claude.emit("did-navigate-in-page", {}, "https://claude.ai/epitaxy", true);
     assert.ok(w.claude.js.includes("window.__cdbJiraWeb&&window.__cdbJiraWeb.refresh()"), "SPA navigation refreshes the sidebar row");
+  });
+  await test("switch: the settings file keeps its mode and stays a symlink (lib/settings-writer.mjs)", async () => {
+    const failed = [];
+    await checkSettingsWriter({ label: "settings file",
+      ok: (c, n) => { if (!c) { failed.push(n); console.log("FAIL " + n); } },
+      fresh: () => {
+        const dir = fs.mkdtempSync(path.join(temp, "sw-"));
+        return { dir, write: () => loadStore(dir, keyring()).store.prefWrite(true) };
+      } });
+    assert.deepEqual(failed, []);
   });
   console.log(`PASS ${passed} Jira IPC tests`);
 } finally { fs.rmSync(temp, { recursive: true, force: true }); }

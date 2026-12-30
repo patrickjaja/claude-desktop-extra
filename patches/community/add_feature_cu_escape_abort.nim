@@ -2,7 +2,7 @@
 # @patch-type: nim
 #
 # Opt-in (default OFF): Escape stops Computer Use on Linux (issue #323).
-# Switch: Settings -> Extra -> Community Features -> "Escape stops Computer
+# Switch: Settings -> Extra -> Community -> "Escape stops Computer
 # Use" (key `computerUseEscapeAbort`, read at every arm through
 # globalThis.__cdbCuEscapeAbortEnabled(), defined by js/extra_settings_main.js).
 #

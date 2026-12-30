@@ -27,6 +27,8 @@
 //
 // Exit codes follow the repo convention: 0 = PASS, 3 = SKIP, other = FAIL.
 
+import { keyLogCases, writeKeyLog } from "../lib/device-key-log.mjs";
+import { TRICKY_KEPT, TRICKY_TEXT } from "../lib/settings-writer.mjs";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, chmodSync,
          existsSync, readdirSync, lstatSync, readlinkSync, symlinkSync, realpathSync, utimesSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -796,6 +798,12 @@ console.log("D10: check-bridge-contract.sh");
 safe("D10", () => {
   const PY = (spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout || "").trim();
   if (!PY) { console.log("  SKIP python3 not found"); return; }
+  // Its settings reader: text with ,] or ,} inside is kept, real trailing commas go.
+  const subs = launcherSrc.match(/^ {8}text = re\.sub\(.*$/gm) || [];
+  const kept = spawnSync(PY, ["-I", "-c", `import json, re, sys\nraw = sys.stdin.buffer.read().decode()\n${subs.map((x) => x.trim()).join("\n")}\nprint(json.dumps(json.loads(text)))`], { encoding: "utf8", input: TRICKY_TEXT });
+  let read = null;
+  try { read = JSON.stringify(JSON.parse(kept.stdout)); } catch {}
+  check("the settings reader keeps text with ,] and ,} inside", subs.length === 2 && read, JSON.stringify(TRICKY_KEPT));
   const checker = join(repo, "scripts", "check-bridge-contract.sh");
   // x11-bridge's doctor must also carry the #327 capabilities.
   const X11_CAPS = '{"screenshot_mask": true, "screenshot_mask_ignore": true, "compositing": null, "compositing_error": "no display"}';
@@ -940,7 +948,7 @@ safe("D12", () => {
   const fixture = join(repo, "scripts", "tests", "fixtures", "main-log-device.txt");
   if (!existsSync(fixture)) throw new Error("shared fixture scripts/tests/fixtures/main-log-device.txt missing");
   const env = { PATH: "/usr/bin:/bin" };
-  const FNS = ["_diag_tpm_state", "_cdb_tpm_rule_ours", "_diag_tpm_rule", "_diag_last_connect", "_diag_device_key"];
+  const FNS = ["_diag_tpm_state", "_cdb_tpm_rule_ours", "_diag_tpm_rule", "_diag_last_connect", "_diag_log_owner_start", "_diag_key_state", "_diag_device_key"];
   const dk = (dev, link, log, extra = "") => runFns(FNS,
     `_diag_problems=(); ${extra} _diag_device_key '${dev}' '${link}' '${res}' '${log}'; printf 'P=%s\\n' "\${_diag_problems[@]:-}"`, env);
   const lines = (o) => o.out.split("\n");
@@ -976,7 +984,7 @@ safe("D12", () => {
     const owner = spawnSync("stat", ["-c", "%U:%G", devDenied], { encoding: "utf8" }).stdout.trim();
     check("denied line names owner, group and octal mode", lines(o)[0], `device key (TPM) = NOT ACCESSIBLE (${owner} 0000)`);
     check("denied: the fix problem", problems(o)[0],
-      `cloud Cowork and Dispatch get no Computer Use: the device key needs ${devDenied} - Settings -> Extra -> Cowork (Linux) -> Enable TPM access, or sudo ${udev}/cdb-tpm-access enable; without logind: sudo usermod -aG tss $USER and log in again`);
+      `cloud Cowork and Dispatch get no Computer Use: the device key needs ${devDenied} - Settings -> Extra -> Cowork (Linux) -> Set up, or sudo ${udev}/cdb-tpm-access enable; without logind: sudo usermod -aG tss $USER and log in again`);
     o = dk(devDenied, link, fixture, "CLAUDE_APPIMAGE_PATH=/x/Claude.AppImage;");
     check("denied on AppImage: the copy command instead of the image's helper",
       problems(o)[0].includes(`or sudo install -m 0644 ${rule} ${link} && sudo udevadm control --reload && sudo udevadm trigger --action=change --subsystem-match=tpmrm;`), true);
@@ -995,8 +1003,39 @@ safe("D12", () => {
     `device registered keyless (row_pk_directory) although ${devOk} is accessible: the device-directory lookup failed (network or TLS error in main.log); check the connection and restart Claude`);
   const log2enc = join(root, "main-keyless-enclave.log");
   writeFileSync(log2enc, "2026-11-03 12:31:00 [info] [remote-tools-device] connect frame sent: device_id keyless (row_pk_enclave)\n");
-  check("ok + keyless (other reason): generic restart problem", problems(dk(devOk, link, log2enc))[0],
-    `device registered keyless (row_pk_enclave) although ${devOk} is accessible: restart Claude; if it stays keyless, attach this report to an issue`);
+  const encl = dk(devOk, link, log2enc);
+  check("ok + keyless (row_pk_enclave), upstream's word for a key it could not read: one problem, the possible cause", problems(encl).length === 1 &&
+    /^Claude can open the TPM but could not use it: restart Claude\. If it stays, a possible cause is an owner password on the TPM \(to remove it: sudo tpm2_changeauth -c owner -p OLD_PASSWORD,/.test(problems(encl)[0]), true);
+  const log2oth = join(root, "main-keyless-other.log");
+  writeFileSync(log2oth, "2026-11-03 12:31:00 [info] [remote-tools-device] connect frame sent: device_id keyless (cooldown)\n");
+  check("ok + keyless (other reason): generic restart problem", problems(dk(devOk, link, log2oth))[0],
+    `device registered keyless (cooldown) although ${devOk} is accessible: restart Claude; if it stays keyless, attach this report to an issue`);
+
+  // What the app says of its device key: the cases js/extra_settings_main.js is run
+  // over too (test-cu-status-main.mjs).
+  const cases = keyLogCases;
+  const STATE = { owner: `device key (TPM) = NOT USABLE (${devOk} rw, but the TPM has an owner password)`,
+    unusable: `device key (TPM) = NOT USABLE (${devOk} rw, but Claude could not use it)`, ok: `device key (TPM) = ok (${devOk} rw)`,
+    unknown: `device key (TPM) = unknown (${devOk} rw, but main.log no longer reaches back to Claude's start)` };
+  // Once by the lines alone, once while "Claude" runs: this process, by its start.
+  const ud = join(root, "running"), at = (h) => { const d = new Date(performance.timeOrigin + h * 3600e3); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace("T", " "); };
+  mkdirSync(join(ud, "logs"), { recursive: true });
+  symlinkSync(`host-${process.pid}`, join(ud, "SingletonLock"));
+  for (const run of [false, true]) for (const c of cases) {
+    if (c.killed && !run) continue;
+    const { want } = c, name = c.name + (run ? " (Claude runs)" : ""), f = run ? join(ud, "logs", "main.log") : join(root, "key.log");
+    writeKeyLog(f, c, run ? { begin: at(0), now: at(1), old: at(-1) } : { begin: "2026-11-03 13:00:00", now: "2026-11-03 14:00:00", old: "2026-11-02 13:00:00" });
+    const r = dk(devOk, link, f);
+    if (c.cut) check("  a frame whose line is cut is not read", lines(r)[2], "last remote-device connect = not seen");
+    check(`device key: ${name}: ${want}`, lines(r)[0], STATE[want]);
+    check("  the problem goes with it", problems(r).filter((x) => /owner password/.test(x)).length === (/^(ok|unknown)$/.test(want) ? 0 : 1) &&
+      (want !== "owner" || /^The TPM has an owner password, so Claude cannot create its device key: remove it \(sudo tpm2_changeauth -c owner -p OLD_PASSWORD;/.test(problems(r)[0])), true);
+    if (!isRoot && want === "owner") check("  not while the TPM is not accessible", /NOT ACCESSIBLE/.test(lines(dk(devDenied, link, f))[0]) && !problems(dk(devDenied, link, f)).some((x) => /owner password/.test(x)), true);
+  }
+  // A leftover lock whose PID is another program's now: the lines decide.
+  writeKeyLog(join(ud, "logs", "main.log"), cases.find((c) => c.want === "owner"), { begin: at(-9), now: at(-8), old: at(-10) });
+  check("device key: a lock of a process that started after the log ends is not used", lines(dk(devOk, link, join(ud, "logs", "main.log")))[0], STATE.owner);
+  check("device key: the shared cases are there", cases.length >= 47 && ["owner", "unusable", "ok", "unknown"].every((w) => cases.some((c) => c.want === w)), true);
   const log3 = join(root, "main-none.log");
   writeFileSync(log3, "2026-11-03 13:00:00 [info] [remote-tools-device] connect frame sent: device_id none\n");
   check("none line", lines(dk(devOk, link, log3))[2], "last remote-device connect = none (2026-11-03 13:00:00)");

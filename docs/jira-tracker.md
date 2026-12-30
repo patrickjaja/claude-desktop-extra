@@ -1,6 +1,6 @@
 # Jira issue tracker
 
-Opt-in Community feature: Settings -> Extra -> Community Features -> Code -> **Jira issue tracker** (off by default, applies live). A **Jira** row in the main window's Code-tab sidebar (or inside **More** when unpinned via **Edit sidebar**), or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd> from any tab, opens a page over the content area with your Jira Cloud tickets, the ticket detail, status changes and **Send to agent**. Jira Cloud only (`*.atlassian.net`); Jira Server and Data Center are not supported.
+Opt-in Community feature: Settings -> Extra -> Community -> Code -> **Jira issue tracker** (off by default, applies live). A **Jira** row in the main window's Code-tab sidebar (or inside **More** when unpinned via **Edit sidebar**), or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd> from any tab, opens a page over the content area with your Jira Cloud tickets, the ticket detail, status changes and **Send to agent**. Jira Cloud only (`*.atlassian.net`); Jira Server and Data Center are not supported.
 
 Patch: [`add_feature_jira_tracker.nim`](../patches/community/add_feature_jira_tracker.nim). Anchors: [baseline/JIRA_TRACKER_ANCHORS.md](../baseline/JIRA_TRACKER_ANCHORS.md).
 

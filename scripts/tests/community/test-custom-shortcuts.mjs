@@ -27,6 +27,7 @@ import { createRequire } from "node:module";
 import http from "node:http";
 import net from "node:net";
 import vm from "node:vm";
+import { checkSettingsWriter } from "../lib/settings-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const PATCH_CS = join(ROOT, "patches", "community", "add_feature_custom_shortcuts");
@@ -908,7 +909,7 @@ function loadMainHarness(opts = {}) {
   call("pref-set", true);
   ok(h.registeredGlobals.size === 0 && calls.length === 0, "switch on, no key set: nothing registered, nothing stopped");
   const st = row(call("pref-read"));
-  ok(st.slug === SLUG && st.globalOnly === true && st.scope === "global" && st.note === "" && /GNOME and niri/.test(st.description),
+  ok(st.slug === SLUG && st.globalOnly === true && st.scope === "global" && st.note === "" && st.description === "Stops Claude while it uses the computer, like Escape does.",
      "the row: slug, Global only, no extra note on X11");
   const app = call("scope", ID, "app");
   ok(!app.ok && /Global shortcut only/.test(app.error) && row(call("pref-read")).scope === "global", "In-app scope is refused");
@@ -1483,7 +1484,7 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
   await t.call("recording", false); await t.call("recording", true); await t.call("hold-bind", "talk", "F9");
   ok(sameJson([failedBind.ok, mid, t.q.calls.slice(1)], [false, ["pause true"], ["pause false", "pause true", "apply"]]), "recording pauses the helper's keys; a refused key keeps the pause, a taken one is applied, which ends it", JSON.stringify(t.q.calls));
   await t.call("reset");
-  ok(t.disk() === undefined || (!t.disk().holdKeys && !t.disk().bindings), "Reset all clears the hold keys too", JSON.stringify(t.disk()));
+  ok(t.disk() === undefined || (!t.disk().holdKeys && !t.disk().bindings), "Reset clears the hold keys too", JSON.stringify(t.disk()));
   t.close();
 
   // Off in the menu, a refused key, a class this desktop lacks.
@@ -1654,11 +1655,11 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
     ok((await x.call("hold-bind", "dictate", "")).ok && !x.disk().holdKeys && x.disk().bindings.readAloud && !(await x.rows()).dictate.canReset && !sent(), "... and can be removed there, without a helper", JSON.stringify(x.disk()));
     writeFileSync(join(x.h.userData, "claude-desktop-extra.json"), JSON.stringify({ customShortcuts: { holdKeys: { dictate: "F8" }, bindings: { readAloud: { accelerator: "Ctrl+Alt+R", scope: "app" } } } }));
     const res = await x.call("reset");
-    ok(res.ok && !x.disk() && res.said === "Cleared editable custom shortcuts" && !res.holdKeys.stored && !sent(), "Reset all on X11 clears it too", JSON.stringify(x.disk()));
+    ok(res.ok && !x.disk() && res.said === "Cleared editable custom shortcuts" && !res.holdKeys.stored && !sent(), "Reset on X11 clears it too", JSON.stringify(x.disk()));
     x.close();
-    // Nobody serves the desktop: no rows, but Reset all is there and says what it does.
+    // Nobody serves the desktop: no rows, but the reset is there and does what the line says.
     const y = await open({ classes: null, st: { provided: false } }, { seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } }), s = (await y.call("hold-read")).holdKeys;
-    ok(!s.rows.length && s.stored && /Your own keys for other desktops are kept\. Reset all shortcuts removes them\.$/.test(s.line) && (await y.call("reset")).ok && !y.disk(), "nobody serves the desktop: the stored keys are named and can be removed", s.line);
+    ok(!s.rows.length && s.stored && /Your own keys for other desktops are kept\. Reset this page removes them\.$/.test(s.line) && (await y.call("reset")).ok && !y.disk(), "nobody serves the desktop: the stored keys are named and can be removed", s.line);
     y.close();
     // What is no key at all can be removed as well; what the .jsonc sets cannot.
     const z = await open({ classes: FULL }, { seedJsonc: '{ "customShortcuts": { "holdKeys": { "card": "F9" } } }', seedJson: { customShortcuts: { holdKeys: { dictate: "constructor", card: "F10" } } } });
@@ -1699,7 +1700,7 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
     ok(await note(x) === "Quick write's helper could not be started, so this action does nothing here.", "... and the Cancel Quick write row names the same cause", await note(x));
     x.close();
     const y = await open({ classes: null, st: { provided: false, helperBroken: true } }, { seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } }), k = (await y.call("hold-read")).holdKeys;
-    ok(k.stored && /to see why\. Your own keys are kept\. Reset all shortcuts removes them\.$/.test(k.line), "... with stored keys, which are kept", k.line);
+    ok(k.stored && /to see why\. Your own keys are kept\. Reset this page removes them\.$/.test(k.line), "... with stored keys, which are kept", k.line);
     y.close();
   }
   const none = await open({ classes: null, st: { provided: false } });
@@ -1750,11 +1751,53 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
   gs = (await g.call("hold-read")).holdKeys;
   ok(gs.rows[0].draft && gs.rows[0].error === "F1 is taken by GNOME: Help." && gs.dirty && gs.message.bad, "a key GNOME has: the row says so and can be changed", gs.rows[0].error);
   g.q.detail = {}; g.q.calls.length = 0; await g.call("reset");
-  ok(sameJson(g.q.calls, ['ask {"dictate":"f8","talk":"f9"}']) && g.disk().holdKeys.dictate === "F3", "Reset all asks GNOME for the defaults; the file changes when it agreed", JSON.stringify([g.q.calls, g.disk()]));
+  ok(sameJson(g.q.calls, ['ask {"dictate":"f8","talk":"f9"}']) && g.disk().holdKeys.dictate === "F3", "Reset asks GNOME for the defaults; the file changes when it agreed", JSON.stringify([g.q.calls, g.disk()]));
   g.close();
   const go = await open({ classes: GN, confirm: true, active: false, st: { desktop: "gnome", desktopKey: "gnome" } }, { desktop: "GNOME", portalVersion: 1, prefs: { sableOtterEnabled: false } });
   ok((await go.call("hold-bind", "dictate", "F2")).ok && go.disk().holdKeys.dictate === "F2" && !(await go.rows()).dictate.draft, "GNOME with Quick write off: stored, GNOME asks when it is turned on");
   go.close();
+}
+
+// --- a binding written by hand as plain text --------------------------------
+section("Bindings written by hand as plain text survive a change in Settings");
+{
+  const run = async (bindings, ...calls) => {
+    const h = loadMainHarness({ sessionType: "x11", desktop: "XFCE", seedJson: { customShortcuts: { bindings } } });
+    await h.flush();
+    const before = h.ipcHandlers["cdb-shortcuts:pref-read"](h.trustedEv());
+    let res;
+    for (const [ch, ...args] of calls) res = await h.ipcHandlers["cdb-shortcuts:" + ch](h.trustedEv(), ...args);
+    const file = join(h.userData, "claude-desktop-extra.json");
+    const stored = ((JSON.parse(readFileSync(file, "utf8")).customShortcuts) || {}).bindings || {};
+    h.restoreEnv();
+    return { res, before, stored };
+  };
+  const app = (accelerator) => ({ accelerator, scope: "app" });
+  const two = { readAloud: "Ctrl+Alt+R", sendNow: "control+alt+s" };
+
+  let x = await run(two, ["bind", "voiceMode", "Ctrl+Alt+V"]);
+  ok(x.res.ok && sameJson(x.stored, { readAloud: app("Ctrl+Alt+R"), sendNow: app("Ctrl+Alt+S"), voiceMode: app("Ctrl+Alt+V") }),
+     "two plain-text keys and a third bound in Settings: all three stay, as objects", JSON.stringify(x.stored));
+
+  x = await run(two, ["scope", "readAloud", "global"]);
+  ok(x.res.ok && sameJson(x.stored, { readAloud: { accelerator: "Ctrl+Alt+R", scope: "global" }, sendNow: app("Ctrl+Alt+S") }),
+     "changing the scope of a plain-text key keeps the key", JSON.stringify(x.stored));
+
+  x = await run(two, ["bind", "readAloud", ""]);
+  ok(x.res.ok && sameJson(x.stored, { sendNow: app("Ctrl+Alt+S") }), "clearing a plain-text key removes only that one", JSON.stringify(x.stored));
+
+  x = await run({ readAloud: "Ctrl+C", sendNow: "Ctrl+Alt+S" }, ["bind", "voiceMode", "Ctrl+Alt+V"]);
+  ok(x.before.actions.find((a) => a.id === "readAloud").accelerator === "" &&
+     sameJson(x.stored, { sendNow: app("Ctrl+Alt+S"), voiceMode: app("Ctrl+Alt+V") }),
+     "text that is no key is ignored on read and dropped on a write", JSON.stringify(x.stored));
+
+  x = await run({ cancelQuickWrite: "Ctrl+Alt+X" }, ["bind", "voiceMode", "Ctrl+Alt+V"]);
+  ok(x.res.ok && sameJson(x.stored.cancelQuickWrite, { accelerator: "Ctrl+Alt+X", scope: "global" }),
+     "a plain-text key of a Global-only action is stored as Global", JSON.stringify(x.stored));
+
+  const own = { accelerator: "ctrl+alt+r", scope: "app", note: "mine" };
+  x = await run({ readAloud: own }, ["bind", "voiceMode", "Ctrl+Alt+V"]);
+  ok(x.res.ok && sameJson(x.stored.readAloud, own), "an object written by hand stays as it is", JSON.stringify(x.stored));
 }
 
 // --- 4. Headless Chromium DOM harness for js/custom_shortcuts_page.js -------
@@ -2400,7 +2443,7 @@ try {
         await sleep(100);
         window.__cdbExtraOpen("shortcuts");
         await sleep(100);
-        const panel = document.querySelector(".cdbx-panel");
+        const scroller = document.querySelector(".cdbx-panel .cdbx-scroll");
         const row = (id) => document.querySelector('[data-sc-action="hold-' + id + '"]');
         const pill = (id) => row(id).querySelector(".cdbx-sc-pill");
         const msg = (id) => document.getElementById("cdbx-sc-hold-err-" + id);
@@ -2427,10 +2470,11 @@ try {
         pill("dictate").blur();
         tOk(!shown("dictate"), "a_refusal_is_gone_after_escape_and_leaving");
         const scrolled = async (fn) => {
-          panel.scrollTop = 1e6;
-          const before = panel.scrollTop, old = row("talk");
+          scroller.scrollTop = 1e6;
+          const before = scroller.scrollTop, old = pill("talk");
           await fn();
-          return before > 100 && row("talk") !== old && panel.scrollTop === before;
+          // The row stays, its field is a new one: the answer was drawn.
+          return before > 100 && pill("talk") !== old && scroller.scrollTop === before;
         };
         tOk(await scrolled(async () => { pill("talk").click(); await press("F10"); }), "storing_a_key_keeps_the_scroll_position");
         tOk(await scrolled(async () => { row("talk").querySelector(".cdbx-sc-clear").click(); await sleep(20); }), "resetting_a_key_keeps_the_scroll_position");
@@ -2451,6 +2495,15 @@ try {
     try { rmSync(d, { recursive: true, force: true }); } catch {}
   }
 }
+
+// --- the settings file keeps its mode and stays a symlink (lib/settings-writer.mjs)
+await checkSettingsWriter({ label: "settings file", ok, fresh: () => {
+  const h = loadMainHarness({ sessionType: "x11", desktop: "XFCE" });
+  return { dir: h.userData, write: async () => {
+    try { return await h.ipcHandlers["cdb-shortcuts:pref-set"](h.trustedEv(), true); }
+    finally { h.restoreEnv(); }
+  } };
+} });
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

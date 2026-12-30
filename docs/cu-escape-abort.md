@@ -1,6 +1,6 @@
 # Escape stops Computer Use
 
-Opt-in: Settings -> Extra -> Community Features -> **Escape stops Computer Use** (group *Computer Use*), or the same switch on the Extra -> Computer Use page under Options (one setting, off by default; the `computerUseEscapeAbort` key in `claude-desktop-extra.jsonc` locks it). Press Escape anywhere to stop Computer Use while Claude is working, on the desktops listed below. The patch is [`add_feature_cu_escape_abort.nim`](../patches/community/add_feature_cu_escape_abort.nim); the watcher logic is [`js/cu_esc_watch.js`](../js/cu_esc_watch.js).
+Opt-in: Settings -> Extra -> Community -> **Escape stops Computer Use** (group *Computer Use*), or the same switch on the Extra -> Computer Use page under Options (one setting, off by default; the `computerUseEscapeAbort` key in `claude-desktop-extra.jsonc` locks it). Press Escape anywhere to stop Computer Use while Claude is working, on the desktops listed below. The patch is [`add_feature_cu_escape_abort.nim`](../patches/community/add_feature_cu_escape_abort.nim); the watcher logic is [`js/cu_esc_watch.js`](../js/cu_esc_watch.js).
 
 ## Off (the default)
 

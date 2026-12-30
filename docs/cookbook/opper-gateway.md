@@ -78,7 +78,7 @@ Keep your claude.ai login and add Opper's models to the Code tab's picker. A ses
 1. Open **Settings -> Extra -> Models** and choose **Add a provider**. Pick the **Opper (EU)** preset (base URL `https://eu.gw.opper.ai`), paste the key from step 1 and save.
 2. On the provider card click **Fetch models**. It reads `https://eu.gw.opper.ai/v1/models` and lists the routes with their names and context windows; tick the ones you want. Alternatively click **Add a model** and type a route ID such as `melious/deepseek-v4.1-flash`.
 3. Optionally click the card's **test** button: it sends a one-token request with the stored key.
-4. Turn on the **Custom models** switch at the top of the page (the same switch is a row under **Community Features -> Models and 3P**).
+4. Turn on the **Custom models** switch at the top of the page (the same switch is a row under **Community -> Models and 3P**).
 5. Click **Reload the Code tab**. The models appear in the picker after the Claude models.
 
 Details: [custom models](../custom-models.md). Steps 3 to 5 below are the 3P route and are not needed for 1P; the **Allow non-Anthropic models** switch only relaxes the 3P gateway filter.
@@ -133,9 +133,9 @@ Both files are `0600` in a `0700` directory because they hold the key.
 
 ### 4. Turn on "Allow non-Anthropic models" and restart
 
-Open **Settings -> Extra -> Community Features**, scroll to the **Models and 3P** group (next to the *Custom models* row, which belongs to the separate **Extra -> Models** page: that page adds providers next to a claude.ai subscription and does not add models to the 3P picker, so it is not needed here) and turn on **Allow non-Anthropic models**, then fully quit and restart Claude Desktop. The model list is built at startup, so the switch has no effect until the restart.
+Open **Settings -> Extra -> Community**, scroll to the **Models and 3P** group (next to the *Custom models* row, which belongs to the separate **Extra -> Models** page: that page adds providers next to a claude.ai subscription and does not add models to the 3P picker, so it is not needed here) and turn on **Allow non-Anthropic models**, then fully quit and restart Claude Desktop. The model list is built at startup, so the switch has no effect until the restart.
 
-![Settings -> Extra -> Community Features, Models and 3P group, with "Allow non-Anthropic models" switched on](img/allow-non-anthropic-models-switch.png)
+![Settings -> Extra -> Community, Models and 3P group, with "Allow non-Anthropic models" switched on](img/allow-non-anthropic-models-switch.png)
 
 The switch stores `"allowNonAnthropicModels": true` in `~/.config/Claude-3p/claude-desktop-extra.json`. To set it by hand instead, put the same key in `~/.config/Claude-3p/claude-desktop-extra.jsonc`; the `.jsonc` file wins, and the switch then shows as locked. Patch source: [`add_feature_allow_non_anthropic_models.nim`](../../patches/community/add_feature_allow_non_anthropic_models.nim).
 

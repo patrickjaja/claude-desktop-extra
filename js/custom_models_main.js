@@ -802,6 +802,59 @@
     return c.enabled && c.configured ? c : null;
   }
 
+  // The file to write for p: a symlinked settings file (dotfiles, a Nix store)
+  // is written through and stays a link. Throws when that target cannot be written.
+  // realpathSync.native resolves as the kernel does, "dir-link/.." included.
+  function writeTarget(p) {
+    var st;
+    try { st = _fs.lstatSync(p); } catch (e) { if (e.code === "ENOENT") return p; throw e; }
+    if (!st.isSymbolicLink()) return p;
+    var real;
+    try { real = _fs.realpathSync.native(p); }
+    catch (e2) {
+      if (e2.code !== "ENOENT") throw e2;
+      // Dangling: joined without normalising, and the parent must resolve.
+      var to = _fs.readlinkSync(p);
+      if (!_path.isAbsolute(to)) to = _path.dirname(p) + "/" + to;
+      return writeTarget(_fs.realpathSync.native(_path.dirname(to)) + "/" + _path.basename(to));
+    }
+    _fs.accessSync(real, _fs.constants.W_OK);
+    return real;
+  }
+  // Atomic, keeping the file's permission bits: a private file stays private.
+  // Throws, with no temp file left.
+  function writeKeeping(p, text) {
+    var real = writeTarget(p), mode = null;
+    try { mode = _fs.statSync(real).mode & 511; } catch (e) { if (e.code !== "ENOENT") mode = 384; }
+    // A .cdb-bak of an earlier version can be wider than the file: narrow it.
+    if (mode !== null) [p, real].forEach(function (f) {
+      try {
+        var has = _fs.statSync(f + ".cdb-bak").mode & 511;
+        if (has & ~mode) _fs.chmodSync(f + ".cdb-bak", has & mode);
+      } catch (e) {}
+    });
+    var tmp = real + ".cdb-tmp";
+    // A leftover keeps its mode and may be a link: always a new file.
+    try { _fs.unlinkSync(tmp); } catch (e) {}
+    try {
+      _fs.writeFileSync(tmp, text, { encoding: "utf8", flag: "wx", mode: mode === null ? 438 : 384 });
+      if (mode !== null) _fs.chmodSync(tmp, mode);
+      _fs.renameSync(tmp, real);
+    } catch (e2) {
+      try { _fs.unlinkSync(tmp); } catch (e3) {}
+      throw e2;
+    }
+  }
+  // The one-time copy sits next to the real file and is never wider than it.
+  function keepOriginal(p, raw) {
+    try {
+      var real = p, mode = 384;
+      try { real = _fs.realpathSync.native(p); } catch (e) {}
+      try { mode = _fs.statSync(real).mode & 511; } catch (e) {}
+      _fs.writeFileSync(real + ".cdb-bak", raw, { flag: "wx", mode: mode });
+      _fs.chmodSync(real + ".cdb-bak", mode);
+    } catch (e2) {}
+  }
   // Writes ONLY the .json, tmp + rename, every other key survives. A broken
   // existing file refuses instead of being overwritten (see files_quick_open_main.js
   // for the reasoning; same contract here). `mutate(customModels)` edits the
@@ -823,18 +876,15 @@
       }
       if (!isObj(cfg)) return { ok: false, error: p + " must contain a JSON object; nothing was written" };
       if (stripped !== raw) {
-        try { _fs.writeFileSync(p + ".cdb-bak", raw, { flag: "wx" }); } catch (e3) {}
+        keepOriginal(p, raw);
       }
     }
     var cur = isObj(cfg[PREF_KEY]) ? cfg[PREF_KEY] : {};
     mutate(cur);
     if (Object.keys(cur).length) cfg[PREF_KEY] = cur; else delete cfg[PREF_KEY];
-    var tmp = p + ".cdb-tmp";
     try {
-      _fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", "utf8");
-      _fs.renameSync(tmp, p);
+      writeKeeping(p, JSON.stringify(cfg, null, 2) + "\n");
     } catch (e4) {
-      try { _fs.unlinkSync(tmp); } catch (e5) {}
       return { ok: false, error: "cannot write " + p + ": " + ((e4 && e4.message) || String(e4)) };
     }
     syncRoutes();
@@ -1461,6 +1511,14 @@
     if (why) return why + " in the app's environment - unset it before starting the app to use custom models";
     if (thirdPartyMode()) return "the app runs in third-party mode (a managed inference provider) - custom models are not available there";
     return settingsForeign(process.env.CLAUDE_CONFIG_DIR);
+  }
+  // The same for the settings pages, asked whether the switch is on or not, so they
+  // can say it before anybody switches on: { kind: "3p" | "env" | "settings" } or null.
+  // Only the kind: the reason names the user's gateway and home folder, and goes to
+  // the page (remote code) only with the routing state of a switch that is on.
+  function blockedFor() {
+    if (!globalForeign()) return null;
+    return { kind: thirdPartyMode() ? "3p" : foreignGateway(process.env) ? "env" : "settings" };
   }
   function noteForeign(why) {
     if (lastForeignLogged !== why) safeLog("routing: not routed - " + why);
@@ -2817,7 +2875,7 @@
     });
     return { ok: true, enabled: cfg.enabled === true && cfg.configured, configured: cfg.configured,
       lockedByJsonc: cfg.source === "jsonc-locked", source: cfg.source,
-      surfaces: cfg.surfaces, models: models, providers: providers,
+      surfaces: cfg.surfaces, models: models, providers: providers, blocked: blockedFor(),
       // Whether the Code tab's requests can be routed now, and why not.
       routing: routingState(cfg.enabled && cfg.configured ? cfg : null) };
   }

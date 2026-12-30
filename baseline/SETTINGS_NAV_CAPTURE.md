@@ -7,9 +7,9 @@ This markup is served by the **remote claude.ai SPA**, not by the bundle we patc
 without a Claude Desktop release. It is the ground truth for:
 
 - `js/extra_settings_page.js` - injects the "Extra" nav group into this dialog: **Themes**,
-  **Community**, **Anthropic**, **Deployment**, in that order. The middle two are shortened
-  because this column truncates; each carries its full name ("Community Features" /
-  "Anthropic Features") as a `title` tooltip on the row and as its panel's `h1`
+  **Community**, **Cowork (Linux)**, **Computer Use**, **Models**, **Custom Shortcuts**, **Anthropic**,
+  **Deployment**, in that order. The labels are short because this column truncates; most rows carry a
+  longer `title` tooltip, and each panel's `h1` equals its label
 - `scripts/tests/core/test-extra-settings-dom.mjs` - its fixtures are built from the shape below
 
 ## The facts the injection depends on
@@ -48,7 +48,25 @@ without a Claude Desktop release. It is the ground truth for:
    wrappers to the pane before the scroller search. Fixtures: `real-grid` and `real-deepgrid` (one more wrapper) in
    `scripts/tests/core/test-extra-settings-dom.mjs`.
 
+9. **v20.3155.2 has three layouts:** a nav column, a tab strip above the page (a window of about 700
+   to 760 px: the whole dialog body scrolls, the page is below the tabs, and the settings search box sits
+   in front of the tabs as a neighbour of the nav) and one page at a time. `findPane()` takes the pane
+   from the build hook `[data-perf-region="settings_panel"]` (then its scroller) in every layout, and
+   falls back to the structure search (biggest neighbour of the nav, never the settings search box)
+   when the marker is missing. In the tab strip `revealTab()` moves only the strip's own `scrollLeft`
+   (upstream marks it `data-cds-part="scroll-pager-scroller"`; ours goes by its overflow). At one page
+   at a time the dialog title is upstream's (`pageTitle`, the section it still has selected): React owns
+   the text, so it names that section above our page. Fixture: `FIXTURE_TABS` in
+   `scripts/tests/core/test-extra-settings-dom.mjs`.
+
 ## What to re-check when it drifts
+
+In a new upstream build, check that upstream still uses the pane marker (checked on v20.10192.0; it hits
+`ion-dist`, the bundled claude.ai copy, and nothing under `.vite/build`):
+
+```bash
+grep -a -o 'data-perf-region="settings_panel"' tmp/ion-dist/assets/v1/*.js | head
+```
 
 The installer writes one sanitized shape line to `~/.config/Claude/logs/claude-patches.log`
 (`[ExtraSettings] nav shape rows=... box=... hdr[...]=... list=... item=... icon=... via=...`) - tag

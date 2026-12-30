@@ -1,7 +1,7 @@
 # @patch-target: app.asar.contents/.vite/build/index.js
 # @patch-type: nim
 #
-# "Developer tools" switch in Settings -> Extra -> Community Features.
+# "Developer tools" switch in Settings -> Extra -> Community.
 #
 # Upstream gates DevTools (Ctrl+Alt+I, the "Toggle Dev Tools" menu entry) on
 # its own opt-in file <userData>/developer_settings.json ({"allowDevTools":

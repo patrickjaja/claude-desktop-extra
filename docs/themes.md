@@ -22,9 +22,11 @@ backing. Approval cards and focus rings retain their own surfaces.
 
 ## 1. Pick a theme
 
-Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> anywhere in the app. A searchable picker opens with every theme available to you, each card showing a dark and a light row of swatches; click one and it applies immediately in every open window, no restart and no config file. Your choice is saved to `claude-desktop-extra.jsonc` with any comments in it left intact. The same list is also in the app's Settings dialog under **Extra → Themes**, next to an **Extra → Anthropic Features** panel that exposes the [feature flags](feature-flags.md) as switches. Both places also show an **Overlay** bar when a [`themeOverlay`](#6-dynamic-themes-from-your-wallpaper-matugen-pywal-wallust) is merged over your theme: it names the overlay, marks the active card with an `overlay` badge, and has a **Turn off** button; when none is active you can pick one of your own themes there and apply it, no config file needed.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> anywhere in the app. A searchable picker opens with every theme available to you, each card showing a dark and a light row of swatches; click one and it applies immediately in every open window, no restart and no config file. The first card, **Claude default**, is the app's own look without a theme. Your choice is saved to `claude-desktop-extra.jsonc` with any comments in it left intact. The same list is also in the app's Settings dialog under **Extra → Themes**, next to an **Extra → Anthropic** panel that exposes the [feature flags](feature-flags.md) as switches. Both places also show an **Overlay** bar when a [`themeOverlay`](#6-dynamic-themes-from-your-wallpaper-matugen-pywal-wallust) is merged over your theme: it names the overlay, marks the active card with an `overlay` badge, and has a **Turn off** button; when none is active you can pick one of your own themes there and apply it, no config file needed.
 
-![Settings → Extra → Themes: the Overlay bar, your own themes, then Linux, Scenes, Gaming and Common sections](extra/themes.png)
+On the Settings page the **Claude default** card sits in the **Stock** section, and typing `claude`, `default`, `stock`, `none` or `reset` in the search box finds it. The card changes the theme only: a pinned backdrop or a frost switch stays on, a line under the card names it, and **Reset this page** turns it off too.
+
+![Settings → Extra → Themes: the Claude default card under Stock, then the Linux, Scenes and Gaming sections, with Dragon Ball active](extra/themes.png)
 
 ## 2. Set it in the config file
 
@@ -33,6 +35,8 @@ One line is enough, no `themes` block needed. The file is `~/.config/Claude/clau
 echo '{"activeTheme": "mario"}' > ~/.config/Claude/claude-desktop-extra.jsonc
 # applies within a moment (live reload), toggle Settings → Appearance for light/dark
 ```
+
+Claude keeps a settings file's permissions when it saves, and writes through a symlink (a dotfiles checkout) without replacing it. When the link's target cannot be written (a Nix store), the save fails with a message and the link stays.
 
 ## 3. Themes that ship with the app
 
@@ -144,7 +148,7 @@ From then on every wallpaper change recolors the accents, brand and status color
 
 Template values are HSL triplets built from matugen's `.hue`/`.saturation`/`.lightness` formats; [contrib/matugen/README.md](../contrib/matugen/README.md) has the details.
 
-**Window shape.** Two switches in Settings -> Extra -> Community Features change the main window:
+**Window shape.** Two switches in Settings -> Extra -> Community change the main window:
 
 - **Hide window controls** drops the min/max/close buttons (you then close and minimize through your WM; pop-out windows get the window manager's frame). Window edges still resize normally. Also `claude-desktop --no-window-controls` for a single launch.
 - **Native titlebar** uses the system frame instead of the integrated titlebar, in pop-out windows too. Also `claude-desktop --native-titlebar`.
@@ -185,7 +189,7 @@ The whole desktop setup this was tested with (matugen config, GTK color template
 - [themes/README.md](../themes/README.md) - JSON schema, `extends`, reloading, token reference, spinners, `chatFont`, `customCss` (including standalone top-level rules without an active theme), contrast tips.
 - [themes/PALETTES.md](../themes/PALETTES.md) - 120 generated palette swatch cards (141 bundled palettes total with the 21 Scenes palettes).
 - [contrib/matugen/README.md](../contrib/matugen/README.md) - the four matugen templates, the mode script and their setup.
-- [feature-flags.md](feature-flags.md) - the Extra → Anthropic Features panel next to the theme list.
+- [feature-flags.md](feature-flags.md) - the Extra → Anthropic panel next to the theme list.
 
 ## Message input appearance
 

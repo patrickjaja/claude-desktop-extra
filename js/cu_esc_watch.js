@@ -2,7 +2,7 @@
 // ── Computer Use: Escape stops it (issue #323) - COMMUNITY FEATURE ──────────
 // Embedded by patches/community/add_feature_cu_escape_abort.nim (17d) next to
 // upstream's Escape functions, Linux only; it does nothing until the switch
-// Settings -> Extra -> Community Features -> "Escape stops Computer Use"
+// Settings -> Extra -> Community -> "Escape stops Computer Use"
 // (key computerUseEscapeAbort, read through
 // globalThis.__cdbCuEscapeAbortEnabled() from js/extra_settings_main.js) is
 // on. OFF is the default and keeps upstream exactly: its own register function

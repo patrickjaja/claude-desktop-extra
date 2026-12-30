@@ -14,6 +14,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import Module from "node:module";
+import { checkSettingsWriter } from "../lib/settings-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 let pass = 0, fail = 0;
@@ -1150,5 +1151,11 @@ function openPopout(r, opener, name, opts) {
     rmSync(d, { recursive: true });
   }
 }
+// --- the settings file keeps its mode and stays a symlink (lib/settings-writer.mjs)
+await checkSettingsWriter({ label: "settings file", ok, fresh: () => {
+  const dir = mkdtempSync(join(tmpdir(), "cdb-wt-sw-"));
+  return { dir, write: () => load(dir).handlers["cdb-wt:pref-set"](sender, true) };
+} });
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

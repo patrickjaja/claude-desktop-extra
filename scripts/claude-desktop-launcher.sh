@@ -490,7 +490,7 @@ if [[ -z "$ELECTRON_BIN" || ! -x "$ELECTRON_BIN" ]]; then
     case "${1:-}" in
         --help|-h|--version|-V|--list-profiles|--diagnose|--unintegrate|\
         --uninstall-gnome-hotkey|--install-gnome-hotkey|--delete-profile|--delete-profile=*|\
-        --reset-screen-sharing)
+        --reset-screen-sharing|--reset-extra)
             echo >&2 'claude-desktop: Electron binary not found; continuing (this subcommand does not need it).'
             ;;
         *)
@@ -513,7 +513,8 @@ fi
 
 # ---------------------------------------------------------------------------
 # CLI subcommands: --install-gnome-hotkey / --uninstall-gnome-hotkey / --toggle /
-#                  --reload-theme / --diagnose / --reset-screen-sharing
+#                  --reload-theme / --diagnose / --reset-screen-sharing /
+#                  --reset-extra
 # ---------------------------------------------------------------------------
 # Early-exit subcommands intercepted BEFORE Electron is launched. These do
 # not bring up the app - they configure the environment or report diagnostics.
@@ -2314,6 +2315,188 @@ _reset_screen_sharing() {
     return "$rc"
 }
 
+# True when a userData dir of this profile holds a SingletonLock of a live
+# process. The lock is a symlink to "hostname-PID"; `kill -0` sends no signal.
+# $@ = further userData dirs to look in.
+_profile_running() {
+    local _lock _lock_pid
+    for _lock in "$config_dir" "${config_dir}-3p" \
+                 "${XDG_CONFIG_HOME:-$HOME/.config}/Claude-3p${profile_suffix}" "$@"; do
+        _lock="$_lock/SingletonLock"
+        if [[ -L "$_lock" ]]; then
+            _lock_pid="$(readlink "$_lock" 2>/dev/null)"; _lock_pid="${_lock_pid##*-}"
+            if [[ "$_lock_pid" =~ ^[0-9]+$ ]] && kill -0 "$_lock_pid" 2>/dev/null; then
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
+
+# --reset-extra: the terminal rescue for settings that make the window unusable
+# (a theme, custom CSS). In each userData dir of the profile (plain and -3p) it
+# moves claude-desktop-extra.json[c] into extra-backups/<UTC time>_terminal/ (a
+# name the app's own reset never prunes, __cdbEx_RESET_DIR_RE) and leaves
+# `{}` in their place. The file must exist afterwards: the app copies a legacy
+# claude-desktop-bin.json[c] to the new name whenever that name is missing
+# (__cdbCfgMigrate in add_feature_custom_themes.nim), which would bring old
+# settings back. So a legacy file without its new-name file gets a `{}` too,
+# and stays untouched.
+# The name is never missing in between, not even after `kill -9`: the new file
+# is prepared first, the old one is linked (or copied) into the backup folder,
+# and a rename replaces it. INT/TERM/HUP are ignored for those few steps.
+# A symlinked file: the link itself goes to the backup, its target is never
+# written. All or nothing: on any failure the files already replaced come back.
+_reset_extra() {
+    local d dir seen ext path legacy ts n i mode failed='' unrestored='' found target
+    local -a wanted=() dirs=() paths=() homes=() tmps=() baks=() swapped=() folders=() parents=()
+    # CLAUDE_USER_DATA_DIR pins userData upstream, without the -3p relocation.
+    if [[ -n "${CLAUDE_USER_DATA_DIR:-}" ]]; then
+        wanted=("$CLAUDE_USER_DATA_DIR")
+    else
+        wanted=("$config_dir" "${config_dir}-3p")
+    fi
+
+    # Everything is checked before the first write. One entry per REAL directory.
+    for d in "${wanted[@]}"; do
+        [[ -d "$d" ]] || continue
+        for seen in "${dirs[@]}"; do
+            [[ "$d" -ef "$seen" ]] && continue 2
+        done
+        if [[ ! -r "$d" || ! -w "$d" || ! -x "$d" ]]; then
+            echo >&2 "claude-desktop: --reset-extra failed: cannot read and write $d; nothing was changed"
+            return 1
+        fi
+        dirs+=("$d")
+    done
+    for d in "${!dirs[@]}"; do
+        for ext in json jsonc; do
+            path="${dirs[d]}/claude-desktop-extra.$ext"
+            legacy="${dirs[d]}/claude-desktop-bin.$ext"
+            if [[ -e "$path" && ! -L "$path" && ! -f "$path" ]]; then
+                echo >&2 "claude-desktop: --reset-extra failed: $path is not a file; nothing was changed"
+                return 1
+            fi
+            if [[ -e "$path" || -L "$path" || -e "$legacy" ]]; then
+                paths+=("$path"); homes+=("$d")
+            fi
+        done
+    done
+    if (( ${#paths[@]} == 0 )); then
+        echo "No Claude Desktop Extra settings stored in ${wanted[0]}${wanted[1]:+ or ${wanted[1]}}; nothing to reset."
+        return 0
+    fi
+
+    trap '' INT TERM HUP
+
+    # Prepare every new file and backup folder; no setting has changed yet.
+    ts="$(date -u +%Y-%m-%d_%H-%M-%S)_terminal"
+    for i in "${!paths[@]}"; do
+        path="${paths[i]}"; d="${homes[i]}"; dir="${dirs[d]}"
+        legacy="$dir/claude-desktop-bin.${path##*.}"
+        # The new file keeps the old mode, but is always writable by its owner.
+        mode=600
+        if [[ -e "$path" || -L "$path" ]]; then
+            [[ -L "$path" ]] || mode="$(stat -c %a -- "$path" 2>/dev/null)" || mode=600
+            if [[ -z "${folders[d]:-}" ]]; then
+                if [[ ! -d "$dir/extra-backups" ]]; then
+                    if ! mkdir -m 700 -- "$dir/extra-backups" 2>/dev/null; then
+                        failed="cannot create $dir/extra-backups"
+                        break
+                    fi
+                    parents+=("$dir/extra-backups")
+                fi
+                n=1; found="$dir/extra-backups/$ts"
+                while ! mkdir -m 700 -- "$found" 2>/dev/null; do
+                    if [[ ! -e "$found" && ! -L "$found" ]]; then
+                        failed="cannot create $found"
+                        break 2
+                    fi
+                    n=$((n + 1)); found="$dir/extra-backups/$ts-$n"
+                done
+                folders[d]="$found"
+            fi
+        elif [[ ! -L "$legacy" ]]; then
+            mode="$(stat -c %a -- "$legacy" 2>/dev/null)" || mode=600
+        fi
+        printf -v mode '%o' "$(( 8#$mode | 8#200 ))"
+        tmps[i]="$path.reset-tmp.$$"
+        if ! { ( umask 077; printf '{}\n' > "${tmps[i]}" ) && chmod -- "$mode" "${tmps[i]}"; } 2>/dev/null; then
+            failed="cannot write $path"
+            break
+        fi
+    done
+
+    if [[ -z "$failed" ]]; then
+        for i in "${!paths[@]}"; do
+            path="${paths[i]}"; d="${homes[i]}"
+            if [[ -e "$path" || -L "$path" ]]; then
+                baks[i]="${folders[d]}/${path##*/}"
+                if ! { ln -P -- "$path" "${baks[i]}" || cp -a -- "$path" "${baks[i]}"; } 2>/dev/null; then
+                    failed="cannot back up $path"
+                    break
+                fi
+            fi
+            if ! mv -f -- "${tmps[i]}" "$path" 2>/dev/null; then
+                failed="cannot replace $path"
+                break
+            fi
+            swapped[i]=1
+        done
+    fi
+
+    for i in "${!tmps[@]}"; do
+        rm -f -- "${tmps[i]}" 2>/dev/null || true
+    done
+
+    if [[ -n "$failed" ]]; then
+        for i in "${!paths[@]}"; do
+            path="${paths[i]}"
+            if [[ -z "${swapped[i]:-}" ]]; then
+                [[ -z "${baks[i]:-}" ]] || rm -f -- "${baks[i]}" 2>/dev/null || true
+            elif [[ -n "${baks[i]:-}" ]]; then
+                mv -f -- "${baks[i]}" "$path" 2>/dev/null || unrestored+=" ${baks[i]}"
+            else
+                rm -f -- "$path" 2>/dev/null || unrestored+=" $path"
+            fi
+        done
+        for d in "${folders[@]}" "${parents[@]}"; do
+            rmdir -- "$d" 2>/dev/null || true
+        done
+        trap - INT TERM HUP
+        if [[ -n "$unrestored" ]]; then
+            echo >&2 "claude-desktop: --reset-extra failed: $failed; could NOT restore:$unrestored"
+        else
+            echo >&2 "claude-desktop: --reset-extra failed: $failed; nothing was changed"
+        fi
+        return 1
+    fi
+    trap - INT TERM HUP
+
+    for d in "${!dirs[@]}"; do
+        if [[ -n "${folders[d]:-}" ]]; then
+            echo "Reset ${dirs[d]}: the old files are in ${folders[d]}"
+        elif [[ " ${homes[*]} " == *" $d "* ]]; then
+            echo "Reset ${dirs[d]}: wrote empty settings, so that the old claude-desktop-bin files are not copied back."
+        fi
+    done
+    for i in "${!paths[@]}"; do
+        if [[ -n "${baks[i]:-}" && -L "${baks[i]}" ]]; then
+            target="$(readlink -- "${baks[i]}")"
+            echo "${paths[i]} was a link to $target"
+            echo "  That file was not changed. Restoring the link brings the old settings back, so fix the file first:"
+            printf '  ln -sfn -- %q %q\n' "$target" "${paths[i]}"
+        fi
+    done
+    if (( ${#folders[@]} > 0 )); then
+        echo 'Own themes and model providers that were stored inside these files are in the backups.'
+    fi
+    if _profile_running ${CLAUDE_USER_DATA_DIR:+"$CLAUDE_USER_DATA_DIR"}; then
+        echo 'Restart Claude to finish.'
+    fi
+    return 0
+}
+
 # --diagnose: one bridge's `screens`, timed, with the monitors' sharing state
 # when the bridge knows it. Never opens a portal session on contract-1 bridges.
 _diag_bridge_screens() {
@@ -2697,7 +2880,7 @@ def read(path):
         return None
     try:
         text = re.sub(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*[\s\S]*?\*/', lambda m: m.group(1) or "", raw)
-        text = re.sub(r",(\s*[}\]])", r"\1", text)
+        text = re.sub(r'("(?:[^"\\]|\\.)*")|,(\s*[}\]])', lambda m: m.group(1) or m.group(2), text)
         data = parse(text) if text.strip() else {}
     except ValueError:
         return raw
@@ -2846,14 +3029,19 @@ _diag_bridges() {
 # `[[ -r && -w ]]` is access(2), so an ACL from the uaccess rule counts.
 # Sets _diag_tpm = ok | denied | absent.
 _diag_tpm_state() {
-    local dev="$1" om
+    local dev="$1" key="${2:-}" om
     _diag_tpm=''
     if [[ ! -e "$dev" ]]; then
         _diag_tpm=absent
         echo 'device key (TPM) = absent (no TPM 2.0 resource manager)'
     elif [[ -r "$dev" && -w "$dev" ]]; then
         _diag_tpm=ok
-        echo "device key (TPM) = ok ($dev rw)"
+        case "$key" in
+            owner)    echo "device key (TPM) = NOT USABLE ($dev rw, but the TPM has an owner password)" ;;
+            unusable) echo "device key (TPM) = NOT USABLE ($dev rw, but Claude could not use it)" ;;
+            unknown)  echo "device key (TPM) = unknown ($dev rw, but main.log no longer reaches back to Claude's start)" ;;
+            *)        echo "device key (TPM) = ok ($dev rw)" ;;
+        esac
     else
         _diag_tpm=denied
         om="$(stat -c '%U:%G %a' -- "$dev" 2>/dev/null || true)"
@@ -2929,7 +3117,11 @@ _diag_last_connect() {
     _diag_connect=''
     _diag_connect_reason=''
     if [[ -f "$log" && -r "$log" ]]; then
-        line="$(tail -c 524288 -- "$log" 2>/dev/null | grep -a 'connect frame sent: device_id ' | tail -n 1 || true)"
+        # The app drops a first line that is cut, so does this.
+        line="$(tail -c 524288 -- "$log" 2>/dev/null \
+            | if (( $(stat -c %s -- "$log" 2>/dev/null || echo 0) > 524288 )); then tail -n +2; else cat; fi \
+            | grep -a 'connect frame sent: device_id ' | tail -n 1 || true)"
+        line="${line%$'\r'}"
     else
         line=''
     fi
@@ -2947,12 +3139,115 @@ _diag_last_connect() {
     esac
 }
 
+# Start of the Claude that writes <main.log> now, in seconds since 1970, or nothing:
+# its userData holds a SingletonLock ("hostname-PID"). A log that ends before that
+# process started is not its log (the lock is a leftover, the PID somebody else's).
+_diag_log_owner_start() {
+    local log="$1" lock="${1%/logs/*}/SingletonLock" pid stat boot hz last
+    local -a f
+    [[ -L "$lock" ]] || return 0
+    pid="$(readlink "$lock" 2>/dev/null)"; pid="${pid##*-}"
+    [[ "$pid" =~ ^[0-9]+$ ]] && stat="$(cat "/proc/$pid/stat" 2>/dev/null)" || return 0
+    # The name in brackets may hold anything; starttime is field 22, state field 3.
+    read -r -a f <<< "${stat##*) }"
+    boot="$(sed -n 's/^btime //p' /proc/stat 2>/dev/null)"
+    hz="$(getconf CLK_TCK 2>/dev/null)" || hz=100
+    [[ "${f[19]:-}" =~ ^[0-9]+$ && "$boot" =~ ^[0-9]+$ && "$hz" =~ ^[1-9][0-9]*$ ]] || return 0
+    boot=$(( boot + f[19] / hz ))
+    last="$(tail -c 65536 -- "$log" 2>/dev/null | grep -aoE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}' | tail -n 1 || true)"
+    [[ -n "$last" ]] && last="$(date -d "$last" +%s 2>/dev/null)" || return 0
+    if (( last >= boot - 2 )); then echo "$boot"; fi
+}
+
+# Can the app use the TPM it can open? From its own lines in <main.log>, the
+# last run only, all of it: "[device-registry] hardware key read failed (no_tpm)
+# ..." is written once. The same decision as __cdbEx_cusKeyState in
+# js/extra_settings_main.js (both harnesses read
+# scripts/tests/fixtures/device-key-log.tsv). While Claude runs the run is
+# delimited as there, by the time its process started; else by its lines. The log
+# is rotated at 10 MiB (main.log -> main1.log -> ... -> main4.log): a run that
+# begins in an older file is read from there. Sets _diag_tpm_key = owner (it has an
+# owner password: TPM_RC 0x9a2 on CreatePrimary) | unusable | unknown (nothing about
+# it, and the start of the run is gone) | ''.
+_diag_key_state() {
+    local log="$1" line said key frame begun n up from='' till='' first re_f re_o='TPM2_CreatePrimary failed: TPM_RC 0[xX]0*9[aA]2([^0-9a-zA-Z_]|$)'
+    local re_t='^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}' LC_ALL=C
+    local -a files was_key was_frame was_begun
+    re_f='\[device-registry\] hardware key read (failed \(([a-z_]+)\)(.*)|works again)'
+    _diag_tpm_key=''
+    [[ -f "$log" && -r "$log" ]] || return 0
+    up="$(_diag_log_owner_start "$log")"
+    if [[ -n "$up" ]]; then
+        from="$(date -d "@$((up - 2))" '+%Y-%m-%d %H:%M:%S')"
+        till="$(date -d "@$((up + 58))" '+%Y-%m-%d %H:%M:%S')"
+    fi
+    files=("$log")
+    for n in 1 2 3 4 5; do
+        key='' frame='' begun='' was_key=() was_frame=() was_begun=()
+        if [[ -n "$from" ]]; then
+            first="$(grep -aoE -m1 "$re_t" -- "${files[0]}" 2>/dev/null || true)"
+            if [[ -n "$first" && "$first" < "$from" ]]; then begun=1; fi
+        fi
+        while IFS= read -r line; do
+            line="${line%$'\r'}"
+            if [[ -n "$from" ]]; then
+                [[ "$line" =~ $re_t && ! "$line" < "$from" ]] || continue
+                case "$line" in
+                    *'Starting app {'*)
+                        if [[ "${line:0:19}" < "$till" ]]; then begun=1; fi
+                        continue ;;
+                    *'Quit requested before '*) continue ;;
+                esac
+            fi
+            case "$line" in
+                *'Starting app {'*)
+                    was_key+=("$key") was_frame+=("$frame") was_begun+=("$begun")
+                    key='' frame='' begun=1 ;;
+                # That was a second start while the app runs (a click on its icon, a
+                # claude:// link): it quits, and the run goes on. Two can overlap.
+                *"Quit requested before 'ready'; not creating the main window"*)
+                    (( ${#was_begun[@]} > 0 )) || continue
+                    begun="${was_begun[-1]}"
+                    [[ "$frame" == keyed ]] || key="${key:-${was_key[-1]}}"
+                    frame="${frame:-${was_frame[-1]}}"
+                    unset 'was_key[-1]' 'was_frame[-1]' 'was_begun[-1]' ;;
+                *'connect frame sent: device_id keyless (row_pk_enclave)'*) frame=enclave ;;
+                *'connect frame sent: device_id keyed'*) key='' frame=keyed ;;
+                *'connect frame sent: device_id '*) frame=other ;;
+                *)
+                    if [[ "$line" =~ $re_f ]]; then
+                        key="${BASH_REMATCH[2]:-again}"
+                        said="${BASH_REMATCH[3]}"
+                        # No access when it tried, which says nothing about now.
+                        if [[ "$key" != no_tpm || "$said" =~ \(os\ error\ [0-9]+\) ]]; then
+                            key=other
+                        elif [[ "$said" =~ $re_o ]]; then
+                            key=owner
+                        fi
+                    fi ;;
+            esac
+        done < <(cat -- "${files[@]}" 2>/dev/null \
+            | grep -aE "Starting app \{|\[device-registry\] hardware key read (failed|works again)|connect frame sent: device_id |Quit requested before 'ready'; not creating" || true)
+        [[ -z "$begun" && "$n" -lt 5 && -r "${log%.log}$n.log" ]] || break
+        files=("${log%.log}$n.log" "${files[@]}")
+    done
+    case "$key" in
+        owner)  _diag_tpm_key=owner ;;
+        no_tpm) _diag_tpm_key=unusable ;;
+        '')
+            if [[ "$frame" == enclave ]]; then _diag_tpm_key=unusable
+            elif [[ -z "$begun" && "$frame" != keyed ]]; then _diag_tpm_key=unknown
+            fi ;;
+    esac
+}
+
 # The three device-key lines of --- Cloud Cowork device key --- and their Problems.
 # <tpm device> <rule link> <resources dir> <main.log>
 _diag_device_key() {
     local dev="$1" link="$2" res="$3" log="$4" helper fix
     helper="$res/linux-udev/cdb-tpm-access"
-    _diag_tpm_state "$dev"
+    _diag_key_state "$log"
+    _diag_tpm_state "$dev" "$_diag_tpm_key"
     _diag_tpm_rule "$link"
     _diag_last_connect "$log"
     fix="sudo $helper enable"
@@ -2964,7 +3259,11 @@ _diag_device_key() {
         fix="sudo install -m 0644 $res/linux-udev/70-claude-desktop-extra-tpm.rules $link && sudo udevadm control --reload && sudo udevadm trigger --action=change --subsystem-match=tpmrm"
     fi
     if [[ "$_diag_tpm" == denied ]]; then
-        _diag_problems+=("cloud Cowork and Dispatch get no Computer Use: the device key needs $dev - Settings -> Extra -> Cowork (Linux) -> Enable TPM access, or $fix; without logind: sudo usermod -aG tss \$USER and log in again")
+        _diag_problems+=("cloud Cowork and Dispatch get no Computer Use: the device key needs $dev - Settings -> Extra -> Cowork (Linux) -> Set up, or $fix; without logind: sudo usermod -aG tss \$USER and log in again")
+    elif [[ "$_diag_tpm" == ok && "$_diag_tpm_key" == owner ]]; then
+        _diag_problems+=("The TPM has an owner password, so Claude cannot create its device key: remove it (sudo tpm2_changeauth -c owner -p OLD_PASSWORD; ask whoever set it, other programs may use it), then restart Claude. It can stay if a suitable storage key is stored in the TPM at 0x81000001")
+    elif [[ "$_diag_tpm" == ok && "$_diag_tpm_key" == unusable ]]; then
+        _diag_problems+=("Claude can open the TPM but could not use it: restart Claude. If it stays, a possible cause is an owner password on the TPM (to remove it: sudo tpm2_changeauth -c owner -p OLD_PASSWORD, then restart Claude); otherwise attach this report to an issue")
     elif [[ "$_diag_tpm" == ok && "$_diag_connect" == keyless ]]; then
         case "$_diag_connect_reason" in
             row_pk_no_row)
@@ -4032,8 +4331,8 @@ _diagnose() {
     echo "helperBinaryPath = $([[ -x $_res_base/cowork-linux-helper ]] && echo "$_res_base/cowork-linux-helper" || echo MISSING)"
     echo "smolBinPath = $([[ -r $_res_base/smol-bin.$_arch.img ]] && echo "$_res_base/smol-bin.$_arch.img" || echo MISSING)"
     # kvm + vsock (app checks R_OK|W_OK)
-    echo "/dev/kvm = $([[ -r /dev/kvm && -w /dev/kvm ]] && echo ok || { [[ -e /dev/kvm ]] && echo 'NO PERMISSION (Settings -> Extra -> Cowork (Linux) -> Enable KVM access, or add your user to the kvm group and log in again)' || echo 'MISSING (enable virtualization in BIOS)'; })"
-    echo "/dev/vhost-vsock = $([[ -r /dev/vhost-vsock && -w /dev/vhost-vsock ]] && echo ok || { [[ -e /dev/vhost-vsock ]] && echo 'NO PERMISSION (Settings -> Extra -> Cowork (Linux) -> Enable KVM access)' || echo 'MISSING (sudo modprobe vhost_vsock)'; })"
+    echo "/dev/kvm = $([[ -r /dev/kvm && -w /dev/kvm ]] && echo ok || { [[ -e /dev/kvm ]] && echo 'NO PERMISSION (Settings -> Extra -> Cowork (Linux) -> Set up, or add your user to the kvm group and log in again)' || echo 'MISSING (enable virtualization in BIOS)'; })"
+    echo "/dev/vhost-vsock = $([[ -r /dev/vhost-vsock && -w /dev/vhost-vsock ]] && echo ok || { [[ -e /dev/vhost-vsock ]] && echo 'NO PERMISSION (Settings -> Extra -> Cowork (Linux) -> Set up)' || echo 'MISSING (sudo modprobe vhost_vsock)'; })"
     if [[ -n $_qemu_path && -n $_fw && -n $_vfs && -r /dev/kvm && -w /dev/kvm && -r /dev/vhost-vsock && -w /dev/vhost-vsock ]]; then
         echo "=> capability probe SHOULD pass (local Cowork VM supported)"
     else
@@ -4176,18 +4475,7 @@ sys.stdout.write(buf.decode("utf-8","replace"))' "$sock" "$cmd" 2>/dev/null)" ||
             esac
         fi
     fi
-    local _running="" _lock _lock_pid
-    for _lock in "$config_dir/SingletonLock" "${config_dir}-3p/SingletonLock" \
-                 "${XDG_CONFIG_HOME:-$HOME/.config}/Claude-3p${profile_suffix}/SingletonLock"; do
-        if [[ -L "$_lock" ]]; then
-            _lock_pid="$(readlink "$_lock" 2>/dev/null)"; _lock_pid="${_lock_pid##*-}"
-            if [[ "$_lock_pid" =~ ^[0-9]+$ ]] && kill -0 "$_lock_pid" 2>/dev/null; then
-                _running=1
-                break
-            fi
-        fi
-    done
-    if [[ -z "$_running" ]]; then
+    if ! _profile_running; then
         echo >&2 'Claude Desktop is not running'
         return 1
     fi
@@ -4230,6 +4518,14 @@ Options:
                             shows the screen-sharing dialog again. Use it when
                             Claude reports a monitor as not shared. The choice
                             is stored per user, so this resets every profile.
+  --reset-extra             Reset all Extra settings of this profile from the
+                            terminal, e.g. when a theme or custom CSS makes the
+                            window unusable. claude-desktop-extra.json and
+                            .jsonc (also in the -3p directory) move to
+                            extra-backups/<UTC time>/ in the same directory and
+                            are replaced by an empty {}.
+                            Own themes and model providers stored inside those
+                            files are in the backups. Then restart Claude.
   --profile=NAME            Launch (or target subcommand at) a named profile.
                             Each profile has its own login, logs, and Claude
                             Code config. Can also be selected by invoking via
@@ -4411,6 +4707,14 @@ HELP
         # Ends only the bridges' session daemons, never a running app: its
         # executor starts a fresh session on the next Computer Use action.
         _reset_screen_sharing
+        exit $?
+        ;;
+    --reset-extra)
+        if (( $# > 1 )); then
+            echo >&2 "claude-desktop: --reset-extra takes no further arguments (got '$2')"
+            exit 2
+        fi
+        _reset_extra
         exit $?
         ;;
     --diagnose)

@@ -4,7 +4,7 @@
 # Opt-in (default OFF): forward comments that arrive on a MERGED Auto-fix PR
 # into its Code session as quoted informational notices (js/autofix_post_merge.js).
 # Shares the switch of add_feature_autofix_merge_ready.nim: Settings -> Extra ->
-# Community Features -> "Auto-fix notices: ready to merge, comments after merge"
+# Community -> "Auto-fix notices: ready to merge, comments after merge"
 # (key `autoFixMergeReady`, read live through
 # globalThis.__cdbAutoFixMergeReadyEnabled(), defined by js/extra_settings_main.js).
 #

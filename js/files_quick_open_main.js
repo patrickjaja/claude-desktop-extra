@@ -81,7 +81,7 @@
   function stripComments(s) {
     return String(s)
       .replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, q) { return q ? q : ""; })
-      .replace(/,(\s*[}\]])/g, "$1");
+      .replace(/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g, function (m, q, close) { return q ? q : close; });
   }
   // LENIENT reader for the read-only paths (pref lookup / lock detection): any
   // problem - missing file, unparseable JSON, wrong shape - is reported the
@@ -114,6 +114,59 @@
     return { value: PREF_DEFAULT, source: "default" };
   }
 
+  // The file to write for p: a symlinked settings file (dotfiles, a Nix store)
+  // is written through and stays a link. Throws when that target cannot be written.
+  // realpathSync.native resolves as the kernel does, "dir-link/.." included.
+  function writeTarget(p) {
+    var st;
+    try { st = _fs.lstatSync(p); } catch (e) { if (e.code === "ENOENT") return p; throw e; }
+    if (!st.isSymbolicLink()) return p;
+    var real;
+    try { real = _fs.realpathSync.native(p); }
+    catch (e2) {
+      if (e2.code !== "ENOENT") throw e2;
+      // Dangling: joined without normalising, and the parent must resolve.
+      var to = _fs.readlinkSync(p);
+      if (!_path.isAbsolute(to)) to = _path.dirname(p) + "/" + to;
+      return writeTarget(_fs.realpathSync.native(_path.dirname(to)) + "/" + _path.basename(to));
+    }
+    _fs.accessSync(real, _fs.constants.W_OK);
+    return real;
+  }
+  // Atomic, keeping the file's permission bits: a private file stays private.
+  // Throws, with no temp file left.
+  function writeKeeping(p, text) {
+    var real = writeTarget(p), mode = null;
+    try { mode = _fs.statSync(real).mode & 511; } catch (e) { if (e.code !== "ENOENT") mode = 384; }
+    // A .cdb-bak of an earlier version can be wider than the file: narrow it.
+    if (mode !== null) [p, real].forEach(function (f) {
+      try {
+        var has = _fs.statSync(f + ".cdb-bak").mode & 511;
+        if (has & ~mode) _fs.chmodSync(f + ".cdb-bak", has & mode);
+      } catch (e) {}
+    });
+    var tmp = real + ".cdb-tmp";
+    // A leftover keeps its mode and may be a link: always a new file.
+    try { _fs.unlinkSync(tmp); } catch (e) {}
+    try {
+      _fs.writeFileSync(tmp, text, { encoding: "utf8", flag: "wx", mode: mode === null ? 438 : 384 });
+      if (mode !== null) _fs.chmodSync(tmp, mode);
+      _fs.renameSync(tmp, real);
+    } catch (e2) {
+      try { _fs.unlinkSync(tmp); } catch (e3) {}
+      throw e2;
+    }
+  }
+  // The one-time copy sits next to the real file and is never wider than it.
+  function keepOriginal(p, raw) {
+    try {
+      var real = p, mode = 384;
+      try { real = _fs.realpathSync.native(p); } catch (e) {}
+      try { mode = _fs.statSync(real).mode & 511; } catch (e) {}
+      _fs.writeFileSync(real + ".cdb-bak", raw, { flag: "wx", mode: mode });
+      _fs.chmodSync(real + ".cdb-bak", mode);
+    } catch (e2) {}
+  }
   // Writes ONLY the .json (the .jsonc is never created or rewritten here), tmp +
   // rename so a crash cannot leave half a file, and every other key survives.
   //
@@ -144,7 +197,7 @@
       }
       if (stripped !== raw) {
         // Rewriting as plain JSON drops comments - keep the original once.
-        try { _fs.writeFileSync(p + ".cdb-bak", raw, { flag: "wx" }); } catch (e3) {}
+        keepOriginal(p, raw);
       }
     }
     // The default is FALSE, so "off" is the ABSENCE of the key: a fresh install
@@ -152,12 +205,9 @@
     // an explicit opt-in ever writes anything.
     if (value === PREF_DEFAULT) delete cfg[PREF_KEY];
     else cfg[PREF_KEY] = value;
-    var tmp = p + ".cdb-tmp";
     try {
-      _fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", "utf8");
-      _fs.renameSync(tmp, p);
+      writeKeeping(p, JSON.stringify(cfg, null, 2) + "\n");
     } catch (e4) {
-      try { _fs.unlinkSync(tmp); } catch (e5) {}
       return { ok: false, error: "cannot write " + p + ": " + ((e4 && e4.message) || String(e4)) };
     }
     return { ok: true, path: p };

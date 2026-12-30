@@ -19,6 +19,7 @@
 import {
   installEngine, mkWc, pushedSpec, lastSpinnerPayload, settle, readJson, reporter, runSuite,
 } from "../lib/theme-engine-harness.mjs";
+import { checkSettingsWriter } from "../lib/settings-writer.mjs";
 
 const KEYFRAMES = ["cdbSpin", "cdbBounce", "cdbPulse", "cdbFlipA", "cdbFlipB"];
 
@@ -406,6 +407,13 @@ await runSuite(async () => {
   await settle();
   r.ok(T.effectiveBackdrop() === null && JSON.stringify(pushedSpec(wc)).includes("M71.0 13.6"),
      "applying ink-seal pushes its enso spinner with no forced backdrop");
+
+  r.section("the theme file keeps its mode and stays a symlink (lib/settings-writer.mjs)");
+  await checkSettingsWriter({ label: "theme file", file: "claude-desktop-extra.jsonc", backup: false,
+    ok: (c, n) => r.ok(c, n), fresh: () => {
+      const engine = installEngine();
+      return { dir: engine.userData, write: () => engine.themes.apply("ink-seal") };
+    } });
 
   r.done();
 });

@@ -32,7 +32,7 @@
 # off the event is left untouched.
 #
 # The shortcut can be switched off with `"themePicker": false` in
-# claude-desktop-extra.jsonc/.json (Settings -> Extra -> Community Features
+# claude-desktop-extra.jsonc/.json (Settings -> Extra -> Community
 # writes it). The key is read from the config file on every press, so the switch
 # needs no restart; absent means enabled. That read is deliberately self-contained
 # -- the picker must keep working in a build without the Extra settings patch.
@@ -88,7 +88,7 @@ var __cdbPk_win=null;
 // strings are matched FIRST and passed through, or a "//" inside a string value
 // truncates the file.
 var __cdbPk_JSONC="claude-desktop-extra.jsonc",__cdbPk_JSON="claude-desktop-extra.json";
-function __cdbPk_strip(s){return String(s).replace(/("(?:[^"\\]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n\r]*/g,function(m,str){return str?str:""}).replace(/,(\s*[}\]])/g,"$1")}
+function __cdbPk_strip(s){return String(s).replace(/("(?:[^"\\]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n\r]*/g,function(m,str){return str?str:""}).replace(/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g,function(m,q,close){return q?q:close})}
 function __cdbPk_key(file){try{var c=JSON.parse(__cdbPk_strip(_fs.readFileSync(file,"utf8"))||"{}");if(c&&typeof c==="object"&&!Array.isArray(c))return c.themePicker}catch(e){}return undefined}
 // Read on every press rather than cached: the settings page writes the file
 // directly, and a chord is rare enough that two stats cost nothing. The .jsonc is
@@ -189,6 +189,9 @@ if(!input||input.type!=="keyDown")return;
 if(!input.control||!input.shift||input.alt||input.meta)return;
 if(!input.key||input.key.toLowerCase()!=="t")return;
 if(__cdbPk_isPicker(wc))return;
+// Custom Shortcuts records a key: the chord is for its field.
+var rec=globalThis.__cdbCustomShortcuts;
+if(rec&&typeof rec.isRecording==="function"&&rec.isRecording())return;
 if(!__cdbPk_enabled())return;_e.preventDefault();
 __cdbPk_open();
 }catch(e){}

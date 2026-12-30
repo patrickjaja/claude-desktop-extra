@@ -322,8 +322,6 @@ section("[6] every webContents keeps its own sheet");
      "the sheen holds most of the cycle and sweeps once");
   ok(/prefers-reduced-motion: reduce\) \{\s*\.cdbx-sec-h,/.test(css),
      "reduced motion stops the sheen, accent and bar stay");
-  ok(/\.cdbx-sec-h\.cdbx-grouphdr-sub::before \{[^}]*opacity: 0\.55/.test(css),
-     "the Pull requests subheadline is quieter");
   ok(/\.cdbx-sec-h:hover,\s*\.cdbx-sec-h\.cdbx-sheen-play \{[^}]*animation: cdbx-sheen-now 1\.2s/.test(css) && /@keyframes cdbx-sheen-now/.test(css),
      "hover and the click class play the quick sweep at once");
   ok(/prefers-reduced-motion: reduce\) \{\s*\.cdbx-sec-h,\s*\.cdbx-sec-h:hover,\s*\.cdbx-sec-h\.cdbx-sheen-play \{ animation: none/.test(css),
@@ -332,6 +330,24 @@ section("[6] every webContents keeps its own sheet");
      "the effect is not tied to the Community-only class and leaves the nav headline alone");
   ok(/\.cdbx-sec-n \{[^}]*-webkit-text-fill-color: var\(--cdbx-hdr[^}]*\}/.test(css) && !/\.cdbx-sec-n \{[^}]*transparent;/.test(css.replace(/color-mix[^;]*;/g, "")),
      "the count badge restores a solid fill instead of inheriting the transparent one");
+
+  // The page frame: pages that do not use it must keep their look, so a rule in
+  // its part of the sheet that names a class from further up hangs on .cdbx-frame
+  // or on a part only the frame draws.
+  const at = css.indexOf("/* --- the page frame");
+  const rules = (t) => t.replaceAll(":is(.cdbx-frame, #cdbx)", ".cdbx-frame").replace(/:is\([^)]*\)/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{/g, "").split("}")
+    .filter((r) => r.includes("{")).flatMap((r) => r.slice(0, r.indexOf("{")).split(",")).map((x) => x.trim()).filter(Boolean);
+  const names = (x) => x.match(/\.cdbx-[\w-]+/g) || [];
+  const frame = at < 0 ? [] : rules(css.slice(at));
+  const known = new Set(rules(css.slice(0, Math.max(at, 0))).flatMap(names));
+  const loose = frame.filter((x) => names(x).length > 0 && names(x).every((n) => known.has(n)));
+  ok(frame.length > 60 && !loose.length, "the frame's rules hang on the frame's own classes", loose.join(" | ") || frame.length + " selectors");
+  ok(/\.cdbx-frame :focus-visible \{[^}]*outline: 2px solid/.test(css), "every control on a frame page shows its focus");
+  ok(/:is\(\.cdbx-frame, #cdbx\) :is\(\.cdbx-search, \.cdbx-input, \.cdbx-area\) \{[^}]*background:[^;}]*!important;[^}]*border:[^;}]*!important/.test(css),
+     "text fields outweigh the theme rule that makes every input transparent");
+  ok(/prefers-reduced-motion: reduce\) \{\s*\.cdbx-more::after,[^}]*\.cdbx-switch::after \{ transition: none/.test(css), "reduced motion stops the frame's transitions");
+  const fixed = at < 0 ? [] : (css.slice(at).match(/#[0-9a-f]{3,8}\b/gi) || []).filter((c) => !/^#(e0a030|fff)$/i.test(c));
+  ok(at >= 0 && !fixed.length, "no color of its own besides the shared amber and the white knob on the accent", fixed.join(" "));
 }
 
 console.log("\n" + (fail ? `${pass} passed, ${fail} FAILED` : `ALL ${pass} CHECKS PASSED`));

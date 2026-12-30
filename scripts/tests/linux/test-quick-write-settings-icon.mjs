@@ -62,7 +62,7 @@ function rig({ qw, platform = "linux", url = "https://claude.ai/settings/desktop
   };
   const sb = {
     require: (m) => (m === "electron" ? electron : nodeRequire(m)),
-    process: { platform, env: { HOME: home || dir, ...(desktop && { XDG_CURRENT_DESKTOP: desktop }), ...env }, pid: process.pid, getuid: () => 1000, versions: gb ? { ...process.versions, electron: "45.0.0" } : process.versions, once: () => {}, on: () => {}, resourcesPath: dir },
+    process: { platform, env: { HOME: home || dir, ...(desktop && { XDG_CURRENT_DESKTOP: desktop }), ...env }, pid: process.pid, uptime: () => process.uptime(), getuid: () => 1000, versions: gb ? { ...process.versions, electron: "45.0.0" } : process.versions, once: () => {}, on: () => {}, resourcesPath: dir },
     console: { log() {}, warn() {}, error() {} }, setTimeout: (fn, ms) => { waits.push(ms); return setTimeout(fn, ms); }, clearTimeout, setImmediate, Buffer, URL,
   };
   sb.globalThis = sb;

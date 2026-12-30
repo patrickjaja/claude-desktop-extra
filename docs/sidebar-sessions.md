@@ -1,6 +1,6 @@
 # Sessions in the sidebar
 
-Opt-in Community feature: Settings -> Extra -> Community Features -> Code -> **Sessions in the sidebar** (off by default, applies live). It adds a **Sessions** row right after **Search** in the Chat and Code tab sidebars (and is manageable in **Edit sidebar** / **More**). The row opens upstream's own full list with **Active** and **Archived** tabs (`/recents` on Chat, `/epitaxy/sessions` or `/code/sessions` on Code).
+Opt-in Community feature: Settings -> Extra -> Community -> Code -> **Sessions in the sidebar** (off by default, applies live). It adds a **Sessions** row right after **Search** in the Chat and Code tab sidebars (and is manageable in **Edit sidebar** / **More**). The row opens upstream's own full list with **Active** and **Archived** tabs (`/recents` on Chat, `/epitaxy/sessions` or `/code/sessions` on Code).
 
 Patch: [`add_feature_sidebar_sessions.nim`](../patches/community/add_feature_sidebar_sessions.nim). Anchors: [baseline/SIDEBAR_SESSIONS_ANCHORS.md](../baseline/SIDEBAR_SESSIONS_ANCHORS.md).
 

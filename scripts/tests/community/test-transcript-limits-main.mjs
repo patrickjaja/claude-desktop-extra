@@ -14,6 +14,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import Module from "node:module";
+import { checkSettingsWriter } from "../lib/settings-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const MIB = 1048576;
@@ -430,6 +431,12 @@ for (const [label, heap] of [["getHeapStatistics() throws", "throw"], ["heap_siz
      "an app://localhost subframe is rejected");
   rmSync(dir, { recursive: true, force: true });
 }
+
+// --- the settings file keeps its mode and stays a symlink (lib/settings-writer.mjs)
+await checkSettingsWriter({ label: "settings file", ok, fresh: () => {
+  const dir = mkdtempSync(join(tmpdir(), "cdb-tlimits-sw-"));
+  return { dir, write: () => load(dir).handlers["cdb-tlimits:pref-set"](okEv, true) };
+} });
 
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

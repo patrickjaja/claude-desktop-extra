@@ -383,12 +383,12 @@ await test("settings: bridge methods and the Community page row", async () => {
   api.autoFixMergeReadyRead(); api.autoFixMergeReadySet("yes"); api.autoFixMergeReadySet(true);
   assert.deepEqual(calls, [["cdb-autofix-merge-ready:read"], ["cdb-autofix-merge-ready:set", false], ["cdb-autofix-merge-ready:set", true]]);
   const page = readFileSync(join(ROOT, "js/extra_settings_page.js"), "utf8");
-  const row = /function renderAutoFixMergeReadyRow\(panel\) \{[\s\S]*?\n {2}\}\n/.exec(page);
+  const row = /function renderAutoFixMergeReadyRow\(sec\) \{[\s\S]*?\n {2}\}\n/.exec(page);
   assert.ok(row);
   assert.match(row[0], /title: "Auto-fix notices: ready to merge, comments after merge"/);
-  assert.match(row[0], /passes on new comments after it merges/); assert.match(row[0], /7 days/); assert.match(row[0], /never merges/);
+  assert.match(row[0], /gets comments afterwards/); assert.match(row[0], /7 days/); assert.match(row[0], /never merges/);
   assert.match(row[0], /read: "autoFixMergeReadyRead",\s*write: "autoFixMergeReadySet"/);
-  assert.match(row[0], /one GitHub read per Auto-fix PR/); assert.match(row[0], /one model turn per notice/); assert.match(row[0], /Applies live/);
+  assert.match(row[0], /each watched pull request costs one GitHub read/); assert.match(row[0], /each notice uses one model turn/);
   assert.equal(row[0].includes(String.fromCharCode(0x2014)), false);
   assert.match(page, /var FEATURE_GROUPS = [\s\S]*?renderAutoFixMergeReadyRow/);
 });

@@ -84,8 +84,11 @@
               TPM, including clearing it (destroys TPM-sealed keys such as
               LUKS/systemd-cryptenroll or BitLocker keys), triggering its
               dictionary-attack lockout, or setting its owner or lockout
-              password. If the TPM's lockout or owner authorization is empty,
-              set one first (tpm2_changeauth -c lockout, -c owner).
+              password. To stop other programs from clearing the TPM, set a
+              lockout password and keep it safe:
+              sudo tpm2_changeauth -c lockout YOUR_PASSWORD. Do not set an owner
+              password for this: it does not prevent clearing, and Claude's
+              device key can stop working after the next start.
             '';
           };
           options.programs.claude-desktop-extra.kvmAccess.enable = lib.mkOption {

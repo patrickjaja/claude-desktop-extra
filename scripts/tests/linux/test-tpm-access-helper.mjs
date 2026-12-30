@@ -12,9 +12,11 @@
  * (measured on Arch, systemd, 2026-11-06: TAGS=:uaccess:seat:systemd:,
  * CURRENT_TAGS=:systemd:, user ACL still there after relogin). So disable
  * clears the node's extended ACL with setfacl -b - but only when CURRENT_TAGS
- * shows no rule still grants uaccess. What can break a user here:
+ * shows no rule still grants uaccess (udevadm prints no such line when the
+ * device has no current tag). What can break a user here:
  *   - an ACL cleared that another rule grants (a working setup broken);
- *   - disable reported done while the ACL stays (the app stays keyed);
+ *   - disable reported done while the ACL stays (the app stays keyed), or a
+ *     change reported when there was nothing left to clear;
  *   - the link removed and then the run failing for a missing setfacl;
  *   - anything but tpmrm char devices touched.
  *
@@ -32,6 +34,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import net from "node:net";
+import { aclStubs, aclSection } from "../fixtures/udevadm-acl.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const UDEV = join(ROOT, "packaging", "udev");
@@ -74,11 +77,8 @@ for (const d of [PKG_DIR, P.RULES_DIR, P.DEV_DIR, dirname(P.UDEV_CONTROL), STUBS
 
 const stub = (name, body) => { const f = join(STUBS, name); writeFileSync(f, "#!/bin/sh\n" + body); chmodSync(f, 0o755); };
 stub("id", 'printf \'%s\\n\' "${FAKE_UID-0}"\n');
-stub("udevadm", 'printf \'udevadm %s\\n\' "$*" >> "$FAKE_LOG"\n' +
-  'if [ "$1" = info ]; then echo TAGS=:seat:systemd:uaccess:; c=${FAKE_CURRENT_TAGS-:systemd:}; [ "$c" = none ] || echo "CURRENT_TAGS=$c"; fi\n' +
-  'exit "${FAKE_UDEVADM_RC-0}"\n');
-const SETFACL_STUB = 'printf \'setfacl %s\\n\' "$*" >> "$FAKE_LOG"\nexit "${FAKE_SETFACL_RC-0}"\n';
-stub("setfacl", SETFACL_STUB);
+// udevadm, getfacl and setfacl answer from files (../fixtures/udevadm-acl.mjs).
+const S = aclStubs(STUBS, join(base, "acl"), LOG);
 stub("stat", [
   'if [ "$1" = -c ] && [ "$2" = "%u %a" ]; then',
   '  [ -e "$4" ] || exit 1',
@@ -126,8 +126,6 @@ const target = (p) => { try { return lstatSync(p).isSymbolicLink() ? readlinkSyn
 const T0 = join(P.DEV_DIR, "tpmrm0");
 const T1 = join(P.DEV_DIR, "tpmrm1");
 const APPLY = "udevadm control --reload\nudevadm trigger --action=change --subsystem-match=tpmrm\nudevadm settle --timeout=10\n";
-const info = (n) => "udevadm info --query=property --name=" + n + "\n";
-const setf = (n) => "setfacl -b -- " + n + "\n";
 
 section("enable is unchanged: link, reload, trigger tpmrm, no ACL step");
 {
@@ -138,46 +136,33 @@ section("enable is unchanged: link, reload, trigger tpmrm, no ACL step");
   ok(r.status === 0 && r.stdout === "cdb-tpm-access: already enabled\n" && r.log === APPLY, "already enabled", J(r));
 }
 
-section("disable clears the tpmrm ACL when no rule still grants uaccess");
+section("disable clears the ACL of each tpmrm node unless another rule still grants uaccess");
 {
-  let r = run(["disable"]);
-  ok(r.status === 0 && r.stdout === "cdb-tpm-access: disabled (acl cleared: " + T0 + ")\n" && target(LINK) === null &&
-    r.log === APPLY + info(T0) + setf(T0), "link removed, reload + trigger, then CURRENT_TAGS checked and setfacl -b", J(r));
-  run(["enable"]);
-  r = run(["disable"], { FAKE_CURRENT_TAGS: ":seat:systemd:uaccess:" });
-  ok(r.status === 0 && r.stdout === "cdb-tpm-access: disabled (acl kept, another udev rule grants it: " + T0 + ")\n" && r.log === APPLY + info(T0),
-    "another rule still tags uaccess: ACL kept, no setfacl", J(r));
-  r = run(["disable"], { FAKE_CURRENT_TAGS: "none" });
-  ok(r.status === 0 && r.stdout === "cdb-tpm-access: already disabled (acl kept, udev reports no CURRENT_TAGS: " + T0 + ")\n" && r.log === APPLY + info(T0),
-    "udev without CURRENT_TAGS: ACL kept, said so", J(r));
-  r = run(["disable"]);
-  ok(r.status === 0 && r.stdout === "cdb-tpm-access: already disabled (acl cleared: " + T0 + ")\n" && r.log === APPLY + info(T0) + setf(T0),
-    "already disabled still clears an ACL left by an earlier disable", J(r));
-  // Two nodes; a non-device tpmrm entry and tpm0 are never touched.
   symlinkSync("/dev/null", T1);
-  writeFileSync(join(P.DEV_DIR, "tpmrm9"), "");
-  symlinkSync("/dev/null", join(P.DEV_DIR, "tpm0"));
-  r = run(["disable"]);
-  ok(r.status === 0 && r.stdout === "cdb-tpm-access: already disabled (acl cleared: " + T0 + "; acl cleared: " + T1 + ")\n" &&
-    r.log === APPLY + info(T0) + setf(T0) + info(T1) + setf(T1), "each tpmrm char device, nothing else (not tpm0, not a regular file)", J(r));
-  rmSync(T1); rmSync(join(P.DEV_DIR, "tpmrm9")); rmSync(join(P.DEV_DIR, "tpm0"));
-  run(["enable"]);
-  r = run(["disable"], { FAKE_SETFACL_RC: "1" });
-  ok(r.status === 4 && r.stdout === "" && /^cdb-tpm-access: disabled, but setfacl -b .*tpmrm0 failed \(the ACL stays until reboot\)$/m.test(r.stderr),
-    "setfacl fails: exit 4, says so", J(r));
+  const h = { me: "cdb-tpm-access", a: T0, b: T1, S, run, install: (t) => writeFileSync(FHELPER, t) };
+  aclSection(h, fake, ok);
+  // A non-device tpmrm entry and tpm0 are never touched.
+  rmSync(T1); writeFileSync(T1, "");
+  const T = join(P.DEV_DIR, "tpm0");
+  symlinkSync("/dev/null", T);
+  S.acl(T0, T1, T);
+  const r = run(["disable"]);
+  ok(r.status === 0 && r.stdout === "cdb-tpm-access: already disabled (acl cleared: " + T0 + ")\n" && S.hasAcl(T1) && S.hasAcl(T) &&
+    r.log.startsWith(APPLY + "udevadm info --query=property --name=" + T0 + "\n"), "each tpmrm char device after the apply step, nothing else (not tpm0, not a regular file)", J(r));
+  rmSync(T1); rmSync(T); S.noAcl(T1, T);
 }
 
 section("no setfacl: refused before the link changes; fine when there is no tpmrm node");
 {
   run(["enable"]);
-  rmSync(join(STUBS, "setfacl"));
+  S.remove("setfacl");
   let r = run(["disable"]);
   ok(r.status === 4 && r.stdout === "" && /missing tool: setfacl \(install the acl package\); nothing changed/.test(r.stderr) &&
     target(LINK) === SRC && r.log === "", "node present, no setfacl: exit 4, link kept, no tool run", J(r));
   rmSync(T0);
   r = run(["disable"]);
   ok(r.status === 0 && r.stdout === "cdb-tpm-access: disabled\n" && target(LINK) === null && r.log === APPLY, "no tpmrm node: disabled without an ACL step", J(r));
-  stub("setfacl", SETFACL_STUB);
+  S.setfacl();
 }
 
 section("refusals still come first");
@@ -193,6 +178,10 @@ section("refusals still come first");
   rmSync(LINK); symlinkSync("/etc/elsewhere.rules", LINK);
   r = run(["disable"]);
   ok(r.status === 4 && target(LINK) === "/etc/elsewhere.rules" && r.log === "", "foreign link: exit 4, no ACL touched", J(r));
+  rmSync(LINK); symlinkSync("/etc/x\n\x1b[2Jcdb-tpm-access: enabled\r\x7f.rules", LINK);
+  r = run(["disable"]);
+  ok(r.status === 4 && r.stdout === "" && r.stderr === "cdb-tpm-access: left alone: " + LINK + " is a symlink to /etc/x??[2Jcdb-tpm-access: enabled??.rules, not managed by claude-desktop-extra\n",
+    "control characters in a foreign target: one line, printed as ?", J(r));
   rmSync(LINK);
   await new Promise((res) => server.close(res));
   rmSync(P.UDEV_CONTROL, { force: true });

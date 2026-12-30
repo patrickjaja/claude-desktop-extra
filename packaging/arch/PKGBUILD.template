@@ -86,7 +86,7 @@ package() {
 
     # Files that upstream's own package copies out of resources/ when it is
     # installed: the GNOME Shell search provider, the MIME types, and the polkit
-    # actions of the opt-in TPM and KVM access helpers.
+    # actions of the opt-in TPM, KVM and combined Cowork access helpers.
     install -pDm644 "$_res/gnome-search-provider/com.anthropic.Claude.search-provider.ini" \
         -t "$pkgdir/usr/share/gnome-shell/search-providers"
     install -pDm644 "$_res/gnome-search-provider/com.anthropic.Claude.SearchProvider.service" \
@@ -94,6 +94,7 @@ package() {
     install -pDm644 "$_res/linux-mime/com.anthropic.Claude.xml" -t "$pkgdir/usr/share/mime/packages"
     install -pDm644 "$_res/linux-udev/io.github.patrickjaja.claude-desktop-extra.tpm-access.policy" \
         "$_res/linux-udev/io.github.patrickjaja.claude-desktop-extra.kvm-access.policy" \
+        "$_res/linux-udev/io.github.patrickjaja.claude-desktop-extra.cowork-access.policy" \
         -t "$pkgdir/usr/share/polkit-1/actions"
 
     install -Dm644 copyright "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

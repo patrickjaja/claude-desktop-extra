@@ -99,7 +99,7 @@ Cowork runs on the `.deb`'s bundled native VM backend (cowork-linux-helper + vir
 grep -a 'Using Claude VM spawn\|Spawn succeeded\|vmStarted\|disallowedTools\|virtualization_not_available' \
   "$CFG"/logs/cowork_vm_node.log 2>/dev/null | tail -20
 ```
-If the local Cowork VM won't start, confirm the host has `/dev/kvm` + `/dev/vhost-vsock` (the backend hard-requires both; Settings -> Extra -> Cowork (Linux) -> Enable KVM access grants them). If a cloud Cowork task has no computer tools, check the device key (TPM access) instead; `claude-desktop --diagnose` has a section for each.
+If the local Cowork VM won't start, confirm the host has `/dev/kvm` + `/dev/vhost-vsock` (the backend hard-requires both; Settings -> Extra -> Cowork (Linux) -> Set up grants them). If a cloud Cowork task has no computer tools, check the device key (TPM access) instead; `claude-desktop --diagnose` has a section for each.
 
 ## 4. Ask the user for what you can't collect
 Based on "$ARGUMENTS", use `AskUserQuestion` to request anything missing - only ask for what the task actually needs. Examples to consider:

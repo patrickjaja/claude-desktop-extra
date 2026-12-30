@@ -1,6 +1,6 @@
 /* __CDB_DEV_TOOLS_TOGGLE__
  * Main-process half of patches/community/add_feature_dev_tools_toggle.nim:
- * the Settings -> Extra -> Community Features switch "Developer tools".
+ * the Settings -> Extra -> Community switch "Developer tools".
  *
  * Upstream keeps its own opt-in for DevTools in <userData>/developer_settings.json
  * ({"allowDevTools": true}): Ctrl+Alt+I and the "Toggle Dev Tools" menu entry

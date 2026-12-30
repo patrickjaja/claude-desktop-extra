@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import vm from "node:vm";
 import Module from "node:module";
+import { checkSettingsWriter } from "../lib/settings-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 // A short, fixed temp root: under a long $TMPDIR the sockets these tests
@@ -692,7 +693,27 @@ const SLOTS_CFG = (dir) => {
   const r3 = load(p3);
   await settle();
   ok(/third-party mode/.test(r3.api.routingState().reason) && r3.sandbox.__gws.length === 0, "3P mode (userData Claude-3p): not ok, not started");
+  await r3.h["cdb-cm:pref-set"](okSenderEv, false);
+  const off3 = [await r3.h["cdb-cm:pref-read"](okSenderEv), await r3.h["cdb-cm:config-read"](okSenderEv)];
+  ok(off3.every((x) => x.enabled === false && JSON.stringify(x.blocked) === '{"kind":"3p"}'), "  both page reads say so while the switch is off: " + JSON.stringify(off3[0].blocked));
   rmSync(dir, { recursive: true, force: true });
+  // What it found names the user's gateway and home folder: to the page only when the switch is on.
+  for (const [kind, env, seed] of [["env", { ANTHROPIC_BASE_URL: "https://gw.secret.example/x" }], ["settings", {}, { env: { ANTHROPIC_BASE_URL: "https://gw.secret.example/x" } }]]) {
+    const ud = mkdtempSync(join(TMP, "cdb-cm-main-")), conf = join(ud, "claude-conf");
+    writeFileSync(join(ud, "claude-desktop-extra.jsonc"), PROVIDERS);
+    switchOn(ud);
+    mkdirSync(conf);
+    if (seed) writeFileSync(join(conf, "settings.json"), JSON.stringify(seed));
+    const rs = load(ud, Object.assign({ CLAUDE_CONFIG_DIR: conf }, env));
+    await settle();
+    const reads = async () => JSON.stringify([await rs.h["cdb-cm:pref-read"](okSenderEv), await rs.h["cdb-cm:config-read"](okSenderEv)].map((x) => Object.assign({}, x, { paths: null })));
+    const on = await reads();
+    await rs.h["cdb-cm:pref-set"](okSenderEv, false);
+    const off = await reads();
+    ok(off.split(`"blocked":{"kind":"${kind}"}`).length === 3 && !off.includes("gw.secret") && !off.includes(conf), "  " + kind + ": the kind only while the switch is off");
+    ok(on.includes("https://gw.secret.example") && !on.includes("gw.secret.example/x"), "  " + kind + ": the reason with it while it is on, as before");
+    rmSync(ud, { recursive: true, force: true });
+  }
   rmSync(dirname(p3), { recursive: true, force: true });
 }
 {
@@ -3499,6 +3520,12 @@ async function settle() { await new Promise((r) => setTimeout(r, 10)); }
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+// --- the settings file keeps its mode and stays a symlink (lib/settings-writer.mjs)
+await checkSettingsWriter({ label: "settings file", ok, fresh: () => {
+  const dir = mkdtempSync(join(TMP, "cdb-cm-sw-"));
+  return { dir, write: () => load(dir).h["cdb-cm:pref-set"](okSenderEv, false) };
+} });
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

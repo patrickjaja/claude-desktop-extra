@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import Module from "node:module";
 import { openIonDist } from "../lib/ion-dist.mjs";
+import { checkSettingsWriter } from "../lib/settings-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const MODULE_PATH = join(ROOT, "js/allow_non_anthropic_models.js");
@@ -492,6 +493,12 @@ if (!binRunnable || !schemasBinRunnable) {
     }
   }
 }
+
+// --- the settings file keeps its mode and stays a symlink (lib/settings-writer.mjs)
+await checkSettingsWriter({ label: "settings file", ok, fresh: () => {
+  const dir = mkdtempSync(join(tmpdir(), "cdb-mb-sw-"));
+  return { dir, write: () => load(dir).handlers["cdb-mb:pref-set"](sender, true) };
+} });
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

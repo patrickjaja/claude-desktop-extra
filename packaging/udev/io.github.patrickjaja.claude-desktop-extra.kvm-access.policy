@@ -12,8 +12,8 @@
   <vendor_url>https://github.com/patrickjaja/claude-desktop-extra</vendor_url>
 
   <action id="io.github.patrickjaja.claude-desktop-extra.kvm-access">
-    <description>Change Claude Desktop KVM access</description>
-    <message>Authentication is required to change whether Claude Desktop can use this computer's virtualization devices (/dev/kvm, /dev/vhost-vsock) for local Cowork</message>
+    <description>Turn access to the virtual machine devices on or off</description>
+    <message>Authentication is required to turn access to this computer's virtual machine devices (/dev/kvm, /dev/vhost-vsock) on or off. When on, every account that logs in at this screen, and any program it runs, can use them.</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

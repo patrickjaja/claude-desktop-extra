@@ -16,7 +16,7 @@
  *
  * The two modes are the ones the launcher already exposes as --native-titlebar
  * and --no-window-controls; these keys are the persisted equivalents, switched
- * from Settings -> Extra -> Community Features. Both need an app RESTART to
+ * from Settings -> Extra -> Community. Both need an app RESTART to
  * take effect, which is why the rows say so and why the readers may memoize.
  *
  * ---------------------------------------------------------------------------
@@ -97,7 +97,7 @@
   function stripComments(s) {
     return String(s)
       .replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, q) { return q ? q : ""; })
-      .replace(/,(\s*[}\]])/g, "$1");
+      .replace(/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g, function (m, q, close) { return q ? q : close; });
   }
 
   // LENIENT reader for the read-only paths (pref lookup / lock detection): any

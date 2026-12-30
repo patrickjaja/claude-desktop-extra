@@ -62,7 +62,7 @@ Third-party inference replaces the claude.ai login for the profile: every tab ru
    | Gateway auth scheme | `bearer` |
    | Model list | one id per line, the first is the default |
 
-2. For models that are not Claude, turn on **Settings -> Extra -> Community Features -> Allow non-Anthropic models**. Without it Claude Desktop drops every id that does not name a Claude model.
+2. For models that are not Claude, turn on **Settings -> Extra -> Community -> Allow non-Anthropic models**. Without it Claude Desktop drops every id that does not name a Claude model.
 3. Flip the mode switch at the top of the Deployment page to **3P** and restart when the page asks.
 
 A model list that works, as the config file holds it (`~/.config/Claude-3p/configLibrary/<id>.json`):

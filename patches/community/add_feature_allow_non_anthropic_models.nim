@@ -3,7 +3,7 @@
 #
 # Let a third-party gateway's non-Anthropic models through, opt-in (default OFF):
 # `allowNonAnthropicModels` in claude-desktop-extra.json(c), switched from
-# Settings -> Extra -> Community Features -> Inference.
+# Settings -> Extra -> Community -> Inference.
 #
 # Since v18.19841.1, upstream extracted the 3P model validators (`ix`, `rx`, `lT`)
 # into `.vite/build/managedConfigSchemas.js`. This patch handles the main-bundle

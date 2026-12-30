@@ -74,6 +74,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { checkSettingsWriter } from "../lib/settings-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const PATCH_BIN = join(ROOT, "patches", "linux", "fix_native_frame");
@@ -1771,6 +1772,23 @@ try {
     const moved = runPatchExpectingFailure(scratch, "index-ownpage-moved.js", fixture("!0").replace('titleBarStyle:"hidden",titleBarOverlay:t.NCt(),', 'titleBarOverlay:t.NCt(),'));
     check("a second window without the hidden-bar pair fails the patch", moved.status !== 0 && /pair not found after its title/.test(moved.out), true);
   }
+
+  // The window controls writer: the settings file keeps its mode and stays a
+  // symlink (lib/settings-writer.mjs).
+  await checkSettingsWriter({ label: "window controls settings file", ok: (c, n) => check(n, c, true), fresh: () => {
+    const dir = mkdtempSync(join(scratch, "sw-"));
+    const handlers = {};
+    const sandbox = { console, setTimeout, process: { platform: "linux", env: {} },
+      __cdbDiag: () => {}, __cdbSenderGuard: { okSender: () => true },
+      require: (id) => (id === "electron"
+        ? { app: { getPath: () => dir, on: () => {}, whenReady: () => Promise.resolve() }, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } } }
+        : nodeRequire(id)) };
+    sandbox.globalThis = sandbox;
+    const ctx = vm.createContext(sandbox);
+    vm.runInContext(PREF_SRC, ctx);
+    vm.runInContext(readFileSync(join(ROOT, "js", "window_controls_main.js"), "utf8"), ctx);
+    return { dir, write: () => handlers["cdb-wc:pref-set"]({}, true) };
+  } });
 
   console.log("");
   if (failures.length) {

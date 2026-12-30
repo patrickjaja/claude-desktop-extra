@@ -36,6 +36,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import { ROOT, Skip, findChromium, dumpDom, readProbe, reporter, runSuite } from "../lib/theme-engine-harness.mjs";
+import { checkStripper, stripperIn } from "../lib/settings-writer.mjs";
 import { startupLogChecks } from "../lib/startup-log.mjs";
 
 const argv = process.argv.slice(2);
@@ -225,6 +226,7 @@ async function mainChecks(report) {
     process: { platform: "linux" },
     console: { log() {} },
     setTimeout,
+    __cdbCustomShortcuts: { isRecording: () => recording },
   });
 
   // One webContents as the app sees it; returns whether the key was taken.
@@ -239,6 +241,7 @@ async function mainChecks(report) {
     };
   };
   const app = attach(1);
+  let recording = false;
   const cfg = join(userData, "claude-desktop-extra.jsonc");
 
   writeFileSync(cfg, '{ "themePicker": false }');
@@ -248,6 +251,9 @@ async function mainChecks(report) {
   writeFileSync(cfg, '{ "themePicker": true }');
   r.ok(app({ shift: false }) === false && app({ key: "r" }) === false && app({ type: "keyUp" }) === false,
     "switch on: other chords and keyUp are left alone");
+  recording = true;
+  r.ok(app() === false && windows.length === 0, "while Custom Shortcuts records a key: the chord goes to its field, no picker");
+  recording = false;
   r.ok(app() === true, "switch on: the event is default-prevented");
   r.ok(windows.length === 1, "switch on: the picker opens");
   r.ok(app() === true && windows.length === 1 && windows[0].focused === 1,
@@ -315,6 +321,7 @@ await runSuite(async () => {
          "the preload exposes " + fn + "() over " + ch);
     r.ok(patch.includes('"' + ch + '":function'), "the patch registers the " + ch + " handler");
   }
+  checkStripper(r.ok, "the settings reader of the hotkey", stripperIn(patch, "__cdbPk_strip"));
   r.ok(patch.includes('"not supported by this build"'), "the patch guards an engine without overlay support");
   r.ok(patch.includes('"\\"cdb-themes:set-overlay\\""'), "set-overlay is an end-state marker of the patch");
   r.ok(patch.includes('"\\"cdb-themes:set-backdrop\\""'), "set-backdrop is an end-state marker of the patch");

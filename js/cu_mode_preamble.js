@@ -234,7 +234,7 @@ try{
   }
   // The setting. _cfgStrip / _cfgRead are strip / rd of __cuTargetRead below,
   // which stays self-contained (two harnesses run it spliced out of this file).
-  function _cfgStrip(s){return String(s).replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,function(m,q){return q?q:""}).replace(/,(\s*[}\]])/g,"$1")}
+  function _cfgStrip(s){return String(s).replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,function(m,q){return q?q:""}).replace(/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g,function(m,q,close){return q?q:close})}
   // -> the object, null (absent), or {__err, raw} (there but not usable; raw =
   // its text when it could be read, else undefined). No userData (no
   // Electron app yet) = no file.
@@ -295,7 +295,7 @@ try{
     return wl(d);
   };
   if(!globalThis.__cuTargetRead)globalThis.__cuTargetRead=function(){
-    function strip(s){return String(s).replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,function(m,q){return q?q:""}).replace(/,(\s*[}\]])/g,"$1")}
+    function strip(s){return String(s).replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,function(m,q){return q?q:""}).replace(/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g,function(m,q,close){return q?q:close})}
     // -> the object, null (absent), or {__err, raw} (there but not usable; raw =
     // its text when it could be read, else undefined). No userData (no
     // Electron app yet) = no file.

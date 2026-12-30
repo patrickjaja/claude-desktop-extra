@@ -4,7 +4,7 @@ On Linux, Auto-fix can forward new comments on a **merged** GitHub PR to its own
 
 ## Turning it on
 
-Settings -> Extra -> Community Features -> **Auto-fix notices: ready to merge, comments after merge**. The switch is shared with [ready-to-merge notices](autofix-merge-ready.md): one key, `autoFixMergeReady` in `<userData>/claude-desktop-extra.json`, turns on both. Off by default; it applies live, because the sweep wrapper asks `globalThis.__cdbAutoFixMergeReadyEnabled()` on every sweep. A boolean for the same key in the hand-owned `claude-desktop-extra.jsonc` wins and locks the switch. With the switch off, upstream's sweep runs unchanged and this feature does not make additional GitHub reads or start new notices. Evaluating the switch still reads the settings files; completion/drop callbacks may still settle an already-sent notice in an initialized ledger.
+Settings -> Extra -> Community -> **Auto-fix notices: ready to merge, comments after merge**. The switch is shared with [ready-to-merge notices](autofix-merge-ready.md): one key, `autoFixMergeReady` in `<userData>/claude-desktop-extra.json`, turns on both. Off by default; it applies live, because the sweep wrapper asks `globalThis.__cdbAutoFixMergeReadyEnabled()` on every sweep. A boolean for the same key in the hand-owned `claude-desktop-extra.jsonc` wins and locks the switch. With the switch off, upstream's sweep runs unchanged and this feature does not make additional GitHub reads or start new notices. Evaluating the switch still reads the settings files; completion/drop callbacks may still settle an already-sent notice in an initialized ledger.
 
 Only PRs whose own **Auto-fix** switch is on are followed.
 

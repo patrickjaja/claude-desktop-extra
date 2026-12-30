@@ -153,11 +153,13 @@ try {
     gentoo: 'NAME=Gentoo\nID=gentoo\nPRETTY_NAME="Gentoo Linux"\n',
     gentooDerivative: 'NAME="Foo"\nID=foogen\nID_LIKE="gentoo"\n',
     unknown: "NAME=Foo\nID=foolinux\n",
-    // Image-based Fedora: dnf cannot install into the read-only base, so
-    // upstream's text stays (rpm-ostree writes OSTREE_VERSION into os-release).
+    // Image-based Fedora: apt and dnf cannot install into the read-only base, so
+    // rpm-ostree (it writes OSTREE_VERSION into os-release).
     silverblue: 'NAME="Fedora Linux"\nID=fedora\nVERSION_ID=43\nVARIANT="Silverblue"\nVARIANT_ID=silverblue\nOSTREE_VERSION=\'43.20251101.0\'\n',
     kinoite: 'NAME="Fedora Linux"\nID=fedora\nVARIANT_ID=kinoite\n',
     bazzite: 'NAME="Bazzite"\nID=bazzite\nID_LIKE="fedora"\nVARIANT_ID=bazzite-deck\nOSTREE_VERSION=\'43.20251101\'\n',
+    // An ostree image that is not Fedora's has no rpm-ostree.
+    debianOstree: "ID=debian\nOSTREE_VERSION='1'\n",
     // os-release(5): /usr/lib/os-release when /etc/os-release is missing.
     usrlibFedora: { "/etc/os-release": null, "/usr/lib/os-release": "NAME=Fedora\nID=fedora\nVERSION_ID=43\n" },
     garbage: "\u0000\u0001 not = an os-release \n===\n",
@@ -170,6 +172,7 @@ try {
   const dnf = (arch, v) => (pk) => `sudo dnf install ${pk[arch === "arm64" ? 1 : 0]}${v ? "" : " virtiofsd"}`;
   // x86_64 only: Gentoo has no AAVMF-named firmware image on aarch64.
   const emerge = (a, v) => (a === "arm64" ? apt(a, v) : `sudo emerge --ask app-emulation/qemu${v ? "" : " app-emulation/virtiofsd"}`);
+  const atomic = (a, v) => `rpm-ostree install --idempotent --allow-inactive ${a === "arm64" ? "qemu-system-aarch64" : "qemu-system-x86"}${v ? "" : " virtiofsd"}`;
   const EXP = {
     debian: (a, v) => apt(a, v),
     ubuntu: (a, v) => apt(a, v),
@@ -183,9 +186,10 @@ try {
     gentoo: emerge,
     gentooDerivative: emerge,
     unknown: (a, v) => apt(a, v),
-    silverblue: (a, v) => apt(a, v),
-    kinoite: (a, v) => apt(a, v),
-    bazzite: (a, v) => apt(a, v),
+    silverblue: atomic,
+    kinoite: atomic,
+    bazzite: atomic,
+    debianOstree: (a, v) => apt(a, v),
     usrlibFedora: (a, v) => dnf(a, v)(["qemu-system-x86 edk2-ovmf", "qemu-system-aarch64 edk2-aarch64"]),
     garbage: (a, v) => apt(a, v),
     empty: (a, v) => apt(a, v),
@@ -204,7 +208,7 @@ try {
         check(`original ${label} is the apt string`, orig, apt(arch, virtiofs));
         const got = evalExpr(pExpr, { osRelease, arch, virtiofs });
         check(label, got, EXP[row](arch, virtiofs));
-        if (["debian", "ubuntu", "unknown", "garbage", "empty", "missing", "silverblue", "kinoite", "bazzite"].includes(row)
+        if (["debian", "ubuntu", "unknown", "garbage", "empty", "missing", "debianOstree"].includes(row)
               || (row.startsWith("gentoo") && arch === "arm64")) {
           check(`${label} equals upstream byte for byte`, got, orig);
         }

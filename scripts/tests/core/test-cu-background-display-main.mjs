@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import net from "node:net";
 import vm from "node:vm";
+import { checkStripper, stripperIn } from "../lib/settings-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const MAIN_JS = process.env.CUBG_MAIN_JS || join(ROOT, "js", "extra_settings_main.js");
@@ -843,6 +844,9 @@ section("cross-reader contract: the panel's verdict == the executor's (js/cu_mod
   writeFileSync(jsonPath, "{}");
   writeFileSync(jsoncPath, "{}\n");
 }
+
+section("comments and trailing commas, both readers of js/cu_mode_preamble.js");
+for (const name of ["_cfgStrip", "strip"]) checkStripper(ok, name, stripperIn(readFileSync(join(ROOT, "js", "cu_mode_preamble.js"), "utf8"), name));
 
 section("candidates: stable-name symlinks (NixOS background display)");
 {
