@@ -104,7 +104,7 @@ console.log("\n[1] names");
   let up = null;
   for (const c of chunks) {
     const src = readFileSync(path.join(BUILD_DIR, c), "utf8");
-    const m = /function ([\w$]+)\(e\)\{let t=\[\.\.\.e\]\.sort\(\(\(e,t\)=>e\.displayId-t\.displayId\)\),n=new Map,r=new Map;for\(let e of t\)\{let t=([\w$]+)\(e\.label\)\?\?`display \$\{e\.displayId\}`/.exec(src);
+    const m = /function ([\w$]+)\(e\)\{let t=\[\.\.\.e\]\.sort\(\(?\(e,t\)=>e\.displayId-t\.displayId\)?\),n=new Map,r=new Map;for\(let e of t\)\{let t=([\w$]+)\(e\.label\)\?\?`display \$\{e\.displayId\}`/.exec(src);
     if (!m) continue;
     // The label sanitizer and its helpers: function V(e){let t=Qe(e);...}, Qe, Ze, Ye, Xe.
     const v = cutFn(src, m[2]), q = /let t=([\w$]+)\(e\)/.exec(v)[1], qf = cutFn(src, q), z = /t=([\w$]+)\(t\);for/.exec(qf)[1];
@@ -114,7 +114,9 @@ console.log("\n[1] names");
     up = new Function(decl(ye) + (ign ? decl(ign) : "") + decl(xe) + cutFn(src, z) + qf + v + cutFn(src, m[1]) + "\nreturn " + m[1] + ";")();
     break;
   }
-  if (!up) console.log("  SKIP upstream's naming function: no extract, or its shape moved");
+  // With an extract at hand a moved shape is a failure: a skip would drop the comparison unnoticed.
+  if (!chunks.length) console.log("  SKIP upstream's naming function: no extract");
+  else if (!up) ok(false, "upstream's naming function located in the extract (its shape moved)");
   else {
     const sets = [VM, [VM[1], VM[0]], UNIQUE, [mon(2, "LG", 0, 1, 1), mon(0, "LG", 0, 1, 1), mon(1, "LG", 0, 1, 1)], [mon(0, "  Dell “U2720Q”  ", 0, 1, 1), mon(1, "", 0, 1, 1), mon(2, "x".repeat(41), 0, 1, 1), mon(3, "bad\u0007name", 0, 1, 1), mon(4, undefined, 0, 1, 1)], [mon(0, "display 1", 0, 1, 1), mon(1, "", 0, 1, 1)], [mon(0, "Café → 1", 0, 1, 1), mon(1, "a…", 0, 1, 1)], [mon(0, "DP\u200b-1", 0, 1, 1)]];
     for (const s of sets) {
