@@ -4,6 +4,21 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-30
 
+### Upstream v20.10192.0
+
+- **Patches re-fitted** for the new build: Computer Use, Quick write on Wayland, Custom Shortcuts, custom models, the non-Anthropic model switch, Auto-fix author, the Jira tracker, the session-start dialog, the profile name in the window title, "Update available" and the sign-in handler of built-in connectors. Anthropic's build tool now writes a function passed as an argument without extra parentheses and a line break in a text as a real one, which is what moved; no behavior of this package changed.
+- **Fixed by Anthropic on Linux:** sign-ins to third-party providers and to connectors are no longer refused when the system keyring is missing or locked. They last until you quit Claude; a keyring is still needed to keep them over a restart.
+- **Extra -> Deployment** lists seven new managed-settings keys: `deniedModels`, `builtinBrowserSignInCodesEnabled`, `incognitoChatsEnabled`, `locationMetadataEnabled`, `rateChatsEnabled`, and `autoModeByDefault` and `speechVocabulary`, which only a self-hosted session host reads. `managedProjects` and `mcpAppWidgetsEnabled` ("Interactive content") are no longer marked as self-hosted only.
+- **An organization's `deniedModels` list is applied before the non-Anthropic model switch** and is not changed by it.
+- **GrowthBook catalog** in the `.jsonc` template: 1,753 flags (14 new, 18 gone).
+- **New from Anthropic, same on Linux as elsewhere:** the GitHub connector can sign in with your GitHub CLI account, the Code tab shows summaries of pull request events, and a third-party deployment can offer fast mode in the Code tab.
+- **Not on native Wayland (Anthropic's choice):** cover pictures of artifacts, now also on artifact pages that show your other artifacts. X11 and XWayland show them.
+
+### Custom Shortcuts: Quick write key rows
+
+- **While Quick write's helper has not answered, a key row says "Not known yet"** instead of naming a key of Anthropic's menus as the default. A helper that cannot be started is named as the reason, with `claude-desktop --diagnose`.
+- **A click on another field while a refusal message is showing is no longer lost.**
+
 ### Quick write on niri (thanks @kevclark, #417)
 
 - **This package's Quick write runs on niri 26.12 or newer,** with Dictate, Speak and Type. One setup step: an `include` line in your niri configuration, which the panel shows ([details](docs/quick-write.md#quick-write-on-niri)).
