@@ -9,7 +9,10 @@
 # removed tag in TAGS until reboot and logind re-applies the seat ACL from it,
 # so "disable" then also clears the extended ACL of each /dev/tpmrm[0-9]* node
 # with setfacl -b, but only when it has one and its CURRENT_TAGS no longer contain
-# uaccess (no other rule grants it):
+# uaccess (no other rule grants it). That is not final before a reboot: from the
+# kept tag a later event can give the ACL back (seen on systemd 259, where
+# 73-seat-late.rules ran uaccess again for /dev/vhost-vsock). Only a reboot drops
+# the tag.
 #
 #   /etc/udev/rules.d/70-claude-desktop-extra-tpm.rules -> <this dir>/70-claude-desktop-extra-tpm.rules
 #

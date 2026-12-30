@@ -879,6 +879,7 @@ function loadMainHarness(opts = {}) {
     ["KDE Plasma 6.6+", { desktop: "KDE", portalVersion: 1 }, true, null],
     ["KDE in XWayland mode", { desktop: "KDE", useXwayland: "1" }, true, ["XWayland mode", cli]],
     ["sway, a named profile", { desktop: "sway" }, true, ["exec claude-desktop --profile=work --trigger"], { CLAUDE_PROFILE: "work" }],
+    ["sway, no valid profile name", { desktop: "sway" }, true, ["exec " + cli], { CLAUDE_PROFILE: "x; rm -rf ~" }],
     ["sway, an AppImage", { desktop: "sway" }, true, ["exec '/opt/my apps/Claude.AppImage' --trigger"], { APPIMAGE: "/opt/my apps/Claude.AppImage" }],
     ["sway, an AppImage with a comma in its path", { desktop: "sway" }, true, ["exec '/opt/a,b/Claude.AppImage' --trigger"], { APPIMAGE: "/opt/a,b/Claude.AppImage" }],
     ["KDE below 6.6 (Anthropic's own route)", { desktop: "KDE", portalVersion: 1 }, false, null, {}, true],
@@ -900,6 +901,24 @@ function loadMainHarness(opts = {}) {
   for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   delete globalThis.__cdbQuickWrite;
   delete globalThis.__cdbDiag;
+}
+
+// The session note names the profile in its command.
+{
+  const prev = process.env.CLAUDE_PROFILE;
+  for (const [opts, before, after] of [
+    [{ desktop: "sway" }, "Wayland (sway) - in-app shortcuts work; no GlobalShortcuts desktop portal here, so bind `claude-desktop --trigger-shortcut <action>", "` in your compositor for global hotkeys."],
+    [{ desktop: "Hyprland", portalVersion: 1 }, "Wayland (Hyprland) - in-app shortcuts work; global hotkeys need a `global` or `exec, claude-desktop --trigger-shortcut <action>", "` bind in hyprland.conf."],
+    [{ desktop: "GNOME", portalVersion: 1 }, "Wayland (GNOME) - in-app shortcuts work; global portal binds require approving the system prompt once (or bind `claude-desktop --trigger-shortcut <action>", "` in GNOME Settings -> Keyboard)."]
+  ]) for (const [name, flag] of [["", ""], ["a_B-9", " --profile=a_B-9"], ["$(id)", ""]]) {
+    process.env.CLAUDE_PROFILE = name;
+    const w = loadMainHarness({ sessionType: "wayland", waylandDisplay: "wayland-1", ...opts });
+    await w.flush();
+    const got = w.ipcHandlers["cdb-shortcuts:pref-read"](w.trustedEv()).session.note;
+    ok(got === before + flag + after, "session note, " + opts.desktop + ", profile " + JSON.stringify(name), got);
+    w.restoreEnv();
+  }
+  if (prev === undefined) delete process.env.CLAUDE_PROFILE; else process.env.CLAUDE_PROFILE = prev;
 }
 
 // Stop Computer Use: runs in the main process through upstream's own stop, Global only.
@@ -1711,6 +1730,12 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
     // Our helper does not run: not the desktop's fault.
     const x = await open({ classes: null, st: { provided: false, helperBroken: true, desktop: "niri", caps: null } }, { desktop: "niri" }), s = (await x.call("hold-read")).holdKeys;
     ok(s.provider === "none" && !s.rows.length && s.line === "Quick write's helper could not be started, so there are no keys to set. Run claude-desktop --diagnose in a terminal to see why.", "the helper cannot run: the line says so and where to look", s.line);
+    for (const [name, flag] of [["work", " --profile=work"], ["x; rm -rf ~", ""]]) {
+      process.env.CLAUDE_PROFILE = name;
+      const line = (await x.call("hold-read")).holdKeys.line;
+      delete process.env.CLAUDE_PROFILE;
+      ok(line === s.line.replace("--diagnose", "--diagnose" + flag), "... in the profile " + JSON.stringify(name), line);
+    }
     const b = await x.call("hold-bind", "dictate", "F8");
     ok(!b.ok && b.error === s.line && !x.disk(), "... and main refuses a change with it", b.error);
     const note = async (h) => (await h.call("pref-read")).actions.find((a) => a.id === "cancelQuickWrite").note;

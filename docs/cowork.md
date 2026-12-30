@@ -62,7 +62,7 @@ The page offers one **Set up** button when a permission is missing that it can s
 
 Where a button cannot work, the page shows a command with **Copy** in its place: an AppImage, a container, or a desktop without a polkit agent. On NixOS it shows the module options, and without a login of yours at this computer's screen (a remote session) it shows the group commands. Missing VM packages get your distro's install command.
 
-To undo, open **Manual setup and details**: **TPM access** and **VM access (KVM)** each have a **Disable** button and the commands. **Disable** removes every extra access entry (ACL) on the device, also one you set yourself; a udev rule that still applies gives its access back. Nothing is granted on update or without your click.
+To undo, open **Manual setup and details**: **TPM access** and **VM access (KVM)** each have a **Disable** button and the commands. **Disable** removes every extra access entry (ACL) on the device, also one you set yourself; a udev rule that still applies gives its access back. The access is removed at once, but until the computer restarts, a device event can give it back; restart the computer to make it final. Nothing is granted on update or without your click.
 
 ## Distro and hardware notes
 

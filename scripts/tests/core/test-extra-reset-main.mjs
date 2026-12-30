@@ -643,6 +643,28 @@ section("[7] backups");
   const { r: r3 } = await run("features");
   ok(existsSync(r3.backupDir) && folders().length === 6, "the new folder is never pruned, whatever the clock says", show(folders()));
 
+  // Seven in one second: the pruned numbers are not given out again.
+  files();
+  const RealDate = Date, at = "2026-03-04_05-06-07", got = [];
+  globalThis.Date = class extends RealDate { constructor(...x) { super(...(x.length ? x : ["2026-03-04T05:06:07Z"])); } };
+  try {
+    for (let i = 0; i < 7; i++) {
+      writeFileSync(jsonPath, show({ sidebarSessions: true, n: i }));
+      got.push(((await run("features")).r.backupDir || "/none").split("/").pop());
+      if (i === 3) mkdirSync(join(backupRoot, at + "_terminal"));
+    }
+    ok(show(got) === show([at, ...[2, 3, 4, 5, 6, 7].map((n) => at + "-" + n)]), "seven resets in one second: the numbers only go up", show(got));
+    ok(show(folders()) === show([...[3, 4, 5, 6, 7].map((n) => at + "-" + n), at + "_terminal"].sort()) &&
+      [3, 4, 5, 6, 7].every((n) => JSON.parse(text(join(backupRoot, at + "-" + n, "claude-desktop-extra.json"))).n === n - 1), "the five newest are kept, and the terminal's folder", show(folders()));
+    // Only -2 and -10 are left: the next is -11, and -2 is the oldest.
+    files({ j: { sidebarSessions: true } });
+    for (const n of [2, 10]) mkdirSync(join(backupRoot, at + "-" + n), { recursive: true });
+    const { r: r11 } = await run("features");
+    ok(r11.backupDir === join(backupRoot, at + "-11"), "behind -2 and -10 comes -11", r11.backupDir);
+    for (const n of [12, 13, 14]) { writeFileSync(jsonPath, '{"sidebarSessions": true}'); await run("features"); }
+    ok(show(folders()) === show([10, 11, 12, 13, 14].map((n) => at + "-" + n)), "-2 is older than -10 and goes first", show(folders()));
+  } finally { globalThis.Date = RealDate; }
+
   // --reset-extra in a terminal can hold the only copy of inline themes and providers.
   files();
   const mine = ["2001-01-01_00-00-00_terminal", "2001-01-01_00-00-00_terminal-2", "2099-12-31_23-59-59_terminal"];

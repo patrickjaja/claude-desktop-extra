@@ -29,8 +29,9 @@
  * Usage: node scripts/tests/core/test-theme-inherit-reload.mjs   (exit 3 = SKIP, 1 = FAIL)
  */
 import {
-  chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
+import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -893,6 +894,50 @@ await runSuite(async () => {
       const lines = e.diag.slice(at).filter((l) => l.includes("Error parsing"));
       r.ok(lines.length === 1 && lines[0].endsWith(".jsonc: syntax error" + where), "worded as: " + message, J(lines));
     }
+  }
+
+  // ------------------------------------------------------------------ migration
+  r.section("claude-desktop-bin files are taken over: a link stays a link, a copy keeps its mode");
+  {
+    const e = installEngine({ files: { "claude-desktop-extra.jsonc": "{}" } });
+    const old = join(e.userData, "claude-desktop-bin.jsonc"), now = join(e.userData, "claude-desktop-extra.jsonc");
+    const store = join(e.userData, "dotfiles"), real = join(store, "claude.jsonc");
+    const isLink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
+    mkdirSync(store);
+    writeFileSync(real, '{"activeTheme":"mario"}');
+    const migrate = (seed) => {
+      rmSync(old, { force: true }); rmSync(now, { force: true });
+      seed();
+      const at = e.diag.length;
+      globalThis.__cdbCfgMigrate();
+      return e.diag.slice(at).join("\n");
+    };
+    for (const [label, to] of [["relative", "dotfiles/claude.jsonc"], ["absolute", real]]) {
+      const said = migrate(() => symlinkSync(to, old));
+      r.ok(isLink(now) && readlinkSync(now) === to && readFileSync(now, "utf8") === '{"activeTheme":"mario"}' && isLink(old), label + " link: the new name links to the same file", said);
+      r.ok(/migrated claude-desktop-bin\.jsonc -> claude-desktop-extra\.jsonc \(a link to the same file\)/.test(said), "... and the log says so", said);
+      e.themes.reload("test");
+      e.themes.apply("nord");
+      r.ok(isLink(now) && /nord/.test(readFileSync(real, "utf8")), "... a theme that is picked is written to the linked file", readFileSync(real, "utf8"));
+      writeFileSync(real, '{"activeTheme":"mario"}');
+    }
+    chmodSync(real, 0o600);
+    const link = fs.symlinkSync;
+    fs.symlinkSync = () => { throw Object.assign(new Error("no"), { code: "EPERM" }); };
+    let said;
+    try { said = migrate(() => symlinkSync(real, old)); } finally { fs.symlinkSync = link; }
+    r.ok(!isLink(now) && existsSync(now) && readFileSync(now, "utf8") === '{"activeTheme":"mario"}' && (statSync(now).mode & 0o777) === 0o600, "no link can be made: the content is copied with its mode", said);
+    r.ok(said.split("\n").length === 1 && /because no link could be made: EPERM\)$/.test(said), "... and one line says why", said);
+    said = migrate(() => symlinkSync("dotfiles/gone.jsonc", old));
+    r.ok(!isLink(now) && !existsSync(now) && said === "", "a link to nothing: like no old file", said);
+    said = migrate(() => { writeFileSync(old, "{}"); symlinkSync("dotfiles/gone.jsonc", now); });
+    r.ok(readlinkSync(now) === "dotfiles/gone.jsonc" && !existsSync(join(store, "gone.jsonc")), "a new name that is there already is left alone", said);
+    for (const [mode, mask] of [[0o600, 0o022], [0o664, 0o077], [0o644, 0]]) {
+      const was = process.umask(mask);
+      try { migrate(() => { writeFileSync(old, '{"a":1}'); chmodSync(old, mode); }); } finally { process.umask(was); }
+      r.ok(!isLink(now) && readFileSync(now, "utf8") === '{"a":1}' && (statSync(now).mode & 0o777) === mode, "a plain file is copied with mode " + mode.toString(8), (statSync(now).mode & 0o777).toString(8));
+    }
+    rmSync(e.userData, { recursive: true, force: true });
   }
 
   // ------------------------------------------------------------------ start-up log

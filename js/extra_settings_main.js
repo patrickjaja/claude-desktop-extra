@@ -2710,16 +2710,20 @@
   }
 
   // One folder per reset: <userData>/extra-backups/2026-12-29_10-15-30 (UTC), the
-  // files in it under their own names. A name that is taken gets -2, -3, ...
+  // files in it under their own names. The next one in the same second gets -2,
+  // -3, ...: always above the highest there, a pruned number does not come back.
   // --reset-extra in the launcher adds "_terminal": its folders can hold the only
   // copy of inline themes and providers, so this pattern must never match them.
   var __cdbEx_RESET_DIR_RE = /^(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)(?:-(\d+))?$/;
   function __cdbEx_resetRoot() { return _path.join(__cdbEx_paths().userData, "extra-backups"); }
   function __cdbEx_resetFree(dir) {
-    for (var n = 1; ; n++) {
-      var d = n === 1 ? dir : dir + "-" + n;
-      if (!_fs.existsSync(d)) return d;
-    }
+    var want = __cdbEx_RESET_DIR_RE.exec(_path.basename(dir)), n = Number(want[2] || 1), names = [];
+    try { names = _fs.readdirSync(__cdbEx_resetRoot()); } catch (e) {}
+    names.forEach(function (name) {
+      var m = __cdbEx_RESET_DIR_RE.exec(name);
+      if (m && m[1] === want[1]) n = Math.max(n, Number(m[2] || 1) + 1);
+    });
+    return _path.join(__cdbEx_resetRoot(), want[1] + (n > 1 ? "-" + n : ""));
   }
   function __cdbEx_resetNewDir() {
     return __cdbEx_resetFree(_path.join(__cdbEx_resetRoot(), new Date().toISOString().slice(0, 19).replace("T", "_").replace(/:/g, "-")));
@@ -4457,10 +4461,9 @@
     "vhost_vsock\n";
   var __cdbEx_KVM_RULE_LINE = __cdbEx_KVM_RULE_TEXT.split("\n").filter(function (l) { return l && l.charAt(0) !== "#"; }).join("\n");
   var __cdbEx_KVM_MCONF_LINE = __cdbEx_KVM_MCONF_TEXT.split("\n").filter(function (l) { return l && l.charAt(0) !== "#"; }).join("\n");
-  // What cdb-kvm-access runs after it changed the links (enable / disable).
+  // What cdb-kvm-access runs after it set the links (enable).
   var __cdbEx_KVM_APPLY = "modprobe vhost_vsock\nudevadm control --reload\n" +
     "udevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm --sysname-match=vhost-vsock";
-  var __cdbEx_KVM_APPLY_OFF = "udevadm control --reload";
   var __cdbEx_KVM_NIXOS_OPT = "programs.claude-desktop-extra.kvmAccess.enable = true;";
   // Upstream's probe tells "module not loaded" from "kernel without it" by this
   // directory for the running kernel.
@@ -5502,9 +5505,9 @@
   }
   function __cdbEx_cusKvmPkexecAct(g, k, verb) {
     var enable = verb === "enable";
-    var act = { kind: "pkexec", command: __cdbEx_cusPkexecCmd(g, verb), link: __cdbEx_KVM_LINK,
-      apply: enable ? __cdbEx_KVM_APPLY : __cdbEx_KVM_APPLY_OFF, mlink: __cdbEx_KVM_MLINK };
+    var act = { kind: "pkexec", command: __cdbEx_cusPkexecCmd(g, verb), link: __cdbEx_KVM_LINK, mlink: __cdbEx_KVM_MLINK };
     if (enable) {
+      act.apply = __cdbEx_KVM_APPLY;
       act.target = _path.dirname(g.helper.path) + "/" + __cdbEx_KVM_RULE;
       act.rule = __cdbEx_KVM_RULE_LINE;
       act.mtarget = _path.dirname(g.helper.path) + "/" + __cdbEx_KVM_MCONF;
@@ -6072,7 +6075,9 @@
           __cdbEx_log("cu-status: " + acc.id + " enable -> declined in the confirmation dialog");
           return { ok: false, code: "declined", error: "Enable was not confirmed", command: null };
         }
-        return __cdbEx_cusPkexecRun(g, verb, fallback, acc);
+        // The helper says "disabled" also when only the modules-load link was left.
+        return _fs.promises.lstat(act.link).then(function () { return true; }, function () { return false; })
+          .then(function (ruled) { return __cdbEx_cusPkexecRun(g, verb, fallback, acc, ruled); });
       });
     }).then(release, function (e) {
       return release({ ok: false, code: "error", error: __cdbEx_cusErr(e), command: null });
@@ -6143,7 +6148,8 @@
     return out.split(/[;()]/).map(function (t) { return t.trim(); }).filter(function (t) { return t.indexOf("acl kept, " + why + ": ") === 0; })
       .map(function (t) { return t.slice(("acl kept, " + why + ": ").length); }).join(" and ");
   }
-  function __cdbEx_cusPkexecRun(g, verb, fallback, acc) {
+  // ruled: the rule's link was there before the run.
+  function __cdbEx_cusPkexecRun(g, verb, fallback, acc, ruled) {
     acc = acc || __cdbEx_ACCESS.tpm;
     __cdbEx_log("cu-status: pkexec " + g.helper.path + " " + verb);
     return new Promise(function (resolve) {
@@ -6164,6 +6170,11 @@
             var notes = [];
             if (kept) notes.push("Access stays on " + kept + ": another udev rule on this computer grants it.");
             if (unsure) notes.push("Access to " + unsure + " can last until this computer restarts: udev does not say whether another rule grants it.");
+            // udev keeps the tag of the removed rule until a restart: an event can
+            // run uaccess for the node again.
+            if (verb === "disable" && res.changed && (out.indexOf("acl cleared: ") >= 0 || (ruled && !notes.length))) {
+              notes.push((notes.length ? "The other access" : "The access") + " is removed now. Until this computer restarts, a device event can give it back; restart the computer to make it final.");
+            }
             if (notes.length) res.note = notes.join(" ");
             resolve(res);
             return;

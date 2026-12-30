@@ -13,7 +13,10 @@
 # setfacl -b, but only when it has one and its CURRENT_TAGS no longer contain
 # uaccess (no other rule grants it). On systems whose own rules tag /dev/kvm
 # uaccess it therefore keeps its ACL; others only set its mode (0666 on Arch and
-# Fedora 45), and there the ACL came from our rule.
+# Fedora 45), and there the ACL came from our rule. The clearing is not final
+# before a reboot: from the kept tag a later event can give the ACL back (seen on
+# systemd 259, where 73-seat-late.rules ran uaccess again for /dev/vhost-vsock).
+# Only a reboot drops the tag.
 #
 #   /etc/udev/rules.d/70-claude-desktop-extra-kvm.rules -> <this dir>/70-claude-desktop-extra-kvm.rules
 #   /etc/modules-load.d/claude-desktop-extra-vsock.conf  -> <this dir>/claude-desktop-extra-vsock.conf

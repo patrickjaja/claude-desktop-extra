@@ -913,11 +913,11 @@
     } else if (kde.usable === true) {
       note = "Wayland (KDE Plasma) - both in-app and global shortcuts work natively.";
     } else if (portalState.available === false) {
-      note = "Wayland (" + s.desktop + ") - in-app shortcuts work; no GlobalShortcuts desktop portal here, so bind `claude-desktop --trigger-shortcut <action>` in your compositor for global hotkeys.";
+      note = "Wayland (" + s.desktop + ") - in-app shortcuts work; no GlobalShortcuts desktop portal here, so bind `claude-desktop --trigger-shortcut <action>" + profileFlag() + "` in your compositor for global hotkeys.";
     } else if (s.family === "hyprland") {
-      note = "Wayland (Hyprland) - in-app shortcuts work; global hotkeys need a `global` or `exec, claude-desktop --trigger-shortcut <action>` bind in hyprland.conf.";
+      note = "Wayland (Hyprland) - in-app shortcuts work; global hotkeys need a `global` or `exec, claude-desktop --trigger-shortcut <action>" + profileFlag() + "` bind in hyprland.conf.";
     } else if (s.family === "gnome") {
-      note = "Wayland (GNOME) - in-app shortcuts work; global portal binds require approving the system prompt once (or bind `claude-desktop --trigger-shortcut <action>` in GNOME Settings -> Keyboard).";
+      note = "Wayland (GNOME) - in-app shortcuts work; global portal binds require approving the system prompt once (or bind `claude-desktop --trigger-shortcut <action>" + profileFlag() + "` in GNOME Settings -> Keyboard).";
     } else if (s.family === "kde") {
       note = "Wayland (KDE Plasma) - in-app and GlobalShortcuts portal shortcuts work (see System Settings -> Shortcuts if Plasma prompts).";
     } else {
@@ -1692,12 +1692,19 @@
     return stopAll("[custom-shortcuts] Stop Computer Use").length;
   }
 
+  // For a command the user runs: without it the command reaches the default profile.
+  // A name of another shape is not repeated.
+  function profileFlag() {
+    var name = String(process.env.CLAUDE_PROFILE || "");
+    return /^[A-Za-z0-9_-]+$/.test(name) ? " --profile=" + name : "";
+  }
+
   // How this app is started from a shell, for the commands the page shows.
   function cliCommand() {
     var cmd = "claude-desktop";
     var img = process.env.APPIMAGE;
     if (img) cmd = /^[\w@%+=:.\/-]+$/.test(img) ? img : "'" + img.replace(/'/g, "'\\''") + "'";
-    return process.env.CLAUDE_PROFILE ? cmd + " --profile=" + process.env.CLAUDE_PROFILE : cmd;
+    return cmd + profileFlag();
   }
 
   // What the desktop asks for besides a Global key, for the Global only actions.
@@ -2011,7 +2018,7 @@
     var gaveUp = ours && enabled && st.failed === true && !(st.usable === false && st.offered === false);
     var stepFirst = ours && enabled && !!hk.classes && !hk.confirm && !!hk.defaults && !!st.caps && st.caps.keys === "none" && stepForKeys(st);
     if (!ours && !theirs) {
-      out.line = (st.helperBroken ? "Quick write's helper could not be started, so there are no keys to set. Run claude-desktop --diagnose in a terminal to see why." : "Quick write is not available on this desktop.") +
+      out.line = (st.helperBroken ? "Quick write's helper could not be started, so there are no keys to set. Run claude-desktop --diagnose" + profileFlag() + " in a terminal to see why." : "Quick write is not available on this desktop.") +
         (out.stored ? " Your own keys " + (st.helperBroken ? "" : "for other desktops ") + "are kept. Reset this page removes them." : "");
       return out;
     }

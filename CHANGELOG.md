@@ -4,6 +4,15 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-30
 
+### Fixes around the Extra settings
+
+- **Commands shown in a named profile carry `--profile=NAME`** on the Custom Shortcuts page, so they no longer act on the default profile.
+- **Reset backups are never removed out of order,** also when several resets fall within one second.
+- **The keyboard focus stays on a switch while it saves,** and follows the inference provider on the Deployment page to its new place.
+- **An old `claude-desktop-bin.json[c]` that is a symbolic link stays one** when it is taken over under the new name, so a dotfiles setup keeps working.
+- **Cowork (Linux):** after **Disable**, the page says that a device event can give the access back until the computer restarts, and **Set up** reports success only once the rows show it.
+- **`claude-desktop --diagnose`** names the missing variable when Quick write does not recognize sway, Hyprland or niri.
+
 ### Upstream v20.10192.1
 
 - **Covers v20.10192.0 and v20.10192.1**, which Anthropic published a day apart. v20.10192.1 only changes Anthropic's question "Allow Claude access to this computer" for cloud tasks: **Never allow** replaces **Don't allow**, the hint names **Not now**, and the reminder for scheduled tasks only appears while one of them is waiting for this computer.

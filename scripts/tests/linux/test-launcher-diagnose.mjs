@@ -1741,6 +1741,11 @@ safe("QW", () => {
   r = run(kt, { ...KDE, KV: "6.5.0", UD: uds(pick("extra")) });
   check("qw choice: ignored where only one version runs", /provider = Anthropic\nchoice = none/.test(r.out), true);
   r = run(tree({}), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "COSMIC" });
+  for (const [desktop, name] of [["sway", "SWAYSOCK"], ["sway:wlroots", "SWAYSOCK"], ["Hyprland", "HYPRLAND_INSTANCE_SIGNATURE"], ["niri", "NIRI_SOCKET"]]) {
+    const x = run(tree({}), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: desktop });
+    check(`qw ${desktop} without ${name}: names it`, x.out.includes(`desktop = ${desktop}\nprovider = nobody\n`) &&
+      x.out.includes(`not available: ${name} is not set in this environment, so this desktop is not recognized; start Claude Desktop from inside the session\n`), true);
+  }
   check("qw COSMIC", r.out.includes("desktop = COSMIC\nprovider = nobody\n") && r.out.includes("not available: this package has no Quick write backend for this desktop\n"), true);
 });
 

@@ -409,6 +409,27 @@ function footLines(panel) {
 function btn(root, text) {
   return Array.from(root.querySelectorAll("button")).find(function (b) { return b.textContent === text; }) || null;
 }
+// Space on a focused switch whose write is slow: the focus stays on it, a second
+// press does nothing. get() finds the switch, also after its row was drawn again.
+async function keepsFocus(label, get, name, writes) {
+  const real = window.cdbExtra[name];
+  let n = 0;
+  window.cdbExtra[name] = function () { const a = arguments; n++; return sleep(60).then(function () { return real.apply(window.cdbExtra, a); }); };
+  const sw = get(), was = sw.getAttribute("aria-checked"), look = getComputedStyle(sw).opacity;
+  const taken = function (key, repeat) { return !sw.dispatchEvent(new KeyboardEvent("keydown", { key: key, repeat: repeat, bubbles: true, cancelable: true })); };
+  sw.focus();
+  ok(taken("Enter", true) && taken(" ", true) && !taken("Enter", false) && !taken(" ", false) && !taken("Tab", true), label + ": a held key counts once");
+  sw.click();
+  await sleep(30);
+  ok(getComputedStyle(sw).opacity < look && getComputedStyle(sw).cursor === "progress" && sw.tabIndex === 0, label + ": a busy switch looks busy and can be reached: " + getComputedStyle(sw).opacity + " / " + look);
+  const during = document.activeElement === sw && !sw.disabled && sw.getAttribute("aria-busy") === "true";
+  sw.click();
+  await sleep(240);
+  window.cdbExtra[name] = real;
+  const now = get();
+  ok(during && document.activeElement === now && !now.disabled && !now.hasAttribute("aria-busy") && now.getAttribute("aria-checked") !== was && n === (writes || 1),
+     label + ": the focus stays on the switch while it saves and after it, one write: " + [during, document.activeElement && document.activeElement.className, now.disabled, n].join());
+}
 // A frame row by its title, and what it says.
 function rowOf(panel, title) {
   return Array.from(panel.querySelectorAll(".cdbx-row")).find(function (r) {
@@ -600,6 +621,8 @@ async function featuresPanel(featuresItem) {
     await sleep(60);
     ok(window.__quickOpenCalls.length === 1 && window.__quickOpenCalls[0] === true, "clicking it calls quickOpenSet(true) exactly once: " + JSON.stringify(window.__quickOpenCalls));
     ok(qo.getAttribute("aria-checked") === "true" && st(panel, "Files quick open") === "On", "the switch and the state reflect the write");
+    await keepsFocus("Community", function () { return sw(panel, "qo"); }, "quickOpenSet");
+    window.__quickOpenCalls.length = 1;
     ok(/reaches the file index after a restart/.test(det("Files quick open")), "Details keep the restart note for the search half");
   }
 
@@ -792,6 +815,20 @@ async function featuresPanel(featuresItem) {
       ss.click();
       await sleep(60);
       ok(JSON.stringify(window.__ssCalls || []) === "[true]" && ss.getAttribute("aria-checked") === "true", "clicking calls sessionStartAlwaysAllowSet(true) once");
+      await sleep(320);
+      // A slow write, and a second press while it runs.
+      const real = { read: window.cdbExtra.sessionStartAlwaysAllowRead, set: window.cdbExtra.sessionStartAlwaysAllowSet };
+      let reads = 0;
+      window.cdbExtra.sessionStartAlwaysAllowRead = function () { reads++; return real.read(); };
+      window.cdbExtra.sessionStartAlwaysAllowSet = function (v) { return sleep(400).then(function () { return real.set(v); }); };
+      ss.click();
+      await sleep(20);
+      ss.click();
+      await sleep(350);
+      ok(reads === 0, "the approvals are not counted while the switch still saves: " + reads);
+      await sleep(400);
+      ok(reads === 1 && ss.getAttribute("aria-checked") === "false", "and once after it, a press meanwhile adds none: " + reads);
+      Object.assign(window.cdbExtra, { sessionStartAlwaysAllowRead: real.read, sessionStartAlwaysAllowSet: real.set });
     }
   }
 
@@ -1204,6 +1241,23 @@ async function featuresPanel(featuresItem) {
     ok(window.__jiraSets.length === 2 && !("token" in window.__jiraSets[1]), "one pref:set per save");
     ok(st(panel, "Jira issue tracker") === "On - not set up", "without a token the row says it is not set up: " + st(panel, "Jira issue tracker"));
     window.__jiraSetRes = null;
+    {
+      const js = card.querySelector(".cdbx-switch"), real = window.cdbExtra.jiraPrefSet, test = btn(card, "Test connection") || btn(card, "Test");
+      window.cdbExtra.jiraPrefSet = function (f) { return sleep(60).then(function () { return real(f); }); };
+      window.__jiraSets = [];
+      js.click();
+      await sleep(20);
+      js.click();
+      siteIn.value = "https://typing";
+      await sleep(500);
+      ok(siteIn.value === "https://typing" && window.__jiraSets.length === 1 && js.getAttribute("aria-checked") === "false", "Jira off, pressed again while it saves: one write, what is typed in the form stays: " + siteIn.value);
+      ok(!!test && test.disabled, "and Test waits for the switch");
+      foldBtn.click();
+      js.click();
+      await sleep(200);
+      ok(js.getAttribute("aria-checked") === "true" && foldBody.hidden === false && siteIn.value === "https://typing", "on without a token: the form opens, the text is still there");
+      window.cdbExtra.jiraPrefSet = real;
+    }
     foldBtn.click();
     ok(foldBody.hidden === true && foldBtn.getAttribute("aria-expanded") === "false" && foldBtn.textContent === "Set up", "Hide folds it again: " + foldBtn.textContent);
   }
@@ -1844,6 +1898,10 @@ async function drawnCursorRow(cuItem, flagsItem) {
     ok(!!sw && sw.disabled && /Set in your overrides file/.test(sw.closest(".cdbx-row").textContent), "a flag set in the .jsonc locks the switch");
     delete st.overridesJsonc[ID];
 
+    cu = await open(cuItem);
+    await keepsFocus("Drawn cursor", function () { return cu.querySelector(SW); }, "flagsSet");
+    delete st.overridesJson[ID];
+
     // --- a failed write says so and changes nothing
     window.cdbExtra.flagsSet = function () { return Promise.resolve({ ok: false, error: "cannot write x" }); };
     cu = await open(cuItem);
@@ -2049,6 +2107,7 @@ async function codeSessionsRow(cuItem, flagsItem) {
     sw.click();
     await sleep(20);
     ok(!checked() && line() === FOLLOW && !Object.keys(st.json).length && /follow Anthropic again/.test(toastText()), "switched off: both overrides gone: " + line());
+    await keepsFocus("Computer Use in Code sessions", function () { return sw; }, "flagsSet", 2);
     reset({ server: both(true), running: both(true), json: both(true) });
     grab(await open());
     sw.click();
@@ -2297,8 +2356,19 @@ async function coworkPage(coworkItem) {
     await sleep(20);
     ok(setups.join() === "0" && btn(panel, "Set up").disabled && btn(panel, "Re-check").disabled && btn(panel, "Enable TPM access").disabled && window.__cusCalls.read === 0, "Set up calls main once, with no argument, and every action waits");
     window.__cusState = state(Object.assign({}, NONE, { cloud: "restart", vm: "restart", restart: { cloud: true, vm: true } }), {}, DONE);
+    // The read after it is slow: the result is not said next to the old rows.
+    const quick = window.cdbExtra.cuStatusRead;
+    window.cdbExtra.cuStatusRead = function () { return sleep(80).then(quick); };
+    let both = 0, waiting = 0;
     finish();
-    await sleep(60);
+    for (let i = 0; i < 16; i++) {
+      await sleep(10);
+      const said = noticeText(panel, "setup"), old = pill(CLOUD) === "Needs setup" || pill(VM) === "Needs setup";
+      if (old && /set\./.test(said)) both++;
+      if (old && /^Checking this computer again/.test(said)) waiting++;
+    }
+    window.cdbExtra.cuStatusRead = quick;
+    ok(both === 0 && waiting > 0, "a slow read: never \"permissions are set\" next to \"Needs setup\": " + both + "/" + waiting);
     ok(window.__cusCalls.read === 1 && !btn(panel, "Re-check").disabled, "then the status is read again");
     shows(CLOUD, "Restart needed", "The permission is set; it takes effect after a restart.", "after the run");
     shows(VM, "Restart needed", "The permission is set; it takes effect after a restart.", "after the run");
@@ -2458,6 +2528,26 @@ async function coworkPage(coworkItem) {
     let n = await end({ ok: false, code: "no-agent", error: "No polkit authentication agent answered, so no password window could open.", command: "sudo " + H + " enable tpm kvm", parts: [P("tpm", "notrun"), P("kvm", "notrun")] });
     ok(/^Nothing was changed\. No polkit/.test(n) && !btn(panel, "Set up") && pres(rowOf(panel, SETUP).querySelector(".cdbx-row-main > .cdbx-foldbody")).join() === "sudo " + H + " enable tpm kvm" && rowOf(panel, SETUP).textContent.indexOf(RT) >= 0,
        "no polkit agent: the command takes the button's place, with the risks: " + n);
+    // Another page is opened while the status is read again: the result is a toast.
+    const DONE_ONE = { ok: true, code: "done", error: null, command: null, parts: [P("tpm", "done", "cdb-tpm-access: enabled (a -> b)")] }, WARN = answer;
+    const direct = window.cdbExtra.cuStatusRead;
+    for (const [what, a, after, want] of [["a warning", WARN, direct, /^Nothing was changed\. No polkit .*Run this in a terminal instead: sudo .* enable tpm kvm/],
+      ["a success", DONE_ONE, direct, /^The permission is set\./], ["a read that fails", WARN, function () { return Promise.reject(new Error("gone")); }, /^Nothing was changed\. No polkit /]]) {
+      answer = a;
+      await open(state());
+      if (document.querySelector(".cdbx-toast")) document.querySelector(".cdbx-toast").textContent = "";
+      window.cdbExtra.cuStatusRead = function () { return sleep(80).then(after); };
+      btn(panel, "Set up").click();
+      await sleep(30);
+      document.getElementById("row-account").click();
+      await sleep(150);
+      window.cdbExtra.cuStatusRead = direct;
+      ok(!panel.isConnected && want.test(toastText()), "another page while it reads, " + what + ": said in a toast: " + toastText());
+    }
+    answer = WARN;
+    await open(state());
+    btn(panel, "Set up").click();
+    await sleep(60);
     btn(panel, "Re-check").click();
     await sleep(60);
     ok(!!btn(panel, "Set up") && !noticeText(panel, "setup"), "Re-check: the button is back (an agent may run now)");
@@ -2497,7 +2587,9 @@ async function coworkPage(coworkItem) {
     window.__cusDisable = { ok: true, changed: true, message: "cdb-tpm-access: disabled", note: "Access stays on /dev/tpmrm0: another udev rule on this computer grants it." };
     btn(panel, "Disable TPM access").click();
     await sleep(60);
-    ok(window.__cusCalls.disable === 1 && toastText() === "Done: cdb-tpm-access: disabled Access stays on /dev/tpmrm0: another udev rule on this computer grants it.", "Disable TPM access: " + toastText());
+    ok(window.__cusCalls.disable === 1 && /^Done: cdb-tpm-access: disabled\. Access stays on \/dev\/tpmrm0: another udev rule on this computer grants it\.$/.test(noticeText(panel, "setup")), "Disable TPM access: its note stays on the page: " + noticeText(panel, "setup"));
+    const FINAL = "Until the computer restarts, a device event can give the access back; restart the computer to make it final.";
+    ok(["TPM access", "VM access (KVM)"].every(function (t) { return rowOf(panel, t).querySelector(".cdbx-foldbody").textContent.split(FINAL).length === 3; }), "Details: under Disable and next to the commands, until when the access can come back");
     btn(panel, "Disable KVM access").click();
     await sleep(60);
     ok(window.__cusCalls.kvmDisable === 1 && window.__cusCalls.kvmEnable === 0, "Disable KVM access uses its own channel");
@@ -3422,10 +3514,13 @@ async function modelsPanel(modelsItem) {
        rc.closest(".cdbx-row").querySelector(".cdbx-foldbody").textContent === "A Code session has either custom models or Remote Control. It works together with the app's own setting \"Remote Control on by default\". Sessions you start on a custom model keep custom models." &&
        rowState(rc.closest(".cdbx-row")) === "Off" &&
        /Sessions you start on a custom model keep custom models\./.test(rc.closest(".cdbx-row").textContent), "its title and note are shown");
+    rc.focus();
     rc.click();
-    ok(rc.disabled, "the switch is disabled while the call runs");
+    rc.click();
+    ok(rc.getAttribute("aria-busy") === "true" && !rc.disabled, "the switch is busy while the call runs, not disabled");
     await sleep(40);
-    ok(window.__cmWrites.indexOf("prefer-rc-set:true") >= 0, "switching it on writes true: " + JSON.stringify(window.__cmWrites));
+    ok(window.__cmWrites.join() === "prefer-rc-set:true", "a second press while it saves writes nothing; switching it on writes true: " + JSON.stringify(window.__cmWrites));
+    ok(!rc.isConnected && document.activeElement === document.querySelector("button.cdbx-models-prefer-rc-box"), "Models is drawn again after a write: the focus is on the same switch");
     ok(((document.querySelector(".cdbx-toast") || {}).textContent || "") === "New sessions on a Claude model start without custom models, for Remote Control",
        "the toast says what the switch guarantees: " + ((document.querySelector(".cdbx-toast") || {}).textContent || ""));
     window.__cmWrites = [];
@@ -4164,6 +4259,20 @@ async function chatRows(open, hidden) {
   was = chatReads(); await fire();
   ok(!document.querySelector(".cdbx-panel") && chatReads() === was && window.__refreshHeard === 0, "with the page gone the event does nothing and nobody listens: " + window.__refreshHeard);
   p = await open(80);
+  {
+    // The event while a switch saves: it stays busy and focused, and ends at the new value.
+    const s = p.querySelector('.cdbx-switch[aria-label="Export a chat"]'), real = window.cdbExtra.chatExportSet;
+    window.cdbExtra.chatExportSet = function (v) { return sleep(100).then(function () { return real(v); }); };
+    window.__chatPayloads = [];
+    s.focus(); s.click(); await sleep(10);
+    await fire();
+    const during = s.getAttribute("aria-busy") === "true" && !s.disabled && document.activeElement === s;
+    s.click(); await sleep(150);
+    ok(during && s.getAttribute("aria-checked") === "true" && !s.hasAttribute("aria-busy") && document.activeElement === s && sent() === JSON.stringify([["chatExportSet", true]]), "the event while a switch saves: still busy and focused, one write, the new value: " + sent());
+    window.cdbExtra.chatExportSet = real;
+    s.click(); await sleep(40);
+    window.__chatPayloads = [];
+  }
 
   // --- the editor
   const T = "Instruction presets";
@@ -4787,6 +4896,16 @@ async function flagsPanel(flagsItem) {
   await sleep(60);
   ok(first.querySelector(".cdbx-switch").getAttribute("aria-checked") === "false" && !noticeText(panel, "restart"),
      "Anthropic: flipped back in the override list, the catalogue row follows and nothing is pending");
+  await keepsFocus("Anthropic, an override", function () { return mine.querySelector(".cdbx-switch"); }, "flagsSet");
+  await keepsFocus("Anthropic, the catalogue", function () { return first.querySelector(".cdbx-switch"); }, "flagsSet");
+  for (const [how, answer] of [["refused", function () { return Promise.resolve({ ok: false, error: "no" }); }], ["broken", function () { return Promise.reject(new Error("gone")); }]]) {
+    const set = window.cdbExtra.flagsSet, sw = first.querySelector(".cdbx-switch"), was = sw.getAttribute("aria-checked");
+    window.cdbExtra.flagsSet = answer;
+    sw.click();
+    await sleep(40);
+    window.cdbExtra.flagsSet = set;
+    ok(!sw.hasAttribute("aria-busy") && !sw.disabled && sw.getAttribute("aria-checked") === was, "Anthropic: a " + how + " write leaves the switch as it was, not busy");
+  }
   btn(mine, "Clear").click();
   await sleep(60);
   ok(idsIn(panel, "overrides") === "" && badge(panel, "overrides") === "0" && !btn(first, "Clear"), "Anthropic: Clear removes it from the list");
@@ -5071,6 +5190,18 @@ async function deployPanel(deployItem) {
   await reopen();
   ok(window.__deployOllamaCalls.length === n0 && !document.querySelector(".cdbx-deploy-ollama"), "Deployment: a provider other than gateway: no call, no line");
   window.__deployOllama = null;
+
+  // --- the first provider moves the row to the set keys
+  delete window.__deployState.local.values.inferenceProvider;
+  await reopen();
+  await openSect(document.querySelector(".cdbx-panel"), "keys-connection");
+  const provider = keyRow(document.querySelector(".cdbx-panel"), "keys-connection", "inferenceProvider").querySelector("select");
+  provider.focus();
+  provider.value = "gateway";
+  provider.dispatchEvent(new Event("change", { bubbles: true }));
+  await sleep(80);
+  ok(!provider.isConnected && document.activeElement === keyRow(document.querySelector(".cdbx-panel"), "set", "inferenceProvider").querySelector("select"),
+     "Deployment: the focus follows the provider to its row under Set");
 
   // --- the raw file, invalid JSON included
   window.__deployState = JSON.parse(JSON.stringify(base));
@@ -6840,7 +6971,7 @@ window.__cusKvmPkEnable = { kind: "pkexec",
   undoManual: "sudo rm -f /etc/udev/rules.d/70-claude-desktop-extra-kvm.rules /etc/modules-load.d/claude-desktop-extra-vsock.conf\\nsudo udevadm control --reload\\nsudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm --sysname-match=vhost-vsock\\nsudo udevadm settle --timeout=10\\nsudo setfacl -b /dev/kvm /dev/vhost-vsock" };
 window.__cusKvmPkDisable = { kind: "pkexec",
   command: "/usr/bin/pkexec /usr/lib/claude-desktop/resources/linux-udev/cdb-kvm-access disable",
-  link: "/etc/udev/rules.d/70-claude-desktop-extra-kvm.rules", apply: "udevadm control --reload",
+  link: "/etc/udev/rules.d/70-claude-desktop-extra-kvm.rules",
   mlink: "/etc/modules-load.d/claude-desktop-extra-vsock.conf" };
 window.__cusKvmEnable = { ok: true, changed: true, message: "cdb-kvm-access: enabled" };
 window.__cusKvmDisable = { ok: true, changed: true, message: "cdb-kvm-access: disabled" };

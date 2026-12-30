@@ -1309,6 +1309,11 @@
 
     // 2. one sentence, and the rest behind "About this page"
     var scroll = panel.appendChild(el("div", "cdbx-scroll"));
+    // A key held down on a switch counts once: it keeps the focus while it saves,
+    // so each repeat after that would flip it again.
+    scroll.addEventListener("keydown", function (ev) {
+      if (ev.repeat && (ev.key === "Enter" || ev.key === " ") && ev.target.closest('[role="switch"]')) ev.preventDefault();
+    });
     var lead = scroll.appendChild(el("p", "cdbx-lead"));
     setLinkedText(lead, spec.lead || "", spec.links);
     if (spec.about && spec.about.length) {
@@ -1686,6 +1691,14 @@
     return row;
   }
 
+  // A control whose write runs: it ignores input but is not disabled, that would
+  // move the keyboard focus to the page's body.
+  function setBusy(node, on) {
+    if (on) node.setAttribute("aria-busy", "true");
+    else node.removeAttribute("aria-busy");
+  }
+  function isBusy(node) { return node.getAttribute("aria-busy") === "true"; }
+
   // A switch row. On top of the row's own fields:
   // { read, write: names of api calls; isOn(res); writeArg(next); toast(next, res);
   //   errorPrefix; ariaLabel;
@@ -1712,7 +1725,7 @@
     toggle.setAttribute("aria-label", spec.ariaLabel || spec.title);
     toggle.disabled = true;
 
-    var last = null, held = "", blocked = "", busy = false;
+    var last = null, held = "", blocked = "";
     var me = {
       spec: spec, row: row, toggle: toggle, onState: null,
       isOn: function () { return toggle.getAttribute("aria-checked") === "true"; },
@@ -1731,7 +1744,7 @@
       row.setState(held || (owed ? word + " after a restart" : word + (fact ? " - " + fact : "")), owed && !held);
       if (restarts) oweRestart(spec.title, owed);
       var why = held || (typeof spec.blockedBy === "function" && spec.blockedBy(on, last)) || blocked;
-      toggle.disabled = busy || !!why || !!last.lockedByJsonc;
+      toggle.disabled = !!why || !!last.lockedByJsonc;
       toggle.title = why || (last.lockedByJsonc ? "Set in your overrides file" : "");
       if (typeof me.onState === "function") me.onState(on, last);
     }
@@ -1750,11 +1763,11 @@
       }, function (err) { row.setState("Unavailable: " + errText(err)); });
     }
     toggle.addEventListener("click", function () {
+      if (isBusy(toggle)) return;
       var next = !me.isOn();
-      busy = true;
-      draw();
+      setBusy(toggle, true);
       function settle(problem) {
-        busy = false;
+        setBusy(toggle, false);
         draw();
         if (typeof spec.settled === "function") spec.settled();
         if (problem) toast(spec.errorPrefix + problem, true);
@@ -2811,6 +2824,7 @@
     tpm: "Everyone who logs in at this screen, and any program they run, can then use the TPM - and could clear it, which destroys disk-encryption keys stored in it.",
     kvm: "Everyone who logs in at this screen can then start virtual machines; it gives no administrator rights."
   };
+  var CW_FINAL = " Until the computer restarts, a device event can give the access back; restart the computer to make it final.";
   // "Manual setup and details": each access, what it changes and how to undo it.
   // The commands and the rule are main's own strings.
   var CW_ACCESS = {
@@ -2819,7 +2833,7 @@
       risk: CUS_TPM_RISK,
       rule: "The rule gives the user at the active local seat access to the TPM resource manager, and nothing else:",
       apply: "Then it reloads udev, so access starts without logging out:",
-      undo: "This removes the link, only while it points at this package's rule, and every extra access entry (ACL) on the device, also one you set yourself; a udev rule that still applies gives its access back.",
+      undo: "This removes the link, only while it points at this package's rule, and every extra access entry (ACL) on the device, also one you set yourself; a udev rule that still applies gives its access back." + CW_FINAL,
       after: "Claude itself notices after it restarts; no new login is needed.",
       doc: "docs/computer-use.md" },
     kvm: { title: "VM access (KVM)", name: "KVM", keywords: "udev rule kvm vhost_vsock module",
@@ -2827,7 +2841,7 @@
       risk: CUS_VM_RISK,
       rule: "The rule gives the user at the active local seat access to these two devices, and nothing else:",
       apply: "Then it loads the module and reloads udev, so access starts without logging out:",
-      undo: "This removes both links, only while they point at this package's files, and every extra access entry (ACL) on the devices, also one you set yourself; a udev rule that still applies gives its access back.",
+      undo: "This removes both links, only while they point at this package's files, and every extra access entry (ACL) on the devices, also one you set yourself; a udev rule that still applies gives its access back." + CW_FINAL,
       after: "Claude itself notices after it restarts; the vhost_vsock module stays loaded.",
       doc: "docs/cowork.md" }
   };
@@ -2835,7 +2849,7 @@
   function cwByHand(cmd) {
     return /\bsetfacl -b\b/.test(cmd) ? "The commands remove the rule and end the access at once. The last one, setfacl -b, removes every extra access entry (ACL) on the device, " +
       "also one that another rule or you set. A rule that still applies gives its access back at the next event of the device. " +
-      "If setfacl is not installed, install the acl package and run the last line again, or restart the computer." : "";
+      "If setfacl is not installed, install the acl package and run the last line again, or restart the computer." + CW_FINAL : "";
   }
   function cwAccessBlocks(a, en, dis) {
     var out = [{ h: "Before you enable it" }].concat(a.risk);
@@ -2904,11 +2918,12 @@
       return;
     }
     var recheck = page.action("Re-check", function () { page.notice("setup", null); load(null); }, "Run the checks again");
-    var running = false, reads = 0;
+    var running = false, reads = 0, later = null;
 
     // instead: the command to show in place of the button, after a run found no
-    // password window. Until the next Re-check.
-    function load(instead, focus) {
+    // password window. Until the next Re-check. tell: what a run ended with, said
+    // when the rows show it too.
+    function load(instead, focus, tell) {
       var mine = ++reads;
       recheck.disabled = true;
       if (!page.sections.length) page.wait("Checking this computer... This can take a few seconds.");
@@ -2919,15 +2934,20 @@
         if (why) {
           page.sections.slice().forEach(function (s) { s.remove(); });
           page.wait("The status is unavailable: " + why, true);
+          if (tell) tell();
         }
         return true;
       }
       api.cuStatusRead().then(function (st) {
-        if (!over(failed(st) ? reason(st) : "") || failed(st)) return;
+        if (!over(failed(st) ? reason(st) : "")) { left(); return; }
+        if (failed(st)) return;
         noteDiag(st);
         draw(st, instead);
+        if (tell) tell();
         if (focus && (!document.activeElement || document.activeElement === document.body)) recheck.focus({ preventScroll: true });
-      }, function (err) { over(errText(err)); });
+      }, function (err) { if (!over(errText(err))) left(); });
+      // The user went to another page meanwhile: the result is said there.
+      function left() { if (tell && !page.live()) tell(); }
     }
 
     // One change at a time: every button waits for it, and it ends with a read.
@@ -2943,13 +2963,21 @@
       });
       function over(r) {
         running = false;
-        load(done(r) || null, true);
+        later = null;
+        var cmd = done(r) || null, tell = later;
+        if (tell && !page.live()) { tell(); tell = null; }
+        if (tell) page.notice("setup", { title: "Checking this computer again..." });
+        load(cmd, true, tell && function () { page.notice("setup", null); tell(); });
       }
       Promise.resolve().then(call).then(over, function (err) { over({ ok: false, code: "error", error: errText(err) }); });
     }
+    // n.command: the page has it in place of the button, a toast has to name it.
     function say(n) {
-      if (page.live()) page.notice("setup", n);
-      else toast([n.title, n.text].concat(n.items || []).filter(Boolean).join(" "), n.tone === "warn");
+      later = function () {
+        if (page.live()) page.notice("setup", n);
+        else toast([n.title, n.text].concat(n.items || [], (n.blocks || []).map(function (b) { return typeof b === "string" ? b : b && b.cmd; }),
+          n.command ? "Run this in a terminal instead: " + n.command : "").filter(Boolean).join(" "), n.tone === "warn");
+      };
     }
     function setUp() {
       run(function () { return api.cuStatusSetup(); }, function (r) {
@@ -2971,7 +2999,7 @@
           title: code === "unknown" ? "Claude cannot tell whether the setup finished." : set ? "Only one permission is set." :
             code === "failed" ? "The setup is not complete." : "Nothing was changed.",
           text: code === "failed" ? "" : cwSentence(reason(r)) + (code === "unknown" ? " Below is what this computer reports now." : ""),
-          items: lines,
+          items: lines, command: code === "no-agent" ? r.command : null,
           blocks: r.command && code !== "no-agent" ? ["Run this in a terminal instead:", { cmd: r.command }]
             : code === "failed" ? ["For more, run this in a terminal:", { cmd: diagCmd }] : null });
         return code === "no-agent" ? r.command : null;
@@ -2981,7 +3009,9 @@
       return button(verb + " " + name + " access", "cdbx-btn", function () {
         run(function () { return api[method](); }, function (r) {
           if (!failed(r)) {
-            toast((r.changed ? "Done: " : "No change needed: ") + r.message + (r.note ? " " + r.note : ""));
+            var line = (r.changed ? "Done: " : "No change needed: ") + r.message;
+            if (r.note) say({ title: line + ".", text: r.note });
+            else later = function () { toast(line); };
           } else if (r && r.command) {
             say({ tone: "warn", title: verb + " " + name + " access did not work.", text: cwSentence(reason(r)),
               blocks: ["Run this in a terminal instead:", { cmd: r.command }] });
@@ -4222,7 +4252,14 @@
       },
       writeArg: function (next) { return { enabled: next }; },
       toast: function (next) { return next ? "Jira tracker on" : "Jira tracker off"; },
-      errorPrefix: "Could not change the Jira setting: "
+      errorPrefix: "Could not change the Jira setting: ",
+      // Nothing is read again: that would replace what is being typed in the form.
+      settled: function () {
+        if (!last) return;
+        last.enabled = row.isOn();
+        controls();
+        if (last.enabled && (!last.site || !last.tokenSet)) setOpen(true);
+      }
     });
     if (!row) return row;
     function input(type, max) {
@@ -4394,10 +4431,6 @@
         show(res); toast("Prompt template reset");
       });
     });
-    row.toggle.addEventListener("click", function () {
-      if (!row.isOn() && (!last || !last.site || !last.tokenSet)) setOpen(true);
-      setTimeout(function () { api.jiraPrefRead().then(show, function () {}); }, 300);
-    });
     controls();
     api.jiraPrefRead().then(show, function (e) { state.textContent = "Unavailable: " + String(e); });
     return row;
@@ -4436,7 +4469,9 @@
           ? "Starting other sessions now asks in a native dialog"
           : "Starting other sessions asks in the chat again; remembered approvals were forgotten";
       },
-      errorPrefix: "Could not change the setting: "
+      errorPrefix: "Could not change the setting: ",
+      // Off forgets the approvals: count them again.
+      settled: function () { if (canForget) refresh(); }
     });
     if (!row || !canForget) return row;
     function show(res) {
@@ -4448,8 +4483,6 @@
     }
     function refresh() { api.sessionStartAlwaysAllowRead().then(show, function () { show({ ok: false }); }); }
     refresh();
-    // The switch's own click handler writes; re-read the count after it settles.
-    row.toggle.addEventListener("click", function () { setTimeout(refresh, 300); });
     forget.addEventListener("click", function () {
       forget.disabled = true;
       api.sessionStartAlwaysAllowForget().then(function (res) {
@@ -5671,12 +5704,12 @@
         row.lock(!!o.locked);
         row.setState(o.on ? "On" : "Off");
         box.addEventListener("click", function () {
-          if (box.disabled) return;
-          box.disabled = true;
+          if (isBusy(box)) return;
+          setBusy(box, true);
           var want = box.getAttribute("aria-checked") !== "true";
           call(o.write, want).then(function (okd) {
             if (okd) toast(want ? o.to : o.back);
-            else box.disabled = false;
+            else setBusy(box, false);
           });
         });
       }
@@ -6416,6 +6449,7 @@
       var owed = st.pending || (changed && !st.runningKnown);
       var word = st.on ? "On" : "Off";
       toggle.setAttribute("aria-checked", st.on ? "true" : "false");
+      setBusy(toggle, false);
       toggle.disabled = !st.canToggle;
       toggle.title = st.canToggle ? ""
         : st.anyLocked ? "Edit claude-desktop-extra.jsonc to change this"
@@ -6432,7 +6466,7 @@
     // shows what is really saved, and the toast names what is not.
     function write(ids, value) {
       var errors = [];
-      toggle.disabled = true;
+      setBusy(toggle, true);
       clearBtn.disabled = true;
       return ids.reduce(function (before, id) {
         return before.then(function () {
@@ -6483,7 +6517,7 @@
       take(state);
       sync();
       toggle.addEventListener("click", function () {
-        if (toggle.disabled) return;
+        if (toggle.disabled || isBusy(toggle)) return;
         if (st.on) write(st.toUnset, false);
         else write(st.toSet, true);
       });
@@ -6681,18 +6715,18 @@
       }
       toggle.disabled = false;
       toggle.addEventListener("click", function () {
-        if (toggle.disabled) return;
+        if (isBusy(toggle)) return;
         var next = toggle.getAttribute("aria-checked") !== "true";
-        toggle.disabled = true;
+        setBusy(toggle, true);
         api.flagsSet(id, next).then(function (res) {
-          toggle.disabled = false;
+          setBusy(toggle, false);
           if (failed(res)) { toast("Could not save " + id + ": " + reason(res), true); return; }
           maps.overrides[id] = next;
           changed = true;
           sync();
           row.flash();
           toast(id + " set to " + next + " - saved, restart to pick it up");
-        }, function (err) { toggle.disabled = false; fail("Could not save " + id + ": ", err); });
+        }, function (err) { setBusy(toggle, false); fail("Could not save " + id + ": ", err); });
       });
     }, function (err) {
       row.setState("Unavailable: " + errText(err));
@@ -6887,13 +6921,13 @@
       function write(call, done, problem) {
         remember(id);
         call.then(function (res) {
-          if (toggle) toggle.disabled = !!entry.warn || locked;
+          if (toggle) setBusy(toggle, false);
           if (failed(res)) { toast(problem + reason(res), true); return; }
           done();
           changed(id);
           row.flash();
         }, function (err) {
-          if (toggle) toggle.disabled = !!entry.warn || locked;
+          if (toggle) setBusy(toggle, false);
           toast(problem + errText(err), true);
         });
       }
@@ -6937,8 +6971,9 @@
         toggle.disabled = !!entry.warn || locked;
         toggle.title = entry.warn ? entry.note : locked ? "Edit claude-desktop-extra.jsonc to change this flag" : "";
         toggle.addEventListener("click", function () {
+          if (isBusy(toggle)) return;
           var next = toggle.getAttribute("aria-checked") !== "true";
-          toggle.disabled = true;
+          setBusy(toggle, true);
           write(api.flagsSet(id, next), function () {
             maps.overrides[id] = next;
             toast(id + " set to " + next + " - saved, restart to pick it up");
@@ -7380,7 +7415,13 @@
         row.flash();
         syncSet();
         // Only the provider changes which rows are listed.
-        if (entry.key === "inferenceProvider") { version++; page.sync(); }
+        if (entry.key === "inferenceProvider") {
+          var had = row.node.contains(document.activeElement);
+          version++;
+          page.sync();
+          // Its row may have moved to the set keys: the focus goes with it.
+          if (had && !row.node.isConnected && setRows[entry.key]) setRows[entry.key].node.querySelector("select").focus({ preventScroll: true });
+        }
         if (asks) { repaintAll("inferenceGatewayBaseUrl"); probeOllama(); }
         toast(entry.key + (isSet(values[entry.key]) ? " saved" : " removed") + " - restart to apply");
       }, function (err) {

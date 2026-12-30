@@ -485,6 +485,12 @@
   opacity: 0.38;
 }
 
+/* Its write runs: not disabled, so the keyboard focus stays on it. */
+.cdbx-switch[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.38;
+}
+
 /* The Transparent window row's opacity slider: label, range, percentage on one
  * line under the note. accent-color keeps the thumb and track in the panel's
  * own ink, like the switch. */

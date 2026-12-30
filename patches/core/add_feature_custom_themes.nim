@@ -392,8 +392,8 @@ try{_app.whenReady().then(function(){setTimeout(__cdb_logFlush,0)},function(){})
 function __cdb_log(m){__cdb_logLine("[CustomThemes] "+m)}
 // One-time rename migration (claude-desktop-bin -> claude-desktop-extra): copy
 // each legacy file to its new name, pairwise (.json stays machine-written, .jsonc
-// stays human-owned - crossing them would flip who owns which keys). Copies, not
-// moves: the old files stay behind as backups. This is the SINGLE implementation;
+// stays human-owned - crossing them would flip who owns which keys). Copies (with
+// the file's permission bits), not moves: the old files stay behind as backups. This is the SINGLE implementation;
 // the growthbook-overrides and extra-settings patches call it lazily through
 // globalThis.__cdbCfgMigrate. It lives here because this IIFE is the earliest
 // config consumer (top-level __cdb_loadCfg below runs at bundle load).
@@ -404,8 +404,14 @@ for(i=0;i<pairs.length;i++){
 try{
 var oldP=_path.join(ud,pairs[i][0]),newP=_path.join(ud,pairs[i][1]);
 if(_fs.existsSync(newP)||!_fs.existsSync(oldP))continue;
+var why="";
+// A linked file (dotfiles) stays linked. Same directory, so the link's text is valid as it is.
+if(_fs.lstatSync(oldP).isSymbolicLink()&&_fs.statSync(oldP).isFile()){
+try{_fs.symlinkSync(_fs.readlinkSync(oldP),newP);
+__cdb_log("migrated "+pairs[i][0]+" -> "+pairs[i][1]+" (a link to the same file)");
+continue}catch(e){if(e.code==="EEXIST")throw e;why="; copied, because no link could be made: "+(e.code||e.message)}}
 _fs.copyFileSync(oldP,newP,_fs.constants.COPYFILE_EXCL);
-__cdb_log("migrated "+pairs[i][0]+" -> "+pairs[i][1]+" (old file left in place as backup)");
+__cdb_log("migrated "+pairs[i][0]+" -> "+pairs[i][1]+" (old file left in place as backup"+why+")");
 }catch(e){if(!e||e.code!=="EEXIST")__cdb_log("config migration failed for "+pairs[i][0]+": "+(e&&e.message))}
 }
 }catch(e){}

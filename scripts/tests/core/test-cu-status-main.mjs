@@ -686,16 +686,17 @@ section("Enable / Disable: pkexec and exit mapping");
 
   reset(); setLink("ours"); mode("helper", "disabled");
   r = await m.call("cdb-cu-status:tpm-disable");
-  ok(r.ok === true && r.changed === true && /pkexec .* disable/.test(log()), "disable: our link -> pkexec <helper> disable", J(r));
+  const FINAL = "The access is removed now. Until this computer restarts, a device event can give it back; restart the computer to make it final.";
+  ok(r.ok === true && r.changed === true && r.note === FINAL && /pkexec .* disable/.test(log()), "disable: our link -> pkexec <helper> disable", J(r));
   reset(); setLink("ours"); mode("helper", "aclcleared");
   r = await m.call("cdb-cu-status:tpm-disable");
-  ok(r.ok === true && r.changed === true && !("note" in r), "already disabled (acl cleared ...): a change that needs a restart", J(r));
+  ok(r.ok === true && r.changed === true && r.note === FINAL, "already disabled (acl cleared ...): a change, final after a restart", J(r));
   reset(); setLink("ours"); mode("helper", "aclkept");
   r = await m.call("cdb-cu-status:tpm-disable");
   ok(r.ok === true && r.changed === true && r.note === "Access stays on /dev/tpmrm0: another udev rule on this computer grants it.",
     "acl kept, another udev rule grants it: changed + an info note naming the node", J(r));
   for (const [md, note] of [["aclunsure", "Access to /dev/tpmrm0 can last until this computer restarts: udev does not say whether another rule grants it."],
-    ["twonodes", "Access stays on /dev/tpmrm0: another udev rule on this computer grants it."],
+    ["twonodes", "Access stays on /dev/tpmrm0: another udev rule on this computer grants it. " + FINAL.replace("The access", "The other access")],
     ["twokept", "Access stays on /dev/tpmrm0: another udev rule on this computer grants it. Access to /dev/tpmrm1 can last until this computer restarts: udev does not say whether another rule grants it."]]) {
     reset(); setLink("ours"); mode("helper", md);
     r = await m.call("cdb-cu-status:tpm-disable");
@@ -1425,11 +1426,10 @@ const sender3p = { sender: { isFake: true, isDestroyed: () => false, getURL: () 
 const krm = (...nodes) => "sudo rm -f " + KLINK + " " + MLINK + "\nsudo udevadm control --reload\n" +
   "sudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm --sysname-match=vhost-vsock\nsudo udevadm settle --timeout=10\nsudo setfacl -b " + nodes.join(" ");
 const kpkAct = (verb, off) => {
-  const a = { kind: "pkexec", command: PKEXEC_FAKE + " " + KHELPER_FAKE + " " + verb, link: KLINK,
-    apply: verb === "enable" ? "modprobe vhost_vsock\nudevadm control --reload\nudevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm --sysname-match=vhost-vsock"
-      : "udevadm control --reload", mlink: MLINK };
+  const a = { kind: "pkexec", command: PKEXEC_FAKE + " " + KHELPER_FAKE + " " + verb, link: KLINK, mlink: MLINK };
   if (verb === "enable") {
-    Object.assign(a, { target: KSRC, rule: 'SUBSYSTEM=="misc", KERNEL=="kvm", ACTION!="remove", TAG+="uaccess"\nSUBSYSTEM=="misc", KERNEL=="vhost-vsock", ACTION!="remove", TAG+="uaccess"',
+    Object.assign(a, { apply: "modprobe vhost_vsock\nudevadm control --reload\nudevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm --sysname-match=vhost-vsock",
+      target: KSRC, rule: 'SUBSYSTEM=="misc", KERNEL=="kvm", ACTION!="remove", TAG+="uaccess"\nSUBSYSTEM=="misc", KERNEL=="vhost-vsock", ACTION!="remove", TAG+="uaccess"',
       mtarget: MSRC, mconf: "vhost_vsock", undo: PKEXEC_FAKE + " " + KHELPER_FAKE + " disable",
       undoManual: krm(KDEV, VDEV) });
   }
@@ -1600,9 +1600,13 @@ section("Cowork (Linux): KVM access actions");
   reset(); resetKvm(); setKLinks("ours", "ours"); mode("khelper", "disabled");
   r = await m.call("cdb-cu-status:kvm-disable");
   ok(r.ok === true && r.changed === true && DIALOG.calls.length === 0 && /pkexec .*cdb-kvm-access disable/.test(log()), "disable: no dialog, pkexec <kvm helper> disable", J(r));
+  ok(/^The access is removed now\./.test(r.note), "... the rule went: the note says the access is removed", J(r));
+  reset(); resetKvm(); setKLinks("absent", "ours"); mode("khelper", "disabled");
+  r = await m.call("cdb-cu-status:kvm-disable");
+  ok(r.ok === true && r.changed === true && !("note" in r) && /cdb-kvm-access disable/.test(log()), "only the module file was left: no access was removed, no note", J(r));
   reset(); resetKvm(); setKLinks("ours", "ours"); mode("khelper", "aclcleared");
   r = await m.call("cdb-cu-status:kvm-disable");
-  ok(r.ok === true && r.changed === true, "kvm already disabled (acl cleared ...): a change", J(r));
+  ok(r.ok === true && r.changed === true && /^The access is removed now\. Until this computer restarts, /.test(r.note), "kvm already disabled (acl cleared ...): a change, final after a restart", J(r));
   reset(); resetKvm(); setKLinks("ours", "ours");
   r = await m.call("cdb-cu-status:kvm-enable");
   ok(r.code === "nothing-to-do" && r.error === K_NOOP_EN && log() === "" && DIALOG.calls.length === 0, "enable with both links ours: nothing to do, no dialog", J(r));
@@ -1733,7 +1737,7 @@ section("defects of the single Enable / Disable: two TPM nodes, tool noise as th
 {
   reset(); setLink("ours"); mode("helper", "twonodes");
   let r = await m.call("cdb-cu-status:tpm-disable");
-  ok(r.ok && r.changed === true && r.note === "Access stays on /dev/tpmrm0: another udev rule on this computer grants it.",
+  ok(r.ok && r.changed === true && r.note === "Access stays on /dev/tpmrm0: another udev rule on this computer grants it. The other access is removed now. Until this computer restarts, a device event can give it back; restart the computer to make it final.",
     "already disabled, one node's access kept and the other's cleared: a change, and which node keeps it", J(r));
   reset(); setLink("ours"); mode("helper", "twokept");
   r = await m.call("cdb-cu-status:tpm-disable");

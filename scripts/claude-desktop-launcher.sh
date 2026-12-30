@@ -3620,7 +3620,7 @@ _diag_quick_write() {
         return 0
     fi
     local ud="${1:-}" comp desk name='' label why='' bin env_var run kv='' x11 line reason keys own='' s nl
-    local key='' gv='' theirs='' ours='' def='' gone='' pref='' how='' now lock='' whose need=''
+    local key='' gv='' theirs='' ours='' def='' gone='' pref='' how='' now lock='' whose need='' miss=''
     desk="$(printf %s "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
     label="${XDG_CURRENT_DESKTOP:-this Wayland desktop}"
     comp="$(_diag_qw_compositor)"
@@ -3668,6 +3668,14 @@ _diag_quick_write() {
         esac
     else
         why='this package has no Quick write backend for this desktop'
+        # A compositor this package serves, which only its variable tells: compositor()
+        # does not see it without. For the text only, nothing is served by the name.
+        case "$(printf %s ":$desk:" | sed 's/[[:space:]]*:[[:space:]]*/:/g')" in
+            *:sway:*)     miss=SWAYSOCK ;;
+            *:hyprland:*) miss=HYPRLAND_INSTANCE_SIGNATURE ;;
+            *:niri:*)     miss=NIRI_SOCKET ;;
+        esac
+        [[ -z "$miss" ]] || why="$miss is not set in this environment, so this desktop is not recognized; start Claude Desktop from inside the session"
     fi
     if [[ -n "$name" ]]; then
         env_var="$(_cu_bridge_env "$name")"
