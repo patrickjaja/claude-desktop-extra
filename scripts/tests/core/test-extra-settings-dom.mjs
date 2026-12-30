@@ -524,7 +524,7 @@ async function featuresPanel(featuresItem) {
     return Array.from(sect(p, id).querySelectorAll(".cdbx-title-t")).map(function (n) { return n.textContent; });
   };
   ok(secTitles(panel).join("|") === "Code|App and window|Models and 3P|Computer Use", "four sections in order: " + secTitles(panel).join("|"));
-  ok(titlesIn(panel, "code").join("|") === "Sessions in the sidebar|System info in the side panel|Temperature unit|Files quick open|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker|Trusted Auto-fix PR authors|Auto-fix notices: ready to merge, comments after merge|Auto-archive delay after a PR merges or closes",
+  ok(titlesIn(panel, "code").join("|") === "Sessions in the sidebar|System info in the side panel|Temperature unit|Model favorites|Files quick open|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker|Trusted Auto-fix PR authors|Auto-fix notices: ready to merge, comments after merge|Auto-archive delay after a PR merges or closes",
      "Code rows in order: " + titlesIn(panel, "code").join("|"));
   const subs = panel.querySelectorAll(".cdbx-subh");
   ok(subs.length === 1 && subs[0].textContent === "Pull requests" && sect(panel, "code").contains(subs[0]) &&
@@ -6673,6 +6673,9 @@ window.cdbExtra = {
   githubAlertIconsSet: function (on) { window.__ghIconsCalls = (window.__ghIconsCalls || []).concat([on]); window.__ghIconsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
   sidebarSessionsRead: function () { return Promise.resolve(window.__sidebarSessionsState || { ok: true, enabled: !!window.__sidebarSessionsOn, lockedByJsonc: null }); },
   sidebarSessionsSet: function (on) { window.__sidebarSessionsCalls = (window.__sidebarSessionsCalls || []).concat([on]); window.__sidebarSessionsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
+  modelFavoritesRead: function () { return Promise.resolve({ ok: true, enabled: false, position: "above", mode: "selected", items: [] }); },
+  modelFavoritesSet: function () { return Promise.resolve({ ok: true }); },
+  modelFavoritesViewSet: function () { return Promise.resolve({ ok: true }); },
   systemInfoRead: function () { return Promise.resolve(window.__sysInfoState || { ok: true, enabled: !!window.__sysInfoOn, lockedByJsonc: null }); },
   systemInfoSet: function (on) { window.__sysInfoCalls = (window.__sysInfoCalls || []).concat([on]); window.__sysInfoOn = on; return Promise.resolve({ ok: true, enabled: on }); },
   systemInfoUnitRead: function () { return Promise.resolve(window.__sysUnitState || { ok: true, unit: window.__sysUnit || "F", lockedByJsonc: null }); },

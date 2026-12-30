@@ -52,6 +52,9 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 - **While Quick write's helper has not answered, a key row says "Not known yet"** instead of naming a key of Anthropic's menus as the default. A helper that cannot be started is named as the reason, with `claude-desktop --diagnose`, and after Quick write gave up on its helper a line says so and what to do.
 - **A click on another field while a refusal message is showing is no longer lost.** A refusal under a key row goes away when you leave the field, and the page keeps its place after a key is stored or reset.
+### Model favorites on the Code tab
+
+- **Switch models with one click:** a new community switch, **Model favorites**, puts a button per model above the message input, next to the model button, or in a movable panel. Single effort levels and an Ultracode on/off button can be added to the same bar, with dividers and line breaks to arrange it. It starts with the newest Opus, Sonnet, Fable and Haiku; show all models instead, or build your own list in your order, with a fixed effort per entry (the same model can appear once per effort) and "latest" entries that follow the newest Opus or Sonnet. A grayed-out model says why on hover. Off by default.
 
 ### Quick write on niri (thanks @kevclark, #417)
 

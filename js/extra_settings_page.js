@@ -4617,6 +4617,361 @@
     });
   }
 
+  // Model favorites bar, with its position and the list of favorites below the
+  // switch. Main side: cdb-model-favorites:* in js/extra_settings_main.js. The
+  // model list is what js/model_favorites_page.js last saw in upstream's model
+  // selector (localStorage), so it needs no list of its own.
+  function renderModelFavoritesRow(sec) {
+    var row = sec.toggle({
+      title: "Model favorites",
+      sentence: "Switches the Code tab's model with one click, from buttons next to the message input.",
+      details: [
+        "The buttons sit above the message input, next to the model button or in a movable panel. Besides models, the list can hold effort levels, an Ultracode switch, dividers and line breaks.",
+        "Off leaves only Claude's own model menu."
+      ],
+      keywords: "model favorites favourites quick switch picker opus sonnet haiku fable effort floating",
+      ariaLabel: "Model favorites",
+      read: "modelFavoritesRead", write: "modelFavoritesSet",
+      isOn: function (r) { return r.enabled === true; },
+      writeArg: function (on) { return on; },
+      errorPrefix: "Could not change model favorites: ",
+      toast: function (on) { return on ? "Model favorites added to the Code tab" : "Model favorites removed"; }
+    });
+    if (!row || typeof api.modelFavoritesViewSet !== "function") return row;
+    // Like the Jira row: the settings stay folded behind a button before the switch.
+    var config = row.row.below(el("div", "cdbx-editor"));
+    config.id = "cdbx-model-favorites-config";
+    config.hidden = true;
+    var open = button("Configure", "cdbx-btn", function () { setOpen(config.hidden); });
+    open.setAttribute("aria-controls", config.id);
+    row.row.aside.insertBefore(open, row.row.aside.firstChild);
+    function setOpen(on) {
+      config.hidden = !on;
+      var word = on ? "Hide" : "Configure";
+      open.textContent = word;
+      open.setAttribute("aria-label", word + ": Model favorites");
+      open.setAttribute("aria-expanded", String(on));
+    }
+    setOpen(false);
+    var box = config.appendChild(el("div", "cdbx-mf-options"));
+    api.modelFavoritesRead().then(function (res) {
+      if (!failed(res)) drawModelFavorites(box, res);
+    }, function () {});
+    return row;
+  }
+
+  function modelFavoritesCatalog() {
+    try {
+      var list = JSON.parse(window.localStorage.getItem("cdbModelFavoritesCatalog") || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
+  }
+
+  // A model's name splits into its family and the version chosen beside it.
+  var MODEL_FAMILIES = ["Opus", "Sonnet", "Fable", "Haiku"];
+  function modelFavoritesFamily(name) {
+    return MODEL_FAMILIES.filter(function (f) { return new RegExp("\\b" + f + "\\b", "i").test(name); })[0] || "";
+  }
+  function modelFavoritesVersion(name) {
+    return name.replace(new RegExp("\\b(?:Claude|" + modelFavoritesFamily(name) + ")\\b", "gi"), "").trim() || name;
+  }
+
+  // { "latest:opus": the newest Opus, named "Opus latest (Opus 5.6)", ... }
+  function modelFavoritesLatest(catalog) {
+    var out = {};
+    MODEL_FAMILIES.forEach(function (family) {
+      var best = null, version = null;
+      catalog.forEach(function (m) {
+        if (m.section === "deprecated" || m.disabled || modelFavoritesFamily(m.name) !== family) return;
+        var v = (/\d+(?:\.\d+)*/.exec(m.name) || ["0"])[0].split(".").map(Number);
+        var d = 0;
+        for (var i = 0; best && !d && i < Math.max(v.length, version.length); i++) d = (v[i] || 0) - (version[i] || 0);
+        if (!best || d > 0) { best = m; version = v; }
+      });
+      if (best) out["latest:" + family.toLowerCase()] = {
+        name: family + " latest (" + best.name + ")", version: "Latest",
+        family: family, efforts: best.efforts
+      };
+    });
+    return out;
+  }
+
+  // A family's versions as [id, label], oldest first, "latest" last.
+  function modelFavoritesVersions(catalog, latest, family) {
+    function version(m) { return (/\d+(?:\.\d+)*/.exec(m.name) || ["0"])[0].split(".").map(Number); }
+    function byVersion(a, b) {
+      var x = version(a), y = version(b);
+      for (var i = 0; i < Math.max(x.length, y.length); i++) {
+        var d = (x[i] || 0) - (y[i] || 0);
+        if (d) return d;
+      }
+      return 0;
+    }
+    var list = catalog.filter(function (m) { return modelFavoritesFamily(m.name) === family; })
+      .sort(byVersion).map(function (m) {
+        return [m.id, modelFavoritesVersion(m.name) + (m.disabled ? " (unavailable)" : "")];
+      });
+    var newest = latest["latest:" + family.toLowerCase()];
+    if (newest) list.push(["latest:" + family.toLowerCase(), newest.version]);
+    return list;
+  }
+
+  // What "Add model" offers: a family starts at its latest version, a model
+  // outside the families is offered as it is.
+  function modelFavoritesChoices(catalog, latest) {
+    var out = [];
+    MODEL_FAMILIES.forEach(function (family) {
+      var versions = modelFavoritesVersions(catalog, latest, family);
+      if (versions.length) out.push([versions[versions.length - 1][0], family]);
+    });
+    catalog.forEach(function (m) { if (!modelFavoritesFamily(m.name)) out.push([m.id, m.name]); });
+    return out;
+  }
+
+  function drawModelFavorites(box, res) {
+    var catalog = modelFavoritesCatalog();
+    var latest = modelFavoritesLatest(catalog);
+    var locked = res.viewLockedByJsonc === true;
+    var view = { position: res.position, mode: res.mode, items: [] };
+    (res.items || []).forEach(function (it) {
+      if (it && it.id && it.selected !== false) view.items.push({ id: it.id, effort: it.effort || "" });
+    });
+    function save() {
+      api.modelFavoritesViewSet(view).then(function (r) {
+        if (failed(r)) toast("Could not save model favorites: " + reason(r), true);
+      }, function (err) {
+        toast("Could not save model favorites: " + (err && err.message ? err.message : String(err)), true);
+      });
+    }
+    function select(label, value, choices, onPick) {
+      var s = el("select", "cdbx-select");
+      s.setAttribute("aria-label", label);
+      s.disabled = locked;
+      choices.forEach(function (c) {
+        var o = el("option", null, c[1]);
+        o.value = c[0];
+        s.appendChild(o);
+      });
+      s.value = value;
+      s.addEventListener("change", function () { onPick(s.value); save(); });
+      return s;
+    }
+    function line(label, control) {
+      var d = el("div", "cdbx-mf-line");
+      d.appendChild(el("span", "cdbx-mf-label", label));
+      d.appendChild(control);
+      return d;
+    }
+    // What can be listed besides models: every effort level and Ultracode.
+    function extras() {
+      var out = {};
+      catalog.forEach(function (m) {
+        (m.efforts || []).forEach(function (e) {
+          if (!out["effort:" + e.id]) out["effort:" + e.id] = { name: "Effort: " + e.name, efforts: [] };
+        });
+      });
+      out.ultracode = { name: "Ultracode (on/off)", efforts: [] };
+      out.divider = { name: "Divider", efforts: [] };
+      out.break = { name: "Line break", efforts: [] };
+      return out;
+    }
+    function isLayout(id) { return id === "divider" || id === "break"; }
+    function isExtra(id) { return id === "ultracode" || isLayout(id) || id.indexOf("effort:") === 0; }
+    function modelOf(id) {
+      return extras()[id] || latest[id] || catalog.filter(function (m) { return m.id === id; })[0] || null;
+    }
+    function button(text, label, off, onClick) {
+      var b = el("button", "cdbx-btn", text);
+      b.type = "button";
+      b.setAttribute("aria-label", label);
+      b.disabled = locked || off;
+      b.addEventListener("click", function () { onClick(); save(); draw(); });
+      return b;
+    }
+    // Mouse drag instead of HTML5 drag and drop, which is unreliable on Wayland;
+    // the arrow keys move the focused entry.
+    function move(it, to) {
+      var from = view.items.indexOf(it);
+      if (to < 0 || to >= view.items.length || to === from) return false;
+      view.items.splice(from, 1);
+      view.items.splice(to, 0, it);
+      return true;
+    }
+    // The row lifts off and follows the pointer, the others slide aside, and a
+    // marker shows the place it drops into. Positions are read from offsetTop,
+    // which the sliding transforms do not move.
+    function drag(row, it, start) {
+      var list = row.parentNode;
+      var grab = start.clientY - row.getBoundingClientRect().top;
+      var marker = el("div", "cdbx-mf-marker");
+      list.appendChild(marker);
+      row.classList.add("cdbx-mf-dragging");
+      function lines() { return Array.prototype.slice.call(list.querySelectorAll(".cdbx-mf-item")); }
+      function topOf(n) { return list.getBoundingClientRect().top + n.offsetTop; }
+      function follow(y) {
+        marker.style.top = row.offsetTop + "px";
+        marker.style.height = row.offsetHeight + "px";
+        row.style.transform = "translateY(" + (y - grab - topOf(row)) + "px)";
+      }
+      function shift(before) {
+        var was = lines().map(function (n) { return [n, n.offsetTop]; });
+        list.insertBefore(row, before);
+        was.forEach(function (pair) {
+          var n = pair[0], by = pair[1] - n.offsetTop;
+          if (n === row || !by) return;
+          n.style.transition = "none";
+          n.style.transform = "translateY(" + by + "px)";
+          void n.offsetHeight; // apply the old place before sliding to the new one
+          n.style.transition = "";
+          n.style.transform = "";
+        });
+      }
+      function onMove(e) {
+        if (e.buttons === 0) { onUp(); return; } // released outside the window
+        var others = lines().filter(function (n) { return n !== row; });
+        var before = others.filter(function (n) { return e.clientY < topOf(n) + n.offsetHeight / 2; })[0];
+        if (before) {
+          if (row.nextSibling !== before) shift(before);
+        } else if (others.length) {
+          var last = others[others.length - 1];
+          if (last.nextSibling !== row) shift(last.nextSibling);
+        }
+        follow(e.clientY);
+      }
+      function onUp() {
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("mouseup", onUp, true);
+        // Settle into the marked place, then store the new order.
+        row.classList.add("cdbx-mf-dropping");
+        row.style.transform = "";
+        window.setTimeout(function () {
+          var to = lines().indexOf(row);
+          row.classList.remove("cdbx-mf-dragging", "cdbx-mf-dropping");
+          marker.remove();
+          if (move(it, to)) { save(); draw(); }
+        }, 140);
+      }
+      follow(start.clientY);
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("mouseup", onUp, true);
+    }
+    function grip(it, row, name) {
+      var g = el("button", "cdbx-mf-grip");
+      g.type = "button";
+      // Six dots, drawn: the braille character for them renders as specks.
+      var ns = "http://www.w3.org/2000/svg";
+      var icon = document.createElementNS(ns, "svg");
+      icon.setAttribute("viewBox", "0 0 10 16");
+      icon.setAttribute("aria-hidden", "true");
+      [[2.5, 3], [7.5, 3], [2.5, 8], [7.5, 8], [2.5, 13], [7.5, 13]].forEach(function (at) {
+        var dot = document.createElementNS(ns, "circle");
+        dot.setAttribute("cx", at[0]);
+        dot.setAttribute("cy", at[1]);
+        dot.setAttribute("r", "1.6");
+        dot.setAttribute("fill", "currentColor");
+        icon.appendChild(dot);
+      });
+      g.appendChild(icon);
+      g.title = "Drag to reorder";
+      g.setAttribute("aria-label", "Reorder " + name + " (drag, or arrow keys)");
+      g.disabled = locked;
+      g.addEventListener("keydown", function (ev) {
+        var step = ev.key === "ArrowUp" ? -1 : ev.key === "ArrowDown" ? 1 : 0;
+        if (!step) return;
+        ev.preventDefault();
+        var to = view.items.indexOf(it) + step;
+        if (!move(it, to)) return;
+        save();
+        draw();
+        var next = box.querySelectorAll(".cdbx-mf-grip")[to];
+        if (next) next.focus();
+      });
+      g.addEventListener("mousedown", function (ev) {
+        if (ev.button !== 0 || locked) return;
+        ev.preventDefault();
+        drag(row, it, ev);
+      });
+      return g;
+    }
+    function favoriteLine(it, at) {
+      var model = modelOf(it.id) || { name: it.id, efforts: [] };
+      var d = el("div", "cdbx-mf-line cdbx-mf-item");
+      d.appendChild(grip(it, d, model.name));
+      var family = isExtra(it.id) ? "" : model.family || modelFavoritesFamily(model.name);
+      d.appendChild(el("span", "cdbx-mf-label", family || model.name + (model.disabled ? " (unavailable)" : "")));
+      if (model.reason) d.title = model.reason;
+      var version = el("span"), effort = el("span");
+      d.appendChild(version);
+      d.appendChild(effort);
+      if (family) {
+        version.appendChild(select("Version of " + family, it.id, modelFavoritesVersions(catalog, latest, family), function (id) {
+          it.id = id;
+          // Another version may not offer the chosen effort.
+          var offered = (modelOf(id) || {}).efforts || [];
+          if (!offered.some(function (e) { return e.id === it.effort; })) it.effort = "";
+          draw();
+        }));
+      }
+      if (model.efforts && model.efforts.length) {
+        effort.appendChild(select("Effort for " + model.name, it.effort,
+          [["", "Keep effort"]].concat(model.efforts.map(function (e) { return [e.id, e.name]; })),
+          function (v) { it.effort = v; }));
+      }
+      d.appendChild(button("\u00d7", "Remove " + model.name, false, function () { view.items.splice(at, 1); }));
+      return d;
+    }
+    function draw() {
+      box.textContent = "";
+      box.appendChild(line("Position", select("Position of the favorites", view.position, [
+        ["above", "Above the message input"],
+        ["inline", "Next to the model button"],
+        ["float", "Floating, movable"]
+      ], function (v) { view.position = v; })));
+      box.appendChild(line("Show", select("Which models to show", view.mode, [
+        ["all", "All models"],
+        ["selected", "My favorites"]
+      ], function (v) { view.mode = v; draw(); })));
+      var all = view.mode !== "selected";
+      if (!catalog.length) {
+        box.appendChild(el("div", null,
+          "The model list appears here once the bar has been shown on the Code tab. Switch it on, open a Code session and come back."));
+        return;
+      }
+      // With all models shown, the list holds the other buttons only.
+      var listed = view.items.filter(function (it) { return !all || isExtra(it.id); });
+      var entries = el("div", "cdbx-mf-list");
+      box.appendChild(el("div", "cdbx-id cdbx-mf-head",
+        (all ? "Other entries (" : "Favorites (") + listed.length + ")"));
+      listed.forEach(function (it) { entries.appendChild(favoriteLine(it, view.items.indexOf(it))); });
+      var adds = el("div", "cdbx-mf-adds");
+      function addMenu(title, choices) {
+        if (!choices.length) return;
+        var add = select(title, "", [["", "+ " + title]].concat(choices), function (id) {
+          if (!id || view.items.length >= 100) return;
+          view.items.push({ id: id, effort: "" });
+          draw();
+        });
+        adds.appendChild(add);
+      }
+      var more = extras();
+      function unlisted(id) { return !view.items.some(function (it) { return it.id === id; }); }
+      function named(id) { return [id, more[id].name]; }
+      if (!all) {
+        addMenu("Add model", modelFavoritesChoices(catalog, latest));
+      }
+      addMenu("Add effort", Object.keys(more).filter(function (id) {
+        return id.indexOf("effort:") === 0 && unlisted(id);
+      }).map(named));
+      // Dividers and line breaks can be listed as often as wanted.
+      addMenu("Add other", Object.keys(more).filter(function (id) {
+        return id.indexOf("effort:") !== 0 && (isLayout(id) || unlisted(id));
+      }).map(named));
+      box.appendChild(entries);
+      box.appendChild(adds);
+    }
+    draw();
+  }
+
   // System section in the Code side panel, with its temperature unit. Main
   // side: cdb-system-info:* in js/extra_settings_main.js; the page script in
   // js/system_info_page.js reads both on every page load, so they apply live.
@@ -4951,6 +5306,7 @@
     { id: "code", title: "Code", items: [
       renderSidebarSessionsRow,
       renderSystemInfoRow,
+      renderModelFavoritesRow,
       renderFilesQuickOpenRow,
       renderTranscriptLimitsRow,
       renderCodeInstructionsRow,
@@ -8187,6 +8543,8 @@
       keywords: "system cpu memory ram disk storage space usage load temperature swap monitor side panel rail" },
     { kind: "features", title: "Temperature unit", rowTitle: "Temperature unit",
       keywords: "temperature unit fahrenheit celsius degrees cpu system info" },
+    { kind: "features", title: "Model favorites", rowTitle: "Model favorites",
+      keywords: "model favorites favourites quick switch picker opus sonnet haiku fable effort floating" },
     { kind: "features", title: "Files quick open", rowTitle: "Files quick open",
       keywords: "ctrl+p vs code quick-open arrow keys enter file tab spaces split query files panel filter composer @ file picker index" },
     { kind: "features", title: "Load large sessions in full", rowTitle: "Load large sessions in full",

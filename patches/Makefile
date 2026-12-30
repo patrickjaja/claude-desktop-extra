@@ -187,6 +187,11 @@ community/add_feature_github_alerts: \
   ../js/github_alerts_page.js \
   ../js/github_alerts.css
 
+community/add_feature_model_favorites: \
+  ../js/model_favorites_main.js \
+  ../js/model_favorites_page.js \
+  ../js/model_favorites.css
+
 community/add_feature_sidebar_sessions: \
   ../js/sidebar_sessions_main.js \
   ../js/sidebar_sessions_page.js \

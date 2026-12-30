@@ -1,0 +1,98 @@
+/* Model favorites bar (js/model_favorites_page.js). Colors derive from the
+   text color, so the bar follows upstream's light and dark modes and themes. */
+.cdb-mf {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  /* The start page has layers around the composer that would take the mouse. */
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.cdb-mf-above {
+  flex-wrap: wrap;
+  padding: 0 4px 6px;
+}
+/* Upstream's mascot sits on the composer's right end on the start page. */
+.cdb-mf-above.cdb-mf-mascot {
+  padding-right: 80px;
+}
+.cdb-mf-inline {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  margin-right: 4px;
+}
+.cdb-mf-divider {
+  flex: 0 0 1px;
+  align-self: stretch;
+  margin: 3px 4px;
+  background: color-mix(in srgb, currentColor 28%, transparent);
+}
+.cdb-mf-break {
+  flex: 0 0 100%;
+  height: 0;
+}
+.cdb-mf-inline:has(.cdb-mf-break) {
+  flex-wrap: wrap;
+}
+.cdb-mf-compact {
+  gap: 2px;
+}
+.cdb-mf.cdb-mf-compact button {
+  padding: 3px 5px;
+}
+.cdb-mf-float {
+  position: fixed;
+  right: 16px;
+  bottom: 140px;
+  z-index: 40;
+  flex-wrap: wrap;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 10px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+.cdb-mf button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 8px;
+  padding: 3px 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cdb-mf button:hover:not([aria-disabled="true"]) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.cdb-mf button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, currentColor 55%, transparent);
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-weight: 600;
+}
+.cdb-mf button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+.cdb-mf button.cdb-mf-grip,
+.cdb-mf button.cdb-mf-fold {
+  border-color: transparent;
+  padding: 3px 5px;
+  opacity: 0.6;
+}
+.cdb-mf button.cdb-mf-grip {
+  cursor: move;
+}
+.cdb-mf button em {
+  font-style: italic;
+  opacity: 0.75;
+}
