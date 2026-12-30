@@ -103,7 +103,8 @@ const LOCK_DECL_RE = /(?<![\w$.])([\w$]+)=new class extends [\w$]+(?:\.[\w$]+)*\
 const HOLDER_GETTER = "get currentHolder(){return this.exclusiveHolder}";
 const SPLIT_RE = /\n\/\*__CDB_SPLIT__([^*\n]+?)__\*\/\n/;
 // 4b / 4f (#293).
-const ACQUIRE_RE = /return this\.exclusiveHolder=([\w$]+),(?:this\.[\w$]+\+\+,)*/;
+// v20.10192.0 folds acquire()'s guard into a conditional: `return <held>?!1:(this.releaseApp(e),...,this.exclusiveHolder=e,`.
+const ACQUIRE_RE = /(?:return |,)this\.exclusiveHolder=([\w$]+),(?:this\.[\w$]+\+\+,)*/;
 const LOCK_HELD_TRUE_RE = /__setLockHeld\?\.\(!0,([\w$]+)\)\.catch\?\.\(/g;
 const ACCESSOR_RE =
   /(?:async function ([\w$]+)\(\)|([\w$]+)\(\(?async\(\)=>)\{([^{}]{0,400})return\{resolve:([\w$]+)\.resolveRemoteChromeSessionMode,refresh:\4\.refreshRemoteChromeSessionMode\}\}\)?/g;
