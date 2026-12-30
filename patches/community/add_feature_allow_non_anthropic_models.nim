@@ -10,7 +10,12 @@
 # half:
 #   A. Injects js/allow_non_anthropic_models.js at the head of index.js.
 #   B-precondition. Verifies gateway /v1/models discovery still imports its
-#      validator from `./managedConfigSchemas.js` via `q("<digest>")`.
+#      validator from `./managedConfigSchemas.js` via `q("<digest>")`. The
+#      filter callback is `.filter((e=>...))` up to v20.3155.2 and
+#      `.filter(e=>...)` since v20.10192.0 (the minifier dropped the parens
+#      around arrow arguments); both heads match. The filter has no
+#      `deniedModels` check: that policy (v20.10192.0) is applied elsewhere and
+#      this patch does not touch it.
 #   E. Adds `cdbAllowNonAnthropicModels:{status:"supported"}` to the Setup
 #      window's `--desktop-features` JSON when enabled.
 #
@@ -36,7 +41,7 @@ proc endState(s: string): array[2, int] =
 
 proc verifyDiscoveryPrecondition(s: string) =
   let discoveryRe =
-    re2"""\.filter\(\(+[\w$]+=>([\w$]+)\([\w$]+,[\w$]+\.id\)\.ok\|\|[\w$]+\.anthropicFamilyTier\)"""
+    re2"""\.filter\(\(*[\w$]+=>([\w$]+)\([\w$]+,[\w$]+\.id\)\.ok\|\|[\w$]+\.anthropicFamilyTier\)"""
   var discoveryCallees: seq[string] = @[]
   for m in s.findAll(discoveryRe):
     discoveryCallees.add(s[m.group(0)])

@@ -249,6 +249,16 @@ if (!binRunnable || !schemasBinRunnable) {
   execFileSync(BIN, [fi], { encoding: "utf8" });
   ok(readFileSync(fi, "utf8") === againI, "index fixture: a second run is a no-op");
 
+  // v20.10192.0 shape: the minifier no longer wraps the arrow callback in parens.
+  const NEW_SHAPE = INDEX_FIXTURE.replace(".filter((e=>Mo(p,e.id).ok||e.anthropicFamilyTier))", ".filter(e=>Mo(p,e.id).ok||e.anthropicFamilyTier)");
+  ok(NEW_SHAPE !== INDEX_FIXTURE, "index fixture (v20.10192.0 shape): the paren-less filter variant was built");
+  const fn2 = join(dir, "staged_index_v20_10192.js");
+  writeFileSync(fn2, NEW_SHAPE);
+  const outN = execFileSync(BIN, [fn2], { encoding: "utf8" });
+  ok(/\[OK\] B precondition/.test(outN) && /\[PASS\]/.test(outN) && !/\[FAIL\]/.test(outN), "index fixture (v20.10192.0 shape): the discovery precondition matches `.filter(e=>...)`");
+  const offN = runIndexFixture(readFileSync(fn2, "utf8"), false);
+  ok(JSON.stringify(feats(offN)) === JSON.stringify(feats(stockI)), "index fixture (v20.10192.0 shape): OFF keeps the stock --desktop-features");
+
   const fsFile = join(dir, "managedConfigSchemas.js");
   writeFileSync(fsFile, SCHEMAS_FIXTURE);
   const outS = execFileSync(SCHEMAS_BIN, [fsFile], { encoding: "utf8" });
@@ -338,7 +348,8 @@ if (!binRunnable || !schemasBinRunnable) {
     }
 
     // Discovery: filter in index, validator `Mo` in managedConfigSchemas.js.
-    const f = /\.filter\(\(+([\w$]+)=>[\w$.]+\(([\w$]+),\1\.id\)\.ok\|\|\1\.anthropicFamilyTier\)\)/.exec(patchedI);
+    // `.filter((e=>...))` up to v20.3155.2, `.filter(e=>...)` since v20.10192.0.
+    const f = /\.filter\(\(*([\w$]+)=>[\w$.]+\(([\w$]+),\1\.id\)\.ok\|\|\1\.anthropicFamilyTier\)/.exec(patchedI);
     ok(!!f, "discovery: the real filter is extractable in index: " + (f ? f[0] : "no match"));
     const vd = /function ([\w$]+)\(([\w$]+),([\w$]+)\)\{.{0,120}?switch\(\2\)\{.{0,300}?case"gateway":case"mantle":return ([\w$]+)\(\3\)\}\}/.exec(patchedS);
     ok(!!vd, "discovery: the real provider validator is extractable in managedConfigSchemas.js: " + (vd ? vd[0].slice(0, 120) : "no match"));
