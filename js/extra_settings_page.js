@@ -4732,7 +4732,7 @@
     var catalog = modelFavoritesCatalog();
     var latest = modelFavoritesLatest(catalog);
     var locked = res.viewLockedByJsonc === true;
-    var view = { position: res.position, mode: res.mode, items: [] };
+    var view = { position: res.position, mode: res.mode, clawdSpace: res.clawdSpace === true, items: [] };
     (res.items || []).forEach(function (it) {
       if (it && it.id && it.selected !== false) view.items.push({ id: it.id, effort: it.effort || "" });
     });
@@ -4926,7 +4926,22 @@
         ["above", "Above the message input"],
         ["inline", "Next to the model button"],
         ["float", "Floating, movable"]
-      ], function (v) { view.position = v; })));
+      ], function (v) { view.position = v; draw(); })));
+      // Only the bar above the input can run into the mascot.
+      if (view.position === "above") {
+        var clawd = el("button", "cdbx-switch");
+        clawd.type = "button";
+        clawd.setAttribute("role", "switch");
+        clawd.setAttribute("aria-label", "Keep room for Clawd");
+        clawd.setAttribute("aria-checked", view.clawdSpace ? "true" : "false");
+        clawd.disabled = locked;
+        clawd.addEventListener("click", function () {
+          view.clawdSpace = !view.clawdSpace;
+          clawd.setAttribute("aria-checked", view.clawdSpace ? "true" : "false");
+          save();
+        });
+        box.appendChild(line("Keep room for Clawd", clawd));
+      }
       box.appendChild(line("Show", select("Which models to show", view.mode, [
         ["all", "All models"],
         ["selected", "My favorites"]

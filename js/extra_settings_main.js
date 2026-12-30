@@ -6426,6 +6426,7 @@
       return { ok: true, enabled: pick("modelFavorites") === true,
         position: view.position === "inline" || view.position === "float" ? view.position : "above",
         mode: view.mode === "all" ? "all" : "selected",
+        clawdSpace: view.clawdSpace === true,
         items: Array.isArray(view.items) ? view.items
           : [{ id: "latest:opus" }, { id: "latest:sonnet" }, { id: "latest:fable" }, { id: "latest:haiku" }],
         lockedByJsonc: __cdbEx_readFileKey(p.jsonc, "modelFavorites") !== undefined ? true : null,
@@ -6464,6 +6465,7 @@
       }
       var res = __cdbEx_writeCfg(function (cfg) {
         cfg.modelFavoritesView = { position: view.position, mode: view.mode, items: items };
+        if (view.clawdSpace === true) cfg.modelFavoritesView.clawdSpace = true;
       });
       if (!res.ok) return res;
       if (typeof globalThis.__cdbModelFavoritesRefresh === "function") globalThis.__cdbModelFavoritesRefresh();

@@ -106,6 +106,7 @@
       enabled: pick("modelFavorites") === true,
       position: view.position === "inline" || view.position === "float" ? view.position : "above",
       mode: view.mode === "all" ? "all" : "selected",
+      clawdSpace: view.clawdSpace === true,
       items: Array.isArray(view.items) ? view.items
         : [{ id: "latest:opus" }, { id: "latest:sonnet" }, { id: "latest:fable" }, { id: "latest:haiku" }]
     };

@@ -17,7 +17,7 @@
   flex-wrap: wrap;
   padding: 0 4px 6px;
 }
-/* Upstream's mascot sits on the composer's right end on the start page. */
+/* Opt-in: upstream's mascot sits on the composer's right end on the start page. */
 .cdb-mf-above.cdb-mf-mascot {
   padding-right: 80px;
 }

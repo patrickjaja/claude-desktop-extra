@@ -524,7 +524,8 @@
     setCompact(rec.el, false);
     rec.compactWidth = 0;
     insert(rec, aboveAnchor(rec.trigger), "above");
-    rec.el.classList.toggle("cdb-mf-mascot", !!document.querySelector('[data-page-clawd="resident"]'));
+    rec.el.classList.toggle("cdb-mf-mascot",
+      opts.clawdSpace === true && !!document.querySelector('[data-page-clawd="resident"]'));
   }
   // Too narrow: the bar got squeezed, pushed the row wider or onto a new line.
   function cramped(rec, anchor, before) {

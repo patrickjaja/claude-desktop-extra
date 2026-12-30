@@ -280,13 +280,14 @@ if (!chromium) {
     api().apply({ enabled: true, position: "above", mode: "all", items: [] });
     var mascot = document.createElement("div");
     mascot.setAttribute("data-page-clawd", "resident");
-    await later(300);
-    var alone = getComputedStyle(bar()).paddingRight;
     document.body.appendChild(mascot); await later(300);
-    var beside = getComputedStyle(bar()).paddingRight;
+    var unasked = getComputedStyle(bar()).paddingRight;
+    api().apply({ enabled: true, position: "above", mode: "all", clawdSpace: true, items: [] });
+    await later(400);
+    var asked = getComputedStyle(bar()).paddingRight;
     mascot.remove(); await later(300);
-    ok(beside === "80px" && alone !== beside && getComputedStyle(bar()).paddingRight === alone,
-      "the bar leaves room for the mascot only while it is there: " + alone + "/" + beside);
+    ok(unasked !== "80px" && asked === "80px" && getComputedStyle(bar()).paddingRight === unasked,
+      "the bar leaves room for the mascot only when asked to: " + unasked + "/" + asked);
     // An answer streaming in must not cost a scan; the selector's own text must.
     var scans = 0, query = document.querySelectorAll;
     var chat = document.body.appendChild(document.createElement("p")).appendChild(document.createTextNode(""));

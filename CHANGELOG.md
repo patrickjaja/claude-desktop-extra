@@ -54,7 +54,7 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **A click on another field while a refusal message is showing is no longer lost.** A refusal under a key row goes away when you leave the field, and the page keeps its place after a key is stored or reset.
 ### Model favorites on the Code tab
 
-- **Switch models with one click:** a new community switch, **Model favorites**, puts a button per model above the message input, next to the model button, or in a movable panel. Single effort levels and an Ultracode on/off button can be added to the same bar, with dividers and line breaks to arrange it. It starts with the newest Opus, Sonnet, Fable and Haiku; show all models instead, or build your own list in your order, with a fixed effort per entry (the same model can appear once per effort) and "latest" entries that follow the newest Opus or Sonnet. A grayed-out model says why on hover. Off by default.
+- **Switch models with one click:** a new community switch, **Model favorites**, puts a button per model above the message input, next to the model button, or in a movable panel. Single effort levels and an Ultracode on/off button can be added to the same bar, with dividers and line breaks to arrange it. It starts with the newest Opus, Sonnet, Fable and Haiku; show all models instead, or build your own list in your order, with a fixed effort per entry (the same model can appear once per effort) and "latest" entries that follow the newest Opus or Sonnet. A grayed-out model says why on hover. The bar above the input uses the full width; **Keep room for Clawd** leaves the mascot free instead. Off by default.
 
 ### Quick write on niri (thanks @kevclark, #417)
 
