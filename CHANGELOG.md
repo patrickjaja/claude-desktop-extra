@@ -16,8 +16,8 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ### Custom Shortcuts: Quick write key rows
 
-- **While Quick write's helper has not answered, a key row says "Not known yet"** instead of naming a key of Anthropic's menus as the default. A helper that cannot be started is named as the reason, with `claude-desktop --diagnose`.
-- **A click on another field while a refusal message is showing is no longer lost.**
+- **While Quick write's helper has not answered, a key row says "Not known yet"** instead of naming a key of Anthropic's menus as the default. A helper that cannot be started is named as the reason, with `claude-desktop --diagnose`, and after Quick write gave up on its helper a line says so and what to do.
+- **A click on another field while a refusal message is showing is no longer lost.** A refusal under a key row goes away when you leave the field, and the page keeps its place after a key is stored or reset.
 
 ### Quick write on niri (thanks @kevclark, #417)
 
