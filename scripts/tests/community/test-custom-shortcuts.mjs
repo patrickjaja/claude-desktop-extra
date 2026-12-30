@@ -1695,6 +1695,8 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
     ok(s.provider === "none" && !s.rows.length && s.line === "Quick write's helper could not be started, so there are no keys to set. Run claude-desktop --diagnose in a terminal to see why.", "the helper cannot run: the line says so and where to look", s.line);
     const b = await x.call("hold-bind", "dictate", "F8");
     ok(!b.ok && b.error === s.line && !x.disk(), "... and main refuses a change with it", b.error);
+    const note = async (h) => (await h.call("pref-read")).actions.find((a) => a.id === "cancelQuickWrite").note;
+    ok(await note(x) === "Quick write's helper could not be started, so this action does nothing here.", "... and the Cancel Quick write row names the same cause", await note(x));
     x.close();
     const y = await open({ classes: null, st: { provided: false, helperBroken: true } }, { seedJson: { customShortcuts: { holdKeys: { dictate: "F8" } } } }), k = (await y.call("hold-read")).holdKeys;
     ok(k.stored && /to see why\. Your own keys are kept\. Reset all shortcuts removes them\.$/.test(k.line), "... with stored keys, which are kept", k.line);
@@ -1703,6 +1705,7 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
   const none = await open({ classes: null, st: { provided: false } });
   const ns = (await none.call("hold-read")).holdKeys;
   ok(ns.provider === "none" && !ns.rows.length && ns.line === "Quick write is not available on this desktop.", "nobody serves it: one line, no rows");
+  ok((await none.call("pref-read")).actions.find((a) => a.id === "cancelQuickWrite").note === "Quick write is not available on this desktop, so this action does nothing here.", "... and the Cancel Quick write row keeps saying so");
   none.close();
   const off = await open({ classes: FULL, active: false }, { prefs: { sableOtterEnabled: false } });
   ok(/count once Dictate anywhere is on/.test((await off.call("hold-read")).holdKeys.line) && (await off.call("hold-bind", "dictate", "F8")).ok && off.disk().holdKeys.dictate === "F8", "Quick write off: editable, and it says when the keys count");
@@ -1712,6 +1715,18 @@ section("3b. Quick write hold keys: names, storage, checks, the page's rows");
     const s = h.ipcHandlers["cdb-shortcuts:pref-read"](h.trustedEv());
     ok(s.ok && s.holdKeys === null && !(await h.ipcHandlers["cdb-shortcuts:hold-bind"](h.trustedEv(), "dictate", "F8")).ok, "without the adapter: no section, no change");
     h.restoreEnv();
+  }
+
+  // The adapter gave its helper up and the helper works again: nothing is bound.
+  for (const [label, o, main] of [
+    ["sway", { classes: FULL }, {}],
+    ["GNOME", { classes: GN, confirm: true, st: { desktop: "gnome", desktopKey: "gnome", caps: { keys: "none" } } }, { desktop: "GNOME", sessionType: "wayland" }],
+    ["before any answer", { classes: null, st: { usable: false, offered: true, caps: null } }, {}]
+  ]) {
+    const x = await open({ ...o, st: { ...o.st, failed: true, bound: [], reason: "wlroots-bridge failed 4 times (gave no answer)" } }, main), s = (await x.call("hold-read")).holdKeys;
+    ok(s.line === "Quick write is off: wlroots-bridge failed 4 times (gave no answer). Turn Dictate anywhere off and on again, or restart Claude.", "given up, " + label + ": a line says so and what to do", s.line);
+    ok(s.rows.length === 3 && s.rows.every((y) => !/Apps do not|is not set/.test(y.note + y.error)), "... and no row claims that apps do not get its key", JSON.stringify(s.rows));
+    x.close();
   }
 
   // GNOME: the rows change first, Apply asks once for all.
@@ -2356,6 +2371,79 @@ try {
   ok(!resE.__error && Object.keys(resE).length === 4, "Custom Shortcuts page scenario ran without error", resE.__error);
   for (const [k, v] of Object.entries(resE)) {
     if (k !== "__error") ok(v === true, "Custom Shortcuts page: " + k);
+  }
+
+  // Scenario F: the Quick write key rows. A refusal goes when its field is left, and
+  // the page stays where it is when a key is stored or reset.
+  const resF = await runChromeScenario("hold-rows", `<!doctype html><html><head><meta charset="utf-8">
+    <style>${readFileSync(join(ROOT, "js", "extra_settings_page.css"), "utf8")}</style></head><body>
+    <div role="dialog"><nav aria-label="Settings"><div>
+      <div>Settings</div><ul>${["General", "Account", "Usage", "Cowork"].map(navRow).join("")}</ul>
+      <div>Desktop app</div><ul>${["Extensions", "Developer"].map(navRow).join("")}</ul></div></nav>
+      <div style="width:700px;height:300px;display:flex;flex-direction:column"><div style="overflow:auto;height:300px">upstream</div></div></div>
+    <script>
+      const act = (id) => ({ id, slug: id, title: id, description: "d", accelerator: "", scope: "app", locked: false });
+      const hold = (id, title, key, error) => ({ id, title, key, error: error || "", note: "n", editable: true, isDefault: false, canReset: true });
+      const holdKeys = { provider: "extra", editable: true, looked: true, line: "", rows: [hold("dictate", "Dictate", "F8"), hold("talk", "Speak", "F9"), hold("card", "Type", "F7", "Taken elsewhere.")] };
+      const state = { ok: true, enabled: true, actions: ["a", "b", "c", "d"].map(act), holdKeys, session: {} };
+      window.claudeAppBindings = {};
+      window.cdbExtra = { flagsCatalog: async () => ({ ok: true, entries: [] }), customShortcutsRead: async () => state,
+        customShortcutsRecording: async () => ({ ok: true }),
+        customShortcutsHoldBind: async (id, key) => key === "F9" ? { ok: false, error: "F9 is already the key for Speak." } : state };
+    </script>
+    <script src="/extra_settings_page.js"></script>
+    <script>
+    (async function () {
+      const results = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const tOk = (c, name) => { results[name] = !!c; };
+      try {
+        await sleep(100);
+        window.__cdbExtraOpen("shortcuts");
+        await sleep(100);
+        const panel = document.querySelector(".cdbx-panel");
+        const row = (id) => document.querySelector('[data-sc-action="hold-' + id + '"]');
+        const pill = (id) => row(id).querySelector(".cdbx-sc-pill");
+        const msg = (id) => document.getElementById("cdbx-sc-hold-err-" + id);
+        const shown = (id) => msg(id).style.display !== "none" ? msg(id).textContent : "";
+        const mouse = (el, type) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+        const press = async (key) => {
+          for (const type of ["keydown", "keyup"]) document.dispatchEvent(new KeyboardEvent(type, { key, code: key, bubbles: true }));
+          await sleep(20);
+        };
+        const refuse = async (id) => { pill(id).click(); await press("F9"); };
+        await refuse("dictate");
+        const top = pill("card").getBoundingClientRect().top;
+        mouse(pill("card"), "mousedown");
+        pill("card").focus({ preventScroll: true });
+        tOk(shown("dictate") && pill("card").getBoundingClientRect().top === top, "a_refusal_stays_while_the_button_is_down");
+        mouse(pill("card"), "mouseup");
+        mouse(pill("card"), "click");
+        tOk(!shown("dictate") && !pill("dictate").classList.contains("cdbx-sc-bad") && pill("card").classList.contains("cdbx-sc-recording"), "and_goes_after_one_click_on_another_row");
+        await press("Escape");
+        pill("card").blur();
+        tOk(shown("card") === "Taken elsewhere." && pill("card").classList.contains("cdbx-sc-bad"), "a_standing_error_of_the_row_comes_back");
+        await refuse("dictate");
+        await press("Escape");
+        pill("dictate").blur();
+        tOk(!shown("dictate"), "a_refusal_is_gone_after_escape_and_leaving");
+        const scrolled = async (fn) => {
+          panel.scrollTop = 1e6;
+          const before = panel.scrollTop, old = row("talk");
+          await fn();
+          return before > 100 && row("talk") !== old && panel.scrollTop === before;
+        };
+        tOk(await scrolled(async () => { pill("talk").click(); await press("F10"); }), "storing_a_key_keeps_the_scroll_position");
+        tOk(await scrolled(async () => { row("talk").querySelector(".cdbx-sc-clear").click(); await sleep(20); }), "resetting_a_key_keeps_the_scroll_position");
+      } catch (e) { results.__error = String((e && e.stack) || e); }
+      const pre = document.createElement("pre");
+      pre.id = "__out";
+      pre.textContent = JSON.stringify(results);
+      document.body.appendChild(pre);
+    })();
+    </script></body></html>`, 2500);
+  ok(!resF.__error && Object.keys(resF).length === 6, "Quick write key rows page scenario ran without error", resF.__error);
+  for (const [k, v] of Object.entries(resF)) {
+    if (k !== "__error") ok(v === true, "Quick write key rows: " + k);
   }
 } finally {
   server.close();

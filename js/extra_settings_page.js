@@ -7450,7 +7450,12 @@
       }, function (err) { refused((err && err.message) || String(err)); });
     }
     pill.addEventListener("click", start);
-    pill.addEventListener("blur", function () { if (!busy) stop(); });
+    pill.addEventListener("blur", function () {
+      if (busy) return;
+      stop();
+      // A refusal goes with the focus; the row's own error stays.
+      afterPress(function () { if (!recording && !busy) say(item.error || "", false); });
+    });
     pill.addEventListener("keydown", function (ev) {
       if (recording || (ev.key !== "Enter" && ev.key !== " ") || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
       ev.preventDefault();
@@ -7531,6 +7536,8 @@
     }
 
     function draw(state) {
+      // The page is emptied and filled again: a layout in between scrolls it to the top.
+      var top = panel.scrollTop;
       clear(host);
       var actions = Array.isArray(state.actions) ? state.actions : [];
       var sess = state.session || {};
@@ -7894,6 +7901,7 @@
       foot.appendChild(resetBtn);
       host.appendChild(foot);
       jsoncFootnote(host);
+      panel.scrollTop = top;
     }
 
     api.customShortcutsRead().then(function (res) {
