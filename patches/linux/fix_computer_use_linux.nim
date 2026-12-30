@@ -721,7 +721,7 @@ proc endStateMarkers(): seq[EndStateMarker] =
     ),
     rx(
       "16a prompt suffix",
-      """(?:function [\w$]+|exports\.[\w$]+=function)\(\)\{if\(process\.platform==="linux"\)\{let __cdbSpx;try\{__cdbSpx=globalThis\.__cdbCuConsent\?\.spSuffix\?\.\(\)\}catch\(__cdbSpe\)\{\}if\(typeof __cdbSpx==="string"\)return __cdbSpx\}return [\w$]+\.[\w$]+\(\)\?[`"]\\n\\nOn this system \(a Linux Wayland session\)""",
+      """(?:function [\w$]+|exports\.[\w$]+=function)\(\)\{if\(process\.platform==="linux"\)\{let __cdbSpx;try\{__cdbSpx=globalThis\.__cdbCuConsent\?\.spSuffix\?\.\(\)\}catch\(__cdbSpe\)\{\}if\(typeof __cdbSpx==="string"\)return __cdbSpx\}return [\w$]+\.[\w$]+\(\)\?[`"](?:\\n\\n|\n\n)On this system \(a Linux Wayland session\)""",
     ),
     rx(
       "16b per-app access",
@@ -1104,8 +1104,12 @@ proc apply*(input: string): string =
     # `return this.exclusiveHolder=e,this.exclusiveTakes++,this.emit(...)`.
     # Allow (and keep verbatim) zero or more `this.<field>++,` steps there.
     # v19.56994.1 adds `this.noteGivenBack(e,!1),` there: same rule.
+    # v20.10192.0 folded the guard into a conditional expression, so the
+    # assignment follows a comma inside it, not `return`:
+    #   acquire(e){return this.exclusiveHolder!==void 0||this.blockingAppHolder(e)!==void 0?!1:(this.releaseApp(e),b1(...),this.exclusiveHolder=e,this.exclusiveTakes++,...,this.emit("cuLockChanged",{holder:e}),Og(),!0)}
+    # Same guard, same order of steps; accept both heads.
     let pat =
-      re"""(return this\.exclusiveHolder=([\w$]+),(?:this\.[\w$]+(?:\+\+|\(\2,!1\)),)*)(this\.emit\(["`]cuLockChanged["`],\{holder:\2\}\),[\w$]+(?:\.[\w$]+)*\(\),!0)"""
+      re"""((?:return |,)this\.exclusiveHolder=([\w$]+),(?:this\.[\w$]+(?:\+\+|\(\2,!1\)),)*)(this\.emit\(["`]cuLockChanged["`],\{holder:\2\}\),[\w$]+(?:\.[\w$]+)*\(\),!0)"""
     let hits = countMatches(content, pat)
     var n = 0
     if hits == 1:
@@ -1873,8 +1877,10 @@ proc apply*(input: string): string =
     #   z6c=!0,bS.on("cuLockChanged",(({holder:e})=>{B4&&!B4.isDestroyed()&&
     #   (e?q6c(B4,e):Q6c(B4))})))}
     # Q6c is the function that logs "[cu-side-panel] restored".
+    # v20.10192.0: the minifier no longer wraps an arrow passed as an argument
+    # in parentheses (`.on("cuLockChanged",({holder:e})=>{...})`); both shapes.
     let initPat =
-      re"""(function ([\w$]+)\(([\w$]+)\)\{)\3!==([\w$]+)&&\([^\n]{0,400}?["`]leave-full-screen["`][^\n]{0,200}?,\4=\3,([\w$]+)\|\|\(\5=!0,[\w$]+\.on\(["`]cuLockChanged["`],\(\(\{holder:([\w$]+)\}\)=>\{\4&&!\4\.isDestroyed\(\)&&\(\6\?[\w$]+\(\4,\6\):([\w$]+)\(\4\)\)\}\)\)\)\}"""
+      re"""(function ([\w$]+)\(([\w$]+)\)\{)\3!==([\w$]+)&&\([^\n]{0,400}?["`]leave-full-screen["`][^\n]{0,200}?,\4=\3,([\w$]+)\|\|\(\5=!0,[\w$]+\.on\(["`]cuLockChanged["`],\(?\(\{holder:([\w$]+)\}\)=>\{\4&&!\4\.isDestroyed\(\)&&\(\6\?[\w$]+\(\4,\6\):([\w$]+)\(\4\)\)\}\)?\)\)\}"""
     var inits: seq[RegexMatch] = @[]
     for m in content.findIter(initPat):
       inits.add m
@@ -2049,12 +2055,14 @@ proc apply*(input: string): string =
   # compositing manager turn it off (10c): the arrow is never live there and
   # the executor does not call it. The flag
   # decision (toi) stays upstream's.
+  # v20.10192.0: the minifier no longer wraps an arrow argument in parentheses
+  # (`glideTo:V5(0,(t,n)=>{...})`); same factory and contract, both shapes.
   # Anchor: the factory exactly once, its four methods once each through the
   # same wrapper, the wrapper's shape (default unless the arrow is shown), and
   # one darwin executor consumer.
   block:
     let pat =
-      re"""(?<![\w$.])function ([\w$]+)\(([\w$]+)\)\{return\{glideTo:([\w$]+)\(0,\(\(([\w$]+),([\w$]+)\)=>\{let [\w$]+=\2\(\5\);"""
+      re"""(?<![\w$.])function ([\w$]+)\(([\w$]+)\)\{return\{glideTo:([\w$]+)\(0,\(?\(([\w$]+),([\w$]+)\)=>\{let [\w$]+=\2\(\5\);"""
     var hits: seq[RegexMatch] = @[]
     for m in content.findIter(pat):
       hits.add m
@@ -2217,7 +2225,7 @@ proc apply*(input: string): string =
         countMatches(
           content,
           re(
-            "glideTo:[\\w$]+\\(0,\\(\\([\\w$]+,[\\w$]+\\)=>\\{[\\s\\S]{0,400}?let [\\w$]+=" &
+            "glideTo:[\\w$]+\\(0,\\(?\\([\\w$]+,[\\w$]+\\)=>\\{[\\s\\S]{0,400}?let [\\w$]+=" &
               escapeRe(actState) & "&&"
           ),
         ) == 1
@@ -2326,8 +2334,8 @@ proc apply*(input: string): string =
           let releaseCall = countMatches(
             content,
             re(
-              """["'`]\[cu-glow\] showGlow failed["'`],[\w$]+\)\}\)\)\}else """ &
-                escapeRe(hideFn) & """\(\)\}\)\)\}"""
+              """["'`]\[cu-glow\] showGlow failed["'`],[\w$]+\)\}\)\)?\}else """ &
+                escapeRe(hideFn) & """\(\)\}\)\)?\}"""
             ),
           )
           if callers(content, hideFn) != 1 or releaseCall != 1:
@@ -3528,11 +3536,14 @@ proc apply*(input: string): string =
   #   those tiers apply to the whole shared screen at once ...`:""}
   # v20.3155.1 inlines it into its export (`exports.r=function(){return
   # e.Rfn()?...`); both heads are matched.
+  # v20.10192.0: the minifier writes the two leading newlines of the template
+  # literal as real line breaks instead of `\n\n`; the text is unchanged.
+  # Both spellings are matched.
   # On Linux, a string from spSuffix() wins ("" in kwin mode); without it
   # upstream's text stays. Pre-assert: X0 resolves to the Wayland check.
   block:
     let pat =
-      re"""((?:function |(?<![\w$.])exports\.)([\w$]+)(?:=function)?\(\)\{)(return ([\w$]+)\.([\w$]+)\(\)\?([`"])\\n\\nOn this system \(a Linux Wayland session\) those tiers apply to the whole shared screen)"""
+      re"""((?:function |(?<![\w$.])exports\.)([\w$]+)(?:=function)?\(\)\{)(return ([\w$]+)\.([\w$]+)\(\)\?([`"])(?:\\n\\n|\n\n)On this system \(a Linux Wayland session\) those tiers apply to the whole shared screen)"""
     var hits: seq[RegexMatch] = @[]
     for m in content.findIter(pat):
       hits.add m
@@ -3958,6 +3969,8 @@ proc apply*(input: string): string =
   # v20.3155.1 also passes showMessageBox's arguments through an icon helper
   # (`n.apply(u.dialog,r?bbe(e):e)`, r = the method is showMessageBox); the
   # tracking (`xbe.set(n,e)` ... `xbe.delete(n)`) is unchanged.
+  # v20.10192.0 drops the parentheses around the arrow passed to finally
+  # (`t.finally(()=>{kbe.delete(n),...})`); the tracking is unchanged.
   # wxi is what upstream's own Wayland executor asks in getFrontmostApp
   # (`nO()?{bundleId:host+" (dialog)",...}`). It is exposed as
   # globalThis.__cdbCuDialogOpen right after its declaration (Linux only), so
@@ -3997,7 +4010,7 @@ proc apply*(input: string): string =
               svEsc & """\.delete\(\2\)|""" &
               """([\w$]+)\([\w$]+\[0\],[\w$]+\.apply\([\w$]+\.dialog,(?:[\w$]+\?[\w$]+\([\w$]+\):)?[\w$]+\)\)\}\}function \3\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\+\+[\w$]+;return """ &
               svEsc &
-              """\.set\(\6,\4\),(?:queueMicrotask\([\w$]+\.notify\),)?\5\.finally\(\(\(\)=>\{""" &
+              """\.set\(\6,\4\),(?:queueMicrotask\([\w$]+\.notify\),)?\5\.finally\(\(?\(\)=>\{""" &
               svEsc & """\.delete\(\6\))"""
           ),
         )

@@ -63,14 +63,14 @@ const
   CONTROLLER = "globalThis.__cdbQuickWriteController="
   # Groups: 0 the call, 1 the controller, 2 what follows.
   INIT_OLD =
-    re2"""([\w$]+\.initSableOtter\()(new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+)(,\(async\(\)=>!0\)\))"""
+    re2"""([\w$]+\.initSableOtter\()(new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+)(,(?:\(async\(\)=>!0\)|async\(\)=>!0)\))"""
   INIT_NEW =
-    re2"""[\w$]+\.initSableOtter\(globalThis\.__cdbQuickWriteController=(?:new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+),\(async\(\)=>!0\)\)"""
+    re2"""[\w$]+\.initSableOtter\(globalThis\.__cdbQuickWriteController=(?:new [\w$]+\([\w$]+,[\w$]+\)|[\w$]+),(?:\(async\(\)=>!0\)|async\(\)=>!0)\)"""
   INIT_SITES = 2
   # The end of the function both sites are in: the X11 start, upstream's own
   # Wayland branch with its start, the "unsupported" else, the closing brace.
   INIT_TAIL =
-    re2"""\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\);else if\(.{0,100}\)\{let\{onWayland:[^;]*;[\w$]+\.initSableOtter\([^;{}]*,\(async\(\)=>!0\)\)\}else [^;{}]*;[^;{}]*\}"""
+    re2"""\.initSableOtter\([^;{}]*,(?:\(async\(\)=>!0\)|async\(\)=>!0)\);else if\(.{0,100}\)\{let\{onWayland:[^;]*;[\w$]+\.initSableOtter\([^;{}]*,(?:\(async\(\)=>!0\)|async\(\)=>!0)\)\}else [^;{}]*;[^;{}]*\}"""
   # That function is the export: declared and then exported (v19.56994.1,
   # `async function ot(){...}exports.initSableOtterLinux=ot`), or the function
   # expression assigned to it (v20.3155.1, `exports.initSableOtterLinux=async

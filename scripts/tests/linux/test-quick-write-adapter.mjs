@@ -2270,7 +2270,7 @@ async function realController() {
   const G = one(gate, "init gate"), M = G[1], isWl = G[2], getNative = G[5], logger = G[6];
   // Upstream's own Wayland route: the wait for its rollout flag, the desktops it serves, its chunk.
   const wait = one(new RegExp("async function " + esc(G[3]) + "\\(\\)\\{for\\(;!" + esc(M) + "\\.([\\w$]+)\\(" + esc(M) + "\\.([\\w$]+)\\);\\)\\{let [\\w$]+=Promise\\.withResolvers\\(\\),[\\w$]+=" + esc(M) + "\\.([\\w$]+)\\("), "the wait for the rollout flag");
-  const theirs = one(/else if\(await [\w$]+\.([\w$]+)\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:[\w$]+\}=await Promise\.resolve\(\)\.then\(\(\(\)=>require\("([^"]+)"\)\)\)/, "upstream's Wayland route");
+  const theirs = one(/else if\(await [\w$]+\.([\w$]+)\(\)&&await [\w$]+\.sableOtterAvailable\(\)\)\{let\{onWayland:[\w$]+\}=await Promise\.resolve\(\)\.then\(\(?\(\)=>require\("([^"]+)"\)\)?\)/, "upstream's Wayland route");
   const main = one(new RegExp("[\\s,;]" + esc(M) + '=require\\("([^"]+)"\\)'), "main chunk")[1];
   const glue = one(/([\w$]+)\.initSableOtter\(new /, "glue")[1], gluePath = one(new RegExp("[\\s,;]" + esc(glue) + '=require\\("([^"]+)"\\)'), "glue chunk")[1];
   const name = { sleep: one(/this\.native\.focusWindow\([\w$.]+\),await [\w$]+\.([\w$]+)\(60\)/, "sleep")[1], bridge: one(/=[\w$]+\.([\w$]+)\([\w$]+,"SableOtterHud"/, "page bridge")[1], creds: one(/let ([\w$]+)=await [\w$]+\.([\w$]+)\([\w$]+\);if\([\w$]+!==[\w$]+\)return null;if\(!\1\)/, "speech credentials")[2], speech: one(/\.socket=await [\w$]+\.([\w$]+)\(\{/, "speech socket")[1], atQuit: one(new RegExp(esc(M) + '\\.([\\w$]+)\\(\\{name:"sable-otter-unmute",'), "the unmute at quit")[1] };
@@ -2335,7 +2335,7 @@ async function realController() {
       eq("Settings, GNOME with a helper of ours, ours chosen, flag " + (rolledOut ? "on" : "off") + ": the helper answers", [await settings(g, { rolledOut, gnome: "48.4" }), g.kids.length, g.asked], [yes, 1, []]);
     }
     // H: "double tap to keep dictating".
-    const latch = new Function("globalThis", pick(/"sableOtterCanLatch",\(\(\)=>[^)]*\)&&([\w$]+)\("4059587315"/, mainCode), "return " + /"sableOtterCanLatch",\(\(\)=>(.*?\|\|void 0)\)/.exec(mainCode)[1]);
+    const latch = new Function("globalThis", pick(/"sableOtterCanLatch",\(?\(\)=>[^)]*\)&&([\w$]+)\("4059587315"/, mainCode), "return " + /"sableOtterCanLatch",\(?\(\)=>(.*?\|\|void 0)\)/.exec(mainCode)[1]);
     const lw = await world({ start: false }), lx = await world({ start: false, env: { XDG_SESSION_TYPE: "x11" } }), lg = await world({ start: false, env: GN });
     eq("double tap: not offered on our route, upstream's flag decides on X11 and GNOME", [lw, lx, lg].map((x) => [latch(x.global, () => true), latch(x.global, () => false)]), [[undefined, undefined], [true, undefined], [true, undefined]]);
   });
