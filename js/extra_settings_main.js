@@ -2479,6 +2479,8 @@
     { pages: ["features"], label: "Sessions in the sidebar: row hidden", path: ["sidebarSessionsPinned"], dflt: true, via: ["cdb-sidebar-sessions:pinned-set", true] },
     { pages: ["features"], label: "System info in the side panel", path: ["systemInfo"], dflt: false, via: ["cdb-system-info:set", false] },
     { pages: ["features"], label: "Temperature unit", path: ["systemInfoTempUnit"], dflt: "F", via: ["cdb-system-info:unit-set", "F"] },
+    { pages: ["features"], label: "Model favorites", path: ["modelFavorites"], dflt: false, via: ["cdb-model-favorites:set", false] },
+    { pages: ["features"], label: "Model favorites: position and list", path: ["modelFavoritesView"], after: "modelFavorites" },
     { pages: ["features"], label: "Files quick open", path: ["filesQuickOpen"], dflt: false, after: "quickOpen" },
     { pages: ["features"], label: "Load large sessions in full", path: ["transcriptLimits"], dflt: false, restart: __cdbEx_limitsRun },
     { pages: ["features"], label: "Load large sessions in full: main limit", path: ["transcriptLimitsMainMiB"], restart: __cdbEx_limitsRun },
@@ -2850,6 +2852,12 @@
       return Promise.resolve(c._syncGlobalShortcuts()).then(function () { return { ok: true }; });
     },
     prefsPresets: function () { return __cdbEx_pageFeature("prefs-presets") ? { ok: true } : __cdbEx_NO_SETTER; },
+    modelFavorites: function () {
+      var f = globalThis.__cdbModelFavoritesRefresh;
+      if (typeof f !== "function") return __cdbEx_NO_SETTER;
+      f();
+      return { ok: true };
+    },
     // What js/files_quick_open_main.js mirrors for its worker.
     quickOpen: function () { process.env.CDB_FILES_QUICK_OPEN = "0"; return { ok: true }; }
   };
@@ -6554,6 +6562,65 @@
       if (typeof globalThis.__cdbSidebarSessionsRefresh === "function") globalThis.__cdbSidebarSessionsRefresh();
       return { ok: true, pinned: pinned, path: res.path };
     },
+    // Model favorites bar (patches/community/add_feature_model_favorites.nim).
+    // Read on every page load; the set handlers save and ask the main half to
+    // re-run the page script in open windows.
+    "cdb-model-favorites:read": function () {
+      var p = __cdbEx_paths();
+      function pick(key) {
+        var jsonc = __cdbEx_readFileKey(p.jsonc, key);
+        return jsonc === undefined ? __cdbEx_readFileKey(p.json, key) : jsonc;
+      }
+      var view = pick("modelFavoritesView");
+      if (!view || typeof view !== "object" || Array.isArray(view)) view = {};
+      return { ok: true, enabled: pick("modelFavorites") === true,
+        position: view.position === "inline" || view.position === "float" ? view.position : "above",
+        mode: view.mode === "all" ? "all" : "selected",
+        clawdSpace: view.clawdSpace === true,
+        items: Array.isArray(view.items) ? view.items
+          : [{ id: "latest:opus" }, { id: "latest:sonnet" }, { id: "latest:fable" }, { id: "latest:haiku" }],
+        lockedByJsonc: __cdbEx_readFileKey(p.jsonc, "modelFavorites") !== undefined ? true : null,
+        viewLockedByJsonc: __cdbEx_readFileKey(p.jsonc, "modelFavoritesView") !== undefined ? true : null };
+    },
+    "cdb-model-favorites:set": function (enabled) {
+      if (typeof enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+      if (__cdbEx_readFileKey(__cdbEx_paths().jsonc, "modelFavorites") !== undefined) {
+        return { ok: false, lockedByJsonc: true, error: "modelFavorites is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var res = __cdbEx_writeCfg(function (cfg) {
+        if (enabled) cfg.modelFavorites = true;
+        else delete cfg.modelFavorites;
+      });
+      if (!res.ok) return res;
+      if (typeof globalThis.__cdbModelFavoritesRefresh === "function") globalThis.__cdbModelFavoritesRefresh();
+      return { ok: true, enabled: enabled, path: res.path };
+    },
+    "cdb-model-favorites:view-set": function (view) {
+      if (!view || typeof view !== "object" || !Array.isArray(view.items) || view.items.length > 100) {
+        return { ok: false, error: "view must be an object with a list of at most 100 items" };
+      }
+      if (["above", "inline", "float"].indexOf(view.position) === -1) return { ok: false, error: "unknown position" };
+      if (view.mode !== "all" && view.mode !== "selected") return { ok: false, error: "unknown mode" };
+      var items = [];
+      for (var i = 0; i < view.items.length; i++) {
+        var it = view.items[i];
+        if (!it || typeof it.id !== "string" || !it.id || it.id.length > 200) return { ok: false, error: "every item needs a model id" };
+        var clean = { id: it.id };
+        if (typeof it.effort === "string" && it.effort && it.effort.length <= 40) clean.effort = it.effort;
+        if (it.selected === false) clean.selected = false;
+        items.push(clean);
+      }
+      if (__cdbEx_readFileKey(__cdbEx_paths().jsonc, "modelFavoritesView") !== undefined) {
+        return { ok: false, lockedByJsonc: true, error: "modelFavoritesView is set in claude-desktop-extra.jsonc - edit that file to change it" };
+      }
+      var res = __cdbEx_writeCfg(function (cfg) {
+        cfg.modelFavoritesView = { position: view.position, mode: view.mode, items: items };
+        if (view.clawdSpace === true) cfg.modelFavoritesView.clawdSpace = true;
+      });
+      if (!res.ok) return res;
+      if (typeof globalThis.__cdbModelFavoritesRefresh === "function") globalThis.__cdbModelFavoritesRefresh();
+      return { ok: true, path: res.path };
+    },
     // System section in the Code side panel (patches/community/add_feature_system_info.nim).
     // The set handlers save and ask the main half to re-run the page script in
     // open windows; sample is the page's poll, answered by that main half.
@@ -7599,6 +7666,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "the Sessions sidebar row is Linux only" }; };
       } else if (ch.indexOf("cdb-system-info:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "System info in the side panel is Linux only" }; };
+      } else if (ch.indexOf("cdb-model-favorites:") === 0) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "the model favorites bar is Linux only" }; };
       }
     });
   }

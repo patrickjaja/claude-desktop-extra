@@ -108,6 +108,15 @@
     sidebarSessionsPinnedSet: function (pinned) {
       return ipcRenderer.invoke("cdb-sidebar-sessions:pinned-set", pinned === true);
     },
+    modelFavoritesRead: function () {
+      return ipcRenderer.invoke("cdb-model-favorites:read");
+    },
+    modelFavoritesSet: function (enabled) {
+      return ipcRenderer.invoke("cdb-model-favorites:set", enabled === true);
+    },
+    modelFavoritesViewSet: function (view) {
+      return ipcRenderer.invoke("cdb-model-favorites:view-set", view);
+    },
     systemInfoRead: function () {
       return ipcRenderer.invoke("cdb-system-info:read");
     },

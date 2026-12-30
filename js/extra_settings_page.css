@@ -1320,3 +1320,122 @@ html body :where(.cdbx-frame) :is(h1, h3, h4, p, ul, dl, dt, dd, pre, details, s
   color: inherit; background-color: hsl(var(--bg-100, 0 0% 50%)); border-color: hsl(var(--bg-000, 0 0% 50%));
   transition: color 0.3s, background-color 0.3s, border-color 0.3s !important;
 }
+
+/* Model favorites options under its switch row (Community). */
+.cdbx-mf-line {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+/* Only the labels are muted: the controls look like the app's other ones. */
+.cdbx-mf-options {
+  font-size: 12px;
+}
+.cdbx-mf-label {
+  min-width: 130px;
+  opacity: 0.66;
+}
+.cdbx-mf-note {
+  grid-column: span 2;
+  align-self: center;
+  opacity: 0.66;
+}
+.cdbx-mf-item .cdbx-mf-label {
+  min-width: 0;
+  padding-right: 8px;
+}
+/* The selects keep the app's own size; the buttons beside them take theirs. */
+.cdbx-mf-line .cdbx-btn {
+  align-self: stretch;
+  margin: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.cdbx-mf-adds {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  width: max-content;
+  max-width: 100%;
+  gap: 8px;
+  margin-top: 10px;
+}
+.cdbx-mf-grip {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-self: stretch;
+  align-items: center;
+  padding: 0 7px;
+  cursor: grab;
+  opacity: 0.55;
+}
+.cdbx-mf-grip svg {
+  width: 10px;
+  height: 16px;
+}
+.cdbx-mf-grip:hover,
+.cdbx-mf-grip:focus-visible,
+.cdbx-mf-dragging .cdbx-mf-grip {
+  opacity: 1;
+}
+/* The rows share their columns, and a select fills its column. */
+.cdbx-mf-list {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, auto);
+  column-gap: 8px;
+  width: max-content;
+}
+.cdbx-mf-item {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  border-radius: 8px;
+  transition: transform 140ms ease;
+}
+.cdbx-mf-item .cdbx-select {
+  width: 100%;
+}
+.cdbx-mf-line > .cdbx-select {
+  width: 220px;
+}
+.cdbx-mf-dragging {
+  position: relative;
+  z-index: 2;
+  background: var(--cdbx-surface, Canvas);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4), 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
+  scale: 1.02;
+  cursor: grabbing;
+  transition: none;
+}
+.cdbx-mf-dragging .cdbx-mf-grip {
+  cursor: grabbing;
+}
+.cdbx-mf-dropping {
+  transition: transform 140ms ease, box-shadow 140ms ease, scale 140ms ease;
+  box-shadow: none;
+  scale: 1;
+}
+.cdbx-mf-marker {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px dashed hsl(var(--accent-brand, 15 63.1% 59.6%));
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cdbx-mf-item,
+  .cdbx-mf-dropping {
+    transition: none;
+  }
+}
+.cdbx-mf-head {
+  margin: 12px 0 4px;
+}

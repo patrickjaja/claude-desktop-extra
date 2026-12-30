@@ -207,6 +207,14 @@ ok(JSON.stringify(calls) === JSON.stringify([["cdb-system-info:read"], ["cdb-sys
   ["cdb-system-info:sample", ""], ["cdb-system-info:sample", "x".repeat(4097)]]),
    "System info uses fixed channels; unit is F or C; the folder is a string cut past the main side's limit");
 calls.length = 0;
+{
+  const view = { position: "inline", mode: "selected", items: [{ id: "latest:opus" }] };
+  api.modelFavoritesRead(); api.modelFavoritesSet("yes"); api.modelFavoritesSet(true); api.modelFavoritesViewSet(view);
+  ok(JSON.stringify(calls) === JSON.stringify([["cdb-model-favorites:read"], ["cdb-model-favorites:set", false],
+    ["cdb-model-favorites:set", true], ["cdb-model-favorites:view-set", view]]),
+     "Model favorites use fixed channels and a boolean switch; the view goes to the main side, which checks it");
+}
+calls.length = 0;
 api.githubAlertIconsRead(); api.githubAlertIconsSet("yes"); api.githubAlertIconsSet(true);
 ok(JSON.stringify(calls) === '[["cdb-alert-icons:read"],["cdb-alert-icons:set",false],["cdb-alert-icons:set",true]]',
    "Alert icons use fixed channels and boolean arguments");
@@ -500,7 +508,7 @@ ok(JSON.stringify(calls) === '[["cdb-cu-wlr:read"],["cdb-cu-wlr:set",false],["cd
   rmSync(base, { recursive: true, force: true });
 }
 
-// --- the downstream Windows build refuses both channels (#400) -------------------
+// --- the downstream Windows build refuses these channels (#400, #421) -------------------
 {
   const nodeRequire = createRequire(import.meta.url);
   const handlers = {};
@@ -514,7 +522,8 @@ ok(JSON.stringify(calls) === '[["cdb-cu-wlr:read"],["cdb-cu-wlr:set",false],["cd
   vm.runInContext(readFileSync(join(ROOT, "js/sender_guard.js"), "utf8"), ctx);
   vm.runInContext(readFileSync(join(ROOT, "js/extra_settings_main.js"), "utf8"), ctx);
   const ev = { sender: { getURL: () => "https://claude.ai/settings", isDestroyed: () => false }, senderFrame: { parent: null } };
-  for (const [ch, ...args] of [["cdb-cu-wlr:read"], ["cdb-cu-wlr:set", true]]) {
+  for (const [ch, ...args] of [["cdb-cu-wlr:read"], ["cdb-cu-wlr:set", true], ["cdb-model-favorites:read"], ["cdb-model-favorites:set", true],
+    ["cdb-model-favorites:view-set", { position: "above", mode: "all", items: [] }]]) {
     const r = handlers[ch] ? await handlers[ch](ev, ...args) : null;
     ok(!!r && r.ok === false && /Linux only/.test(r.error), "win32: " + ch + " answers Linux only: " + JSON.stringify(r));
   }

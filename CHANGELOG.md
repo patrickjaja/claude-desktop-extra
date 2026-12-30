@@ -88,6 +88,12 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **On NixOS, `claude-desktop --diagnose` and `--reset-screen-sharing` no longer print "compgen: command not found".** A bridge that exists only through a `*_BRIDGE_BIN` variable is listed by them again.
 - **A build stops when Anthropic's audio module starts or stops opening a library at run time,** so it gets a packaging decision before a release.
 
+### Model favorites on the Code tab (thanks @Spider19996, #421)
+
+- **Switch the model with one click:** a button per favorite model above the message input, next to the model button or in a movable panel. Switch: Settings -> Extra -> Community -> Code -> **Model favorites**, off by default ([details](docs/model-favorites.md)).
+- **Your own list:** it starts with the newest Opus, Sonnet, Fable and Haiku. Under **Configure**, show all models or build a list in your order, with a fixed effort per entry, "latest" entries that follow the newest model of a family, effort levels, Ultracode, dividers and line breaks.
+- **A click is the same as a pick in Claude's own model menu:** the model becomes the default for new sessions, and an effort is saved as the default where Claude's menu would save it too (not Max, and not in a session that runs another model than your default). In a running session Claude may ask "Switch model?" first; a fixed effort follows once you confirm.
+
 ## 2026-12-29
 
 ### Custom models: TrustedRouter preset (vendor pull request by @jperla, #413, part of a listing campaign)
