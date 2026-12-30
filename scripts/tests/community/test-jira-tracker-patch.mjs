@@ -87,7 +87,37 @@ try {
       "cdb-jira:open", "cdb-jira:open-external", "cdb-jira:open-settings", "cdb-jira:projects", "cdb-jira:query-delete", "cdb-jira:query-save", "cdb-jira:search",
       "cdb-jira:send", "cdb-jira:sidebar-read", "cdb-jira:sidebar-set", "cdb-jira:state", "cdb-jira:theme", "cdb-jira:transition", "cdb-jira:transitions"]);
   });
+  // v20.10192.0 shape: the registry delegates to a shared add/remove helper of its own chunk.
+  const INLINE = "function iCi(e){return rCi.add(e),()=>{rCi.delete(e)}}";
+  const HELPER = "function hAs(e,t){return e.add(t),()=>{e.delete(t)}}";
+  const DELEG = HELPER + "function iCi(e){return hAs(rCi,e)}";
+  assert.equal(STAGED.split(INLINE).length - 1, 1, "fixture carries the inline registry once");
+  const STAGED_DELEG = STAGED.replace(INLINE, DELEG);
+  const onceDeleg = patch(STAGED_DELEG);
+  await test("delegated registry (v20.10192.0 shape): captured after the registry, attach still seen, idempotent, node --check", async () => {
+    assert.equal(onceDeleg.status, 0, onceDeleg.stdout + onceDeleg.stderr);
+    assert.ok(onceDeleg.stdout.includes("[OK] C native-view attach registry captured"));
+    const [, partA, partB] = split(onceDeleg.text);
+    assert.equal(partA.text.split(DELEG + "globalThis.__cdbJiraOnNativeViewAttached=iCi;function aCi(").length - 1, 1);
+    assert.equal(partB.text, DECOY);
+    nodeCheck(split(onceDeleg.text));
+    const ctx = vm.createContext({ require: () => { throw new Error("no chunk load expected"); }, Promise });
+    vm.runInContext(partA.text, ctx);
+    const seen = [];
+    const off = ctx.__cdbJiraOnNativeViewAttached((w) => seen.push(w));
+    ctx.__fixture.aCi("main-window");
+    off();
+    ctx.__fixture.aCi("second");
+    assert.deepEqual(seen, ["main-window"]);
+    const twice = patch(onceDeleg.text);
+    assert.equal(twice.status, 0, twice.stdout); assert.equal(twice.text, onceDeleg.text);
+    assert.equal((twice.stdout.match(/already (present|captured) \(idempotent\)/g) || []).length, 3);
+  });
   const broken = {
+    "delegated: helper reshaped": STAGED_DELEG.replace("return e.add(t),", "return e.add(t+1),"),
+    "delegated: helper missing from the registry's part": STAGED_DELEG.replace(HELPER, "").replace(DECOY, DECOY.replace("globalThis.decoy=1;", HELPER + "globalThis.decoy=1;")),
+    "delegated: helper defined twice in its part": STAGED_DELEG.replace(HELPER, HELPER + HELPER),
+    "delegated: arguments swapped": STAGED_DELEG.replace("return hAs(rCi,e)", "return hAs(e,rCi)"),
     "duplicate export key": STAGED.replace("getClaudeCodeSessionManager:()=>qC,", "getClaudeCodeSessionManager:()=>qC,getClaudeCodeSessionManager:()=>qC,"),
     "accessor reshaped": STAGED.replace("if(KC)return KC;", "if(KC)return KC.x;"),
     "accessor defined twice in its part": STAGED.replace("function JC(){return KC}", "async function qC(){return 1}function JC(){return KC}"),
@@ -97,7 +127,7 @@ try {
   };
   for (const [name, text] of Object.entries(broken)) {
     await test(`rejects: ${name} (exit != 0, file untouched)`, () => {
-      assert.ok(text !== STAGED && text !== once.text, name + ": the fixture edit did not apply");
+      assert.ok(text !== STAGED && text !== once.text && text !== STAGED_DELEG, name + ": the fixture edit did not apply");
       const r = patch(text);
       assert.notEqual(r.status, 0, r.stdout); assert.equal(r.text, text);
     });

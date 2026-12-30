@@ -34,8 +34,11 @@ let endRe =
 let matcherRe =
   re2"""function ([\w$]+)\([\w$]+,[\w$]+\)\{let [\w$]+=[\w$]+\.user\?\.login;return!![\w$]+&&!![\w$]+&&[\w$]+\.toLowerCase\(\)===[\w$]+\.toLowerCase\(\)\}"""
 # Site 1, getPrStateByNumberUncached: host argument, login param, matcher, PR.
+# Since v20.10192.0 the minifier drops the parentheses around the arrow
+# function (`.then(e=>...)`, was `.then((e=>...))`): accept both, keep the
+# shape found (groups 1 and 7 are the optional pair).
 let byNumRe =
-  re2"""ownCreate:await this\.getGhLogin\(([\w$]+)\)\.then\(\(([\w$]+)=>([\w$]+)===null\?void 0:([\w$]+)\(([\w$]+),([\w$]+)\)\)\)"""
+  re2"""ownCreate:await this\.getGhLogin\(([\w$]+)\)\.then\((\(?)([\w$]+)=>([\w$]+)===null\?void 0:([\w$]+)\(([\w$]+),([\w$]+)\)(\)?)\)"""
 # Sites 2+3, getPrStateForBranchUncached: the discovery filter (own, bound,
 # known App via fd(PR, slug.hostname), else push access) and the result's
 # ownCreate, bounded to the same method. Since v19.56994.1 the result object is
@@ -48,7 +51,7 @@ let shaRe =
   re2"""(\{let [\w$]+=([\w$]+)\(([\w$]+),([\w$]+)\);return [\w$]+\.head\?\.repo\?\.full_name\?\.toLowerCase\(\)===[\w$]+\?[\w$]+\|\|[\w$]+\([\w$]+,([\w$]+)\.hostname\))(\|\|await this\.authorMayPush\([\s\S]*?ownCreate:)([\w$]+)!==null&&!([\w$]+)\(([\w$]+),([\w$]+)\)\?!1:void 0"""
 # Pre-patch shapes: each exactly once before, zero after.
 let preRes = [
-  re2"""ownCreate:await this\.getGhLogin\([\w$]+\)\.then\(\([\w$]+=>[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\)\)""",
+  re2"""ownCreate:await this\.getGhLogin\([\w$]+\)\.then\(\(?[\w$]+=>[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\)?\)""",
   re2"""\|\|[\w$]+\([\w$]+,[\w$]+\.hostname\)\?!0:await this\.authorMayPush\(""",
   re2"""ownCreate:[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)(?:,[^}]*)?\}(?:,[\w$]+\.hostname)?\)""",
   re2"""\|\|[\w$]+\([\w$]+,[\w$]+\.hostname\)\|\|await this\.authorMayPush\(""",
@@ -56,7 +59,7 @@ let preRes = [
 ]
 # End states for sites 1-5, each exactly once after patching.
 let ownEndRes = [
-  re2"""ownCreate:await this\.getGhLogin\([\w$]+\)\.then\(\([\w$]+=>[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\?\?["`]github\.com["`]\)===true\)\)""",
+  re2"""ownCreate:await this\.getGhLogin\([\w$]+\)\.then\(\(?[\w$]+=>[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\?\?["`]github\.com["`]\)===true\)?\)""",
   re2"""\|\|[\w$]+\([\w$]+,[\w$]+\.hostname\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\.hostname\)===true\?!0:await this\.authorMayPush\(""",
   re2"""ownCreate:[\w$]+===null\?void 0:[\w$]+\([\w$]+,[\w$]+\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\.hostname\)===true(?:,[^}]*)?\}(?:,[\w$]+\.hostname)?\)""",
   re2"""\|\|[\w$]+\([\w$]+,[\w$]+\.hostname\)\|\|globalThis\.__cdbAutoFixAuthorAllowed\?\.\([\w$]+\.user\?\.login,[\w$]+\.hostname\)===true\|\|await this\.authorMayPush\(""",
@@ -129,15 +132,18 @@ proc apply*(input: string): string =
     byNumRe,
     proc(m: RegexMatch2, s: string): string =
       let host = s[m.group(0)]
-      let p = s[m.group(1)]
-      let fn = s[m.group(3)]
-      let pr = s[m.group(4)]
-      if s[m.group(2)] != p or s[m.group(5)] != p or fn != ld:
+      let open = s[m.group(1)]
+      let p = s[m.group(2)]
+      let fn = s[m.group(4)]
+      let pr = s[m.group(5)]
+      let close = s[m.group(7)]
+      if s[m.group(3)] != p or s[m.group(6)] != p or fn != ld or
+          (open.len == 0) != (close.len == 0):
         echo "  [FAIL] by-number ownership read changed shape; re-audit"
         quit(1)
-      "ownCreate:await this.getGhLogin(" & host & ").then((" & p & "=>" & p &
+      "ownCreate:await this.getGhLogin(" & host & ").then(" & open & p & "=>" & p &
         "===null?void 0:" & fn & "(" & pr & "," & p & ")||" &
-        allowed(pr, host & "??\"github.com\"") & "))",
+        allowed(pr, host & "??\"github.com\"") & close & ")",
   )
   # Sites 2+3: discovery admits a listed author next to the known-App check;
   # the result is own when the login was read and the author is listed.
