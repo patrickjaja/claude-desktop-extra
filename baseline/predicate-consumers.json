@@ -333,12 +333,10 @@
     },
     {
       "predicate": "isOzoneWayland",
-      "anchorRegex": "^getArtifactThumbnail:[\\w$]+=>[\\w$]+\\([\\w$]+\\)$",
-      "scope": "statement",
-      "via": "derived",
+      "anchorRegex": "^\\{if\\([\\w$]+(?:\\.[\\w$]+)?\\(\\)\\)return null;try\\{await using [\\w$]+=await [\\w$]+\\(\\);return [\\w$]+\\?\\(await [\\w$]+\\.readFile\\(",
       "consumers": 1,
       "verdict": "upstream-ok",
-      "reason": "Read side of the same Design/Slides cover rule (v6.28899.2): the thumbnail reader returns null for a typed artifact under native Wayland instead of reading the stored cover, so the card list matches the refused capture. Same user-visible effect: no cover pictures on native Wayland."
+      "reason": "Read side of the same Design/Slides cover rule (v6.28899.2): the reader of a typed artifact's stored cover returns null under native Wayland, so it matches the refused capture (the native_wayland entry). Since v20.10192.0 the test sits in the reader itself instead of its caller, and the reader has two callers: getArtifactThumbnail (the Artifacts list) and the new local route GET /api/frame/thumb/<id>/_f/<time>/_thumb.img of localArtifactApi, for an artifact page that shows covers of the user's other artifacts; it answers 404 there. User-visible effect: no cover pictures on native Wayland, in the list and in such pages. XWayland (--ozone-platform=x11) and X11 keep both. Not live-verified."
     },
     {
       "predicate": "isOzoneWayland",
