@@ -129,6 +129,13 @@ A draft PR whose body starts with INCOMPLETE (usage limit, runner shutdown) is c
 - A sign-off the maintainer gives in the session is recorded in the message of the commit that carries the entries; local, unpushed commits may be reworded for that, the pushed branch is never force-pushed.
 - A merge of the PR on GitHub dispatches the release at once (`auto-update-release.yml`). When other sessions hold unreleased work, ask the maintainer about the order before merging: for one joint release the update branch is verified first, the others rebase onto its head, and one push to master that contains the branch merged with `--no-ff` marks the PR merged.
 
+## A point release right behind a re-fit
+When the next upstream version arrives while the previous one's re-fits are on master but not released (v20.10192.1, a day after v20.10192.0), the automatic release and the CI `/update` run for it started from the old master and repeat work that is already done:
+- Build master against the new `.deb` first. Green with every patch ACTIVE and both census gates clean in strict mode means no re-fit.
+- See the whole upstream change in a minute: replace `index\.chunk-[a-z0-9]{8}` by one name in both search concatenations, split them on `;`, `{` and `}`, and compare the two multisets of statements. At v20.10192.1 that left 119 statements: one reworded dialog, the eIPC UUID (new in every build; the preload files differ only by it), the model catalog stamp and the Sentry ids. For ion-dist do the same over the files whose hash differs, with `[0-9a-f]{48}`, `-[A-Za-z0-9_-]{8}\.js`, `"hash":"..."` and the build timestamp replaced: only translations were left.
+- Then the short form of Steps 2 to 7 is enough: the platform, `require`, IPC, flag, managed-key and `en-US.json` diffs must be empty or explained, `diff -rq` of the two `.deb` trees outside the two asars names every other changed file (v20.10192.1: `smol-bin.x64.img`), and the three harness groups run once.
+- One release, not two: a release run for the older version that is still building is cancelled only on the maintainer's word, and the release is then dispatched for the new version (`deb_version=<new>`). The tracking issue of the skipped version stays open and is closed by hand with a pointer to the release.
+
 ## Step 0 - clean slate
 ```bash
 cd "$(git rev-parse --show-toplevel)"

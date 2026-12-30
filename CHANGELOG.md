@@ -4,8 +4,9 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-30
 
-### Upstream v20.10192.0
+### Upstream v20.10192.1
 
+- **Covers v20.10192.0 and v20.10192.1**, which Anthropic published a day apart. v20.10192.1 only changes Anthropic's question "Allow Claude access to this computer" for cloud tasks: **Never allow** replaces **Don't allow**, the hint names **Not now**, and the reminder for scheduled tasks only appears while one of them is waiting for this computer.
 - **Patches re-fitted** for the new build: Computer Use, Quick write on Wayland, Custom Shortcuts, custom models, the non-Anthropic model switch, Auto-fix author, the Jira tracker, the session-start dialog, the profile name in the window title, "Update available" and the sign-in handler of built-in connectors. Anthropic's build tool now writes a function passed as an argument without extra parentheses and a line break in a text as a real one, which is what moved; no behavior of this package changed.
 - **Fixed by Anthropic on Linux:** sign-ins to third-party providers and to connectors are no longer refused when the system keyring is missing or locked. They last until you quit Claude; a keyring is still needed to keep them over a restart.
 - **Extra -> Deployment** lists seven new managed-settings keys: `deniedModels`, `builtinBrowserSignInCodesEnabled`, `incognitoChatsEnabled`, `locationMetadataEnabled`, `rateChatsEnabled`, and `autoModeByDefault` and `speechVocabulary`, which only a self-hosted session host reads. `managedProjects` and `mcpAppWidgetsEnabled` ("Interactive content") are no longer marked as self-hosted only.
