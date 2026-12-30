@@ -135,8 +135,10 @@ jobs:
           # The shared helper GPG-verifies the signed Release, checks the
           # Packages index against it, downloads each arch's .deb, and verifies
           # its SHA256 against the signed Packages entry.
+          # The version is passed on, so a pinned deb_version is what gets
+          # downloaded even when the apt repo already has a newer one.
           for arch in amd64 arm64; do
-            DEB=$(bash .github/scripts/apt-fetch-verify.sh download "$arch" deb-artifacts)
+            DEB=$(bash .github/scripts/apt-fetch-verify.sh download "$arch" deb-artifacts "${WANT_VERSION}")
             META="deb-artifacts/claude-desktop_${arch}.meta"
             # shellcheck disable=SC1090
             source "$META"
@@ -144,7 +146,7 @@ jobs:
             # Guard: the arch we downloaded must match the version we intend to
             # build, so amd64 and arm64 never diverge in a single release.
             if [ -n "${WANT_VERSION}" ] && [ "${VERSION}" != "${WANT_VERSION}" ]; then
-              echo "::error::${arch} apt highest (${VERSION}) != intended version (${WANT_VERSION})"
+              echo "::error::${arch} downloaded version (${VERSION}) != intended version (${WANT_VERSION})"
               exit 1
             fi
           done
