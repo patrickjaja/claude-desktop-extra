@@ -396,8 +396,9 @@ const GLOW_RE = /function ([\w$]+)\(([\w$]+)\)\{if\(!([\w$]+)\)return Promise\.r
 // 10e (test-cu-wl-glow.mjs) puts the Wayland overlay's takeover in front.
 const GLOW_PATCHED_RE = /function ([\w$]+)\(([\w$]+)\)\{(?:if\(process\.platform==="linux"&&globalThis\.__cdbCuWlGlow\?\.show\?\.\(\2,[\w$]+,[\w$]+,\(\)=>\{let [^;{}]+;return [\w$]+\}\)===!0\)return Promise\.resolve\(\);)?if\(!([\w$]+)\|\|process\.platform==="linux"&&globalThis\.__cdbCuGlowOff\?\.\(\)===!0\)return Promise\.resolve\(\);([\w$]+)&&=\(clearTimeout\(\4\),null\);let [\w$]+=\+\+[\w$]+;([\w$]+)\(!0\);/;
 // Sub-patch 10d: upstream's drawn-pointer factory, and our assignment in
-// front of it (captures: factory, wrapper).
-const DP_FACTORY_RE = /(?<![\w$.])function ([\w$]+)\(([\w$]+)\)\{return\{glideTo:([\w$]+)\(0,\(\(([\w$]+),([\w$]+)\)=>\{let [\w$]+=\2\(\5\);/;
+// front of it (captures: factory, wrapper). v20.10192.0 writes an arrow argument
+// without the second pair of parentheses (`W(0,(t,n)=>{`, before `W(0,((t,n)=>{`).
+const DP_FACTORY_RE = /(?<![\w$.])function ([\w$]+)\(([\w$]+)\)\{return\{glideTo:([\w$]+)\(0,\(?\(([\w$]+),([\w$]+)\)=>\{let [\w$]+=\2\(\5\);/;
 const DP_PATCHED_RE = /process\.platform==="linux"&&\(globalThis\.__cdbCuDrawnPointer=Object\.assign\(([\w$]+)\(e=>e\),\{live:([\w$]+)\(!1,\(\)=>!0\)\}\)\);function \1\([\w$]+\)\{return\{glideTo:\2\(0,/;
 // The five entry sites, pristine and patched.
 const SITES = [
@@ -611,7 +612,7 @@ if (!haveBin || !existsSync(path.join(BUILD_DIR, "index.js"))) {
         ["factory without realPointerGoesTo", (b) => b.replace(/realPointerGoesTo:([\w$]+)\(void 0,/, "realPointerMoves:$1(void 0,"), /\[FAIL\] 10d drawn pointer factory [\w$]+: methods not found exactly once .*realPointerGoesTo\(0 in the factory/],
         ["factory renamed glideTo", (b) => b.replace(/\{return\{glideTo:([\w$]+)\(0,/, "{return{slideTo:$1(0,"), /\[FAIL\] 10d drawn pointer factory \(`function F\(e\)\{return\{glideTo:W\(0,.*: 0 matches, expected 1/],
         ["wrapper changed shape", (b) => b.replace(/(function [\w$]+\([\w$]+,[\w$]+\)\{return\(\.\.\.[\w$]+\)=>\{let [\w$]+=[\w$]+;try\{return )([\w$]+\(\)&&)/, "$1!0&&$2"), /\[FAIL\] 10d drawn pointer factory [\w$]+: wrapper [\w$]+ is not/],
-        ["no darwin consumer", (b) => b.replace(/drawnPointer:([\w$]+)\(\(e=>e\)\)/, "drawnPointer:void 0"), /\[FAIL\] 10d drawn pointer factory [\w$]+: not the darwin executor's drawnPointer/],
+        ["no darwin consumer", (b) => b.replace(/drawnPointer:([\w$]+)\((?:\(e=>e\)|e=>e)\)/, "drawnPointer:void 0"), /\[FAIL\] 10d drawn pointer factory [\w$]+: not the darwin executor's drawnPointer/],
       ];
       for (const [label, mut, want] of movedDp) {
         const f = path.join(scratch, "moved10d.js");
@@ -1048,11 +1049,12 @@ if (!haveBin || !existsSync(path.join(BUILD_DIR, "index.js"))) {
     {
       const J = (x) => JSON.stringify(x);
       // (a) The element ids our hide style targets, in the REAL glow page.
-      const pageRe = /([\w$]+)=`<!doctype html>\\n<html>\\n<head>[^`]*?Claude is using your computer[^`]*?<\/html>`/;
+      // v20.10192.0 writes a line break in a template literal as a real one, before as `\n`.
+      const pageRe = /([\w$]+)=`<!doctype html>(?:\\n|\n)<html>(?:\\n|\n)<head>[^`]*?Claude is using your computer[^`]*?<\/html>`/;
       const pm = pageRe.exec(blob);
       const pageTpl = pm ? pm[0] : "";
       check("glow page template located (one cu-glow.html source)", countRe(blob, /<span id="badge-label">Claude is using your computer<\/span>/) === 1 && !!pm, true);
-      const arrowTplM = /,([\w$]+)=`\\n\s*<div id="cursor-press">[\s\S]*?`/.exec(blob);
+      const arrowTplM = /,([\w$]+)=`(?:\\n|\n)\s*<div id="cursor-press">[\s\S]*?`/.exec(blob);
       for (const id of ["overlay", "badge", "cursor", "cursor-press", "cursor-ring", "cursor-bloom"]) {
         check(`real page has #${id}`, (pageTpl + (arrowTplM ? arrowTplM[0] : "")).includes(`id="${id}"`), true);
       }

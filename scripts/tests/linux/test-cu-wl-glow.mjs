@@ -357,8 +357,9 @@ try {
   const chunk = after.bodies[ci] || "";
   const pristineChunk = splitParts(blob).bodies.find((b) => b.includes("function " + showFn + "(")) || "";
   // Upstream's glow lock handler, unchanged (no kwin-mode early return: kwin
-  // mode reaches the overlay too, see [4]).
-  const lockFn = (/function ([\w$]+)\([\w$]+,[\w$]+\)\{[\w$]+\.on\("cuLockChanged",\(\(\{holder:[\w$]+\}\)=>\{if\([\w$]+\)\{let [\w$]+=/.exec(chunk) || [])[1];
+  // mode reaches the overlay too, see [4]). v20.10192.0 dropped the second pair
+  // of parentheses around the listener; both spellings match.
+  const lockFn = (/function ([\w$]+)\([\w$]+,[\w$]+\)\{[\w$]+\.on\("cuLockChanged",\(?\(\{holder:[\w$]+\}\)=>\{if\([\w$]+\)\{let [\w$]+=/.exec(chunk) || [])[1];
   check("upstream's glow lock handler registers in every mode (no kwin early return)", /__cuKwinMode\)return;[\w$]+(?:\.[\w$]+)*\.on\(["`]cuLockChanged/.test(patched), false);
   const switchFn = (new RegExp("function ([\\w$]+)\\(([\\w$]+),([\\w$]+)\\)\\{\\2===([\\w$]+)\\.currentHolder&&" + esc(dispFn || "\u0000") + "\\(").exec(chunk) || []);
   const resolverFn = (new RegExp("function " + esc(getter || "\u0000") + "\\(\\)\\{return ([\\w$]+)\\(").exec(chunk) || [])[1];
