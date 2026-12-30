@@ -1,0 +1,5 @@
+// Measured 2026-12-30, source desktop app 20.3155.2, ids replaced, timings kept.
+// What the page script told the rules. The new chat has its id at the first look; the stop reason comes 195 ms before the end.
+{"now":0,"enabled":true,"voiceCall":false,"dictation":false,"views":[{"announcer":null,"button":null,"composerBusy":null,"id":"chat-1","kind":"chat","row":{"busy":true,"end":null,"status":"streaming","stopReason":null,"streaming":"true","turnKey":"turn-A"}}]}
+{"now":4959,"enabled":true,"voiceCall":false,"dictation":false,"views":[{"announcer":null,"button":null,"composerBusy":null,"id":"chat-1","kind":"chat","row":{"busy":true,"end":null,"status":"streaming","stopReason":"end_turn","streaming":"true","turnKey":"turn-A"}}]}
+{"now":5154,"enabled":true,"voiceCall":false,"dictation":false,"views":[{"announcer":null,"button":{"disabled":false,"state":"idle","turnKey":"turn-A","visible":true},"composerBusy":null,"id":"chat-1","kind":"chat","row":{"busy":false,"end":null,"status":"complete","stopReason":"end_turn","streaming":"false","turnKey":"turn-A"}}]}

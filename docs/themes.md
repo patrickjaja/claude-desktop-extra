@@ -194,7 +194,7 @@ The whole desktop setup this was tested with (matugen config, GTK color template
 ## Message input appearance
 
 Settings → Extra → Themes → Message input appearance → **Frosted message input** (also under
-Community → App and window) replaces the opaque Chat backing with a translucent,
+Community → Chat) replaces the opaque Chat backing with a translucent,
 frosted outer input panel. The panel uses the native input corner radius, so its
 top corners follow the rounded input field. The full-width bottom fade, opaque
 side strips and controls-footer shadow are cleared. Editor behavior, approval

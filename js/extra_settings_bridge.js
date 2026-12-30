@@ -68,6 +68,34 @@
     githubAlertsSet: function (enabled) {
       return ipcRenderer.invoke("cdb-github-alerts:set", enabled === true);
     },
+    // The chat features (issue #351). A text goes on one past its limit, so that main
+    // refuses it instead of saving half of it.
+    autoReadRead: function () {
+      return ipcRenderer.invoke("cdb-auto-read:read");
+    },
+    autoReadSet: function (enabled) {
+      return ipcRenderer.invoke("cdb-auto-read:set", enabled === true);
+    },
+    chatExportRead: function () {
+      return ipcRenderer.invoke("cdb-chat-export:read");
+    },
+    chatExportSet: function (enabled) {
+      return ipcRenderer.invoke("cdb-chat-export:set", enabled === true);
+    },
+    prefsPresetsRead: function () {
+      return ipcRenderer.invoke("cdb-prefs-presets:read");
+    },
+    prefsPresetsSet: function (enabled) {
+      return ipcRenderer.invoke("cdb-prefs-presets:set", enabled === true);
+    },
+    prefsPresetsSave: function (preset) {
+      var p = preset && typeof preset === "object" ? preset : {};
+      function cut(v, max) { return typeof v === "string" ? v.slice(0, max) : null; }
+      return ipcRenderer.invoke("cdb-prefs-presets:save", { was: cut(p.was, 400), wasText: cut(p.wasText, 65537), name: cut(p.name, 400), text: cut(p.text, 65537) });
+    },
+    prefsPresetsDelete: function (name, text) {
+      return ipcRenderer.invoke("cdb-prefs-presets:delete", typeof name === "string" ? name.slice(0, 400) : "", typeof text === "string" ? text.slice(0, 65537) : null);
+    },
     sidebarSessionsRead: function () {
       return ipcRenderer.invoke("cdb-sidebar-sessions:read");
     },

@@ -1250,6 +1250,11 @@ html body :where(.cdbx-frame) :is(h1, h3, h4, p, ul, dl, dt, dd, pre, details, s
 .cdbx-editor label { display: block; margin-bottom: 7px; font-size: 12px; }
 .cdbx-said { margin: 5px 0 0; font-size: 12px; }
 .cdbx-said:empty { display: none; }
+.cdbx-preset-list { margin: 0 0 8px; padding: 0; list-style: none; }
+.cdbx-preset { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.cdbx-preset-name { flex: 0 1 auto; min-width: 5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cdbx-preset .cdbx-st { flex: 1 0 auto; font-size: 12px; opacity: 0.7; }
+.cdbx-preset-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .cdbx-editor textarea, .cdbx-editor input { display: block; width: 100%; max-width: 560px; margin-top: 4px; }
 /* The sentence is the summary: one line per row, all of it opens the Details. */
 .cdbx-rowfold > summary { display: block; width: fit-content; color: inherit; }

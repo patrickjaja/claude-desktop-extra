@@ -1,6 +1,6 @@
 # Custom Shortcuts
 
-Assign optional, user-configurable keyboard shortcuts for **Voice mode**, **New voice chat**, **Read aloud**, **Send queued message now**, **Cancel Quick write**, and **Stop Computer Use** (issues [#350](https://github.com/patrickjaja/claude-desktop-extra/issues/350), [#352](https://github.com/patrickjaja/claude-desktop-extra/issues/352) and [#394](https://github.com/patrickjaja/claude-desktop-extra/issues/394)).
+Assign optional, user-configurable keyboard shortcuts for **Voice mode**, **New voice chat**, **Read aloud**, **Send queued message now**, **Cancel Quick write**, **Stop Computer Use**, **Previous / Next own message**, **Export chat** and **Read replies aloud on/off** (issues [#350](https://github.com/patrickjaja/claude-desktop-extra/issues/350), [#352](https://github.com/patrickjaja/claude-desktop-extra/issues/352) and [#394](https://github.com/patrickjaja/claude-desktop-extra/issues/394)).
 
 To keep upstream and custom behavior cleanly separated, this feature adds its own **Custom Shortcuts** page in **Settings → Extra → Custom Shortcuts** (placed between **Models** and **Anthropic**) plus an opt-in **Custom shortcuts** master switch in **Settings → Extra → Community**. Upstream's own **Settings → Desktop app** shortcuts (**Quick Entry** and **Dictation**) are left untouched.
 
@@ -14,10 +14,28 @@ Everything else starts **off and unbound** by default. When disabled or unbound,
 |----------|-----------|---------------------------------|----------|
 | **Voice mode in current chat** | `voiceMode` | `voice-mode` | Starts Voice mode in the focused chat view (closing Settings if open), or ends/cancels an active/connecting voice session. Shows a notice when invoked on unsupported views such as `/code` or `/cowork`. |
 | **New voice chat** | `newVoiceChat` | `new-voice-chat` | Ends any active voice session, navigates to `/new`, waits past the app's composer mistap guard, and starts Voice mode in the new thread. |
-| **Read aloud latest reply** | `readAloud` | `read-aloud` | Pauses/resumes an active Read Aloud button if one is playing/loading, otherwise starts Read Aloud on the newest completed Claude reply (hydrating deferred message actions without stealing focus from the composer). Works in Chat and in Code-tab sessions, including when a card sits between the reply and its action bar; a second press pauses it. |
+| **Read aloud latest reply** | `readAloud` | `read-aloud` | Pauses a Read Aloud that is playing or loading, otherwise starts or resumes it on the newest finished Claude reply, without stealing focus from the composer. Works in Chat and in Code-tab sessions. See [below](#read-aloud-latest-reply). |
 | **Send queued message now** | `sendNow` | `send-now` | Clicks the visible **Send now** (or **Send N now**) button on a queued message in Code, Chat, or Cowork so Claude reads it immediately instead of waiting for the current turn, without stealing focus from the composer. |
 | **Cancel Quick write** | `cancelQuickWrite` | `cancel-quick-write` | Cancels a running [Quick write](quick-write.md) on X11 and Wayland: nothing is typed. Does nothing while no Quick write runs. **Global** only. See [below](#cancel-quick-write). |
 | **Stop Computer Use** | `stopComputerUse` | `stop-computer-use` | Stops Computer Use while Claude is working, as `Escape` does. Does nothing while Claude is not using the computer. **Global** only. See [below](#stop-computer-use). |
+| **Previous own message** | `prevOwnMessage` | `prev-own-message` | Scrolls the open chat up to the start of the message you sent before the one on screen. Chats only. See [below](#previous-and-next-own-message). |
+| **Next own message** | `nextOwnMessage` | `next-own-message` | Scrolls the open chat down to the start of the next message you sent. Chats only. |
+| **Export chat** | `exportChat` | `export-chat` | Opens the [export dialog](chat-export.md) for the chat on screen. Chats only. It needs **Export a chat** in Settings → Extra → Community → Chat; with that off, it says so. |
+| **Read replies aloud on/off** | `autoReadAloud` | `auto-read-aloud` | Flips the switch [Read replies aloud](auto-read-aloud.md) in Settings → Extra → Community → Chat, at once in every open page, and shows which it is now. When the setting is fixed in `claude-desktop-extra.jsonc`, it says so. |
+
+## Read aloud latest reply
+
+- A reply that is still being written is never read; the newest finished one is taken. If there is none yet, a notice asks you to wait.
+- During a voice call nothing is pressed, and a notice says so.
+- When the newest reply is scrolled out of the page, its button below the transcript is used in the Code tab. If there is none, a notice asks you to scroll down to it: an older reply is never read in its place.
+- A second press pauses.
+
+## Previous and next own message
+
+- **Chats only.** In a Code or Cowork session a notice says so.
+- **Anthropic's own jump keys** (`Alt+Up`, `Alt+Down`): where your page has them switched on, these two actions step aside. A key of yours on `Alt+Up` or `Alt+Down` is then left to the page; on any other key a notice says why nothing moves. Right after a page loads, until the app knows whether they are on, a key on `Alt+Up` or `Alt+Down` is left to the page as well.
+- Otherwise a key bound to `Alt+Up` or `Alt+Down` in-app is taken from the page: it no longer scrolls by a fixed amount, and a bound `Alt+Up` is also taken inside other text editors of the page.
+- Holding the key jumps once.
 
 ## Shortcut recorder rules
 

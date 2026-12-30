@@ -756,9 +756,9 @@
   </div>
 
   <div class="stat-line">
-    <span class="stat"><strong data-count="total">80</strong> <a href="#patches">patches on the official build, and growing</a></span>
-    <span class="stat"><strong data-count="core">53</strong> core: where Anthropic lacks compatibility</span>
-    <span class="stat"><strong data-count="community">27</strong> community: improvements and features</span>
+    <span class="stat"><strong data-count="total">84</strong> <a href="#patches">patches on the official build, and growing</a></span>
+    <span class="stat"><strong data-count="core">54</strong> core: where Anthropic lacks compatibility</span>
+    <span class="stat"><strong data-count="community">30</strong> community: improvements and features</span>
   </div>
 </div>
 
@@ -1197,11 +1197,46 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
   <p>The optional features in Settings &rarr; Extra &rarr; Community, in the same groups the app uses. Each has its own switch; all but the Theme picker start off, and off keeps Anthropic's behavior.</p>
 
   <div class="cf-search" id="cf-search" hidden>
-    <input type="search" id="cf-filter" data-count-placeholder="features" placeholder="Filter 24 features by name or description" aria-label="Filter community features" autocomplete="off">
+    <input type="search" id="cf-filter" data-count-placeholder="features" placeholder="Filter 27 features by name or description" aria-label="Filter community features" autocomplete="off">
     <button type="button" class="cf-clear" id="cf-clear" aria-label="Clear filter" hidden>&times;</button>
   </div>
 
   <div id="cf-groups">
+    <div class="cf-group">
+      <div class="section-label">Chat</div>
+      <div class="cf-group-sub">Reading, exporting and writing in chats</div>
+      <div class="cf-list">
+        <div class="cf-row">
+          <div class="cf-title">Read replies aloud <span class="cf-hint badge-default">applies live</span></div>
+          <div class="cf-note">Reads each finished reply in Chat and Code aloud once, with Anthropic's own Read aloud. Replies you stopped, or that failed or were cut off, stay silent, and Cowork replies are not read. Off by default; applies live.</div>
+        </div>
+        <div class="cf-row">
+          <div class="cf-title">Export a chat <span class="cf-hint badge-default">applies live</span></div>
+          <div class="cf-note">Adds Export chat to a chat's title menu, which saves the chat as Markdown, HTML or JSON. It only reads the chat, and covers chats, not Code or Cowork sessions. Off by default; applies live.</div>
+        </div>
+        <div class="cf-row">
+          <div class="cf-title">Instruction presets <span class="cf-hint badge-default">applies live</span></div>
+          <div class="cf-note">Adds a menu beside Anthropic's Instructions for Claude, to switch between texts you saved. Choosing one changes the instructions on your account, so on all your devices. Off by default; applies live.</div>
+        </div>
+        <div class="cf-row">
+          <div class="cf-title">Frosted message input <span class="cf-hint badge-default">applies live</span></div>
+          <div class="cf-note">Replaces Chat's solid input backing with a rounded frosted panel. Its corners follow the input field, and approval cards keep their backgrounds. Works with themes on or off. Off restores the original appearance.</div>
+        </div>
+        <div class="cf-row">
+          <div class="cf-title">Frost only the input field <span class="cf-hint badge-default">applies live</span></div>
+          <div class="cf-note">Moves frost from the larger panel into the rounded input field. Requires Frosted message input; off keeps the rounded outer panel. Applies live.</div>
+        </div>
+        <div class="cf-row">
+          <div class="cf-title">GitHub alert callouts <span class="cf-hint badge-default">applies live</span></div>
+          <div class="cf-note">Renders a chat blockquote that opens with [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] as a coloured callout with an accent bar and a label instead of the literal marker. Off leaves the text exactly as the renderer shows it.</div>
+        </div>
+        <div class="cf-row">
+          <div class="cf-title">Alert icons <span class="cf-hint badge-default">applies live</span></div>
+          <div class="cf-note">Adds a small icon before each callout's label. Off by default: the accent bar and the label mark the alert on their own. Requires GitHub alert callouts. Applies live.</div>
+        </div>
+      </div>
+    </div>
+
     <div class="cf-group">
       <div class="section-label">Code</div>
       <div class="cf-group-sub">Code tab: panels, files and sessions</div>
@@ -1285,22 +1320,6 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
           <div class="cf-note">Assign custom keyboard shortcuts (and compositor CLI triggers) for Voice mode, New voice chat, and Read Aloud under Settings &rarr; Extra &rarr; Custom Shortcuts. Off and unbound by default; applies live.</div>
         </div>
         <div class="cf-row">
-          <div class="cf-title">Frosted message input <span class="cf-hint badge-default">applies live</span></div>
-          <div class="cf-note">Replaces Chat's solid input backing with a rounded frosted panel. Its corners follow the input field, and approval cards keep their backgrounds. Works with themes on or off. Off restores the original appearance.</div>
-        </div>
-        <div class="cf-row">
-          <div class="cf-title">Frost only the input field <span class="cf-hint badge-default">applies live</span></div>
-          <div class="cf-note">Moves frost from the larger panel into the rounded input field. Requires Frosted message input; off keeps the rounded outer panel. Applies live.</div>
-        </div>
-        <div class="cf-row">
-          <div class="cf-title">GitHub alert callouts <span class="cf-hint badge-default">applies live</span></div>
-          <div class="cf-note">Renders a chat blockquote that opens with [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] as a coloured callout with an accent bar and a label instead of the literal marker. Off leaves the text exactly as the renderer shows it.</div>
-        </div>
-        <div class="cf-row">
-          <div class="cf-title">Alert icons <span class="cf-hint badge-default">applies live</span></div>
-          <div class="cf-note">Adds a small icon before each callout's label. Off by default: the accent bar and the label mark the alert on their own. Requires GitHub alert callouts. Applies live.</div>
-        </div>
-        <div class="cf-row">
           <div class="cf-title">Developer tools <span class="cf-hint badge-default">applies live</span> <span class="cf-hint badge-exp">needs restart</span></div>
           <div class="cf-note">Lets Ctrl+Alt+I open the browser developer tools for the focused window. The shortcut applies live; the app menu entry appears after a restart, and an organization that turned developer mode off keeps it off.</div>
         </div>
@@ -1341,7 +1360,7 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
 <!-- PATCHES -->
 <section id="patches" class="fade-in">
   <div class="section-label">How it works</div>
-  <h2><span data-count="total">80</span> patches on the official build, and growing</h2>
+  <h2><span data-count="total">84</span> patches on the official build, and growing</h2>
   <p>We start from Anthropic's official Claude Desktop Linux <code>.deb</code>, apply small JavaScript patches to its <code>app.asar</code>, and repackage the result for each distro.</p>
 
   <div class="steps-grid">
@@ -1362,13 +1381,13 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
   <div class="cowork-box">
     <div class="cowork-mode">
       <div class="badge badge-default">Always on</div>
-      <div class="tier-count" data-count="core">53</div>
+      <div class="tier-count" data-count="core">54</div>
       <h3>Core patches</h3>
-      <p>Where Anthropic lacks compatibility: general Linux patches for the tray, portals, Wayland and X11, the sandbox, Cowork on non-Debian distros and more, plus the shared infrastructure the features build on (the Extra settings pages, the theme engine, profiles). In the repo they are split into <span data-count="linux">41</span> Linux fixes (<code>patches/linux/</code>) and <span data-count="coreplumbing">12</span> core plumbing patches (<code>patches/core/</code>).</p>
+      <p>Where Anthropic lacks compatibility: general Linux patches for the tray, portals, Wayland and X11, the sandbox, Cowork on non-Debian distros and more, plus the shared infrastructure the features build on (the Extra settings pages, the theme engine, profiles). In the repo they are split into <span data-count="linux">41</span> Linux fixes (<code>patches/linux/</code>) and <span data-count="coreplumbing">13</span> core plumbing patches (<code>patches/core/</code>).</p>
     </div>
     <div class="cowork-mode">
       <div class="badge badge-exp">Switchable</div>
-      <div class="tier-count" data-count="community">27</div>
+      <div class="tier-count" data-count="community">30</div>
       <h3>Community patches</h3>
       <p>Improvements and features, each behind its own switch under Settings &rarr; Extra &rarr; Community (<code>patches/community/</code>); all but the Theme picker start off. Their switches are the <a href="#community">community features</a> above.</p>
     </div>
@@ -1381,18 +1400,18 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
   <!-- Generated by scripts/gen-site-patch-catalog.py from docs/patches.md - do not edit by hand. -->
   <div class="pc-controls" id="pc-controls" hidden>
     <div class="cf-search">
-      <input type="search" id="pc-filter" placeholder="Filter 80 patches by name or description" aria-label="Filter patches" autocomplete="off">
+      <input type="search" id="pc-filter" placeholder="Filter 84 patches by name or description" aria-label="Filter patches" autocomplete="off">
       <button type="button" class="cf-clear" id="pc-clear" aria-label="Clear filter" hidden>&times;</button>
     </div>
     <div class="pc-tiers" role="group" aria-label="Patch tier">
-      <button type="button" class="pc-tier active" data-tier="all" aria-pressed="true">All (80)</button>
-      <button type="button" class="pc-tier" data-tier="core" aria-pressed="false">Core (53)</button>
-      <button type="button" class="pc-tier" data-tier="community" aria-pressed="false">Community (27)</button>
+      <button type="button" class="pc-tier active" data-tier="all" aria-pressed="true">All (84)</button>
+      <button type="button" class="pc-tier" data-tier="core" aria-pressed="false">Core (54)</button>
+      <button type="button" class="pc-tier" data-tier="community" aria-pressed="false">Community (30)</button>
     </div>
   </div>
   <div id="pc-groups">
     <div class="cf-group pc-group" id="pc-community" data-tier="community">
-      <h3 class="pc-group-h">Community features <span class="pc-group-n">27</span></h3>
+      <h3 class="pc-group-h">Community features <span class="pc-group-n">30</span></h3>
       <div class="cf-group-sub">Improvements and features, each behind its own switch in Settings -&gt; Extra -&gt; Community. <code>patches/community/</code></div>
       <div class="cf-list">
         <div class="cf-row pc-row" id="patch-add_feature_theme_picker" data-tier="community">
@@ -1401,7 +1420,7 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
         </div>
         <div class="cf-row pc-row" id="patch-add_feature_custom_shortcuts" data-tier="community">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_custom_shortcuts.nim">add_feature_custom_shortcuts.nim</a> <span class="cf-hint badge-exp">Community</span></div>
-          <div class="cf-note">Lets you assign optional, layout-aware keyboard shortcuts (and Wayland/WM <code>claude-desktop --trigger-shortcut &lt;action&gt;</code> bindings) for <strong>Voice mode in current chat</strong>, <strong>New voice chat</strong>, <strong>Read aloud latest reply</strong>, <strong>Send queued message now</strong>, <strong>Cancel Quick write</strong>, and <strong>Stop Computer Use</strong> under Settings → <strong>Extra</strong> → <strong>Custom Shortcuts</strong>, keeping upstream&#x27;s Desktop app shortcuts separate (<a href="https://github.com/patrickjaja/claude-desktop-extra/issues/350">#350</a>, <a href="https://github.com/patrickjaja/claude-desktop-extra/issues/352">#352</a>, <a href="https://github.com/patrickjaja/claude-desktop-extra/issues/394">#394</a>). Off and unbound by default; <code>.jsonc</code> keys under <code>customShortcuts</code> override and lock individual fields; applies live. The same page sets the keys you hold for this package&#x27;s Quick write, which do not depend on the switch (<a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/custom-shortcuts.md">guide</a>)</div>
+          <div class="cf-note">Lets you assign optional, layout-aware keyboard shortcuts (and Wayland/WM <code>claude-desktop --trigger-shortcut &lt;action&gt;</code> bindings) for <strong>Voice mode in current chat</strong>, <strong>New voice chat</strong>, <strong>Read aloud latest reply</strong>, <strong>Send queued message now</strong>, <strong>Cancel Quick write</strong>, <strong>Stop Computer Use</strong>, <strong>Previous / Next own message</strong>, <strong>Export chat</strong> and <strong>Read replies aloud on/off</strong> under Settings → <strong>Extra</strong> → <strong>Custom Shortcuts</strong>, keeping upstream&#x27;s Desktop app shortcuts separate (<a href="https://github.com/patrickjaja/claude-desktop-extra/issues/350">#350</a>, <a href="https://github.com/patrickjaja/claude-desktop-extra/issues/352">#352</a>, <a href="https://github.com/patrickjaja/claude-desktop-extra/issues/394">#394</a>). Off and unbound by default; <code>.jsonc</code> keys under <code>customShortcuts</code> override and lock individual fields; applies live. The same page sets the keys you hold for this package&#x27;s Quick write, which do not depend on the switch (<a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/custom-shortcuts.md">guide</a>)</div>
         </div>
         <div class="cf-row pc-row" id="patch-add_feature_allow_non_anthropic_models" data-tier="community">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_allow_non_anthropic_models.nim">add_feature_allow_non_anthropic_models.nim</a> <span class="cf-hint badge-exp">Community</span></div>
@@ -1491,6 +1510,18 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_system_info.nim">add_feature_system_info.nim</a> <span class="cf-hint badge-exp">Community</span></div>
           <div class="cf-note"><strong>System info in the side panel</strong>: a <strong>System</strong> section after <strong>Changes</strong> (after <strong>Environment</strong> when Changes is hidden) in a local Code session&#x27;s side panel, with CPU, memory and disk use as bars; <strong>Show more</strong> expands inline with use per thread, load, CPU temperature (°F by default, °C in Settings as <code>systemInfoTempUnit</code>), swap and disk size. A page script run in every 1P and 3P page builds the section from the rail&#x27;s own header classes, keeps it in place with a MutationObserver, and polls the main process every 2 s while the window is visible (<code>os.cpus()</code> deltas, <code>os.freemem()</code>, <code>/proc/meminfo</code>, <code>fs.statfs()</code> of the session folder, <code>/sys/class/hwmon</code>; disk and sensor reads are asynchronous, one at a time and time-limited, so a hung mount never blocks the app). Off by default, applies live; the <code>.jsonc</code> key <code>systemInfo</code> locks it. Guide: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/system-info.md">system-info.md</a>; anchors: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/baseline/SYSTEM_INFO_ANCHORS.md">baseline/SYSTEM_INFO_ANCHORS.md</a></div>
         </div>
+        <div class="cf-row pc-row" id="patch-add_feature_auto_read_aloud" data-tier="community">
+          <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_auto_read_aloud.nim">add_feature_auto_read_aloud.nim</a> <span class="cf-hint badge-exp">Community</span></div>
+          <div class="cf-note">Opt-in <strong>Read replies aloud</strong> switch: every reply in Chat and Code that finishes normally is read once, by pressing Anthropic&#x27;s own <strong>Read aloud</strong> button for it. Stopped, refused, failed and length-cut replies stay silent, as does a voice call or a running dictation, and Cowork in this version. When the page does not say how a reply ended, it is not read. Off by default, applies live; the switch is under Settings → <strong>Extra</strong> → <strong>Community</strong> → <strong>Chat</strong>, a key for it is a Custom Shortcuts action, and <code>autoReadAloud</code> in the <code>.jsonc</code> locks both. Guide: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/auto-read-aloud.md">auto-read-aloud.md</a>; anchors: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/baseline/AUTO_READ_ANCHORS.md">baseline/AUTO_READ_ANCHORS.md</a></div>
+        </div>
+        <div class="cf-row pc-row" id="patch-add_feature_chat_export" data-tier="community">
+          <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_chat_export.nim">add_feature_chat_export.nim</a> <span class="cf-hint badge-exp">Community</span></div>
+          <div class="cf-note">Opt-in <strong>Export a chat</strong> switch: an <strong>Export chat</strong> entry with the Extra mark in the chat&#x27;s title menu (and a shortcut action) saves the open chat as Markdown, self-contained HTML or JSON, optionally with all versions, thinking and tool calls, through the system&#x27;s &quot;Save as&quot; dialog. It only reads the chat. Chats only, not Code or Cowork sessions. Off by default, applies live; the switch is under Settings → <strong>Extra</strong> → <strong>Community</strong> → <strong>Chat</strong>, and <code>chatExport</code> in the <code>.jsonc</code> locks it. Guide: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/chat-export.md">chat-export.md</a>; anchors: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/baseline/CHAT_EXPORT_ANCHORS.md">baseline/CHAT_EXPORT_ANCHORS.md</a></div>
+        </div>
+        <div class="cf-row pc-row" id="patch-add_feature_prefs_presets" data-tier="community">
+          <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_prefs_presets.nim">add_feature_prefs_presets.nim</a> <span class="cf-hint badge-exp">Community</span></div>
+          <div class="cf-note">Opt-in <strong>Instruction presets</strong> switch: a <strong>Presets</strong> button with the Extra mark beside Anthropic&#x27;s <strong>Instructions for Claude</strong> field replaces the account&#x27;s text with one of your saved texts, only after you choose it, and asks first when text would be lost. The change applies on all devices. Off by default, applies live; the switch and the editor for the texts are under Settings → <strong>Extra</strong> → <strong>Community</strong> → <strong>Chat</strong>, and <code>preferencePresets</code> in the <code>.jsonc</code> locks both. Guide: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/instruction-presets.md">instruction-presets.md</a>; anchors: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/baseline/PREFS_PRESETS_ANCHORS.md">baseline/PREFS_PRESETS_ANCHORS.md</a></div>
+        </div>
         <div class="cf-row pc-row" id="patch-add_feature_cu_escape_abort" data-tier="community">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/community/add_feature_cu_escape_abort.nim">add_feature_cu_escape_abort.nim</a> <span class="cf-hint badge-exp">Community</span></div>
           <div class="cf-note">Opt-in <strong>Escape stops Computer Use</strong> switch (group *Computer Use*, also on the Extra -&gt; Computer Use page): Escape stops Computer Use while Claude is working. On X11 a passive listener (<code>x11-bridge abort-watch</code>) stops it and Escape still reaches your apps; on Hyprland and sway a compositor bind (<code>wlroots-bridge abort-watch</code>) does the same (on sway not with <code>seat * keyboard_grouping none</code>: Escape is then taken while Claude is working); on KDE Plasma Wayland (<code>kwin-portal-bridge abort-watch</code>, through kglobalaccel) Escape is taken while Claude is working; GNOME, niri and other compositors have no stop key (use Stop sharing or Stop). The watcher runs only while the model works and three watcher failures in one app run turn it off for that run. Off by default = Anthropic&#x27;s own Escape handling exactly (its grab on X11, nothing on Wayland), applies live from the next task; the <code>.jsonc</code> key <code>computerUseEscapeAbort</code> locks the switch. <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/docs/cu-escape-abort.md">Per-desktop behavior, cleanup and log lines</a></div>
@@ -1506,12 +1537,16 @@ chmod +x Claude_Desktop-*-x86_64.AppImage && ./Claude_Desktop-*-x86_64.AppImage<
       </div>
     </div>
     <div class="cf-group pc-group" id="pc-core" data-tier="core">
-      <h3 class="pc-group-h">Core infrastructure <span class="pc-group-n">12</span></h3>
+      <h3 class="pc-group-h">Core infrastructure <span class="pc-group-n">13</span></h3>
       <div class="cf-group-sub">Always on: the shared plumbing the features build on. <code>patches/core/</code></div>
       <div class="cf-list">
         <div class="cf-row pc-row" id="patch-add_feature_about_extra" data-tier="core">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/core/add_feature_about_extra.nim">add_feature_about_extra.nim</a> <span class="cf-hint badge-core">Core: plumbing</span></div>
           <div class="cf-note">Shows the <strong>Claude Desktop Extra</strong> identity in <strong>Help → About Claude</strong> (an animated rainbow card below <strong>Get support</strong> with the release tag and package format from <code>cdb-release.json</code>, click-to-copy build info, and <strong>GitHub</strong> / <strong>Website</strong> links) (<a href="https://github.com/patrickjaja/claude-desktop-extra/issues/366">#366</a>). Linux-only; skips <code>win32</code>/<code>darwin</code></div>
+        </div>
+        <div class="cf-row pc-row" id="patch-add_feature_chat_page_kit" data-tier="core">
+          <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/core/add_feature_chat_page_kit.nim">add_feature_chat_page_kit.nim</a> <span class="cf-hint badge-core">Core: plumbing</span></div>
+          <div class="cf-note">Shared plumbing for the features that work inside a chat (read replies aloud, export a chat, instruction presets, and the shortcuts that need it): it puts one page helper, and each switched-on feature&#x27;s page script, into claude.ai pages. It changes nothing by itself: a page gets the helper only while a feature that needs it is on. Anchors: <a href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/baseline/CHAT_FEATURES_ANCHORS.md">baseline/CHAT_FEATURES_ANCHORS.md</a></div>
         </div>
         <div class="cf-row pc-row" id="patch-add_feature_custom_themes" data-tier="core">
           <div class="cf-title"><a class="pc-name" href="https://github.com/patrickjaja/claude-desktop-extra/blob/master/patches/core/add_feature_custom_themes.nim">add_feature_custom_themes.nim</a> <span class="cf-hint badge-core">Core: plumbing</span></div>

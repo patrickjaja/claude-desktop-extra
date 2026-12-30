@@ -167,6 +167,11 @@ core/add_feature_extra_settings: \
 
 core/add_feature_extra_settings_bridge: ../js/extra_settings_bridge.js
 
+# Chat page kit: the main-process half embeds the shared page helper.
+core/add_feature_chat_page_kit: \
+  ../js/chat_page_kit_main.js \
+  ../js/chat_page_kit_page.js
+
 core/add_feature_about_extra: \
   ../js/about_extra_main.js \
   ../js/about_extra_page.js \
@@ -186,6 +191,23 @@ community/add_feature_github_alerts: \
   ../js/github_alerts_main.js \
   ../js/github_alerts_page.js \
   ../js/github_alerts.css
+
+# Read replies aloud: the rules go in front of the page script.
+community/add_feature_auto_read_aloud: \
+  ../js/auto_read_aloud_main.js \
+  ../js/auto_read_aloud_rules.js \
+  ../js/auto_read_aloud_page.js
+
+# Export chat: the formatter and the page half share one closure.
+community/add_feature_chat_export: \
+  ../js/chat_export_main.js \
+  ../js/chat_export_format.js \
+  ../js/chat_export_page.js
+
+# Instruction presets: the page script is embedded into the main module.
+community/add_feature_prefs_presets: \
+  ../js/prefs_presets_main.js \
+  ../js/prefs_presets_page.js
 
 community/add_feature_sidebar_sessions: \
   ../js/sidebar_sessions_main.js \

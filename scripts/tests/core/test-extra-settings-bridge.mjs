@@ -57,6 +57,23 @@ ok(calls.map(c => c[0]).join(" ") === "cdb-code-instructions:read cdb-code-instr
 ok(calls[1][1] === "Answer in Portuguese." && calls[2][1] === null && calls[3][1].length === 500001,
    "bridge forwards text only, capped one past the hard ceiling so the main side refuses it");
 
+// --- the chat features (issue #351) ---------------------------------------------
+{
+  calls.length = 0;
+  api.autoReadRead(); api.autoReadSet(true); api.autoReadSet("yes"); api.chatExportRead(); api.chatExportSet(true); api.chatExportSet(1);
+  api.prefsPresetsRead(); api.prefsPresetsSet(true); api.prefsPresetsSet({}); api.prefsPresetsDelete("A", "a"); api.prefsPresetsDelete(["A"]);
+  ok(JSON.stringify(calls) === JSON.stringify([["cdb-auto-read:read"], ["cdb-auto-read:set", true], ["cdb-auto-read:set", false], ["cdb-chat-export:read"], ["cdb-chat-export:set", true], ["cdb-chat-export:set", false],
+    ["cdb-prefs-presets:read"], ["cdb-prefs-presets:set", true], ["cdb-prefs-presets:set", false], ["cdb-prefs-presets:delete", "A", "a"], ["cdb-prefs-presets:delete", "", null]]),
+    "chat switches and preset deletion: fixed channels, only booleans and names");
+  calls.length = 0;
+  api.prefsPresetsSave({ was: "A", wasText: "a", name: "B", text: "c\n\u00fc", enabled: true, __x: 1 });
+  api.prefsPresetsSave({ name: 1, text: ["x"] }); api.prefsPresetsSave(null);
+  api.prefsPresetsSave({ was: "", name: "n".repeat(9000), text: "t".repeat(90000) });
+  ok(JSON.stringify(calls[0]) === JSON.stringify(["cdb-prefs-presets:save", { was: "A", wasText: "a", name: "B", text: "c\n\u00fc" }]), "a preset: old name, the text shown for it, name and text arrive, nothing else");
+  ok([calls[1], calls[2]].every((c) => JSON.stringify(c[1]) === '{"was":null,"wasText":null,"name":null,"text":null}'), "no text: null, for main to refuse");
+  ok(calls[3][1].name.length === 400 && calls[3][1].text.length === 65537, "longer than any limit: cut one past it, so main refuses it");
+}
+
 // --- custom models: every field the panel sends must reach the channel ---------
 {
   calls.length = 0;

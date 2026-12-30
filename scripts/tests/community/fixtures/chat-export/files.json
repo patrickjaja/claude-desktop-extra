@@ -1,0 +1,526 @@
+{
+ "uuid": "22222222-0000-4000-8000-000000000001",
+ "name": "Tea notes",
+ "summary": "",
+ "model": "claude-test-1",
+ "created_at": "2026-03-04T10:01:00.000000Z",
+ "updated_at": "2026-03-04T10:59:00.000000Z",
+ "settings": {},
+ "is_starred": false,
+ "is_archived": false,
+ "is_temporary": false,
+ "platform": "CLAUDE_AI",
+ "current_leaf_message_uuid": "11111111-0000-4000-8000-000000000006",
+ "chat_messages": [
+  {
+   "uuid": "11111111-0000-4000-8000-000000000001",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "Write down two teas in a file.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:01:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:01:00.000000Z"
+    }
+   ],
+   "sender": "human",
+   "index": 0,
+   "created_at": "2026-03-04T10:01:00.000000Z",
+   "updated_at": "2026-03-04T10:01:00.000000Z",
+   "input_mode": "",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000002",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "I will write it.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0001",
+     "name": "Write",
+     "input": {
+      "file_path": "/mnt/outputs/tea notes.md",
+      "content": "# Tea\n\n- green\n- black\n"
+     },
+     "message": "Writing a file",
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0001",
+     "name": "Write",
+     "content": [
+      {
+       "type": "text",
+       "text": "File created successfully"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0002",
+     "name": "SendUserFile",
+     "input": {
+      "files": [
+       "/mnt/outputs/tea notes.md"
+      ],
+      "status": "normal",
+      "display": "attach"
+     },
+     "message": "Sending file",
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0002",
+     "name": "SendUserFile",
+     "content": [
+      {
+       "type": "text",
+       "text": "File delivered"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z",
+     "integration_name": "Claude Code",
+     "file_deliveries": [
+      {
+       "path": "/mnt/outputs/tea notes.md",
+       "file_uuid": "33333333-0000-4000-8000-000000000001"
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": "Here is the file.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    }
+   ],
+   "sender": "assistant",
+   "index": 1,
+   "created_at": "2026-03-04T10:02:00.000000Z",
+   "updated_at": "2026-03-04T10:02:00.000000Z",
+   "truncated": false,
+   "attachments": [],
+   "files": [
+    {
+     "success": true,
+     "file_kind": "blob",
+     "file_uuid": "33333333-0000-4000-8000-000000000001",
+     "file_name": "tea notes.md",
+     "size_bytes": 23,
+     "created_at": "2026-03-04T10:02:00.000000Z",
+     "uuid": "33333333-0000-4000-8000-000000000001",
+     "download_source": "files-api"
+    }
+   ],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000001",
+   "stop_reason": "end_turn"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000003",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "Add the temperature.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:03:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:03:00.000000Z"
+    }
+   ],
+   "sender": "human",
+   "index": 2,
+   "created_at": "2026-03-04T10:03:00.000000Z",
+   "updated_at": "2026-03-04T10:03:00.000000Z",
+   "input_mode": "",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000002"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000004",
+   "text": "",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_0003",
+     "name": "Edit",
+     "input": {
+      "file_path": "/mnt/outputs/tea notes.md",
+      "old_string": "- green",
+      "new_string": "- green, 80 degrees"
+     },
+     "message": "Editing a file",
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0003",
+     "name": "Edit",
+     "content": [
+      {
+       "type": "text",
+       "text": "The file has been updated"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0004",
+     "name": "Edit",
+     "input": {
+      "file_path": "/mnt/outputs/tea notes.md",
+      "old_string": "- ",
+      "new_string": "* ",
+      "replace_all": true
+     },
+     "message": "Editing a file",
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0004",
+     "name": "Edit",
+     "content": [
+      {
+       "type": "text",
+       "text": "All occurrences replaced"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0005",
+     "name": "Edit",
+     "input": {
+      "file_path": "/mnt/uploads/list.csv",
+      "old_string": "kettle",
+      "new_string": "teapot"
+     },
+     "message": "Editing a file",
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0005",
+     "name": "Edit",
+     "content": [
+      {
+       "type": "text",
+       "text": "The file has been updated"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0006",
+     "name": "Write",
+     "input": {
+      "file_path": "/etc/tea.conf",
+      "content": "steep=forbidden"
+     },
+     "message": "Writing a file",
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0006",
+     "name": "Write",
+     "content": [
+      {
+       "type": "text",
+       "text": "Permission denied"
+      }
+     ],
+     "is_error": true,
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0007",
+     "name": "Write",
+     "input": {
+      "file_path": "/mnt/outputs/later.txt",
+      "content": "never written"
+     },
+     "message": "Writing a file",
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0007",
+     "name": "Write",
+     "content": [
+      {
+       "type": "text",
+       "text": ""
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "cancelled": true,
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0008",
+     "name": "Write",
+     "input": {
+      "file_path": "board-7",
+      "content": "connector text"
+     },
+     "message": "Write",
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Whiteboard",
+     "mcp_server_url": "https://board.example/mcp"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0008",
+     "name": "Write",
+     "content": [
+      {
+       "type": "text",
+       "text": "Added to the board"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z",
+     "integration_name": "Whiteboard",
+     "mcp_server_url": "https://board.example/mcp"
+    },
+    {
+     "type": "text",
+     "text": "Done.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:04:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:04:00.000000Z"
+    }
+   ],
+   "sender": "assistant",
+   "index": 3,
+   "created_at": "2026-03-04T10:04:00.000000Z",
+   "updated_at": "2026-03-04T10:04:00.000000Z",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000003",
+   "stop_reason": "end_turn"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000005",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "Now a timer.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:05:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:05:00.000000Z"
+    }
+   ],
+   "sender": "human",
+   "index": 4,
+   "created_at": "2026-03-04T10:05:00.000000Z",
+   "updated_at": "2026-03-04T10:05:00.000000Z",
+   "input_mode": "",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000004"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000006",
+   "text": "",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_0009",
+     "name": "create_file",
+     "input": {
+      "path": "/mnt/outputs/steep.py",
+      "file_text": "print('steep')\n",
+      "description": "A timer"
+     },
+     "message": "create_file",
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z",
+     "integration_name": "File Creation"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0009",
+     "name": "create_file",
+     "content": [
+      {
+       "type": "text",
+       "text": "File created"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z",
+     "integration_name": "File Creation"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0010",
+     "name": "str_replace",
+     "input": {
+      "path": "/mnt/outputs/steep.py",
+      "old_str": "steep",
+      "new_str": "pour"
+     },
+     "message": "str_replace",
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z",
+     "integration_name": "File Creation"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0010",
+     "name": "str_replace",
+     "content": [
+      {
+       "type": "text",
+       "text": "Replaced"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z",
+     "integration_name": "File Creation"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0011",
+     "name": "Write",
+     "input": {
+      "file_path": "/mnt/outputs/tea notes.md",
+      "content": "All new.\n"
+     },
+     "message": "Writing a file",
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0011",
+     "name": "Write",
+     "content": [
+      {
+       "type": "text",
+       "text": "File updated"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z",
+     "integration_name": "Claude Code"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_0090",
+     "name": "create_file",
+     "input": {
+      "path": "Shared/tea list",
+      "file_text": "drive text"
+     },
+     "message": "create_file",
+     "integration_name": "Google Drive",
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0090",
+     "name": "create_file",
+     "content": [
+      {
+       "type": "text",
+       "text": "Saved to the drive"
+      }
+     ],
+     "is_error": false,
+     "integration_name": "Google Drive",
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z"
+    },
+    {
+     "type": "text",
+     "text": "Both are ready.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:06:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:06:00.000000Z"
+    }
+   ],
+   "sender": "assistant",
+   "index": 5,
+   "created_at": "2026-03-04T10:06:00.000000Z",
+   "updated_at": "2026-03-04T10:06:00.000000Z",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000005",
+   "stop_reason": "end_turn"
+  }
+ ]
+}

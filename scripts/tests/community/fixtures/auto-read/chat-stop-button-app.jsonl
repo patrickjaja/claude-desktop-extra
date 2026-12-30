@@ -1,0 +1,7 @@
+// Measured 2026-12-30, source desktop app 20.3155.2, ids replaced, timings kept.
+// What the page script told the rules. After the stop the row looks complete for 477 ms, without a stop reason.
+{"now":0,"enabled":true,"voiceCall":false,"dictation":false,"views":[{"announcer":null,"button":null,"composerBusy":null,"id":"chat-1","kind":"chat","row":null}]}
+{"now":361,"enabled":true,"voiceCall":false,"dictation":false,"views":[{"announcer":null,"button":null,"composerBusy":null,"id":"chat-1","kind":"chat","row":{"busy":true,"end":null,"status":"streaming","stopReason":null,"streaming":"true","turnKey":"turn-A"}}]}
+{"now":4470,"enabled":true,"voiceCall":false,"dictation":false,"views":[{"announcer":null,"button":null,"composerBusy":null,"id":"chat-1","kind":"chat","row":{"busy":true,"end":null,"status":"streaming","stopReason":null,"streaming":"true","turnKey":"turn-A"},"stopPressed":true}]}
+{"now":4588,"enabled":true,"voiceCall":false,"dictation":false,"views":[{"announcer":null,"button":null,"composerBusy":null,"id":"chat-1","kind":"chat","row":{"busy":false,"end":null,"status":"complete","stopReason":null,"streaming":"false","turnKey":"turn-A"}}]}
+{"now":5065,"enabled":true,"voiceCall":false,"dictation":false,"views":[{"announcer":null,"button":{"disabled":false,"state":"idle","turnKey":"turn-A","visible":true},"composerBusy":null,"id":"chat-1","kind":"chat","row":{"busy":false,"end":"interrupted","status":"incomplete","stopReason":"user_canceled","streaming":"false","turnKey":"turn-A"}}]}

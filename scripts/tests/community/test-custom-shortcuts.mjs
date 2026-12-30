@@ -35,6 +35,7 @@ const PATCH_QE = join(ROOT, "patches", "core", "fix_quick_entry_cli_toggle");
 const KDE_DBUS_JS = join(ROOT, "js", "kde_global_shortcuts_rebind.js");
 const SENDER_GUARD_JS = join(ROOT, "js", "sender_guard.js");
 const PAGE_JS_PATH = join(ROOT, "js", "custom_shortcuts_page.js");
+const KIT_MAIN_JS = join(ROOT, "js", "chat_page_kit_main.js");
 const SKIP_EXIT = 3;
 
 const require2 = createRequire(import.meta.url);
@@ -383,7 +384,8 @@ function loadMainHarness(opts = {}) {
 
   // Emit sender guard + custom shortcuts into one bundle file so IPC auth runs end-to-end.
   const bundlePath = join(base, "main.cjs");
-  writeFileSync(bundlePath, '"use strict";\n' + readFileSync(SENDER_GUARD_JS, "utf8") + "\n" + CU_CHUNK + CONTROLLER_CHUNK, "utf8");
+  writeFileSync(bundlePath, '"use strict";\n' + readFileSync(SENDER_GUARD_JS, "utf8") + "\n" +
+    (opts.kit ? readFileSync(KIT_MAIN_JS, "utf8") + "\n" : "") + CU_CHUNK + CONTROLLER_CHUNK, "utf8");
   execFileSync(PATCH_CS, [bundlePath], { stdio: "ignore" });
 
   if (opts.seedJson) writeFileSync(join(userData, "claude-desktop-extra.json"), JSON.stringify(opts.seedJson, null, 2));
@@ -396,6 +398,7 @@ function loadMainHarness(opts = {}) {
   const unregisterLog = [];
   const electronCalls = [];
   const execJsCalls = [];
+  const frameCalls = []; // what the shared chat helper sends, through the frame
   const navCalls = [];
   let winFocusCalls = 0;
 
@@ -408,8 +411,13 @@ function loadMainHarness(opts = {}) {
       if (!wcHandlers[ev]) wcHandlers[ev] = [];
       wcHandlers[ev].push(fn);
     },
+    mainFrame: {
+      url: opts.pageUrl || "https://claude.ai/chat/123",
+      executeJavaScript: (code) => { frameCalls.push(code); return Promise.resolve("started"); }
+    },
     executeJavaScript: (code) => {
       execJsCalls.push(code);
+      if (opts.answer) return Promise.resolve(opts.answer(code));
       if (code.includes("window.__cdbCustomShortcuts")) {
         return Promise.resolve({ ok: true, action: "mocked" });
       }
@@ -481,6 +489,8 @@ function loadMainHarness(opts = {}) {
   delete globalThis.__cdbCustomShortcutsMain;
   delete globalThis.__cdbCustomShortcuts;
   delete globalThis.__cdbSenderGuard;
+  delete globalThis.__cdbPageFeature;
+  delete globalThis.__cdbPageFeatureQ;
   globalThis.__cdbToolPath = { which: (name) => (name === "busctl" ? busctlPath : null) };
   globalThis.__cdbNavigation = {
     getDispatcher: () => ({ dispatchNavigate: (p) => navCalls.push(p) })
@@ -521,6 +531,8 @@ function loadMainHarness(opts = {}) {
     delete globalThis.__cdbCustomShortcutsMain;
     delete globalThis.__cdbCustomShortcuts;
     delete globalThis.__cdbSenderGuard;
+    delete globalThis.__cdbPageFeature;
+    delete globalThis.__cdbPageFeatureQ;
   }
 
   const trustedEv = (url = "https://claude.ai/chat/123") => ({
@@ -556,6 +568,7 @@ function loadMainHarness(opts = {}) {
     openPage,
     emitApp: (ev) => (appListeners[ev] || []).forEach((fn) => fn()),
     execJsCalls,
+    frameCalls,
     navCalls,
     winFocusCalls: () => winFocusCalls,
     trustedEv,
@@ -575,11 +588,11 @@ function loadMainHarness(opts = {}) {
 
   const st0 = h.ipcHandlers["cdb-shortcuts:pref-read"](h.trustedEv());
   ok(st0.ok === true && st0.enabled === false && st0.enabledLocked === false &&
-     st0.lockedByJsonc === false && st0.actions.length === 6 &&
+     st0.lockedByJsonc === false && st0.actions.length === 10 &&
      st0.actions.some((a) => a.id === "sendNow" && a.slug === "send-now") &&
      st0.actions.every((a) => a.accelerator === "" && a.scope === (a.id === "cancelQuickWrite" || a.id === "stopComputerUse" ? "global" : "app")) &&
      st0.session.sessionType === "x11",
-     "default state is off, 6 unbound actions (Cancel Quick write and Stop Computer Use Global, the rest In-app), X11 detected");
+     "default state is off, 10 unbound actions (Cancel Quick write and Stop Computer Use Global, the rest In-app), X11 detected");
 
   ok(h.execJsCalls.length === 0,
      "opt-in gating: dom-ready does NOT inject page script while customShortcuts is disabled");
@@ -1391,6 +1404,10 @@ function loadMainHarness(opts = {}) {
   const stopGot = got.splice(3);
   ok(s1.code === 0 && s2.code === 0 && sameJson(stopGot, ["|shortcut:stop-computer-use", "|shortcut:stop-computer-use"]),
      "launcher: stop-computer-use and stopComputerUse both send the slug");
+  for (const [slug, id] of [["prev-own-message", "prevOwnMessage"], ["next-own-message", "nextOwnMessage"], ["export-chat", "exportChat"], ["auto-read-aloud", "autoReadAloud"]]) {
+    const n1 = await launch(["--trigger-shortcut", slug]), n2 = await launch(["--trigger-shortcut=" + id]);
+    ok(n1.code === 0 && n2.code === 0 && sameJson(got.splice(3), ["|shortcut:" + slug, "|shortcut:" + slug]), "launcher: " + slug + " and " + id + " both send the slug");
+  }
   const e = await launch(["--trigger-shortcut", "cancel-everything"]);
   ok(a.code === 0 && b.code === 0 && d.code === 0 && e.code === 2 &&
      sameJson(got, ["|shortcut:cancel-quick-write", "-work|shortcut:cancel-quick-write", "-work|shortcut:cancel-quick-write"]),
@@ -1800,20 +1817,192 @@ section("Bindings written by hand as plain text survive a change in Settings");
   ok(x.res.ok && sameJson(x.stored.readAloud, own), "an object written by hand stays as it is", JSON.stringify(x.stored));
 }
 
+// --- 3c. The shared chat helper: in the page while the switch is on ---------
+section("3c. the shared chat helper follows the switch");
+{
+  const ID = "custom-shortcuts";
+  const starts = (h) => h.frameCalls.filter((c) => c.includes('k.apply("' + ID + '", {')).length;
+  const stops = (h) => h.frameCalls.filter((c) => c.includes('k.apply("' + ID + '", null)')).length;
+  const open = async (o) => { const h = loadMainHarness({ kit: true, ...o }); await h.flush(); return h; };
+  let h = await open({ seedJson: { customShortcuts: { enabled: false } } });
+  ok(h.frameCalls.length === 0, "switch off: no helper in the page");
+  h.ipcHandlers["cdb-shortcuts:pref-set"](h.trustedEv(), true);
+  ok(starts(h) === 1 && h.frameCalls[0].includes("__CDB_CHAT_PAGE_KIT_PAGE_SRC__"), "switched on: the helper goes into the open page, without a reload");
+  h.ipcHandlers["cdb-shortcuts:pref-set"](h.trustedEv(), false);
+  ok(stops(h) === 1, "switched off: it is told to stop");
+  h.ipcHandlers["cdb-shortcuts:pref-set"](h.trustedEv(), true);
+  writeFileSync(join(h.userData, "claude-desktop-extra.json"), "{}");
+  await h.api._syncGlobalShortcuts();
+  ok(starts(h) === 2 && stops(h) === 2, "a page reset takes the switch out of the file: it is told to stop as well");
+  h.restoreEnv();
+  h = await open({ seedJson: { customShortcuts: { enabled: true } }, seedJsonc: '{ "customShortcuts": { "bindings": { "readAloud": "Ctrl+Alt+R" } } }' });
+  ok(starts(h) === 1, "a .jsonc with key bindings only does not switch it off: enabled comes from the .json");
+  h.restoreEnv();
+  h = await open({ seedJson: { customShortcuts: { enabled: true } }, seedJsonc: '{ "customShortcuts": { "enabled": false } }' });
+  ok(h.frameCalls.length === 0, "enabled: false in the .jsonc wins");
+  h.restoreEnv();
+  // The page was loaded with the switch off; the file was then changed by hand.
+  let asked = 0;
+  h = await open({
+    seedJson: { customShortcuts: { enabled: false } },
+    answer: (code) => (code.includes("trigger(\"readAloud\"") ? (++asked === 1 ? { ok: false, reason: "page-helper-missing" } : { ok: true, action: "readAloud" }) : "installed")
+  });
+  writeFileSync(join(h.userData, "claude-desktop-extra.json"), JSON.stringify({ customShortcuts: { enabled: true } }));
+  const res = await globalThis.__cdbCustomShortcuts.trigger("read-aloud", "socket");
+  ok(res.ok && asked === 2 && starts(h) === 1 && h.execJsCalls[0].startsWith("(function(){return window.__cdbChat ?"), "read aloud on a page without the helper puts it in and asks once more");
+  h.restoreEnv();
+  h = await open({ seedJson: { customShortcuts: { enabled: true } } });
+  h.execJsCalls.length = 0;
+  await globalThis.__cdbCustomShortcuts.trigger("voice-mode", "socket");
+  ok(!h.execJsCalls[0].includes("__cdbChat"), "the other actions do not depend on the helper");
+  h.restoreEnv();
+}
+
+// --- 3d. Own messages, Export chat, Read replies aloud on/off -----------------
+section("3d. the four actions for chats, main process");
+{
+  const NEW = [["prevOwnMessage", "prev-own-message"], ["nextOwnMessage", "next-own-message"], ["exportChat", "export-chat"], ["autoReadAloud", "auto-read-aloud"]];
+  const bindings = { prevOwnMessage: "Alt+Up", nextOwnMessage: "Alt+Down", exportChat: "Ctrl+Alt+E", autoReadAloud: "Ctrl+Alt+R", readAloud: "Ctrl+Alt+L" };
+  // What the page says about Anthropic's own jump keys (flag 2149681774). It was off in every
+  // live run; "on" was never seen live.
+  let flag = "off";
+  const FLAG = (code) => code.includes("s.upstreamJumps()");
+  let reply = (code) => (code.includes("s.notice") ? true : { ok: true, action: "x" });
+  const h = loadMainHarness({ kit: true, seedJson: { customShortcuts: { enabled: true, bindings } }, answer: (code) => (FLAG(code) ? flag : reply(code)) });
+  await h.flush();
+  const asked = () => h.execJsCalls.splice(0).filter((c) => !FLAG(c));
+  const settle = () => new Promise((r) => setTimeout(r, 10));
+  const said = (list) => list.map((c) => /s\.notice\((".*?")\);\}\)\(\)$/.exec(c)).filter(Boolean).map((m) => JSON.parse(m[1]));
+  const key = (k, more = {}) => ({ type: "keyDown", alt: true, key: k, code: k, ...more });
+
+  const rows = h.ipcHandlers["cdb-shortcuts:pref-read"](h.trustedEv()).actions;
+  ok(NEW.every(([id, slug]) => rows.some((a) => a.id === id && a.slug === slug && !a.globalOnly)), "the four rows with their command line names, in-app or Global");
+  ok(NEW.every(([id]) => { const d = rows.find((a) => a.id === id).description; return d.split(/\s+/).length <= 25 && /^[^.]+\.$/.test(d); }), "each description is one sentence of at most 25 words");
+  asked();
+  ok(h.fireBeforeInput(key("ArrowUp")) && h.fireBeforeInput(key("ArrowDown")), "the in-app keys take Alt+Up and Alt+Down from the page, which would scroll by itself");
+  await settle();
+  let calls = asked();
+  ok(calls.length === 2 && calls[0].includes('trigger("prevOwnMessage"') && calls[1].includes('trigger("nextOwnMessage"') && calls.every((c) => c.startsWith("(function(){return window.__cdbChat ?")), "... and ask the page to jump, with the shared helper");
+  ok(h.fireBeforeInput(key("ArrowUp", { isAutoRepeat: true })) && h.fireBeforeInput(key("ArrowDown", { isAutoRepeat: true })), "a held jump key: the repeats are taken too");
+  ok(!h.fireBeforeInput({ type: "keyDown", control: true, alt: true, key: "e", code: "KeyE", isAutoRepeat: true }) && !h.fireBeforeInput(key("ArrowUp", { isAutoRepeat: true, shift: true })), "... only for the jump keys and only for the bound combination");
+  await settle(); ok(asked().length === 0, "... and jump no second time");
+
+  reply = () => ({ ok: false, action: "prevOwnMessage", reason: "upstream-keys" });
+  h.fireBeforeInput(key("ArrowUp")); await settle(); asked();
+  ok(!h.fireBeforeInput(key("ArrowUp")) && !h.fireBeforeInput(key("ArrowDown")) && !h.fireBeforeInput(key("ArrowUp", { isAutoRepeat: true })), "a jump that finds Claude's own jump keys on lets the keys through from then on");
+  await settle(); ok(asked().length === 0 && h.fireBeforeInput({ type: "keyDown", control: true, alt: true, key: "e", code: "KeyE" }), "... the other shortcuts go on");
+  h.openPage(); await settle(); ok(h.fireBeforeInput(key("ArrowUp")), "... and a new document starts over");
+  await settle(); asked();
+  h.openPage(); await settle(); let late; reply = () => new Promise((f) => { late = f; });
+  h.fireBeforeInput(key("ArrowUp")); const before = late; // the new page's scripts ask as well
+  h.openPage(); before({ ok: false, reason: "upstream-keys" }); await settle();
+  ok(h.fireBeforeInput(key("ArrowUp")), "an answer of the document before does not count for the new one");
+  late({ ok: true }); await settle(); asked();
+  reply = () => ({ ok: false, reason: "upstream-keys" });
+  await h.api.trigger("read-aloud", "socket"); await h.api.trigger("export-chat", "socket"); await settle();
+  ok(h.fireBeforeInput(key("ArrowUp")), "the same words from Read aloud or Export chat do not make the jump keys step aside");
+  await settle(); h.openPage(); await settle(); asked();
+
+  // Anthropic's keys: the page is asked before a press can be taken.
+  {
+    const up = key("ArrowUp"), down = key("ArrowDown"), questions = () => h.execJsCalls.filter(FLAG).length;
+    h.execJsCalls.length = 0; flag = "on"; h.openPage(); await settle();
+    ok(questions() === 1 && !h.fireBeforeInput(up) && !h.fireBeforeInput(down) && !h.fireBeforeInput(key("ArrowUp", { isAutoRepeat: true })) && !asked().some((c) => /trigger\("(?:prev|next)OwnMessage"/.test(c)), "Claude's own jump keys are on: the first press of a document is already left to them");
+    flag = new Promise(() => {}); h.openPage(); await settle();
+    ok(!h.fireBeforeInput(up), "while the page has not answered yet the key is left to it");
+    let now; flag = new Promise((f) => { late = f; }); h.openPage(); await settle(); flag = new Promise((f) => { now = f; }); h.openPage(); await settle(); late("on"); await settle(); now("off"); await settle();
+    ok(h.fireBeforeInput(up), "an answer of the document before does not count"); await settle();
+    const real = globalThis.setTimeout, waits = []; // 24 s of asking, without waiting
+    globalThis.setTimeout = (f, ms, ...a) => (ms >= 500 ? (waits.push(ms), real(f, 1, ...a)) : real(f, ms, ...a));
+    let n = 0; flag = { toString: () => "off" }; h.execJsCalls.length = 0; h.openPage(); await new Promise((f) => real(f, 60));
+    ok(questions() === 7 && waits.join() === "500,1000,1500,3000,6000,12000" && h.fireBeforeInput(up), "no answer at all: asked seven times in 24 s, then the key is ours: a lost flag does not switch the action off");
+    await settle(); waits.length = 0; h.execJsCalls.length = 0; flag = Promise.reject(new Error("gone")); flag.catch(() => {}); h.openPage(); await new Promise((f) => real(f, 5)); flag = "on"; await new Promise((f) => real(f, 40));
+    ok(waits.length >= 1 && !h.fireBeforeInput(up), "flags that come later than the page are found by a later question");
+    globalThis.setTimeout = real;
+    h.ipcHandlers["cdb-shortcuts:pref-set"](h.trustedEv(), true); await settle(); h.execJsCalls.length = 0; h.fireBeforeInput(up); await settle();
+    ok(questions() === 0, "one answer per document");
+    // On other keys nothing of Anthropic's is taken: the page answers and says why.
+    await h.ipcHandlers["cdb-shortcuts:bind"](h.trustedEv(), "prevOwnMessage", "Ctrl+Alt+P"); await h.ipcHandlers["cdb-shortcuts:bind"](h.trustedEv(), "nextOwnMessage", ""); asked();
+    ok(h.fireBeforeInput({ type: "keyDown", control: true, alt: true, key: "p", code: "KeyP" }) && !h.fireBeforeInput(up), "another key is taken also where Claude's own are on"); await settle();
+    ok(asked().filter((c) => c.includes('trigger("prevOwnMessage"')).length === 1, "... and the page is asked to jump, which refuses with a notice");
+    h.execJsCalls.length = 0; h.openPage(); await settle(); ok(questions() === 0, "without one of the two keys bound the page is not asked for its flags");
+    flag = "on"; await h.ipcHandlers["cdb-shortcuts:bind"](h.trustedEv(), "prevOwnMessage", "Alt+Up"); await settle();
+    ok(questions() === 1 && !h.fireBeforeInput(up), "bound while the page is open: asked at once");
+    flag = "off"; await h.ipcHandlers["cdb-shortcuts:bind"](h.trustedEv(), "nextOwnMessage", "Alt+Down"); h.openPage(); await settle(); asked();
+  }
+
+  reply = (code) => (code.includes("s.notice") ? true : { ok: true, action: "x" });
+  for (const [id, slug] of NEW.slice(0, 3)) {
+    const r = await h.api.trigger(slug, "socket"); calls = asked();
+    ok(r.ok && calls.length === 1 && calls[0].includes('trigger("' + id + '"') && calls[0].startsWith("(function(){return window.__cdbChat ?"), "socket: " + slug);
+  }
+  for (const [answer, want] of [[{ ok: false, reason: "no-chat", detail: "x" }, { ok: false, reason: "no-chat" }], [{ ok: false, reason: "made up\n" + "x".repeat(99) }, { ok: false, reason: "refused" }], [{ ok: true, result: "x" }, { ok: true }], [{ ok: "yes" }, { ok: false, reason: "refused" }], [null, { ok: false, reason: "refused" }]]) {
+    reply = () => answer; const r = await h.api.trigger("export-chat", "socket");
+    ok(sameJson(r, { ok: want.ok, action: "exportChat", ...(want.reason ? { reason: want.reason } : {}) }), "the page's answer " + JSON.stringify(answer).slice(0, 40) + ": only known words are passed on");
+  }
+  asked(); reply = () => ({ ok: true });
+  const focused = h.winFocusCalls(); await h.api.trigger("export-chat", "socket"); await h.api.trigger("prev-own-message", "socket");
+  ok(h.winFocusCalls() === focused + 1, "the export dialog brings the window to the front, a jump does not"); asked();
+  let n = 0; reply = (code) => (code.includes('trigger("exportChat"') ? (++n === 1 ? { ok: false, reason: "page-helper-missing" } : { ok: true }) : "installed");
+  h.frameCalls.length = 0; const again = await h.api.trigger("export-chat", "socket");
+  ok(again.ok && n === 2 && h.frameCalls.length === 2, "a page without the helper gets it and is asked once more"); asked();
+
+  // Read replies aloud: the switch is another feature's.
+  reply = (code) => (code.includes("s.notice") ? true : "installed");
+  let r = await h.api.trigger("auto-read-aloud", "socket");
+  ok(!r.ok && r.reason === "not-available" && sameJson(said(asked()), ["Read replies aloud is not available"]), "auto read: without the feature it says so");
+  let on = false, toggled = 0; globalThis.__cdbAutoReadToggle = () => { toggled++; on = !on; return Promise.resolve({ ok: true, on }); };
+  r = await h.api.trigger("auto-read-aloud", "socket"); ok(r.ok && r.on === true && sameJson(said(asked()), ["Read replies aloud: on"]), "auto read: on, and the page says it");
+  ok(h.fireBeforeInput({ type: "keyDown", control: true, alt: true, key: "r", code: "KeyR" }), "auto read: by in-app key"); await settle();
+  ok(toggled === 2 && sameJson(said(asked()), ["Read replies aloud: off"]), "auto read: off again");
+  for (const [answer, reason, text] of [[{ ok: false, reason: "locked" }, "locked", "is set in claude-desktop-extra.jsonc"], [{ ok: false, reason: "write" }, "write", "could not be changed"], [{ ok: true }, "failed", "could not be changed"], [undefined, "failed", "could not be changed"], [null, "failed", "could not be changed"]]) {
+    globalThis.__cdbAutoReadToggle = () => (answer === null ? Promise.reject(new Error("disk")) : answer);
+    r = await h.api.trigger("auto-read-aloud", "socket");
+    ok(!r.ok && r.reason === reason && sameJson(said(asked()), ["Read replies aloud " + text]), "auto read: the answer " + (answer === null ? "of a rejected promise" : JSON.stringify(answer)));
+  }
+  for (const [what, f] of [["a reason that is no text", () => ({ ok: false, reason: { toString() { throw new Error("t"); } } })], ["a throwing getter", () => ({ get ok() { throw new Error("g"); } })], ["a thrown null", () => { throw null; }]]) {
+    globalThis.__cdbAutoReadToggle = f; r = await h.api.trigger("auto-read-aloud", "socket").catch((e) => ({ rejected: String(e) }));
+    ok(r.ok === false && r.reason === "failed" && sameJson(said(asked()), ["Read replies aloud could not be changed"]), "auto read: " + what + " is a refusal");
+  }
+  globalThis.__cdbAutoReadToggle = () => ({ ok: false, reason: "a\nb" + "x".repeat(900) }); r = await h.api.trigger("auto-read-aloud", "socket");
+  ok(r.reason.startsWith("a b") && r.reason.length === 200, "auto read: a free reason is one cut line"); asked();
+  let runs = 0, finish; globalThis.__cdbAutoReadToggle = () => { runs++; return new Promise((f) => { finish = f; }); };
+  const both = [h.api.trigger("auto-read-aloud", "in-app"), h.api.trigger("auto-read-aloud", "in-app")]; await settle();
+  const during = runs; finish({ ok: true, on: true }); const pair = await Promise.all(both);
+  ok(during === 1 && runs === 1 && pair.every((x) => x.ok && x.on === true), "auto read: a second press while the switch is being made joins the first"); asked();
+  const third = h.api.trigger("auto-read-aloud", "in-app"); await settle(); finish({ ok: true, on: false }); ok((await third).on === false && runs === 2, "... and the next press switches again"); asked();
+  {
+    const real = globalThis.setTimeout; let waited = 0; // 5 s of waiting, without waiting
+    globalThis.setTimeout = (f, ms, ...a) => { if (ms === 5000) { waited++; return real(f, 20, ...a); } return real(f, ms, ...a); };
+    globalThis.__cdbAutoReadToggle = () => new Promise(() => {}); r = await Promise.race([h.api.trigger("auto-read-aloud", "socket"), new Promise((f) => real(() => f({ reason: "never" }), 1500))]);
+    globalThis.setTimeout = real;
+    ok(!r.ok && r.reason === "timeout" && waited === 1 && sameJson(said(asked()), ["Read replies aloud did not answer. Try again."]), "auto read: a switch that never answers is given up after 5 s and said so");
+    globalThis.__cdbAutoReadToggle = () => ({ ok: true, on: true }); r = await h.api.trigger("auto-read-aloud", "socket"); ok(r.ok, "... and the next press is a new one"); asked();
+  }
+  reply = () => Promise.reject(new Error("page gone")); r = await h.api.trigger("auto-read-aloud", "socket").catch((e) => ({ rejected: String(e) }));
+  ok(r.ok === true && r.on === true, "auto read: a page that cannot show the notice does not undo the answer"); asked();
+  let shown = 0; globalThis.__cdbAutoReadToggle = () => ({ ok: true, on: true });
+  reply = (code) => (code.includes("s.notice") ? ++shown > 1 : "installed");
+  r = await h.api.trigger("auto-read-aloud", "socket"); ok(r.ok && shown === 2 && asked().length === 3, "auto read: a page without our script gets it, then the notice");
+  delete globalThis.__cdbAutoReadToggle;
+  h.restoreEnv();
+}
+
 // --- 4. Headless Chromium DOM harness for js/custom_shortcuts_page.js -------
 section("4. custom_shortcuts_page.js headless Chromium DOM scenarios");
 const CHROMIUM = findChromium();
 if (!CHROMIUM) {
   console.log("  SKIP: no chromium binary on PATH (page DOM suite skipped)");
   console.log(`\n${pass} passed, ${fail} failed`);
-  process.exit(fail ? 1 : 0);
+  process.exit(fail ? 1 : SKIP_EXIT);
 }
 
 const pageJsSource = readFileSync(PAGE_JS_PATH, "utf8");
+const kitJsSource = readFileSync(join(ROOT, "js", "chat_page_kit_page.js"), "utf8");
 const pageTmp = tempDir("cdb-cs-page-");
 writeFileSync(join(pageTmp, "custom_shortcuts_page.js"), pageJsSource, "utf8");
 
-function buildScenarioHtml(scriptBody) {
+function buildScenarioHtml(scriptBody, script = "/custom_shortcuts_page.js") {
   return `<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>Custom Shortcuts Test</title></head>
@@ -1827,7 +2016,8 @@ window.cdbExtra = {
   customShortcutsRecording: function (v) { window.__recCalls.push(v === true); return Promise.resolve({ ok: true }); }
 };
 </script>
-<script src="/custom_shortcuts_page.js"></script>
+<script src="/chat_page_kit_page.js"></script>
+<script src="${script}"></script>
 <script>
 window.__testOut = null;
 (async function () {
@@ -1850,6 +2040,7 @@ window.__testOut = null;
 </html>`;
 }
 
+let oldPageJsSource = "";
 const server = http.createServer((req, res) => {
   if (req.url === "/extra_settings_page.js") {
     res.writeHead(200, { "Content-Type": "application/javascript" });
@@ -1859,6 +2050,16 @@ const server = http.createServer((req, res) => {
   if (req.url === "/custom_shortcuts_page.js") {
     res.writeHead(200, { "Content-Type": "application/javascript" });
     res.end(pageJsSource);
+    return;
+  }
+  if (req.url === "/custom_shortcuts_page_old.js") {
+    res.writeHead(200, { "Content-Type": "application/javascript" });
+    res.end(oldPageJsSource);
+    return;
+  }
+  if (req.url === "/chat_page_kit_page.js") {
+    res.writeHead(200, { "Content-Type": "application/javascript" });
+    res.end(kitJsSource);
     return;
   }
   const f = join(pageTmp, req.url.replace(/^\/+/, ""));
@@ -1931,7 +2132,7 @@ try {
     console.log("  SKIP: headless Chromium failed preflight here");
     server.close();
     console.log(`\n${pass} passed, ${fail} failed`);
-    process.exit(fail ? 1 : 0);
+    process.exit(fail ? 1 : SKIP_EXIT);
   }
 
   // Scenario A: Read Aloud (hydrated completed, ignores streaming, toggles playing, deferred hydrate preserves focus)
@@ -2180,11 +2381,332 @@ try {
     document.getElementById("liveCopy").addEventListener("click", () => { liveCopy++; });
     const r14 = await window.__cdbCustomShortcuts.trigger("readAloud");
     tOk(!r14.ok && r14.reason === "streaming" && liveCopy === 0, "streaming_multi_row_turn_only_waits");
-  `), 3000);
+  `), 15000); // a control that never comes is waited for (1.2 s each)
   ok(!resA2.__error, "Read Aloud Code tab scenarios ran without error", resA2.__error);
   for (const [k, v] of Object.entries(resA2)) {
     if (k !== "__error") ok(v === true, "Read Aloud (Code tab): " + k);
   }
+
+  // Scenario A3: every state the Read aloud shortcut can meet, and what the script before
+  // the shared helper (master 59d84736) answered. "was" is recorded from a run of that
+  // script on these same pages: CDB_OLD_SHORTCUTS_PAGE=<its file> repeats the run. A row
+  // that differs says why. An answer is "ok | detail or reason | what was clicked | notice".
+  // Shapes: baseline/CHAT_FEATURES_ANCHORS.md. A click moves a control on as upstream's
+  // player does; a control refused by a voice call only counts the click.
+  const DEFECT_WRITING = "defect: a reply that is being written was read";
+  const DEFECT_CALL = "defect: success reported during a voice call";
+  const STATES = [
+    { name: "Chat, newest idle",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"idle\")))",
+      was: "ok | clicked:playing | a | -" },
+    { name: "Chat, playing",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"playing\")) + row(\"b\", \"false\", chat(\"b\", \"idle\")))",
+      was: "ok | toggled-active:playing | a | -" },
+    { name: "Chat, loading",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"loading\")))",
+      was: "ok | toggled-active:loading | a | -" },
+    { name: "Chat, paused",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"paused\")))",
+      was: "ok | clicked:playing | a | -" },
+    { name: "Chat, classic: the only reply is being written and shows its button",
+      page: "root.innerHTML = feed(row(\"a\", \"true\", chat(\"a\", \"idle\")))",
+      was: "ok | clicked:playing | a | -", now: "no | streaming | - | Wait for Claude to finish responding", why: DEFECT_WRITING },
+    { name: "Chat, classic: a reply is being written after a finished one",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"idle\")) + row(\"b\", \"true\", chat(\"b\", \"idle\")))",
+      was: "ok | clicked:playing | b | -", now: "ok | clicked:playing | a | -", why: DEFECT_WRITING },
+    { name: "Chat, classic: nothing written yet (data-busy only)",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"idle\")) + row(\"b\", null, chat(\"b\", \"idle\"))); root.querySelector('[data-turn-key=\"b\"]').setAttribute(\"data-busy\", \"\")",
+      was: "ok | clicked:playing | b | -", now: "ok | clicked:playing | a | -", why: DEFECT_WRITING },
+    { name: "Chat, hub: a reply is being written after a finished one",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"idle\")) + row(\"b\", \"true\"))",
+      was: "ok | clicked:playing | a | -" },
+    { name: "Chat, hub: the only reply is being written",
+      page: "root.innerHTML = feed(row(\"a\", \"true\"))",
+      was: "no | streaming | - | Wait for Claude to finish responding" },
+    { name: "Chat, voice call",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"idle\", 'aria-disabled=\"true\"')))",
+      was: "ok | clicked:idle | a | -", now: "no | voice-call | - | Read Aloud is not available during a voice call", why: DEFECT_CALL },
+    { name: "Chat, no reply",
+      page: "root.innerHTML = feed(\"\")",
+      was: "no | no-message | - | No Claude reply to read aloud in this view" },
+    { name: "Chat, older row: placeholder that a hover draws",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"\")) + row(\"b\", \"true\")); at(\"a\").addEventListener(\"pointerover\", () => later(200, () => { at(\"a\").outerHTML = chat(\"a2\", \"idle\"); }))",
+      was: "ok | clicked:idle | a | -", now: "ok | clicked:playing | a2 | -", why: "decided: a placeholder is woken, not pressed" },
+    { name: "Chat, older row: placeholder that stays",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"\")) + row(\"b\", \"true\"))",
+      was: "ok | clicked:idle | a | -", now: "no | missing-button | - | Read Aloud is not available on this message", why: "decided: a placeholder is woken, not pressed" },
+    { name: "Chat, newest: the state comes 0.8 s late",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"\"))); later(800, () => { at(\"a\").removeAttribute(\"data-press-renders-now\"); at(\"a\").dataset.state = \"idle\"; })",
+      was: "ok | clicked:idle | a | -", now: "ok | clicked:playing | a | -", why: "decided: waits for the real control" },
+    { name: "Chat, newest: the control comes 0.8 s late",
+      page: "root.innerHTML = feed(row(\"a\", \"false\")); later(800, () => { root.querySelector(\"[data-turn-key]\").insertAdjacentHTML(\"beforeend\", chat(\"a\", \"idle\")); })",
+      was: "no | missing-button | - | Read Aloud is not available on this message", now: "ok | clicked:playing | a | -", why: "decided: waits for the real control" },
+    { name: "Chat, no control at all",
+      page: "root.innerHTML = feed(row(\"a\", \"false\"))",
+      was: "no | missing-button | - | Read Aloud is not available on this message" },
+    { name: "Chat, disabled control",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"idle\", \"disabled\")))",
+      was: "no | missing-button | - | Read Aloud is not available on this message" },
+    { name: "Chat, deferred action bar",
+      page: "root.innerHTML = feed(row(\"a\", \"false\")); root.querySelector(\"[data-turn-key]\").insertAdjacentHTML(\"beforeend\", '<div data-cds=\"MessageActions\" data-deferred=\"\"><button id=\"standin\" class=\"sr-only\">s</button></div>')",
+      was: "ok | clicked-after-hydrate | standin+late | -" },
+    { name: "Chat, upstream does not start (limit, offline)",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", chat(\"a\", \"idle\"))); at(\"a\").addEventListener(\"click\", (e) => { clicks.push(\"a\"); e.stopPropagation(); })",
+      was: "ok | clicked:idle | a | -" },
+    { name: "Chat, renamed test id, English label",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", '<button id=\"x\" aria-label=\"Read aloud\">r</button>'))",
+      was: "ok | clicked:idle | x | -", now: "no | missing-button | - | Read Aloud is not available on this message", why: "decided: no guess by an English label" },
+    { name: "Chat, renamed test id, a Stop button in the bar",
+      page: "root.innerHTML = feed(row(\"a\", \"false\", '<button id=\"x\" aria-label=\"Stop\">s</button>'))",
+      was: "ok | clicked:idle | x | -", now: "no | missing-button | - | Read Aloud is not available on this message", why: "decided: no guess by an English label" },
+    { name: "Code, turn end", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\") + row(\"m\", null), code(\"m\", \"idle\"))",
+      was: "ok | clicked:playing | m | -" },
+    { name: "Code, playing", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\") + row(\"m\", null), code(\"m\", \"playing\"))",
+      was: "ok | toggled-active:playing | m | -" },
+    { name: "Code, paused", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\"), code(\"m\", \"paused\"))",
+      was: "ok | clicked:playing | m | -" },
+    { name: "Code, between two tool calls, a finished turn before", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\", code(\"m\", \"idle\")) + row(\"n\", \"false\") + row(\"n\", null), \"\")",
+      was: "no | missing-button | - | Read Aloud is not available on this message", now: "ok | clicked:playing | m | -", why: "decided: the newest finished reply" },
+    { name: "Code, between two tool calls, the first turn", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"n\", \"false\") + row(\"n\", null), \"\")",
+      was: "no | missing-button | - | Read Aloud is not available on this message", now: "no | streaming | - | Wait for Claude to finish responding", why: "decided: the newest finished reply" },
+    { name: "Code, a message is being written, a finished turn before", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\", code(\"m\", \"idle\")) + row(\"n\", \"true\") + row(\"n\", null), \"\")",
+      was: "ok | clicked:playing | m | -" },
+    { name: "Code, voice call", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\"), code(\"m\", \"idle\", 'aria-disabled=\"true\"'))",
+      was: "ok | clicked:idle | m | -", now: "no | voice-call | - | Read Aloud is not available during a voice call", why: DEFECT_CALL },
+    { name: "Code, another language, component props not found", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\"), code(\"m\", \"idle\").replace(\"Read aloud\", \"Vorlesen\"))",
+      was: "ok | clicked:idle | m | -", now: "ok | clicked:unknown | m | -", why: "the state is not known: pressed because the user asked, and said so" },
+    { name: "Code, scrolled up: the outlet is known to hold the newest reply", path: "/epitaxy/local_1",
+      page: "root.innerHTML = away(row(\"old\", \"false\", code(\"old\", \"idle\")), code(\"tail\", \"idle\")); turnOn(\"tail\", { isTurnTail: true, isLast: true })",
+      was: "ok | clicked:playing | old | -", now: "ok | clicked:playing | tail | -", why: "decided: the latest reply's own control, never an older one's" },
+    { name: "Code, scrolled up: the outlet does not tell", path: "/epitaxy/local_1",
+      page: "root.innerHTML = away(row(\"old\", \"false\", code(\"old\", \"idle\")), code(\"tail\", \"idle\")); turnOn(\"tail\", {})",
+      was: "ok | clicked:playing | old | -", now: "no | newest-not-drawn | - | Scroll down to the latest reply first", why: "decided: an older reply is not read in its place" },
+    { name: "Code, scrolled up while a turn runs", path: "/epitaxy/local_1",
+      page: "root.innerHTML = away(row(\"old\", \"false\", code(\"old\", \"idle\")), \"\")",
+      was: "ok | clicked:playing | old | -", now: "no | newest-not-drawn | - | Scroll down to the latest reply first", why: "decided: an older reply is not read in its place" },
+    { name: "Code, turn end, the actions are not drawn yet", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\"), '<div data-message-actions=\"\"><button id=\"standin\" class=\"sr-only\">s</button></div>')",
+      was: "no | missing-button | - | Read Aloud is not available on this message", now: "ok | clicked-after-hydrate | standin+late | -", why: "decided: what stands in for the actions is woken" },
+    { name: "Code, scrolled up: no reply drawn, the outlet does not tell", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab('<div data-testid=\"transcript-row\"><div data-testid=\"user-message\">q</div></div>', code(\"tail\", \"idle\"))",
+      was: "no | no-message | - | No Claude reply to read aloud in this view", now: "no | newest-not-drawn | - | Scroll down to the latest reply first", why: "the control below the list shows that there is a reply" },
+    { name: "Code, one reply: my own message has a stand-in too", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab('<div data-testid=\"transcript-row\"><div data-testid=\"user-message\">q</div><div data-message-actions=\"\"><button id=\"mine\" class=\"sr-only\">s</button></div></div>' + row(\"m\", \"false\"), '<div data-message-actions=\"\"><button id=\"standin\" class=\"sr-only\">s</button></div>')",
+      was: "no | missing-button | - | Read Aloud is not available on this message", now: "ok | clicked-after-hydrate | standin+late | -", why: "decided: what stands in for the reply's actions is woken, never my own message's" },
+    { name: "Chat, one reply: my own message has a deferred bar", page: "root.innerHTML = feed('<div><div data-testid=\"transcript-row\"><div data-testid=\"user-message\">q</div><div data-cds=\"MessageActions\" data-deferred=\"\"><button id=\"mine\" class=\"sr-only\">s</button></div></div>' + row(\"a\", \"false\") + '</div>')",
+      was: "no | missing-button | - | Read Aloud is not available on this message" },
+    { name: "a page behind another tab plays", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\"), code(\"m\", \"idle\")) + '<div style=\"display:none\">' + feed(row(\"h\", \"false\", chat(\"h\", \"playing\"))) + \"</div>\"",
+      was: "ok | toggled-active:playing | h | -" },
+    { name: "a page behind another tab is idle", path: "/epitaxy/local_1",
+      page: "root.innerHTML = tab(row(\"m\", \"false\"), code(\"m\", \"idle\")) + '<div style=\"display:none\">' + feed(row(\"h\", \"false\", chat(\"h\", \"idle\"))) + \"</div>\"",
+      was: "ok | clicked:playing | h | -", now: "ok | clicked:playing | m | -", why: "the shared finder: only what is on screen is read" }
+  ];
+  const TABLE_HELPERS = `
+    const root = document.getElementById("root");
+    let clicks = [];
+    const NEXT = { idle: "playing", playing: "paused", paused: "playing", loading: "paused" };
+    const LABEL = { idle: "Read aloud", playing: "Pause", paused: "Resume", loading: "Loading" };
+    document.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      clicks.push(b.id);
+      if (b.id === "standin") { b.parentElement.outerHTML = '<div data-cds="MessageActions">' + (b.closest("[data-message-actions]") ? code : chat)("late", "idle") + "</div>"; return; }
+      if (b.hasAttribute("aria-disabled") || b.hasAttribute("data-press-renders-now") || !/read-aloud/.test(b.dataset.testid || "")) return;
+      const now = b.dataset.state || Object.keys(LABEL).find((k) => LABEL[k] === b.getAttribute("aria-label"));
+      const next = NEXT[now];
+      if (b.dataset.state) b.dataset.state = next;
+      b.setAttribute("aria-label", LABEL[next]);
+    });
+    const chat = (id, state, more) => '<button id="' + id + '" data-testid="action-bar-read-aloud" aria-label="' + (LABEL[state] || "Read aloud") + '" ' +
+      (state ? 'data-state="' + state + '"' : 'data-press-renders-now=""') + " " + (more || "") + ">r</button>";
+    const code = (id, state, more) => '<button id="' + id + '" data-testid="epitaxy-read-aloud" aria-label="' + LABEL[state] + '" ' + (more || "") + ">r</button>";
+    const row = (key, live, inner) => '<div data-testid="transcript-row"><div data-testid="assistant-message" data-cds="AssistantMessage" data-turn-key="' + key + '" ' +
+      (live === null ? "" : 'data-is-streaming="' + live + '"') + (live === "true" ? ' data-busy=""' : "") + ">text" + (inner ? '<div data-cds="MessageActions">' + inner + "</div>" : "") + "</div></div>";
+    const feed = (html) => '<div role="feed">' + html + "</div>" + '<div data-composer-card-holder><div data-cds="ChatComposer">c</div></div>';
+    const tab = (rows, tail) => '<div data-testid="epitaxy-virtual-transcript"><div role="feed">' + rows + '<div data-transcript-tail-turn><div data-testid="transcript-tail-actions">' + tail + "</div></div></div></div>";
+    // Upstream marks the last row of the list (data-last-message).
+    const mark = () => document.querySelectorAll("[role=feed]").forEach((f) => { if (f.closest("[data-away]")) return; const l = [...f.querySelectorAll('[data-testid="transcript-row"]')].pop(); if (l) l.setAttribute("data-last-message", "true"); });
+    const mo = new MutationObserver(mark);
+    // The end of the list is not drawn: row 3 of 20, no mark on a last row.
+    const away = (rows, tail) => '<div data-away="">' + tab(rows, tail).replace('<div data-testid="transcript-row">', '<div data-testid="transcript-row"><div role="article" data-message-position="3" data-message-count="20">').replace("</div></div><div data-transcript-tail-turn>", "</div></div></div><div data-transcript-tail-turn>") + "</div>";
+    const turnOn = (id, marks) => {
+      const top = { memoizedProps: {}, return: null, alternate: null, sibling: null }, t = { memoizedProps: { turn: { key: "newest", annotations: { code: marks } } }, return: top, sibling: null, alternate: null }, b = { memoizedProps: {}, return: t, child: null, sibling: null, alternate: null };
+      top.stateNode = { current: top }; top.child = t; t.child = b; at(id).__reactFiber$t = b;
+    };
+    const later = (ms, fn) => setTimeout(fn, ms);
+    const at = (id) => document.getElementById(id);
+  `;
+  {
+    const runTable = async (name, script) => {
+      const body = TABLE_HELPERS + STATES.map((s, i) => `
+        { mo.disconnect(); document.querySelectorAll(".cdb-sc-toast").forEach((t) => { t.textContent = ""; });
+          history.pushState({}, "", ${JSON.stringify(s.path || "/chat/x")}); root.innerHTML = ""; ${s.page}; mark(); mo.observe(root, { childList: true, subtree: true }); clicks = [];
+          const r = await window.__cdbCustomShortcuts.trigger("readAloud");
+          const toast = document.querySelector(".cdb-sc-toast");
+          results["s${i}"] = [r.ok ? "ok" : "no", r.detail || r.reason, clicks.join("+") || "-", (toast && toast.textContent) || "-"].join(" | ");
+        }`).join("\n");
+      return runChromeScenario(name, buildScenarioHtml(body, script), 60000);
+    };
+    const now = await runTable("read-aloud-table", "/custom_shortcuts_page.js");
+    ok(!now.__error, "Read aloud table ran without error", now.__error);
+    let old = null;
+    if (process.env.CDB_OLD_SHORTCUTS_PAGE) {
+      oldPageJsSource = readFileSync(process.env.CDB_OLD_SHORTCUTS_PAGE, "utf8");
+      old = await runTable("read-aloud-table-old", "/custom_shortcuts_page_old.js");
+      ok(!old.__error, "the same table with the old script ran without error", old.__error);
+    }
+    STATES.forEach((s, i) => {
+      const want = s.now || s.was;
+      ok(now["s" + i] === want, "Read aloud table: " + s.name + (s.now ? " [" + s.why + "]" : ""), (s.now ? "was: " + s.was + "   now: " : "") + now["s" + i] + (now["s" + i] === want ? "" : "   WANTED: " + want));
+      if (old) ok(old["s" + i] === s.was, "the old script on: " + s.name, old["s" + i]);
+      if (s.now) ok(!!s.why && s.now !== s.was, "a changed row says why: " + s.name);
+    });
+  }
+
+  // Scenario A3b: waking a control that is not drawn yet.
+  const resA3b = await runChromeScenario("read-aloud-wake", buildScenarioHtml(TABLE_HELPERS + `
+    const bar = (id) => '<div data-cds="MessageActions" data-deferred=""><button id="' + id + '" class="sr-only">s</button></div>';
+    const put = (key, html) => root.querySelector('[data-turn-key="' + key + '"]').insertAdjacentHTML("beforeend", html);
+    root.innerHTML = '<textarea id="ta"></textarea>' + feed(row("a", "false") + row("b", "false"));
+    put("a", bar("sa")); put("b", bar("sb")); mark();
+    at("sb").addEventListener("click", (e) => { e.target.focus(); later(100, () => { e.target.parentElement.outerHTML = '<div data-cds="MessageActions">' + chat("rb", "idle") + "</div>"; }); });
+    at("ta").focus(); clicks = [];
+    const from = performance.now(), r = await window.__cdbCustomShortcuts.trigger("readAloud"), took = performance.now() - from;
+    tOk(r.ok && clicks.join() === "sb,rb", "only_the_stand_in_of_the_newest_reply_is_touched");
+    tOk(took < 900, "the_control_is_pressed_when_it_comes_not_when_the_wait_ends");
+    tOk(document.activeElement === at("ta"), "the_focus_goes_back_to_where_it_was");
+  `), 8000);
+  for (const [k, v] of Object.entries(resA3b)) ok(v === true, "Read aloud, waking: " + k, v === true ? "" : String(v));
+
+  // Scenario A4: a double press while waiting; then the shared helper is not in the page:
+  // said plainly, nothing is pressed.
+  const resA4 = await runChromeScenario("read-aloud-no-helper", buildScenarioHtml(TABLE_HELPERS + `
+    root.innerHTML = feed(row("a", "false"));
+    later(400, () => { root.querySelector("[data-turn-key]").insertAdjacentHTML("beforeend", chat("w", "idle")); });
+    const two = await Promise.all([window.__cdbCustomShortcuts.trigger("readAloud"), window.__cdbCustomShortcuts.trigger("readAloud")]);
+    tOk(two.every((x) => x.ok) && clicks.join() === "w", "a_second_press_while_waiting_joins_the_first");
+    root.innerHTML = feed(row("a", "false", chat("a", "idle"))); clicks = [];
+    delete window.__cdbChat;
+    const r = await window.__cdbCustomShortcuts.trigger("readAloud");
+    tOk(!r.ok && r.reason === "no-helper" && !clicks.length && /not ready/.test(document.querySelector(".cdb-sc-toast").textContent) &&
+      window.__diagLines.some((l) => l.includes("chat-helper-missing")), "says_so_and_presses_nothing");
+    tOk(window.__cdbCustomShortcuts.state().chatHelper === 0, "state_names_the_missing_helper");
+  `));
+  for (const [k, v] of Object.entries(resA4)) ok(v === true, "Read aloud, waiting and without the shared helper: " + k, v === true ? "" : String(v));
+
+  // Scenario A5: own messages. A list like upstream's: only rows near the view are drawn,
+  // scrollToIndex puts a row at scroll-padding-top (45 px), and older rows that load near the
+  // top shift every index (measured in the desktop app 20.3155.2 on 2026-12-29, the
+  // flags as well).
+  const LIST = `
+    const said = () => { const t = document.querySelector(".cdb-sc-toast"); const x = t ? t.textContent : ""; if (t) t.textContent = ""; return x; };
+    let rowsNow, older, scroller, feedEl, landed, flags;
+    const hostRoot = { memoizedProps: {}, return: null, sibling: null, child: null }; hostRoot.stateNode = { current: hostRoot };
+    const yOf = (i) => rowsNow.slice(0, i).reduce((s, r) => s + r.h, 0);
+    function draw() {
+      const top = scroller.scrollTop, keep = [];
+      feedEl.style.height = yOf(rowsNow.length) + "px"; feedEl.innerHTML = "";
+      rowsNow.forEach((r, i) => {
+        const y = yOf(i); if (y + r.h < top - 100 || y > top + 400) return;
+        const d = document.createElement("div"); d.dataset.rsIndex = i; d.dataset.testid = "transcript-row"; d.id = r.id;
+        d.style.cssText = "position:absolute;left:0;right:0;top:" + y + "px;height:" + r.h + "px"; feedEl.appendChild(d);
+      });
+      scroller.scrollTop = top;
+    }
+    function chat(rows, opts) {
+      const o = opts || {};
+      history.pushState({}, "", o.path || "/chat/" + (o.id || "x")); document.getElementById("root").innerHTML =
+        '<div data-autoscroll-container id="sc" style="position:relative;height:300px;overflow:auto;scroll-padding-top:45px"><div role="feed" id="fd" style="position:relative"></div></div>';
+      scroller = document.getElementById("sc"); feedEl = document.getElementById("fd"); rowsNow = rows.slice(); older = (o.older || []).slice(); landed = []; draw();
+      const api = () => ({
+        items: rowsNow.map((r) => ({ chain: { messageUuids: r.noId ? [] : [r.id + "-0", r.id] }, lastMessage: { sender: r.s === "other" ? "human" : r.s, metadata: r.s === "other" ? { received_message: {} } : {} } })),
+        scrollToIndex: (i) => { landed.push(rowsNow[i].id); scroller.scrollTop = yOf(i) - 45; draw();
+          if (scroller.scrollTop < 600 && older.length) { const add = older.splice(-3); rowsNow = add.concat(rowsNow); scroller.scrollTop += add.reduce((s, r) => s + r.h, 0); draw(); } },
+        getHighlightElements: (i) => ({ scope: feedEl, active: i < 0 ? null : document.querySelector('[data-rs-index="' + i + '"]') })
+      });
+      hostRoot.child = o.noApi ? null : { get memoizedProps() { return { api: api() }; }, child: null, sibling: null, return: hostRoot };
+      if (o.gb) hostRoot.child = { memoizedProps: { value: { growthbook: o.gb } }, child: null, sibling: hostRoot.child, return: hostRoot };
+      document.getElementById("root").__reactContainer$t = hostRoot;
+    }
+    // The client as recorded live: getFeatures() had 5195 entries (2026-12-29).
+    const gb = (on) => ({ getFeatures: () => ({ "1": {} }), isOn: (id) => id === "2149681774" && on });
+    const flag = () => window.__cdbCustomShortcuts.upstreamJumps();
+    const talk = (n, from) => Array.from({ length: n }, (_, i) => ({ id: (i % 2 ? "a" : "h") + (i + (from || 0)), s: i % 2 ? "assistant" : "human", h: i % 2 ? 500 : 80 }));
+    const go = async (dir) => { const r = await window.__cdbCustomShortcuts.trigger(dir + "OwnMessage"); return r.ok ? landed[landed.length - 1] : r.reason; };
+    const many = async (dir, n) => { const out = []; for (let i = 0; i < n; i++) out.push(await go(dir)); return out.join(); };
+    const goTo = (y) => { scroller.scrollTop = y; draw(); };
+  `;
+  const runJump = async (name, body) => {
+    const res = await runChromeScenario(name, buildScenarioHtml(LIST + body), 8000);
+    for (const [k, v] of Object.entries(res)) ok(v === true, "Own messages: " + k, v === true ? "" : String(v));
+  };
+  await runJump("own-messages", `
+    chat(talk(8), { gb: gb(false) }); goTo(99999); said();
+    results.up = await many("prev", 5); tOk(results.up === "h6,h4,h2,h0,nothing-to-go-to" && said() === "", "from the end up, one own message at a time, quiet at the start"); delete results.up;
+    results.dn = await many("next", 4); tOk(results.dn === "h2,h4,h6,nothing-to-go-to" && said() === "", "down again, quiet at the end"); delete results.dn;
+    goTo(yOf(4) + 20); tOk(await go("prev") === "h4", "an own message that has begun to leave: back to its start first");
+    goTo(yOf(4) - 45 + 8); tOk(await go("prev") === "h2", "... but a few pixels off its place count as being there");
+    goTo(yOf(4) - 45 - 8); tOk(await go("next") === "h6", "... in both directions");
+    goTo(yOf(5) + 200); tOk(await go("prev") === "h4" && !document.getElementById("a5x"), "from the middle of a reply up to its question, which is not drawn");
+    goTo(yOf(3) + 60); tOk(await go("next") === "h4", "down to one that is not drawn");
+    const mixed = talk(8); mixed[4] = { id: "o4", s: "other", h: 80 }; chat(mixed, { gb: gb(false) }); goTo(yOf(5));
+    tOk(await go("prev") === "h2" && (goTo(yOf(3)), await go("next")) === "h6", "a message handed in from elsewhere is not mine");
+    chat(talk(6, 20), { gb: gb(false), older: talk(20) }); goTo(99999);
+    results.sh = await many("prev", 6); tOk(results.sh === "h24,h22,h20,h18,h16,h14" && rowsNow.length > 6, "older messages load on the way and shift every index: still the right ones"); delete results.sh;
+    chat(talk(7), { gb: gb(false) }); goTo(99999); tOk(await go("next") === "nothing-to-go-to" && !landed.length, "at the end, with my last message in view below the top: there is no further to go");
+    tOk(await go("prev") === "h4", "... and back goes to the one before it");
+    goTo(scroller.scrollHeight - 300 - 9); tOk(await go("next") === "nothing-to-go-to", "... a few pixels before the end count as the end");
+    const bare = talk(8); bare[4] = Object.assign({}, bare[4], { noId: true }); chat(bare, { gb: gb(false) }); goTo(yOf(5));
+    tOk(await go("prev") === "h2" && (goTo(yOf(3)), await go("next")) === "h6", "a message without an id is passed over");
+    chat([{ id: "h0", s: "human", h: 80 }], { gb: gb(false) }); tOk(await many("prev", 1) === "nothing-to-go-to" && await go("next") === "nothing-to-go-to", "a chat with one message: nothing to go to");
+    chat([], { gb: gb(false) }); tOk(await go("prev") === "nothing-to-go-to" && said() === "", "an empty list");
+    history.pushState({}, "", "/new"); document.getElementById("root").innerHTML = ""; tOk(await go("next") === "no-messages" && said() === "", "a new chat without a list: quiet");
+    chat(talk(4), { path: "/epitaxy/local_1", gb: gb(false) }); goTo(99999); tOk(await go("prev") === "not-a-chat" && said() === "Works in chats" && !landed.length, "in the Code tab: a notice, no jump");
+    chat(talk(4), { path: "/cowork/local_1", gb: gb(false) }); tOk(await go("next") === "not-a-chat" && said() === "Works in chats", "in Cowork as well");
+    tOk(!window.__diagLines.some((l) => l.includes("feature-flags")), "flags that can be read are not reported");
+  `);
+  await runJump("own-messages-flags", `
+    const w = () => window.__diagLines.filter((l) => l.includes("[cdb-shortcuts] feature-flags")).length;
+    chat(talk(6)); goTo(99999); tOk(await go("prev") === "h4" && w() === 1, "flags not found: counts as off, reported");
+    chat(talk(6), { gb: { getFeatures: () => ({ "1": {} }), isOn: () => { throw new Error("x"); } } }); goTo(99999); tOk(await go("prev") === "h4" && w() === 1, "flags that throw: counts as off, reported once");
+    chat(talk(6), { gb: { isOn: () => true } }); goTo(99999); tOk(await go("prev") === "h4", "an object that is no flag client is not asked");
+    chat(talk(6), { gb: { getFeatures: () => ({ "1": {} }), isOn: () => "yes" } }); goTo(99999); tOk(await go("prev") === "h4", "only true is on");
+    tOk(flag() === "off", "main asks: off");
+    chat(talk(6), { gb: { getFeatures: () => ({}), isOn: () => false } }); tOk(flag() === "unknown" && w() === 1, "main asks before the flags are there: unknown, not off, and nothing is reported for it");
+    chat(talk(6)); tOk(flag() === "unknown", "main asks a page without a flag client: unknown");
+    chat(talk(6), { gb: gb(true) }); tOk(flag() === "on" && said() === "", "main asks: on, without a notice");
+    chat(talk(6), { gb: gb(true) }); goTo(99999); said();
+    tOk(await go("prev") === "upstream-keys" && said() === "Claude's own jump keys are active: Alt+Up and Alt+Down" && !landed.length, "flag on: no jump, a notice");
+    tOk(await go("next") === "upstream-keys" && said() === "", "... once per page");
+    for (const p of ["/epitaxy/local_1", "/cowork/local_1", "/settings/general", "/new"]) { chat(talk(6), { path: p, gb: gb(true) }); tOk(await go("prev") === "upstream-keys" && await go("next") === "upstream-keys" && said() === "" && !landed.length, "flag on at " + p + ": steps aside there too"); }
+    chat(talk(6), { noApi: true, gb: null }); tOk(await go("prev") === "no-rows" && /could not be found/.test(said()) && await go("next") === "no-rows" && said() === "", "no row API: one quiet notice");
+    chat(talk(6), { gb: gb(false) }); goTo(99999); const kit = window.__cdbChat; delete window.__cdbChat;
+    window.__cdbChat = Object.assign({}, kit, { version: 8 }); tOk(flag() === "unknown", "an older helper cannot tell main");
+    tOk(await go("prev") === "no-helper" && /not ready/.test(said()) && (await window.__cdbCustomShortcuts.trigger("readAloud")).reason === "no-helper", "an older helper counts as none"); said(); delete window.__cdbChat;
+    tOk(await go("prev") === "no-helper" && /not ready/.test(said()) && (await window.__cdbCustomShortcuts.trigger("exportChat")).reason === "no-helper" && /not ready/.test(said()), "without the shared helper: said so, nothing done");
+  `);
+  await runJump("export-chat", `
+    const run = () => window.__cdbCustomShortcuts.trigger("exportChat"), OFF = "Export a chat is switched off (Settings -> Extra -> Community -> Chat)";
+    let r = await run(); tOk(!r.ok && r.reason === "off" && said() === OFF, "export: the feature is off");
+    let open = 0, result = { opened: true };
+    window.__cdbChat.define("chat-export", { start: () => {}, stop: () => {}, commands: { open: () => { open++; if (result === "throw") throw new Error("x"); return result; } } });
+    r = await run(); tOk(r.reason === "off" && !open && said() === OFF, "export: there but switched off");
+    if (document.readyState === "loading") await new Promise((f) => document.addEventListener("DOMContentLoaded", f));
+    window.__cdbChat.apply("chat-export", {});
+    for (const p of ["/chat/x", "/epitaxy/local_1"]) { history.pushState({}, "", p); r = await run(); tOk(r.ok && said() === "", "export: asks the feature, on " + p); }
+    result = { opened: false, reason: "no-chat" }; r = await run(); tOk(!r.ok && r.reason === "no-chat" && said() === "", "export: no chat on screen: the feature says it itself");
+    result = "throw"; r = await run(); tOk(!r.ok && r.reason === "failed" && said() === "Export a chat did not open", "export: a failure is said");
+    tOk(window.__cdbCustomShortcuts.notice("<b>x</b>") === true && said() === "<b>x</b>", "a notice from the main process is plain text");
+  `);
 
   // Scenario B: Voice Mode (OR direct, qR active fiber onEnd, xR Phone item, /code guard, Settings close, recorder focusin)
   const resB = await runChromeScenario("voice-mode", buildScenarioHtml(`

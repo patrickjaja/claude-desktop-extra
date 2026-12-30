@@ -218,7 +218,7 @@ Check it with `curl -fsSL https://patrickjaja.github.io/claude-desktop-extra/gpg
 Settings → **Extra** holds everything this project adds, no config file or `sudo` needed:
 
 - **[Themes](docs/themes.md)** - pick one of 141 palettes and 50 animated SVG backdrops (or your own), applied live across Chat, Cowork and Code.
-- **[Community](docs/patches.md#community-features)** - opt-in switches such as Files quick open, custom models and Escape stops Computer Use (see [Computer Use](docs/cu-escape-abort.md)).
+- **[Community](docs/patches.md#community-features)** - opt-in switches such as Files quick open, custom models, [read replies aloud](docs/auto-read-aloud.md), [chat export](docs/chat-export.md), [instruction presets](docs/instruction-presets.md) and Escape stops Computer Use (see [Computer Use](docs/cu-escape-abort.md)).
 - **[Cowork (Linux)](docs/cowork.md)** - the state of cloud Cowork and the local Cowork VM on this computer, with TPM and KVM access.
 - **[Computer Use](docs/computer-use.md)** - its status on this desktop and its switches.
 - **[Models](docs/custom-models.md)** - providers and models for the Code tab's model picker.
@@ -231,7 +231,7 @@ Every page has the same layout: a search box, sections, one sentence per setting
 
 - **Reset this page** returns that page's settings to their defaults, also values you wrote by hand into `claude-desktop-extra.jsonc` (your comments stay). **Reset all Extra settings** does it for every page.
 - A system dialog lists what goes before anything is written. The old files are copied to `extra-backups/<date_time>/` in the settings folder (`~/.config/Claude` for the default profile; the five newest are kept).
-- Kept: API keys and model providers, the Jira site, email, token and saved queries, your own themes, the TPM and KVM system rules, screen-sharing permissions and the third-party (3P) deployment files.
+- Kept: API keys and model providers, the Jira site, email, token and saved queries, your instruction presets, your own themes, the TPM and KVM system rules, screen-sharing permissions and the third-party (3P) deployment files.
 - Cowork (Linux) stores no settings and Deployment edits Claude's own files, so neither has a page reset.
 - If the window cannot be used, run [`claude-desktop --reset-extra`](docs/command-line.md#resetting-the-extra-settings).
 
@@ -353,7 +353,7 @@ Override Anthropic's server-side feature flags in `~/.config/Claude/claude-deskt
 
 ## Patches
 
-We patch the official `app.asar` at repackage time: [`patches/community/`](docs/patches.md#community-features) (27 patches, opt-in features), [`patches/core/`](docs/patches.md#core-infrastructure) (12, infrastructure) and [`patches/linux/`](docs/patches.md#linux-compatibility) (41, Linux fixes). A patch that stops matching fails the build, and a patch is removed once upstream ships the behavior. Catalog: [docs/patches.md](docs/patches.md).
+We patch the official `app.asar` at repackage time: [`patches/community/`](docs/patches.md#community-features) (30 patches, opt-in features), [`patches/core/`](docs/patches.md#core-infrastructure) (13, infrastructure) and [`patches/linux/`](docs/patches.md#linux-compatibility) (41, Linux fixes). A patch that stops matching fails the build, and a patch is removed once upstream ships the behavior. Catalog: [docs/patches.md](docs/patches.md).
 
 ## Command-line flags
 
@@ -386,6 +386,7 @@ To add a feature, write one patch following [Adding your own feature](docs/patch
 - [claude-web-theme](https://github.com/mollymillions2035/claude-web-theme) - a Chrome extension that themes claude.ai in the browser. It imports Claude Desktop Extra theme files (`.jsonc`), including animated backdrops embedded as SVG. A Chrome Web Store release is planned; until then, build it and load it unpacked. Thanks to [@mollymillions2035](https://github.com/mollymillions2035) for building it.
 - [chatgpt-desktop-extra](https://github.com/BrentJMaxwell/chatgpt-desktop-extra) - the same idea for OpenAI's ChatGPT/Codex desktop on Arch Linux: animated themes, colour palettes and a searchable Codex model picker. Thanks to [@BrentJMaxwell](https://github.com/BrentJMaxwell) for building it.
 - [tweakcc](https://github.com/Piebald-AI/tweakcc) - a CLI tool for customizing Claude Code (system prompts, themes, UI). Same patching-JS-to-make-it-yours energy. Thanks to the Piebald team.
+- [Claude-QoL](https://github.com/lugia19/Claude-QoL) - a browser extension that adds quality-of-life features to claude.ai in the browser.
 - [agent-skills](https://github.com/addyosmani/agent-skills) - production-grade engineering skills for AI coding agents; the maintainer uses them to spec, plan and build changes here.
 
 ## Legal Notice

@@ -1,0 +1,99 @@
+{
+ "uuid": "22222222-0000-4000-8000-000000000001",
+ "name": "Counting files",
+ "summary": "",
+ "model": "claude-test-1",
+ "created_at": "2026-03-04T10:01:00.000000Z",
+ "updated_at": "2026-03-04T10:59:00.000000Z",
+ "settings": {},
+ "is_starred": false,
+ "is_archived": false,
+ "is_temporary": false,
+ "platform": "CLAUDE_AI",
+ "current_leaf_message_uuid": "11111111-0000-4000-8000-000000000002",
+ "chat_messages": [
+  {
+   "uuid": "11111111-0000-4000-8000-000000000001",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "How many files are there?",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:01:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:01:00.000000Z"
+    }
+   ],
+   "sender": "human",
+   "index": 0,
+   "created_at": "2026-03-04T10:01:00.000000Z",
+   "updated_at": "2026-03-04T10:01:00.000000Z",
+   "input_mode": "",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000002",
+   "text": "",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "Secret plan: list the folder first.",
+     "summaries": [],
+     "cut_off": false,
+     "hidden": false,
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "tool_use",
+     "id": "tool_1",
+     "name": "bash_tool",
+     "input": {
+      "command": "ls | wc -l",
+      "description": "count"
+     },
+     "message": "",
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "tool_1",
+     "name": "bash_tool",
+     "content": [
+      {
+       "type": "text",
+       "text": "42\n```\nnot a fence end"
+      }
+     ],
+     "is_error": false,
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "text",
+     "text": "There are 42 files.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    }
+   ],
+   "sender": "assistant",
+   "index": 1,
+   "created_at": "2026-03-04T10:02:00.000000Z",
+   "updated_at": "2026-03-04T10:02:00.000000Z",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000001",
+   "stop_reason": "end_turn"
+  }
+ ],
+ "offers_allowed": true,
+ "unavailable_actions": []
+}

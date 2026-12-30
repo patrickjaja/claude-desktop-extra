@@ -97,8 +97,59 @@
       focusWindow: false,
       globalOnly: true,
       exampleKey: "J"
+    },
+    {
+      id: "prevOwnMessage",
+      slug: "prev-own-message",
+      title: "Previous own message",
+      description: "Scrolls the open chat up to the start of the message you sent before the one on screen.",
+      focusWindow: false
+    },
+    {
+      id: "nextOwnMessage",
+      slug: "next-own-message",
+      title: "Next own message",
+      description: "Scrolls the open chat down to the start of the next message you sent.",
+      focusWindow: false
+    },
+    {
+      id: "exportChat",
+      slug: "export-chat",
+      title: "Export chat",
+      description: "Opens the export dialog for the chat on screen, once Export a chat is on under Community.",
+      focusWindow: true
+    },
+    {
+      // Runs in this process (toggleAutoRead); the page only shows the answer.
+      id: "autoReadAloud",
+      slug: "auto-read-aloud",
+      title: "Read replies aloud on/off",
+      description: "Turns reading every finished reply aloud on or off and shows which it is now.",
+      focusWindow: false
     }
   ];
+  // Need the shared chat helper in the page.
+  var WITH_HELPER = ["readAloud", "prevOwnMessage", "nextOwnMessage", "exportChat"];
+  // Jump through a chat. A held key repeats: only the first press jumps, but every repeat
+  // is taken, or the page would scroll by itself (Alt+Up and Alt+Down do).
+  var JUMPS = ["prevOwnMessage", "nextOwnMessage"];
+  // What the page may answer to the jumps and to Export chat. It is claude.ai's page: only
+  // these words are passed on, anything else is "refused".
+  var CHAT_REASONS = ["no-helper", "not-a-chat", "upstream-keys", "no-messages", "no-rows", "nothing-to-go-to",
+    "not-loaded", "failed", "off", "unknown-command", "no-chat", "two-chats", "page-helper-missing"];
+  // Anthropic has jump keys of its own on these two, behind a feature flag. A jump of ours
+  // that is bound to one of them takes the key from the page only once the page has said
+  // that the flag is off (askUpstreamJumps). On any other key ours takes nothing from
+  // Anthropic: there the page itself refuses the jump and says why.
+  var UPSTREAM_JUMP_KEYS = ["Alt+Up", "Alt+Down"];
+  // When the page is asked, in ms after the page script went in, until it can tell: its
+  // flags come some time after the page. Main asks because its timers also run while the
+  // window is hidden.
+  var JUMP_ASKS = [0, 500, 1500, 3000, 6000, 12000, 24000];
+  // webContents -> "asking", "on", "off" or "lost" (no answer to the last question), for
+  // its current document.
+  var upstreamJumps = new WeakMap();
+  var docNumber = new WeakMap(); // webContents -> which document it is on, for late answers
 
   var ACTION_BY_ID = Object.create(null);
   var ACTION_BY_SLUG = Object.create(null);
@@ -1490,7 +1541,59 @@
           log("page script injection failed: " + ((err && err.message) || String(err)));
         });
       }
+      askUpstreamJumps(wc);
     } catch (e) {}
+  }
+
+  function onUpstreamJumpKey(act, b) {
+    return JUMPS.indexOf(act.id) >= 0 && UPSTREAM_JUMP_KEYS.indexOf(b.parsed.canonical) >= 0;
+  }
+  // Once per document, and only when a jump of ours sits on one of Anthropic's keys: the
+  // answer costs a walk through the page's React tree.
+  function askUpstreamJumps(wc) {
+    var cfg = cachedConfig;
+    if (upstreamJumps.has(wc) || !cfg || !cfg.enabled) return;
+    if (!ACTIONS.some(function (act) { var b = cfg.bindings[act.id]; return !!b && !!b.parsed && onUpstreamJumpKey(act, b); })) return;
+    var doc = docNumber.get(wc);
+    upstreamJumps.set(wc, "asking");
+    function current() { return !wc.isDestroyed() && docNumber.get(wc) === doc && upstreamJumps.get(wc) === "asking"; }
+    function ask(n) {
+      if (!current()) return;
+      wc.executeJavaScript("(function(){var s=window.__cdbCustomShortcuts;return s&&s.upstreamJumps?s.upstreamJumps():'unknown';})()").then(null, function () {}).then(function (is) {
+        if (!current()) return;
+        if (is === "on" || is === "off") { upstreamJumps.set(wc, is); return; }
+        if (n + 1 < JUMP_ASKS.length) { setTimeout(function () { ask(n + 1); }, JUMP_ASKS[n + 1] - JUMP_ASKS[n]); return; }
+        upstreamJumps.set(wc, "lost");
+        log("the page's feature flags could not be read; its own jump keys count as off");
+      });
+    }
+    ask(0);
+  }
+  // Does this key belong to the page? Yes while the flag is on or not known yet. No once
+  // every question went unanswered: the flag was off wherever it was seen, and a moved
+  // anchor must not switch these two actions off for everybody.
+  function leftToPage(wc, act, b) {
+    if (!onUpstreamJumpKey(act, b)) return false;
+    askUpstreamJumps(wc);
+    var is = upstreamJumps.get(wc);
+    return is === "on" || is === "asking";
+  }
+
+  // The page script reads the Read aloud control through the shared chat helper
+  // (js/chat_page_kit_*.js), which goes into a page only for a feature that is on.
+  // isOn asks this module: the two config files are merged field by field here, so a
+  // .jsonc that only holds key bindings does not switch the shortcuts off.
+  var HELPER_FEATURE = "custom-shortcuts";
+  (globalThis.__cdbPageFeatureQ = globalThis.__cdbPageFeatureQ || []).push({
+    id: HELPER_FEATURE,
+    key: PREF_KEY,
+    src: "window.__cdbChat.define(\"custom-shortcuts\", { start: function () {}, stop: function () {} });",
+    isOn: function () { return readMergedConfig().enabled === true; }
+  });
+  function refreshChatHelper() {
+    var kit = globalThis.__cdbPageFeature;
+    if (kit) kit.refresh(HELPER_FEATURE);
+    else log("the shared chat helper is not in this build");
   }
 
   function injectIntoAllEligibleWebContents() {
@@ -1631,6 +1734,55 @@
     return "";
   }
 
+  // Shows one line in the page. Never rejects.
+  function sayInPage(wc, text) {
+    if (!wc) return Promise.resolve();
+    var expr = "(function(){var s=window.__cdbCustomShortcuts;return !!(s&&s.notice)&&s.notice(" + JSON.stringify(text) + ");})()";
+    return wc.executeJavaScript(expr).then(function (shown) {
+      if (shown !== true) return wc.executeJavaScript(PAGE_SRC).then(function () { return wc.executeJavaScript(expr); });
+    }).then(null, function () {});
+  }
+
+  // The switch belongs to the "Read replies aloud" feature, which writes the config file:
+  // globalThis.__cdbAutoReadToggle() -> Promise of { ok: true, on } or { ok: false, reason }.
+  // Always settles. A press while the switch is still being made joins that one.
+  // The notice goes to the window with the focus, else at once to the first one.
+  var AUTO_READ_WAIT_MS = 5000;
+  var autoReadRun = null;
+  function askAutoRead(toggle) {
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () { resolve({ ok: false, reason: "timeout" }); }, AUTO_READ_WAIT_MS);
+      Promise.resolve().then(toggle).then(function (r) {
+        if (r && r.ok === true && typeof r.on === "boolean") return { ok: true, on: r.on };
+        return { ok: false, reason: String((r && r.reason) || "failed").replace(/\s+/g, " ").slice(0, 200) };
+      }).then(null, function () {
+        log("auto read toggle failed");
+        return { ok: false, reason: "failed" };
+      }).then(function (r) { clearTimeout(timer); resolve(r); });
+    });
+  }
+  function toggleAutoRead(wc) {
+    var NAME = "Read replies aloud";
+    var toggle = globalThis.__cdbAutoReadToggle;
+    if (typeof toggle !== "function") {
+      return sayInPage(wc, NAME + " is not available").then(function () {
+        return { ok: false, action: "autoReadAloud", reason: "not-available" };
+      });
+    }
+    if (!autoReadRun) {
+      autoReadRun = askAutoRead(toggle).then(function (r) { autoReadRun = null; return r; });
+    }
+    return autoReadRun.then(function (r) {
+      var text = r.ok ? NAME + ": " + (r.on ? "on" : "off")
+        : r.reason === "locked" ? NAME + " is set in claude-desktop-extra.jsonc"
+        : r.reason === "timeout" ? NAME + " did not answer. Try again."
+        : NAME + " could not be changed";
+      return sayInPage(wc, text).then(function () {
+        return r.ok ? { ok: true, action: "autoReadAloud", on: r.on } : { ok: false, action: "autoReadAloud", reason: r.reason };
+      });
+    });
+  }
+
   function triggerAction(actionIdOrSlug, source, targetWc) {
     var act = lookupActionAny(actionIdOrSlug);
     if (!act) {
@@ -1672,6 +1824,7 @@
     var wc = (targetWc && !targetWc.isDestroyed() && isEligibleUrl(targetWc.getURL() || ""))
       ? targetWc
       : findMainChatWebContents();
+    if (act.id === "autoReadAloud") return toggleAutoRead(wc);
     if (!wc) {
       log("trigger failed (" + act.id + "): no active chat webContents");
       return Promise.resolve({ ok: false, action: act.id, error: "no active Claude window" });
@@ -1701,15 +1854,29 @@
       "typeof window.__cdbCustomShortcuts.trigger==='function' ? " +
       "window.__cdbCustomShortcuts.trigger(" + JSON.stringify(act.id) + "," + callArgs + ") : " +
       "{ok:false,reason:'page-helper-missing'};})()";
+    // Some also need the shared chat helper. A page from before the switch was
+    // turned on by hand in the config file has neither; the retry then puts both in.
+    var first = WITH_HELPER.indexOf(act.id) < 0 ? expr
+      : "(function(){return window.__cdbChat ? " + expr + " : {ok:false,reason:'page-helper-missing'};})()";
 
-    return wc.executeJavaScript(expr).then(function (res) {
+    var doc = docNumber.get(wc);
+    return wc.executeJavaScript(first).then(function (res) {
       if (res && res.reason === "page-helper-missing") {
+        if (WITH_HELPER.indexOf(act.id) >= 0) refreshChatHelper();
         // Re-inject once and retry if a freshly loaded view had not finished injection yet.
         return wc.executeJavaScript(PAGE_SRC).then(function () {
           return wc.executeJavaScript(expr);
         });
       }
       return res;
+    }).then(function (res) {
+      if (JUMPS.indexOf(act.id) < 0 && act.id !== "exportChat") return res;
+      if (res && res.ok === true) return { ok: true, action: act.id };
+      var why = res && CHAT_REASONS.indexOf(res.reason) >= 0 ? res.reason : "refused";
+      // The flag went on since the page was asked. Only on the word of a jump, and not of a
+      // document that is gone.
+      if (why === "upstream-keys" && JUMPS.indexOf(act.id) >= 0 && docNumber.get(wc) === doc) upstreamJumps.set(wc, "on");
+      return { ok: false, action: act.id, reason: why };
     }).catch(function (err) {
       var msg = (err && err.message) || String(err);
       log("trigger execution failed (" + act.id + "): " + msg);
@@ -2073,6 +2240,7 @@
         return null;
       });
       if (!res.ok) return res;
+      refreshChatHelper();
       if (nextEnabled) injectIntoAllEligibleWebContents();
       return afterSync(statePayload);
     },
@@ -2304,6 +2472,8 @@
     if (_app && typeof _app.on === "function") {
       _app.on("web-contents-created", function (_ev, wc) {
         wc.on("dom-ready", function () {
+          upstreamJumps.delete(wc);
+          docNumber.set(wc, (docNumber.get(wc) || 0) + 1);
           try { if (isEligibleUrl(wc.getURL() || "")) upstreamStarted(); } catch (e) {}
           var cfg = cachedConfig;
           if (!cfg || !cfg.enabled) return;
@@ -2319,6 +2489,13 @@
               var act = ACTIONS[i];
               var b = cfg.bindings[act.id];
               if (act.globalOnly || !b || !b.parsed) continue;
+              if (JUMPS.indexOf(act.id) >= 0) {
+                if (leftToPage(wc, act, b)) continue;
+                if (input.isAutoRepeat && matchesInput(b.parsed, Object.assign({}, input, { isAutoRepeat: false }))) {
+                  ev.preventDefault();
+                  return;
+                }
+              }
               if (matchesInput(b.parsed, input)) {
                 ev.preventDefault();
                 triggerAction(act.id, "in-app", wc);
@@ -2368,7 +2545,8 @@
     _parseHoldKey: parseHoldKey,
     _parseAccelerator: parseAccelerator,
     _matchesInput: matchesInput,
-    _syncGlobalShortcuts: syncGlobalShortcuts,
+    // Also what a page reset calls once the switch is gone from the files.
+    _syncGlobalShortcuts: function () { refreshChatHelper(); return syncGlobalShortcuts(); },
     _statePayload: statePayload
   });
 

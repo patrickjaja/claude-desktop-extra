@@ -18,16 +18,26 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 ### Settings -> Extra: pages that read at a glance (#410)
 
 - **One layout on every page:** a search box, sections with a count, one short sentence per setting with limits and warnings under **Details**, and a footer that opens the files the page saves to. The pages are named like the entries in the sidebar: Themes, Community, Cowork (Linux), Computer Use, Models, Custom Shortcuts, Anthropic, Deployment.
-- **Far less text on screen:** Community shows about 630 words where it showed about 1,300, Computer Use about 255 instead of 700, Models about 205 instead of 575, and Anthropic 66 instead of about 34,800. Cowork (Linux), with a permission missing, shows about 115 words instead of 430.
+- **Far less text on screen:** Community shows about 700 words, the new chat features below included, where it showed about 1,300, Computer Use about 255 instead of 700, Models about 205 instead of 575, and Anthropic 66 instead of about 34,800. Cowork (Linux), with a permission missing, shows about 115 words instead of 430.
 - **The pages mount correctly in the tab layout** the Settings dialog uses in a window about 700 to 760 px wide.
 - **Form fields are visible under every theme.**
 - **Models says up front that custom models do not work in 3P mode,** and the switch cannot be turned on there.
 - **Claude default** is the first theme card under **Stock**; typing `claude`, `default` or `reset` finds it.
 
+### Chat features (#351)
+
+- **New Chat group in Settings -> Extra -> Community** with three switches, all off by default and live. The frosted message input, its input-field option, the GitHub alert callouts and their icons moved into it.
+- **Read replies aloud:** each reply in Chat and Code that ends normally is read once with Anthropic's own Read aloud, also when you have scrolled away or the window is in the background. Stopped, refused and failed replies stay silent, as does everything during a dictation. Each reading counts against Anthropic's Read aloud limit ([docs](docs/auto-read-aloud.md)).
+- **Export a chat:** **Export chat** in a chat's title menu saves it as Markdown, HTML or JSON, on request with all versions, thinking and tool calls. It only reads the chat ([docs](docs/chat-export.md)).
+- **Instruction presets:** save several texts for **Instructions for Claude** and switch between them from a menu beside that field. The change applies to your account, so on all devices ([docs](docs/instruction-presets.md)).
+- **Not covered:** Cowork replies and sessions, pop-out windows and third-party (3P) mode.
+- **Four new Custom Shortcuts actions,** without a key until you set one: Previous own message (`--trigger-shortcut prev-own-message`), Next own message (`next-own-message`), Export chat (`export-chat`) and Read replies aloud on/off (`auto-read-aloud`) ([docs](docs/custom-shortcuts.md)).
+- **The Read aloud shortcut picks the right reply:** the newest finished one, never one that is still being written. In the Code tab it also finds the button below the transcript.
+
 ### Reset the Extra settings
 
 - **Reset this page** and **Reset all Extra settings** in the page footers return settings to their defaults, values written by hand into `claude-desktop-extra.jsonc` included (comments stay). A system dialog lists what goes, and a copy of the old files is kept in `extra-backups/` in the settings folder (five newest).
-- **Kept:** API keys and model providers, Jira credentials and saved queries, your own themes, TPM and KVM access, screen-sharing permissions and the third-party deployment files.
+- **Kept:** API keys and model providers, Jira credentials and saved queries, your instruction presets, your own themes, TPM and KVM access, screen-sharing permissions and the third-party deployment files.
 - **`claude-desktop --reset-extra [--profile=NAME]`** does it from a terminal when a theme or custom CSS makes the window unusable. It moves both settings files into a backup folder of its own (`..._terminal`), which the app never deletes, and starts from empty ones ([details](docs/command-line.md#resetting-the-extra-settings)).
 
 ### Cowork: one "Set up" button

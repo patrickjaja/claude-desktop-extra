@@ -1,0 +1,64 @@
+{
+ "uuid": "22222222-0000-4000-8000-000000000001",
+ "name": "Stopped",
+ "summary": "",
+ "model": "claude-test-1",
+ "created_at": "2026-03-04T10:01:00.000000Z",
+ "updated_at": "2026-03-04T10:59:00.000000Z",
+ "settings": {},
+ "is_starred": false,
+ "is_archived": false,
+ "is_temporary": false,
+ "platform": "CLAUDE_AI",
+ "current_leaf_message_uuid": "11111111-0000-4000-8000-000000000002",
+ "chat_messages": [
+  {
+   "uuid": "11111111-0000-4000-8000-000000000001",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "Count to a hundred.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:01:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:01:00.000000Z"
+    }
+   ],
+   "sender": "human",
+   "index": 0,
+   "created_at": "2026-03-04T10:01:00.000000Z",
+   "updated_at": "2026-03-04T10:01:00.000000Z",
+   "input_mode": "",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000002",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "Sure:\n\n```text\n1\n2\n3",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    }
+   ],
+   "sender": "assistant",
+   "index": 1,
+   "created_at": "2026-03-04T10:02:00.000000Z",
+   "updated_at": "2026-03-04T10:02:00.000000Z",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000001",
+   "stop_reason": "user_canceled"
+  }
+ ],
+ "offers_allowed": true,
+ "unavailable_actions": []
+}

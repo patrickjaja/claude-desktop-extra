@@ -1171,6 +1171,8 @@
   //
   // Nothing in here assumes Linux: the Models page also runs on Windows.
   var framed = null;       // the frame page on show, or null
+  var leaving = null;      // what the page on show has to undo when it goes, or null
+  function leavePage() { var undo = leaving; leaving = null; if (undo) undo(); }
   var frameCarry = null;   // a notice for the page drawn next (after a reset)
   var frameFolds = null;   // row key -> true: Details to open on the page drawn next
   var resetPending = false;
@@ -1267,6 +1269,7 @@
   }
 
   function framePage(panel, spec) {
+    leavePage();
     // The control that had the focus goes with the old page. Losing it makes the
     // dialog take the focus for itself, after ours: hold it on the panel meanwhile.
     if (panel.contains(document.activeElement)) {
@@ -4558,13 +4561,13 @@
 
   function renderCustomShortcutsRow(sec) {
     return sec.toggle(customShortcutsSpec({
-      sentence: "Lets you use your own keys for voice, Read aloud, Send now and stopping Claude.",
+      sentence: "Lets you use your own keys for voice, Read aloud, chats, Send now and stopping Claude.",
       details: [
-        "The actions are Voice mode, New voice chat, Read aloud, Send now on queued messages, Cancel Quick write and Stop Computer Use. No key is set until you choose one.",
+        "The actions are Voice mode, New voice chat, Read aloud, Send now on queued messages, Cancel Quick write, Stop Computer Use, Previous and Next own message, Export chat, and Read replies aloud on/off. No key is set until you choose one.",
         "Choose the keys in Settings > Extra > Custom Shortcuts."
       ],
       links: [{ text: "Settings > Extra > Custom Shortcuts", kind: "shortcuts" }],
-      keywords: "hotkey keybind voice mode speech tts read aloud dictate send now queue queued cancel quick write stop computer use escape shortcut"
+      keywords: "hotkey keybind voice mode speech tts read aloud dictate send now queue queued cancel quick write stop computer use escape shortcut jump previous next own message export chat read replies"
     }));
   }
 
@@ -4670,6 +4673,256 @@
       });
     }, function (err) { unit.setState("Unavailable: " + errText(err)); });
     return row;
+  }
+
+  // --- chat: read aloud, export, instruction presets (issue #351) ------------
+  // Off by default and live: the main side saves and has the chat page kit apply the
+  // change in the open pages.
+  function chatSwitchSpec(spec) {
+    return Object.assign({
+      chatSwitch: true,
+      ariaLabel: spec.title,
+      hideIf: function (res) { return failed(res) && /Linux only/.test(reason(res)); },
+      isOn: function (r) { return r.enabled === true; },
+      writeArg: function (on) { return on; },
+      toast: function (on) { return spec.title + (on ? ": on" : ": off"); },
+      errorPrefix: "Could not change " + spec.title + ": ",
+      links: [{ text: "Settings > Extra > Custom Shortcuts", kind: "shortcuts" }]
+    }, spec);
+  }
+  function renderAutoReadRow(sec) {
+    return sec.toggle(chatSwitchSpec({
+      title: "Read replies aloud",
+      sentence: "Reads each finished reply aloud once, with Anthropic's own Read aloud.",
+      caution: "Each reply counts against Anthropic's Read aloud limit.",
+      details: [
+        "It covers Chat and Code; Cowork replies are not read in this version. In Code only the reply that ends the whole turn is read, not each message between tool runs.",
+        "A reply that you stopped, or that was refused, failed or cut off, is not read. Nothing is read during a voice call or a dictation.",
+        "When Anthropic's limit is reached, reading pauses until you switch this off and on or reload the page.",
+        "It needs a signed-in claude.ai account and does not cover pop-out windows. You can set a key for it in Settings > Extra > Custom Shortcuts."
+      ],
+      keywords: "auto read aloud speech tts voice speak listen replies automatically",
+      read: "autoReadRead", write: "autoReadSet"
+    }));
+  }
+  function renderChatExportRow(sec) {
+    return sec.toggle(chatSwitchSpec({
+      title: "Export a chat",
+      sentence: "Adds Export chat to a chat's title menu, which saves the chat as Markdown, HTML or JSON.",
+      details: [
+        "It only reads the chat; nothing on your account changes. You choose whether older versions of messages, thinking and tool calls go in. Uploaded files and images appear by name only.",
+        "It covers chats, also those in projects, but not Code or Cowork sessions. It needs a signed-in claude.ai account and does not cover pop-out windows.",
+        "The export dialog remembers your last choice. Resetting this page does not clear that. You can set a key for it in Settings > Extra > Custom Shortcuts."
+      ],
+      keywords: "save download conversation transcript markdown md html json file backup print",
+      read: "chatExportRead", write: "chatExportSet"
+    }));
+  }
+  function renderPrefsPresetsRow(sec) {
+    var last = null;
+    var row = sec.toggle(chatSwitchSpec({
+      title: "Instruction presets",
+      sentence: "Adds a menu beside Anthropic's Instructions for Claude, to switch between texts you saved.",
+      details: [
+        "Choosing a preset saves its text into Anthropic's own Instructions for Claude on your account, so it changes on all your devices. If your account links Cowork's instructions with these, it can replace both. The menu asks before a text would be lost.",
+        "Presets are stored in a plain file on this computer, and the claude.ai page can read them: put no passwords or keys in them. Resetting this page switches the menu off and keeps your presets.",
+        "Up to 50 presets, with names up to 80 and texts up to 32,768 characters, 262,144 for all texts together. It needs a signed-in claude.ai account and does not cover pop-out windows."
+      ],
+      keywords: "custom instructions preferences personal prompt profile style switch saved texts",
+      read: "prefsPresetsRead", write: "prefsPresetsSet",
+      // The editor's answer is newer than the switch's after a save.
+      state: function (on, res) {
+        if ((last || res).problem) return "cannot be read";
+        var n = ((last || res).presets || []).length;
+        return n ? n + (n === 1 ? " preset" : " presets") : "no presets yet";
+      },
+      blockedBy: function (on, res) { return (last || res).problem || ""; }
+    }));
+    // Their names are searchable, also before the editor was opened.
+    if (row) row.onState = function (on, res) {
+      row.row.setValue(((last || res).presets || []).map(function (p) { return p.name; }).join(" "));
+    };
+    if (row && typeof api.prefsPresetsSave === "function" && typeof api.prefsPresetsDelete === "function") {
+      presetEditor(row, function (res) { last = res; row.redraw(); });
+    }
+    // Changed elsewhere: the file's list counts again, not the editor's last answer.
+    if (row) row.reread = function () { last = null; row.refresh(); };
+    return row;
+  }
+
+  // A chat setting can change while this page is open, for example by its key. The chat
+  // helper (js/chat_page_kit_page.js) then sends this event. claude.ai's own code could
+  // send it too, so all it does is to read the switches again.
+  function followChatRows(page, handles) {
+    function again() {
+      if (!page.live()) { leavePage(); return; }
+      handles.forEach(function (h) { if (h.reread) h.reread(); else h.refresh(); });
+    }
+    window.addEventListener("cdb-chat-refresh", again);
+    leaving = function () { window.removeEventListener("cdb-chat-refresh", again); };
+  }
+
+  // The account's "Instructions for Claude", read only: resolves { ok: true, text } or
+  // { ok: false, error }. js/prefs_presets_page.js reads the same address.
+  function readInstructions() {
+    var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, 20000);
+    return Promise.resolve().then(function () {
+      return window.fetch("/api/account_profile", { method: "GET", credentials: "same-origin", cache: "no-store", signal: stop.signal });
+    }).then(function (r) {
+      if (r.status === 404) return { ok: true, text: "" };
+      if (r.status !== 200) return { ok: false, error: "claude.ai answered with HTTP " + r.status + "." };
+      return r.json().then(function (p) {
+        var text = p && p.conversation_preferences;
+        if (text === null) text = "";
+        return typeof text === "string" ? { ok: true, text: text } : { ok: false, error: "claude.ai sent them in an unknown form." };
+      }, function () { return { ok: false, error: "claude.ai sent them in an unknown form." }; });
+    }).then(null, function () { return { ok: false, error: "claude.ai could not be reached." }; })
+      .then(function (r) { clearTimeout(timer); return r; });
+  }
+
+  // The list of presets behind the row's own button. Every answer of the main side is
+  // the whole list, and goes to onList too.
+  function presetEditor(row, onList) {
+    var res = null, busy = false, form = null;
+    var box = row.row.below(el("div", "cdbx-editor cdbx-presets"));
+    box.id = "cdbx-presets";
+    box.hidden = true;
+    var body = box.appendChild(el("div")), said = box.appendChild(el("p", "cdbx-said"));
+    said.setAttribute("role", "status");
+    function say(text) { said.textContent = text || ""; }
+    var open = button("Edit presets", "cdbx-btn", function () {
+      box.hidden = !box.hidden;
+      open.textContent = box.hidden ? "Edit presets" : "Hide presets";
+      open.setAttribute("aria-expanded", String(!box.hidden));
+      if (!box.hidden && !form) load();
+    });
+    open.setAttribute("aria-controls", box.id);
+    open.setAttribute("aria-expanded", "false");
+    row.toggle.parentNode.insertBefore(open, row.toggle);
+
+    function load() {
+      api.prefsPresetsRead().then(function (r) {
+        if (failed(r)) { say("Unavailable: " + reason(r)); return; }
+        take(r);
+        if (!form) list();
+      }, function (e) { say("Unavailable: " + errText(e)); });
+    }
+    function take(r) {
+      res = r;
+      onList(r);
+    }
+    // Runs one call; `done` when it worked, `stale` when the file is not what this page
+    // showed: nothing was written then, and `res` is the list of now.
+    function run(promise, what, done, stale) {
+      busy = true;
+      say("Saving...");
+      function broke(why) { busy = false; say(what + why); }
+      promise.then(function (r) {
+        if (r && r.changed && Array.isArray(r.presets)) { busy = false; take(r); stale(); return; }
+        if (failed(r)) { broke(reason(r)); return; }
+        busy = false;
+        say("");
+        take(r);
+        done();
+      }, function (e) { broke(errText(e)); });
+    }
+    function list(focusName) {
+      form = null;
+      clear(body);
+      if (res.problem) { body.appendChild(el("div", "cdbx-one", res.problem)); return; }
+      var locked = !!res.lockedByJsonc, at = null;
+      var ul = body.appendChild(el("ul", "cdbx-preset-list"));
+      ul.setAttribute("aria-label", "Presets");
+      res.presets.forEach(function (p, i) {
+        var li = ul.appendChild(el("li", "cdbx-preset")), n = Array.from(p.text).length;
+        var name = li.appendChild(el("span", "cdbx-preset-name", p.name));
+        name.title = p.name;
+        name.id = "cdbx-preset-" + i;
+        li.appendChild(el("span", "cdbx-st", !p.text.trim() ? "clears the text" : n + (n === 1 ? " character" : " characters")));
+        if (locked) return;
+        var edit = li.appendChild(button("Edit", "cdbx-btn", function () { if (!busy) show(p.name, p.name, p.text); }));
+        edit.setAttribute("aria-label", "Edit preset " + p.name);
+        var del = li.appendChild(confirmButton("Delete", "Click again to delete", function () {
+          if (busy) return;
+          run(api.prefsPresetsDelete(p.name, p.text), "Could not delete the preset: ", function () {
+            list("");
+            toast("Preset deleted");
+            // A name written twice into the file: the second one was left out until now.
+            if (res.presets.some(function (q) { return q.name === p.name; })) say("Deleted. The file has another preset with this name; it is shown now.");
+          }, function () {
+            list("");
+            say("Nothing was deleted: the presets were changed elsewhere in the meantime. This is the list of now.");
+          });
+        }));
+        del.setAttribute("aria-describedby", name.id); // no label: its text changes
+        if (p.name === focusName) at = edit;
+      });
+      if (!res.presets.length) body.appendChild(el("div", "cdbx-one", "No presets yet."));
+      if (res.leftOut) {
+        body.appendChild(el("div", "cdbx-one", res.leftOut + (res.leftOut === 1 ? " entry" : " entries") +
+          " in the file cannot be used: no name or text, a name used twice, or over a limit."));
+      }
+      if (locked) return;
+      var acts = body.appendChild(el("div", "cdbx-preset-acts"));
+      var add = acts.appendChild(button("Add preset", "cdbx-btn", function () { if (!busy) show("", "", ""); }));
+      acts.appendChild(button("Save current text as preset", "cdbx-btn", current));
+      if (focusName !== undefined) (at || add).focus({ preventScroll: true });
+    }
+    // Reads the account's text into a new preset. Nothing is saved before Save preset.
+    function current() {
+      if (busy) return;
+      busy = true;
+      say("Reading your instructions...");
+      readInstructions().then(function (r) {
+        busy = false;
+        if (!r.ok) { say("Could not read your instructions: " + r.error); return; }
+        if (!r.text.trim()) { say("Your Instructions for Claude are empty."); return; }
+        var has = res.presets.filter(function (p) { return p.text.replace(/\r\n?/g, "\n").trim() === r.text.replace(/\r\n?/g, "\n").trim(); })[0];
+        if (has) { say("This text is saved already, as \"" + has.name + "\"."); return; }
+        say("");
+        show("", "", r.text);
+      });
+    }
+    // was: the preset that is changed, "" for a new one.
+    function show(was, name, text) {
+      var wasText = text;
+      form = {};
+      clear(body);
+      say("");
+      function field(label, node, value) {
+        body.appendChild(el("label", null, label)).appendChild(node);
+        node.value = value;
+        node.spellcheck = false;
+        return node;
+      }
+      var nameIn = field("Name", el("input", "cdbx-input"), name), area = el("textarea", "cdbx-area");
+      nameIn.type = "text";
+      nameIn.maxLength = 2 * res.max.name;
+      area.rows = 8;
+      area.maxLength = 2 * res.max.text;
+      field("Text (an empty one clears the instructions)", area, text);
+      var acts = body.appendChild(el("div", "cdbx-preset-acts"));
+      acts.appendChild(button("Save preset", "cdbx-btn", function () {
+        if (busy) return;
+        var now = nameIn.value.trim();
+        run(api.prefsPresetsSave({ was: was, wasText: wasText, name: now, text: area.value }), "Could not save the preset: ", function () {
+          list(now);
+          toast("Preset saved");
+        }, function () {
+          // The form keeps what was typed; the next Save preset is a choice made knowingly.
+          var is = res.presets.filter(function (p) { return p.name === was; })[0];
+          if (was && !is) {
+            was = "";
+            say("Nothing was saved: this preset is no longer in the file. Save preset now adds it as a new one.");
+          } else if (is && is.text !== wasText) {
+            wasText = is.text;
+            say("Nothing was saved: this preset was changed elsewhere in the meantime. Save preset now replaces that text, Cancel shows it.");
+          } else say("Nothing was saved: the file was changed elsewhere in the meantime. Try again.");
+        });
+      }));
+      acts.appendChild(button("Cancel", "cdbx-btn", function () { if (!busy) { say(""); list(was); } }));
+      nameIn.focus({ preventScroll: true });
+    }
   }
 
   function renderGithubAlertsRow(sec) {
@@ -4944,10 +5197,19 @@
   // options with no live setter on Electron 44, and the transcript limits and
   // non-Anthropic models are read once at startup.
 
-  // Four sections, in this order. A group's `items` are row renderers or one
+  // Five sections, in this order. A group's `items` are row renderers or one
   // nested group (the Pull requests subheading under Code). `id` is the deep
   // link name of the section (SECTIONS).
   var FEATURE_GROUPS = [
+    { id: "chat", title: "Chat", items: [
+      renderAutoReadRow,
+      renderChatExportRow,
+      renderPrefsPresetsRow,
+      renderTransparentChatComposerRow,
+      renderFrostedReplyFieldRow,
+      renderGithubAlertsRow,
+      renderGithubAlertIconsRow
+    ] },
     { id: "code", title: "Code", items: [
       renderSidebarSessionsRow,
       renderSystemInfoRow,
@@ -4969,10 +5231,6 @@
       renderTrayIconRow,
       renderThemePickerRow,
       renderCustomShortcutsRow,
-      renderTransparentChatComposerRow,
-      renderFrostedReplyFieldRow,
-      renderGithubAlertsRow,
-      renderGithubAlertIconsRow,
       renderDevToolsRow
     ] },
     { id: "models", title: "Models and 3P", items: [
@@ -5014,6 +5272,7 @@
     // The two Window rows are three mutually exclusive modes, so they are the
     // one pair here that cannot report itself row by row.
     linkWindowRows(handles);
+    followChatRows(page, handles.filter(function (h) { return h.spec.chatSwitch; }));
     if (!page.rows.length) page.wait("No community features are available in this build - reinstall to pick them up.");
   }
 
@@ -7572,8 +7831,15 @@
       "It is global only: other apps do not get this key at any time, not only while you dictate."],
     stopComputerUse: [
       "For desktops where Escape does not stop it, for example GNOME and niri, or when you want another key.",
-      "It is global only: other apps do not get this key at any time, not only while Claude works."]
+      "It is global only: other apps do not get this key at any time, not only while Claude works."],
+    prevOwnMessage: [
+      "For chats only, not for Code or Cowork sessions. Where Anthropic's own jump keys (Alt+Up and Alt+Down) are on, it leaves the keys to them.",
+      "Alt+Up as an In-app key is also taken inside other text editors of the page."],
+    nextOwnMessage: ["For chats only, not for Code or Cowork sessions. Where Anthropic's own jump keys (Alt+Up and Alt+Down) are on, it leaves the keys to them."],
+    exportChat: ["It needs Export a chat, in Settings > Extra > Community. For chats only, not for Code or Cowork sessions."],
+    autoReadAloud: ["It flips the switch Read replies aloud in Settings > Extra > Community. When that is set in your overrides file, the key only says so."]
   };
+  var SC_LINKS = [{ text: "Settings > Extra > Community", kind: "features", section: "chat" }];
 
   // The row about Global keys: what this desktop gives, from main's session summary.
   function scDesktop(sess) {
@@ -7596,7 +7862,7 @@
     if (target && target.actionId) target = { rowKey: target.actionId };
     var page = framePage(panel, {
       kind: "shortcuts", target: target,
-      lead: "Set your own keys for voice, Read aloud, Send now, Quick write and stopping Claude.",
+      lead: "Set your own keys for voice, Read aloud, chats, Send now, Quick write and stopping Claude.",
       about: [
         "These keys are separate from the shortcuts under Settings > Desktop app, which stay as Anthropic ships them.",
         "Click a key field and press the keys you want. Escape cancels, Backspace clears.",
@@ -7699,7 +7965,7 @@
       var cmd = (state.cliCommand || "claude-desktop") + " " + (state.cliFlag || "--trigger-shortcut") + " " + act.slug;
       var code = codeBlock(cmd, "CLI command for " + act.title);
       row.setSentence(act.description);
-      row.setDetails([act.note || ""].concat(SC_MORE[act.id] || [], ["Command for your compositor:", code]));
+      row.setDetails([act.note || ""].concat(SC_MORE[act.id] || [], ["Command for your compositor:", code]), SC_LINKS);
       row.lock(!!act.locked);
       row.setValue((act.accelerator || "") + " " + act.slug);
 
@@ -8048,6 +8314,7 @@
   }
 
   function restoreUpstream() {
+    leavePage();
     if (!mounted) return;
     if (mounted.panel) mounted.panel.remove();
     if (mounted.pane && mounted.pane.isConnected) {
@@ -8167,7 +8434,7 @@
     },
     shortcuts: {
       title: "Custom Shortcuts",
-      keywords: "keyboard shortcuts hotkey keybind voice mode read aloud speech tts global compositor quick write hold keys dictate"
+      keywords: "keyboard shortcuts hotkey keybind voice mode read aloud speech tts global compositor quick write hold keys dictate jump own message export chat replies"
     },
     flags: {
       title: "Anthropic",
@@ -8180,6 +8447,21 @@
   };
 
   var EXTRA_SEARCH_STATIC = [
+    // Community - Chat
+    { kind: "features", title: "Read replies aloud", rowTitle: "Read replies aloud",
+      keywords: "auto read aloud speech tts voice speak listen replies automatically" },
+    { kind: "features", title: "Export a chat", rowTitle: "Export a chat",
+      keywords: "save download conversation transcript markdown md html json file backup print" },
+    { kind: "features", title: "Instruction presets", rowTitle: "Instruction presets",
+      keywords: "custom instructions for claude preferences personal prompt profile style switch saved texts" },
+    { kind: "features", title: "Frosted message input", rowTitle: "Frosted message input",
+      keywords: "composer chat bar blur glass translucent footer strip" },
+    { kind: "features", title: "Frost only the input field", rowTitle: "Frost only the input field",
+      keywords: "composer chat bar blur glass translucent footer strip reply" },
+    { kind: "features", title: "GitHub alert callouts", rowTitle: "GitHub alert callouts",
+      keywords: "markdown alert note tip warning caution callout blockquote github admonition" },
+    { kind: "features", title: "Alert icons", rowTitle: "Alert icons",
+      keywords: "markdown alert callout icon glyph label" },
     // Community - Code
     { kind: "features", title: "Sessions in the sidebar", rowTitle: "Sessions in the sidebar",
       keywords: "sessions archived archive list view all history sidebar nav chat recents" },
@@ -8218,15 +8500,7 @@
     { kind: "features", title: "Theme picker", rowTitle: "Theme picker",
       keywords: "ctrl+shift+t shortcut hotkey gallery card palette quick switcher" },
     { kind: "features", title: "Custom shortcuts", rowTitle: "Custom shortcuts",
-      keywords: "hotkey keybind voice mode speech tts read aloud dictate shortcut" },
-    { kind: "features", title: "Frosted message input", rowTitle: "Frosted message input",
-      keywords: "composer chat bar blur glass translucent footer strip" },
-    { kind: "features", title: "Frost only the input field", rowTitle: "Frost only the input field",
-      keywords: "composer chat bar blur glass translucent footer strip reply" },
-    { kind: "features", title: "GitHub alert callouts", rowTitle: "GitHub alert callouts",
-      keywords: "markdown alert note tip warning caution callout blockquote github admonition" },
-    { kind: "features", title: "Alert icons", rowTitle: "Alert icons",
-      keywords: "markdown alert callout icon glyph label" },
+      keywords: "hotkey keybind voice mode speech tts read aloud dictate shortcut jump own message export chat" },
     { kind: "features", title: "Developer tools", rowTitle: "Developer tools",
       keywords: "chromium devtools ctrl+alt+i toggle dev tools developer_settings.json inspect" },
     // Community - Models and 3P
@@ -9134,7 +9408,7 @@
   var PENDING_MS = 10000;
   var SECTIONS = {
     themes: { looks: true, stock: true },
-    features: { code: true, app: true, models: true, "computer-use": true },
+    features: { chat: true, code: true, app: true, models: true, "computer-use": true },
     cowork: { cloud: true, local: true, manual: true },
     cu: { status: true, options: true },
     models: { status: true, providers: true, background: true },

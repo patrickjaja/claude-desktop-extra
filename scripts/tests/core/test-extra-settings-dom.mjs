@@ -458,6 +458,16 @@ async function rowTitles(items) {
     window.__rowTitles[kind] = Array.from(document.querySelectorAll(".cdbx-panel .cdbx-title-t")).map(function (n) { return n.textContent; });
   }
 }
+// Every control has a name for a screen reader: aria-label, aria-labelledby, a label
+// around or for it, or a button's own text.
+function namesContract(root, what) {
+  const text = function (n) { return n ? n.textContent.trim() : ""; };
+  const none = Array.from(root.querySelectorAll("input,select,textarea,button,[role=switch]")).filter(function (n) {
+    const by = (n.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).map(function (id) { return text(document.getElementById(id)); }).join("");
+    return !((n.getAttribute("aria-label") || "").trim() || by || (n.tagName === "BUTTON" ? text(n) : Array.from(n.labels || []).map(text).join("")));
+  });
+  ok(!none.length, what + ": every control has an accessible name: " + (none.map(function (n) { return n.outerHTML.slice(0, 90); }).join(" | ") || "yes"));
+}
 // Answers the two reset calls. apply: the answer, or a function (may answer a promise).
 function fakeReset(preview, apply) {
   window.__resetCalls = [];
@@ -511,11 +521,13 @@ async function featuresPanel(featuresItem) {
   ok(!!btn(panel, "Reset this page") && !!btn(panel, "Reset all Extra settings"), "both reset buttons are in the footer");
   // The spec's budget is 550. The approved texts alone are more (copy.md counts 628
   // for this page), so this pins the page as built until the budget is decided.
-  textBudget(panel, "Community", 650);
+  // Issue #351 added Read replies aloud, Export a chat and Instruction presets with
+  // its Edit presets button, and the Chat headline: 699 measured (update to 20.10192.0 included).
+  textBudget(panel, "Community", 720);
   keyboardContract(panel, "Community");
   ok(!panel.querySelector(".cdbx-id, .cdbx-note, .cdbx-pathrow, .cdbx-restart, .cdbx-group"), "no pre-frame markup is left");
 
-  // --- order, pinned: four sections and every row title in place
+  // --- order, pinned: five sections and every row title in place
   const secTitles = function (p) {
     return Array.from(p.querySelectorAll(".cdbx-sect")).filter(function (n) { return !n.hidden; })
       .map(function (n) { return n.querySelector(".cdbx-sec-t").textContent; });
@@ -523,7 +535,9 @@ async function featuresPanel(featuresItem) {
   const titlesIn = function (p, id) {
     return Array.from(sect(p, id).querySelectorAll(".cdbx-title-t")).map(function (n) { return n.textContent; });
   };
-  ok(secTitles(panel).join("|") === "Code|App and window|Models and 3P|Computer Use", "four sections in order: " + secTitles(panel).join("|"));
+  ok(secTitles(panel).join("|") === "Chat|Code|App and window|Models and 3P|Computer Use", "five sections in order: " + secTitles(panel).join("|"));
+  ok(titlesIn(panel, "chat").join("|") === "Read replies aloud|Export a chat|Instruction presets|Frosted message input|Frost only the input field|GitHub alert callouts|Alert icons",
+     "Chat rows in order: " + titlesIn(panel, "chat").join("|"));
   ok(titlesIn(panel, "code").join("|") === "Sessions in the sidebar|System info in the side panel|Temperature unit|Files quick open|Load large sessions in full|Code session instructions|Native dialog with 'Allow always' for starting other sessions|Jira issue tracker|Trusted Auto-fix PR authors|Auto-fix notices: ready to merge, comments after merge|Auto-archive delay after a PR merges or closes",
      "Code rows in order: " + titlesIn(panel, "code").join("|"));
   const subs = panel.querySelectorAll(".cdbx-subh");
@@ -532,7 +546,7 @@ async function featuresPanel(featuresItem) {
      subs[0].nextElementSibling.querySelector(".cdbx-title-t").textContent === "Trusted Auto-fix PR authors",
      "Pull requests is the one subheading, between Jira and Trusted authors");
   // The harness bridge has no tray or developer-tools halves, so those two rows are skipped here.
-  const appOrder = ["Hide window controls", "Native titlebar", "Transparent window", "Always use the white tray icon", "Theme picker", "Custom shortcuts", "Frosted message input", "Frost only the input field", "GitHub alert callouts", "Alert icons", "Developer tools"];
+  const appOrder = ["Hide window controls", "Native titlebar", "Transparent window", "Always use the white tray icon", "Theme picker", "Custom shortcuts", "Developer tools"];
   ok(titlesIn(panel, "app").join("|") === appOrder.filter(function (t) { return titlesIn(panel, "app").indexOf(t) >= 0; }).join("|") &&
      titlesIn(panel, "app").length >= 4, "App and window rows in order: " + titlesIn(panel, "app").join("|"));
   ok(titlesIn(panel, "models").join("|") === "Custom models|Allow non-Anthropic models", "Models and 3P rows: " + titlesIn(panel, "models").join("|"));
@@ -556,7 +570,7 @@ async function featuresPanel(featuresItem) {
   const caution = function (title) { const c = rowOf(panel, title).querySelector(".cdbx-caution"); if (c.hidden) return ""; const n = c.cloneNode(true); n.querySelectorAll(".cdbx-more").forEach(function (m) { m.remove(); }); return n.textContent; };
   ok(caution("Native dialog with 'Allow always' for starting other sessions") === "Switching this off forgets every remembered approval.", "caution: switching the dialog off forgets the approvals");
   ok(caution("Theme picker") === "Takes Ctrl+Shift+T from Anthropic's Reopen Closed Session.", "caution: the picker takes Ctrl+Shift+T");
-  ok(Array.from(panel.querySelectorAll(".cdbx-caution")).filter(function (n) { return !n.hidden; }).length === 2, "and no other row has a caution");
+  ok(Array.from(panel.querySelectorAll(".cdbx-caution")).filter(function (n) { return !n.hidden; }).length === 3 && caution("Read replies aloud") === "Each reply counts against Anthropic's Read aloud limit.", "caution: reading aloud counts against the limit; no other row has one");
   const det = function (title) { const r = rowOf(panel, title); return r ? r.querySelector(".cdbx-foldbody").textContent : ""; };
   ok(Array.from(panel.querySelectorAll(".cdbx-row")).every(function (r) { return !!r.querySelector("details.cdbx-rowfold"); }), "every row has its Details");
   ok(/Claude reports and then waits for you; it never merges/.test(det("Auto-fix notices: ready to merge, comments after merge")) &&
@@ -981,7 +995,7 @@ async function featuresPanel(featuresItem) {
     ok(!shownRows(panel).length && !panel.querySelector(".cdbx-nohit").hidden &&
        panel.querySelector(".cdbx-nohit").textContent === "Nothing on this page matches \"no such feature\".", "nothing matches, and the page says so");
     await type("");
-    ok(secTitles(panel).length === 4 && panel.querySelector(".cdbx-nohit").hidden, "clearing brings everything back");
+    ok(secTitles(panel).length === 5 && panel.querySelector(".cdbx-nohit").hidden, "clearing brings everything back");
   }
 
   // --- .jsonc locks: toggles, editors and the select all say so
@@ -1044,7 +1058,7 @@ async function featuresPanel(featuresItem) {
     window.__cuEscState = { ok: false, error: "Escape stops Computer Use is Linux only" };
     let p = await open(80);
     ok(!rowOf(p, "Escape stops Computer Use") || rowOf(p, "Escape stops Computer Use").hidden, "no Escape row");
-    ok(secTitles(p).join("|") === "Code|App and window|Models and 3P", "and no empty Computer Use section: " + secTitles(p).join("|"));
+    ok(secTitles(p).join("|") === "Chat|Code|App and window|Models and 3P", "and no empty Computer Use section: " + secTitles(p).join("|"));
     window.__cuEscState = undefined;
     p = await open(80);
     ok(secTitles(p).indexOf("Computer Use") >= 0, "Linux again: the section is back");
@@ -1070,6 +1084,7 @@ async function featuresPanel(featuresItem) {
     window.__ghAlertsState = undefined;
     window.__ghIconsState = undefined;
   }
+  await chatRows(open, hidden);
   // Sessions in the sidebar
   {
     let p = await open(80);
@@ -4102,6 +4117,179 @@ async function modelsPanel(modelsItem) {
   }
 }
 
+// The three chat switches of issue #351 and the preset editor. What the page sends is
+// kept in window.__chatPayloads and goes through the real bridge into the real main
+// handlers further down ([chat-pipeline]).
+async function chatRows(open, hidden) {
+  const NAMES = { "Read replies aloud": "autoRead", "Export a chat": "chatExport", "Instruction presets": "prefsPresets" };
+  const sent = function () { return JSON.stringify(window.__chatPayloads); };
+  const det = function (p, title) { return rowOf(p, title).querySelector(".cdbx-foldbody").textContent; };
+  window.__chatPayloads = [];
+  let p = await open(80);
+  for (const title of Object.keys(NAMES)) {
+    const s = p.querySelector('.cdbx-switch[aria-label="' + title + '"]');
+    ok(!!s && s.getAttribute("aria-checked") === "false" && !s.disabled && sect(p, "chat").contains(s), title + ": in the Chat section, off by default");
+    if (!s) continue;
+    s.click(); await sleep(40);
+    ok(sent() === JSON.stringify([[NAMES[title] + "Set", true]]) && s.getAttribute("aria-checked") === "true" && /^On/.test(rowState(rowOf(p, title))), title + ": on sends true once: " + sent());
+    s.click(); await sleep(40);
+    ok(sent() === JSON.stringify([[NAMES[title] + "Set", true], [NAMES[title] + "Set", false]]) && rowState(rowOf(p, title)).indexOf("Off") === 0, title + ": off sends false");
+    window.__chatLog = (window.__chatLog || []).concat(window.__chatPayloads);
+    window.__chatPayloads = [];
+    ok(!rowOf(p, title).querySelector(".cdbx-tag") && /signed-in claude\.ai account/.test(det(p, title)) && /pop-out windows/.test(det(p, title)), title + ": no Restart tag; Details name the account and the pop-outs");
+  }
+  ok(/Cowork replies are not read in this version/.test(det(p, "Read replies aloud")) && /only the reply that ends the whole turn/.test(det(p, "Read replies aloud")) &&
+     /stopped, or that was refused, failed or cut off/.test(det(p, "Read replies aloud")) && /not Code or Cowork sessions/.test(det(p, "Export a chat")) &&
+     /remembers your last choice\. Resetting this page does not clear that/.test(det(p, "Export a chat")) && /on all your devices/.test(det(p, "Instruction presets")) &&
+     /no passwords or keys/.test(det(p, "Instruction presets")) && /keeps your presets/.test(det(p, "Instruction presets")), "Details state the limits");
+
+  // --- changed elsewhere, for example by the key: the event of the chat page helper
+  const stateOf = function () { return Object.keys(NAMES).map(function (t) { return rowState(rowOf(p, t)).split(" ")[0] + ":" + rowOf(p, t).querySelector(".cdbx-switch").getAttribute("aria-checked"); }).join(); };
+  const fire = async function () { window.dispatchEvent(new CustomEvent("cdb-chat-refresh", { detail: "auto-read" })); await sleep(40); };
+  const chatReads = function () { return window.__chatReads; };
+  window.__chatOn = { autoRead: true, chatExport: true, prefsPresets: true };
+  ok(stateOf() === "Off:false,Off:false,Off:false", "a change in main alone does not reach the rows: " + stateOf());
+  await fire();
+  ok(stateOf() === "On:true,On:true,On:true" && sent() === "[]", "the event: the three rows follow, nothing is written: " + stateOf());
+  window.__presets = [{ name: "x", text: "y" }]; window.__chatOn = {};
+  await fire();
+  ok(stateOf() === "Off:false,Off:false,Off:false" && rowState(rowOf(p, "Instruction presets")) === "Off - 1 preset", "and back, with the number of presets");
+  window.__presets = []; await fire();
+  ok(window.__refreshHeard === 1, "one listener: " + window.__refreshHeard);
+  let was = chatReads(); await fire();
+  ok(chatReads() === was + 3, "one event reads the three switches once each: " + (chatReads() - was));
+  p = await open(80); was = chatReads(); await fire();
+  ok(chatReads() === was + 3, "the page drawn again listens once, the one before no more: " + (chatReads() - was));
+  document.getElementById("row-account").click(); await sleep(20);
+  was = chatReads(); await fire();
+  ok(!document.querySelector(".cdbx-panel") && chatReads() === was && window.__refreshHeard === 0, "with the page gone the event does nothing and nobody listens: " + window.__refreshHeard);
+  p = await open(80);
+
+  // --- the editor
+  const T = "Instruction presets";
+  const row = function () { return rowOf(p, T); };
+  const box = function () { return row().querySelector(".cdbx-presets"); };
+  const said = function () { return box().querySelector(".cdbx-said").textContent; };
+  const names = function () { return Array.from(box().querySelectorAll(".cdbx-preset-name")).map(function (n) { return n.textContent; }).join("|"); };
+  const click = async function (text, ms) { const b = btn(box(), text); if (b) b.click(); await sleep(ms || 40); return !!b; };
+  const fill = function (name, text) { box().querySelector("input").value = name; box().querySelector("textarea").value = text; };
+  const editOf = function (name) { return box().querySelector('button[aria-label="Edit preset ' + name + '"]'); };
+  const opener = btn(row(), "Edit presets");
+  ok(!!opener && box().hidden && opener.getAttribute("aria-expanded") === "false" && opener.getAttribute("aria-controls") === box().id && rowState(row()) === "Off - no presets yet", "the editor is folded, the state counts the presets: " + rowState(row()));
+  const reads = window.__presetReads;
+  opener.click(); await sleep(40);
+  ok(!box().hidden && opener.getAttribute("aria-expanded") === "true" && window.__presetReads === reads + 1 && /No presets yet\./.test(box().textContent) && sent() === "[]", "opening reads the list and saves nothing");
+  await click("Add preset");
+  namesContract(sect(p, "chat"), "Chat section with the preset form");
+  ok(document.activeElement === box().querySelector("input") && box().querySelector("input").value === "" && box().querySelector("textarea").value === "", "Add preset: an empty form with the focus in Name");
+  fill("  Short ", "Be brief.\n\u00fc");
+  await click("Save preset");
+  ok(sent() === JSON.stringify([["prefsPresetsSave", { was: "", wasText: "", name: "Short", text: "Be brief.\n\u00fc" }]]) && names() === "Short" && rowState(row()) === "Off - 1 preset", "a new one: name, text, no old name; the state follows: " + sent());
+  ok(document.activeElement === editOf("Short"), "and the focus is on its Edit button");
+  await click("Add preset"); fill("Short", "x"); await click("Save preset");
+  ok(/^Could not save the preset: this name is used twice$/.test(said()) && box().querySelector("textarea").value === "x", "a refusal keeps the form and says why: " + said());
+  fill("<img src=x onerror=window.__xss=9>", ""); await click("Save preset");
+  ok(names() === "Short|<img src=x onerror=window.__xss=9>" && !box().querySelector("img") && window.__xss !== 9 && /clears the text/.test(box().textContent), "a name is text, an empty text says what it does");
+  editOf("Short").click(); await sleep(20);
+  ok(box().querySelector("input").value === "Short" && box().querySelector("textarea").value === "Be brief.\n\u00fc", "Edit fills the form");
+  fill("Brief", "Be very brief."); await click("Save preset");
+  ok(JSON.stringify(window.__chatPayloads.slice(-1)[0]) === JSON.stringify(["prefsPresetsSave", { was: "Short", wasText: "Be brief.\n\u00fc", name: "Brief", text: "Be very brief." }]) && names().indexOf("Brief|") === 0, "a change carries the old name, the place stays");
+  editOf("Brief").click(); await sleep(20); fill("Nope", "nope"); const before = sent(); await click("Cancel");
+  ok(sent() === before && names().indexOf("Brief|") === 0 && document.activeElement === editOf("Brief"), "Cancel sends nothing and goes back");
+  await click("Delete", 20);
+  ok(sent() === before, "the first click on Delete only arms it");
+  const armed = btn(box(), "Click again to delete");
+  namesContract(sect(p, "chat"), "Chat section with the preset list");
+  ok(!!armed && document.getElementById(armed.getAttribute("aria-describedby")).textContent === "Brief", "and says for which preset");
+  if (armed) armed.click();
+  await sleep(40);
+  ok(!!armed && JSON.stringify(window.__chatPayloads.slice(-1)[0]) === '["prefsPresetsDelete","Brief","Be very brief."]' && names().indexOf("Brief") < 0 && document.activeElement === btn(box(), "Add preset"), "the second deletes it");
+
+  // --- the account's current text: one read, nothing written there
+  const realFetch = window.fetch, asked = [];
+  const answer = function (status, body) { window.fetch = function (u, o) { asked.push([u, o.method, o.body]); return Promise.resolve(new Response(typeof body === "string" ? body : JSON.stringify(body), { status: status })); }; };
+  const SAVE = "Save current text as preset", n0 = window.__chatPayloads.length;
+  answer(200, { conversation_preferences: "Answer in German.", cowork_instructions_union: true });
+  await click(SAVE);
+  ok(JSON.stringify(asked) === '[["/api/account_profile","GET",null]]' && box().querySelector("textarea").value === "Answer in German." && box().querySelector("input").value === "" && window.__chatPayloads.length === n0, "it reads the account once with GET, fills the form and saves nothing yet: " + JSON.stringify(asked));
+  await click("Save preset");
+  ok(/a preset needs a name$/.test(said()) && !!box().querySelector("textarea"), "no name: refused");
+  fill("Mine", box().querySelector("textarea").value); await click("Save preset");
+  ok(JSON.stringify(window.__chatPayloads.slice(-1)[0]) === JSON.stringify(["prefsPresetsSave", { was: "", wasText: "Answer in German.", name: "Mine", text: "Answer in German." }]) && /\|Mine$/.test(names()), "named and saved");
+  await click(SAVE);
+  ok(said() === 'This text is saved already, as "Mine".' && !box().querySelector("textarea"), "the same text again: says where it is");
+  for (const [status, body, want] of [[200, { conversation_preferences: null }, "Your Instructions for Claude are empty."], [404, {}, "Your Instructions for Claude are empty."],
+    [500, {}, "Could not read your instructions: claude.ai answered with HTTP 500."], [200, {}, "Could not read your instructions: claude.ai sent them in an unknown form."],
+    [200, "<html>", "Could not read your instructions: claude.ai sent them in an unknown form."]]) {
+    answer(status, body); await click(SAVE);
+    ok(said() === want && !box().querySelector("textarea"), "HTTP " + status + " " + JSON.stringify(body) + ": " + said());
+  }
+  window.fetch = function () { return Promise.reject(new TypeError("offline")); };
+  await click(SAVE);
+  ok(said() === "Could not read your instructions: claude.ai could not be reached.", "offline: " + said());
+  ok(asked.every(function (a) { return a[1] === "GET"; }), "never anything but GET");
+  window.fetch = realFetch;
+  keyboardContract(p, "Community with the preset editor open");
+  await type("Mine");
+  ok(shownRows(p).join("|") === T, "the search finds the row by a preset's name: " + shownRows(p).join("|"));
+  await type("");
+  window.__chatLog = window.__chatLog.concat(window.__chatPayloads);
+
+  // --- the file changes behind the page (these calls stay out of the pipeline)
+  const html = "<img src=x onerror=window.__xss=9>";
+  const keep = window.__presets;
+  window.__presets = [{ name: "A", text: "a" }, { name: "B", text: "b" }];
+  btn(row(), "Hide presets").click(); btn(row(), "Edit presets").click(); await sleep(40);
+  editOf("A").click(); await sleep(20);
+  fill("A", "mine"); window.__presets[0].text = "theirs"; await click("Save preset");
+  ok(/Nothing was saved: this preset was changed elsewhere in the meantime\. Save preset now replaces that text, Cancel shows it\./.test(said()) && box().querySelector("textarea").value === "mine" && window.__presets[0].text === "theirs", "changed elsewhere: refused, what was typed stays: " + said());
+  await click("Cancel"); editOf("A").click(); await sleep(20);
+  ok(box().querySelector("textarea").value === "theirs", "Cancel leads to the newer text");
+  fill("A", "mine"); window.__presets[0].text = "theirs 2"; await click("Save preset"); await click("Save preset");
+  ok(window.__presets[0].text === "mine" && names() === "A|B" && said() === "", "the second Save preset replaces it, knowingly");
+  editOf("A").click(); await sleep(20); fill("A", "mine 2"); window.__presets.shift(); await click("Save preset");
+  ok(/no longer in the file\. Save preset now adds it as a new one\./.test(said()) && box().querySelector("textarea").value === "mine 2", "gone elsewhere: says so and keeps the text");
+  await click("Save preset");
+  ok(names() === "B|A" && window.__presets[1].text === "mine 2", "and adds it on the next press");
+  window.__presetStale = true; await click("Add preset"); fill("C", "c"); await click("Save preset");
+  ok(/the file was changed elsewhere in the meantime\. Try again\./.test(said()) && box().querySelector("input").value === "C", "another change of the file: try again");
+  window.__presetStale = false; await click("Save preset");
+  ok(names() === "B|A|C", "which works");
+  window.__presets[0].text = "theirs"; await click("Delete", 20); await click("Click again to delete");
+  ok(window.__presets.length === 3 && /^Nothing was deleted: the presets were changed elsewhere/.test(said()) && names() === "B|A|C" && /6 characters/.test(box().textContent), "Delete is refused too, with the list of now: " + said());
+  window.__presetTwin = { name: "B", text: "the other B" }; await click("Delete", 20); await click("Click again to delete");
+  ok(/The file has another preset with this name; it is shown now/.test(said()) && window.__presets.some(function (x) { return x.text === "the other B"; }), "a name written twice into the file: says why it is still there: " + said());
+  window.__presets = keep; window.__chatPayloads = [];
+
+  // --- the event after the editor was used: the file counts, not the editor's last answer
+  window.__presets = [{ name: "Elsewhere", text: "e" }]; await fire();
+  ok(/ - 1 preset$/.test(rowState(row())), "the number of presets follows a change made elsewhere, also after the editor saved: " + rowState(row()));
+  window.__presets = keep;
+
+  // --- a stored form nobody knows
+  window.__presetExtra = { problem: "\"preferencePresets\" in claude-desktop-extra.json has an unknown form. Fix or remove it there first; this page changes nothing until then.", presets: [], leftOut: 1 };
+  p = await open(80);
+  btn(row(), "Edit presets").click(); await sleep(40);
+  ok(row().querySelector(".cdbx-switch").disabled && /has an unknown form/.test(row().querySelector(".cdbx-switch").title) && rowState(row()) === "Off - cannot be read" && box().querySelector(".cdbx-one").textContent === window.__presetExtra.problem && !box().querySelector("button"), "an unknown form: the reason, no switch, no buttons: " + rowState(row()));
+  window.__presetExtra = null;
+  p = await open(80);
+  await type("Mine");
+  ok(shownRows(p).join("|") === T && box().hidden, "a preset's name is found before the editor was opened: " + shownRows(p).join("|"));
+  await type("");
+
+  // --- set by hand, left-out entries, another platform
+  window.__presetExtra = { lockedByJsonc: true, enabled: true, leftOut: 2 };
+  p = await open(80);
+  btn(row(), "Edit presets").click(); await sleep(40);
+  ok(row().querySelector(".cdbx-switch").disabled && !!row().querySelector(".cdbx-lock") && names() === html + "|Mine" && !box().querySelector("button") &&
+     /2 entries in the file cannot be used/.test(box().textContent), "a .jsonc value: the list can be read, nothing can be changed, left-out entries are counted");
+  window.__presetExtra = null;
+  window.__chatLinux = "the chat features are Linux only";
+  p = await open(80);
+  ok(Object.keys(NAMES).every(function (t) { return hidden(p, t); }), "win32: all three hide");
+  window.__chatLinux = "";
+}
+
 async function shortcutsPanel(featuresItem, shortcutsItem) {
   // Verify the Community inline link navigates to Settings -> Extra -> Custom Shortcuts.
   featuresItem.click();
@@ -4127,8 +4315,10 @@ async function shortcutsPanel(featuresItem, shortcutsItem) {
   const panel = await frameContract("Custom Shortcuts", ["Saved by this page=claude-desktop-extra.json", "Your own overrides=claude-desktop-extra.jsonc"]);
   if (!panel) return;
   headlineContract(panel, "Custom Shortcuts page");
-  textBudget(panel, "Custom Shortcuts", 300);
-  ok(panel.querySelector(".cdbx-lead").textContent === "Set your own keys for voice, Read aloud, Send now, Quick write and stopping Claude.", "the lead");
+  // Previous and Next own message, Export chat and Read replies aloud on/off (#351):
+  // 307 measured here, 361 with the Quick write keys, 374 while those are not known yet.
+  textBudget(panel, "Custom Shortcuts", 400);
+  ok(panel.querySelector(".cdbx-lead").textContent === "Set your own keys for voice, Read aloud, chats, Send now, Quick write and stopping Claude.", "the lead");
   ok(Array.from(panel.querySelectorAll(".cdbx-sec-t")).map(function (n) { return n.textContent; }).join("|") === "Custom shortcuts|Actions|Global keys on this desktop",
      "sections without the adapter: " + Array.from(panel.querySelectorAll(".cdbx-sec-t")).map(function (n) { return n.textContent; }).join("|"));
   ok(!sect(panel, "global").open && sect(panel, "actions").open, "the compositor part is folded, the actions are open");
@@ -4137,12 +4327,30 @@ async function shortcutsPanel(featuresItem, shortcutsItem) {
   const sw = sect(panel, "switch").querySelector(".cdbx-switch");
   ok(!!sw && sw.getAttribute("aria-checked") === "false" && rowState(rowOf(panel, "Custom shortcuts")) === "Off - no keys set", "master switch starts off: " + rowState(rowOf(panel, "Custom shortcuts")));
   const pills = Array.from(panel.querySelectorAll("[data-keyboard-shortcut-input]"));
-  ok(pills.length === 6, "renders 6 shortcut recorder pills (" + pills.length + ")");
+  ok(pills.length === 10, "renders 10 shortcut recorder pills (" + pills.length + ")");
   ok(pills.every(function (n) { return n.tabIndex === 0; }) && Array.from(panel.querySelectorAll("button,select,input,summary,a")).every(function (n) { return n.tabIndex === 0 || n.disabled; }), "everything a user can work is in the tab order");
   const cmds = Array.from(sect(panel, "actions").querySelectorAll(".cdbx-cubg-pre")).map(function (n) { return n.textContent; });
-  ok(cmds.length === 6 && cmds[0] === "claude-desktop --trigger-shortcut voice-mode" && cmds[5] === "claude-desktop --trigger-shortcut stop-computer-use" &&
+  ok(cmds.length === 10 && cmds[0] === "claude-desktop --trigger-shortcut voice-mode" && cmds[5] === "claude-desktop --trigger-shortcut stop-computer-use" &&
      sect(panel, "actions").querySelector('button[aria-label="Copy CLI command for Stop Computer Use"]') !== null,
      "one command with Copy per action, in its Details: " + cmds.length);
+  const more = function (title) { return rowOf(panel, title).querySelector(".cdbx-foldbody").textContent; };
+  ok(["Previous own message", "Next own message"].every(function (t) { return /For chats only/.test(more(t)) && /leaves the keys to them/.test(more(t)); }) && /inside other text editors/.test(more("Previous own message")) &&
+     /needs Export a chat/.test(more("Export chat")) && /For chats only/.test(more("Export chat")) && /flips the switch Read replies aloud/.test(more("Read replies aloud on/off")), "Details of the chat actions state their limits");
+  {
+    const link = rowOf(panel, "Export chat").querySelector(".cdbx-link");
+    ok(!!link && link.textContent === "Settings > Extra > Community", "Export chat links the page with its switch");
+    if (link) {
+      link.click(); await sleep(120);
+      const cp = document.querySelector(".cdbx-panel");
+      ok(cp.querySelector("h1").textContent === "Community" && sect(cp, "chat").contains(document.activeElement), "and opens it at the Chat section");
+      // The rest of this function reads the page it already holds.
+      shortcutsItem.click(); await sleep(140);
+      return shortcutsRest(document.querySelector(".cdbx-panel"), shortcutsItem);
+    }
+  }
+  return shortcutsRest(panel, shortcutsItem);
+}
+async function shortcutsRest(panel, shortcutsItem) {
   const caution = function (title) { return rowOf(panel, title).querySelector(".cdbx-caution"); };
   ok(!caution("Cancel Quick write").hidden && !caution("Stop Computer Use").hidden && /^Other apps cannot use this key while it is set\./.test(caution("Stop Computer Use").textContent) && caution("Voice mode in current chat").hidden,
      "the two global-only keys say before recording that other apps lose the key");
@@ -4302,7 +4510,8 @@ async function holdKeysSection(otherItem, shortcutsItem) {
   panel = await show(base());
   ok(Array.from(panel.querySelectorAll(".cdbx-sec-t")).some(function (n) { return n.textContent === "Quick write keys"; }) && text("dictate") === "Right Ctrl (default)" && pill("card").getAttribute("aria-label") === "Quick write key for Type: Right Alt (default)",
      "three rows with the key in use, the default marked, a name for screen readers");
-  textBudget(panel, "Custom Shortcuts with Quick write keys", 300);
+  // 361 measured with the four chat actions of #351.
+  textBudget(panel, "Custom Shortcuts with Quick write keys", 400);
   ok(rowOf(panel, "Dictate").querySelector(".cdbx-one").textContent.indexOf("Hold this key and speak; Claude types what you say.") === 0 &&
      rowOf(panel, "Speak").textContent.indexOf("rewrite the text you selected") >= 0 && /AltGr/.test(rowOf(panel, "Type").textContent), "one sentence per key, the rest in Details");
   ok(sect(panel, "switch").querySelector(".cdbx-switch").getAttribute("aria-checked") === "false" && pill("dictate").getAttribute("tabindex") === "0", "they do not depend on the master switch");
@@ -4401,7 +4610,8 @@ async function holdKeysSection(otherItem, shortcutsItem) {
     ok(ids.every(function (id) { return text(id) === "Not known yet" && pill(id).getAttribute("aria-disabled") === "true" && pill(id).getAttribute("aria-label").slice(-15) === ": Not known yet" && /The key is shown once Quick write has started\./.test(at(id).querySelector(".cdbx-rowfold").textContent); }) && !/\(default\)|AltGr/.test(sect(panel, "hold").textContent),
        "no answer yet: three rows \"Not known yet\", read only, no default named, the reason in Details: " + ids.map(text).join());
     ok(line(panel) === "The keys can be changed once Claude has looked at what this desktop can do.", "  and the line above them: " + line(panel));
-    textBudget(panel, "Custom Shortcuts, keys not known yet", 300);
+    // The page's longest state: 374 measured with the four chat actions of #351.
+    textBudget(panel, "Custom Shortcuts, keys not known yet", 400);
     // The page was drawn from the silent state; the answer to its second question fills the rows.
     otherItem.click(); await sleep(60);
     const late = window.cdbExtra.customShortcutsHoldRead;
@@ -6662,11 +6872,38 @@ window.__cubgProbe = function (k, d) {
   return { ok: true, kind: k, display: d, running: false, supported: false, reason: "not running: Connection refused", restrictions: [] };
 };
 window.__resetStubs = [stub({ ok: true, entries: [], nothing: true }), stub({ ok: false, cancelled: true })];
+window.__chatOn = {}; window.__chatPayloads = []; window.__presets = []; window.__presetReads = 0; window.__chatReads = 0; window.__refreshHeard = 0;
+["add", "remove"].forEach(function (m, i) { const real = window[m + "EventListener"]; window[m + "EventListener"] = function (t) { if (t === "cdb-chat-refresh") window.__refreshHeard += i ? -1 : 1; return real.apply(window, arguments); }; });
+function chatState(o) { return Promise.resolve(window.__chatLinux ? { ok: false, error: window.__chatLinux } : JSON.parse(JSON.stringify(Object.assign({ ok: true, lockedByJsonc: null }, o)))); }
+function chatSet(name, on) { window.__chatPayloads.push([name + "Set", on]); window.__chatOn[name] = on; return chatState(name === "prefsPresets" ? presetState() : { enabled: on }); }
+function presetState() { return Object.assign({ enabled: !!window.__chatOn.prefsPresets, presets: window.__presets, leftOut: 0, max: { presets: 50, name: 80, text: 32768 } }, window.__presetExtra || {}); }
 window.cdbExtra = {
   frostedReplyFieldRead: function () { return Promise.resolve({ok:true, enabled:!!window.__frostedField}); },
   frostedReplyFieldSet: function (on) { window.__frostedField=on; return Promise.resolve({ok:true}); },
   transparentChatComposerRead: function () { return Promise.resolve({ok:true, enabled:!!window.__transparentReply}); },
   transparentChatComposerSet: function (on) { window.__transparentReply=on; return Promise.resolve({ok:true}); },
+  autoReadRead: function () { window.__chatReads++; return chatState({ enabled: !!window.__chatOn.autoRead }); },
+  autoReadSet: function (on) { return chatSet("autoRead", on); },
+  chatExportRead: function () { window.__chatReads++; return chatState({ enabled: !!window.__chatOn.chatExport }); },
+  chatExportSet: function (on) { return chatSet("chatExport", on); },
+  prefsPresetsRead: function () { window.__chatReads++; window.__presetReads++; return chatState(presetState()); },
+  prefsPresetsSet: function (on) { return chatSet("prefsPresets", on); },
+  prefsPresetsSave: function (p) {
+    window.__chatPayloads.push(["prefsPresetsSave", p]);
+    var list = window.__presets, old = list.find(function (x) { return x.name === p.was; });
+    if (window.__presetStale || (p.was && (!old || old.text !== p.wasText))) return chatState(Object.assign(presetState(), { ok: false, changed: true, error: "changed" }));
+    if (!p.name) return Promise.resolve({ ok: false, error: "a preset needs a name" });
+    if (list.some(function (x) { return x !== old && x.name === p.name; })) return Promise.resolve({ ok: false, error: "this name is used twice" });
+    if (old) { old.name = p.name; old.text = p.text; } else list.push({ name: p.name, text: p.text });
+    return chatState(presetState());
+  },
+  prefsPresetsDelete: function (name, text) {
+    window.__chatPayloads.push(["prefsPresetsDelete", name, text]);
+    if (!window.__presets.some(function (x) { return x.name === name && x.text === text; })) return chatState(Object.assign(presetState(), { ok: false, changed: true, error: "changed" }));
+    window.__presets = window.__presets.filter(function (x) { return x.name !== name; });
+    if (window.__presetTwin) { window.__presets.unshift(window.__presetTwin); window.__presetTwin = null; }
+    return chatState(presetState());
+  },
   githubAlertsRead: function () { return Promise.resolve(window.__ghAlertsState || { ok: true, enabled: !!window.__ghAlertsOn, lockedByJsonc: null }); },
   githubAlertsSet: function (on) { window.__ghAlertsCalls = (window.__ghAlertsCalls || []).concat([on]); window.__ghAlertsOn = on; return Promise.resolve({ ok: true, enabled: on }); },
   githubAlertIconsRead: function () { return Promise.resolve(window.__ghIconsState || { ok: true, enabled: !!window.__ghIconsOn, lockedByJsonc: null }); },
@@ -6826,7 +7063,11 @@ window.cdbExtra = {
           { id: "readAloud", slug: "read-aloud", title: "Read aloud latest reply", description: "Starts, pauses or resumes reading Claude's newest reply aloud.", accelerator: "", scope: "app", locked: false, globalStatus: null },
           { id: "sendNow", slug: "send-now", title: "Send queued message now", description: "Lets Claude read a waiting message at once instead of after the current turn.", accelerator: "", scope: "app", locked: false, globalStatus: null },
           { id: "cancelQuickWrite", slug: "cancel-quick-write", title: "Cancel Quick write", description: "Stops a running Quick write without typing anything.", note: "sway gives apps no Global keys.", accelerator: "", scope: "global", globalOnly: true, locked: false, globalStatus: null },
-          { id: "stopComputerUse", slug: "stop-computer-use", title: "Stop Computer Use", description: "Stops Claude while it uses the computer, like Escape does.", accelerator: "", scope: "global", globalOnly: true, locked: false, globalStatus: null }
+          { id: "stopComputerUse", slug: "stop-computer-use", title: "Stop Computer Use", description: "Stops Claude while it uses the computer, like Escape does.", accelerator: "", scope: "global", globalOnly: true, locked: false, globalStatus: null },
+          { id: "prevOwnMessage", slug: "prev-own-message", title: "Previous own message", description: "Scrolls the open chat up to the start of the message you sent before the one on screen.", accelerator: "", scope: "app", locked: false, globalStatus: null },
+          { id: "nextOwnMessage", slug: "next-own-message", title: "Next own message", description: "Scrolls the open chat down to the start of the next message you sent.", accelerator: "", scope: "app", locked: false, globalStatus: null },
+          { id: "exportChat", slug: "export-chat", title: "Export chat", description: "Opens the export dialog for the chat on screen, once Export a chat is on under Community.", accelerator: "", scope: "app", locked: false, globalStatus: null },
+          { id: "autoReadAloud", slug: "auto-read-aloud", title: "Read replies aloud on/off", description: "Turns reading every finished reply aloud on or off and shows which it is now.", accelerator: "", scope: "app", locked: false, globalStatus: null }
         ]
       };
     }
@@ -6983,7 +7224,7 @@ ${DRIVER}
   try { await run(); } catch (e) { results.push("FAIL driver threw: " + (e && e.stack || e)); }
   var pre = document.getElementById("cdb-results");
   pre.textContent = "CDB-BEGIN\\n" + results.join("\\n") + "\\nCDB-END\\nCDB-PAYLOADS " +
-    JSON.stringify({ providers: window.__cmProviderPayloads || [], models: window.__cmModelPayloads || [], preferRc: window.__cmRcPayloads || [], cuWlr: window.__cuWlrPayloads || [], titles: window.__rowTitles || {} });
+    JSON.stringify({ providers: window.__cmProviderPayloads || [], models: window.__cmModelPayloads || [], preferRc: window.__cmRcPayloads || [], cuWlr: window.__cuWlrPayloads || [], titles: window.__rowTitles || {}, chat: window.__chatLog || [], actions: window.__scState ? window.__scState.actions.map(function (a) { return [a.id, a.slug, a.title, a.description]; }) : [] });
   document.title = "done";
 })();
 </script>
@@ -7220,6 +7461,70 @@ for (const [name, fixture] of scenarios) {
     if (line.startsWith("PASS")) { pass++; n++; } else { fail++; console.error("[wlroots-pipeline] " + line); }
   }
   console.log(`[wlroots-pipeline] ${n}/${out.length} assertions passed`);
+}
+
+// The chat rows of issue #351: every call the page made, in its order, through the real
+// bridge into js/extra_settings_main.js, with the real chat page kit and the real
+// feature modules around it: what is stored and what an open page is told.
+{
+  const out = [];
+  const check = (c, n) => out.push((c ? "PASS " : "FAIL ") + n);
+  const calls = (realPayloads && realPayloads.chat) || [];
+  const profile = mkdtempSync(join(tmpdir(), "cdb-chat-pipe-"));
+  const nodeRequire = createRequire(import.meta.url);
+  const handlers = {}, ran = [];
+  const wc = { isDestroyed: () => false, mainFrame: { url: "https://claude.ai/new", executeJavaScript: (s) => { ran.push(s); return Promise.resolve("same"); } }, insertCSS: () => Promise.resolve("k"), removeInsertedCSS: () => Promise.resolve() };
+  const electron = { app: { getPath: () => profile, on: () => {}, once: () => {}, whenReady: () => Promise.resolve() }, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } }, webContents: { getAllWebContents: () => [wc] } };
+  const sb = { require: (m) => (m === "electron" ? electron : nodeRequire(m)), process: { platform: "linux", env: {}, pid: process.pid, uptime: () => 1 }, console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout, Buffer, URL };
+  sb.globalThis = sb;
+  sb.__cdbDiag = () => {};
+  const ctx = vm.createContext(sb);
+  ["sender_guard", "chat_page_kit_main", "auto_read_aloud_main", "chat_export_main", "prefs_presets_main", "extra_settings_main"].forEach((f) => vm.runInContext(readFileSync(join(ROOT, "js", f + ".js"), "utf8"), ctx));
+  const ev = { sender: { getURL: () => "https://claude.ai/settings", isDestroyed: () => false }, senderFrame: { parent: null } };
+  let bridge = null;
+  const bsb = { console, require: () => ({ contextBridge: { exposeInMainWorld: (n, a) => { bridge = a; } },
+    ipcRenderer: { invoke: (ch, ...args) => (handlers[ch] ? Promise.resolve(handlers[ch](ev, ...args)) : Promise.resolve({ ok: false, error: "no handler " + ch })) } }) };
+  vm.runInNewContext(readFileSync(join(ROOT, "js/extra_settings_bridge.js"), "utf8"), vm.createContext(bsb));
+  const file = () => { try { return JSON.parse(readFileSync(join(profile, "claude-desktop-extra.json"), "utf8")); } catch (e) { return {}; } };
+  const KEY = { autoReadSet: ["autoReadAloud", "auto-read"], chatExportSet: ["chatExport", "chat-export"], prefsPresetsSet: ["preferencePresets", "prefs-presets"] };
+  check(calls.filter((c) => KEY[c[0]]).length === 6 && calls.filter((c) => c[0] === "prefsPresetsSave").length === 6 && calls.filter((c) => c[0] === "prefsPresetsDelete").length === 1, "the page made " + calls.length + " calls");
+  const want = [];
+  for (const [method, arg, more] of calls) {
+    const label = method + " " + JSON.stringify(arg).slice(0, 80);
+    if (!bridge || typeof bridge[method] !== "function") { check(false, "the bridge has " + method); continue; }
+    ran.length = 0;
+    const r = await bridge[method](arg, more);
+    if (KEY[method]) {
+      const [key, id] = KEY[method], v = file()[key];
+      check(r.ok === true && r.enabled === arg && (arg ? (key === "preferencePresets" ? v.enabled === true : v === true) : v === undefined), label + ": stored, off = no key: " + JSON.stringify(v));
+      check(ran.length > 0 && ran[ran.length - 1].includes('k.apply("' + id + '", ' + (arg ? "{" : "null")), "  and the open page is told at once");
+      continue;
+    }
+    // The page's own fake refuses the same two: a used name and no name.
+    if (method === "prefsPresetsDelete") want.splice(want.findIndex((p) => p.name === arg), 1);
+    else if (!arg.name || want.some((p) => p.name === arg.name && p.name !== arg.was)) { check(r.ok === false && /needs a name|used twice/.test(r.error), label + ": refused: " + r.error); continue; }
+    else if (arg.was) Object.assign(want.find((p) => p.name === arg.was), { name: arg.name, text: arg.text });
+    else want.push({ name: arg.name, text: arg.text });
+    check(r.ok === true && JSON.stringify(r.presets) === JSON.stringify(want) && JSON.stringify((file().preferencePresets || {}).presets) === JSON.stringify(want), label + ": stored and answered: " + JSON.stringify(r.presets || r.error).slice(0, 120));
+  }
+  if (bridge && bridge.prefsPresetsSet) {
+    ran.length = 0;
+    await bridge.prefsPresetsSet(true);
+    const seen = await bridge.prefsPresetsRead();
+    check(want.length === 2 && ran.some((s) => /k\.apply\("prefs-presets", \{"rev":[1-9]\d*\}\)/.test(s)) && !ran.some((s) => want.some((p) => s.includes(JSON.stringify(p.text)))), "switched on, the page part gets a number and no text");
+    check(seen.ok === true && JSON.stringify(seen.presets) === JSON.stringify(want), "and the bridge its menu asks answers exactly these presets");
+  }
+  rmSync(profile, { recursive: true, force: true });
+
+  // The fixture's action rows are the module's own.
+  const src = readFileSync(join(ROOT, "js/custom_shortcuts_main.js"), "utf8"), acts = (realPayloads && realPayloads.actions) || [];
+  const strange = acts.filter((a) => !src.includes('id: "' + a[0] + '",\n      slug: "' + a[1] + '",\n      title: "' + a[2] + '",\n      description: "' + a[3] + '"'));
+  check(acts.length === 10 && !strange.length, "the fixture's 10 action rows have the module's names and sentences: " + strange.map((a) => a[0]).join(", "));
+  let n = 0;
+  for (const line of out) {
+    if (line.startsWith("PASS")) { pass++; n++; } else { fail++; console.error("[chat-pipeline] " + line); }
+  }
+  console.log(`[chat-pipeline] ${n}/${out.length} assertions passed`);
 }
 
 // --- the reset registry names the rows the pages really draw ----------------

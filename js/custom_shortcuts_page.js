@@ -9,22 +9,21 @@
  *
  * Exposes window.__cdbCustomShortcuts:
  *   trigger(actionId, opts)      -> Promise<{ ok, action, detail?, reason? }>
+ *   notice(text, isError)        -> true (one line on screen, for the main process)
  *   isRecordingShortcut()        -> boolean
  *   state()                      -> diagnostic snapshot
  *
  * Anchors (derived from ion-dist 5.11492.5, Code tab Read Aloud from 6.28899.6;
  * inventoried in baseline/CUSTOM_SHORTCUTS_ANCHORS.md):
- *   - Read Aloud:
- *       [data-testid="assistant-message"][data-is-streaming][data-turn-key]
- *       [data-testid="action-bar-read-aloud"][data-state]          (Chat)
- *       [data-testid="epitaxy-read-aloud"] + fiber { playing, label } (Code tab)
+ *   - Read Aloud: found, judged and pressed by the shared chat helper
+ *       (window.__cdbChat, js/chat_page_kit_page.js; its anchors are in
+ *       baseline/CHAT_FEATURES_ANCHORS.md). Own anchors, only to wake a
+ *       control that is not drawn yet:
  *       [data-testid="message-actions"][data-deferred],
- *       [data-cds="MessageActions"][data-deferred]
- *       Code tab: the newest turn's actions are portaled into
- *       [data-testid="transcript-tail-actions"][data-transcript-last-row-controls]
- *       inside [data-transcript-tail-turn]; owned when the reply's
- *       data-turn-key equals the fiber turn.key or messageUuid (the entry
- *       id) found in it. Streaming is judged per data-turn-key.
+ *       [data-cds="MessageActions"][data-deferred], [data-message-actions]
+ *       [data-press-renders-now] on the Read Aloud button, [data-transcript-tail-turn]
+ *   - Own messages: the helper's row functions, [data-autoscroll-container] with its
+ *       scroll-padding-top, and the page's GrowthBook client for flag 2149681774
  *   - Voice Mode:
  *       button[aria-label="Use voice mode"]
  *       React fiber props: qR ({ state, onStart, onEnd, onCancel, onToggleMute }),
@@ -51,25 +50,18 @@
   }
 
   var SETTINGS_DIALOG_SEL = '[role="dialog"]';
-  var ASSISTANT_MSG_SEL = '[data-testid="assistant-message"]';
-  // Chat: action-bar-read-aloud (data-state). Code tab: epitaxy-read-aloud
-  // (no data-state; label Read aloud / Pause / Resume, fiber prop "playing").
-  var READ_ALOUD_SEL = '[data-testid="action-bar-read-aloud"], [data-testid="epitaxy-read-aloud"]';
   var DEFERRED_ACTIONS_SEL =
-    '[data-testid="message-actions"][data-deferred], [data-cds="MessageActions"][data-deferred]';
+    '[data-testid="message-actions"][data-deferred], [data-cds="MessageActions"][data-deferred], ' +
+    '[data-message-actions]:has(> button.sr-only)'; // the Code tab's form of it
   var ACTIONS_BOX_SEL = '[data-testid="message-actions"], [data-cds="MessageActions"]';
-  // Code tab: upstream portals the NEWEST turn's message actions out of its
-  // assistant-message into this outlet below the transcript rows, after any
-  // turn box / approval / question card of the transcript tail.
-  var TAIL_ACTIONS_SEL = '[data-testid="transcript-tail-actions"], [data-transcript-last-row-controls]';
   var TAIL_TURN_SEL = "[data-transcript-tail-turn]";
-  var TRANSCRIPT_ROOT_SEL = '[data-testid="epitaxy-virtual-transcript"], [role="feed"]';
   var VOICE_BTN_SEL = 'button[aria-label="Use voice mode"]';
   var SEND_NOW_SEL = 'button[data-testid="awaiting-turn-send-now"]';
   var RECORDING_INPUT_SEL = "[data-keyboard-shortcut-input]";
 
   var MAX_FIBER_HOPS = 25;
-  var DEFERRED_WAIT_FRAMES = 18;
+  // A control gets its state up to 0.8 s after its row (2026-12-29).
+  var DRAWN_WAIT_MS = 1200;
   var NEW_CHAT_POLL_MS = 60;
   var NEW_CHAT_TIMEOUT_MS = 4500;
   var VOICE_MISTAP_SETTLE_MS = 400;
@@ -196,96 +188,6 @@
     return null;
   }
 
-  // Ownership keys a (possibly portaled) control carries on its fiber chain.
-  // The turn renderer passes turn.key (= the assistant-message's
-  // data-turn-key). The Code tab Read Aloud wrapper passes messageUuid, which
-  // is the turn's entry id (annotations entryId, 6.28899.6); it equalled the
-  // turn key in the live sample, but ownership accepts either.
-  function fiberTurnKeyOf(node) {
-    var p = findFiberAncestorProps(node, function (q) {
-      return !!q.turn && typeof q.turn === "object" && typeof q.turn.key === "string";
-    });
-    return p ? p.turn.key : null;
-  }
-
-  function fiberMessageUuidOf(node) {
-    var p = findFiberAncestorProps(node, function (q) { return typeof q.messageUuid === "string"; });
-    return p ? p.messageUuid : null;
-  }
-
-  // Tail outlets that hold msgEl's own actions. Ownership is positive: when
-  // the outlet's fiber chains yield a turn.key and/or messageUuid, msgEl's
-  // data-turn-key must equal one of them (a missing data-turn-key refuses).
-  // Only when no fiber data exists at all does upstream's placement rule
-  // apply: just the newest turn is portaled there, so msgEl must be the last
-  // assistant-message of its transcript.
-  function ownedTailOutlets(msgEl) {
-    var out = [];
-    if (!msgEl) return out;
-    try {
-      var root = msgEl.closest(TRANSCRIPT_ROOT_SEL) || document;
-      var tails = root.querySelectorAll(TAIL_ACTIONS_SEL);
-      if (!tails.length) return out;
-      var all = root.querySelectorAll(ASSISTANT_MSG_SEL);
-      var isNewest = all.length > 0 && all[all.length - 1] === msgEl;
-      var key = msgEl.getAttribute("data-turn-key") || "";
-      for (var i = 0; i < tails.length; i++) {
-        var probes = tails[i].querySelectorAll("button, [data-deferred]");
-        if (!probes.length) continue;
-        var turnKey = null, entryId = null;
-        for (var j = 0; j < probes.length && (turnKey === null || entryId === null); j++) {
-          if (turnKey === null) turnKey = fiberTurnKeyOf(probes[j]);
-          if (entryId === null) entryId = fiberMessageUuidOf(probes[j]);
-        }
-        if (turnKey !== null || entryId !== null) {
-          if (key && (key === turnKey || key === entryId)) out.push(tails[i]);
-          continue;
-        }
-        if (isNewest) out.push(tails[i]);
-      }
-    } catch (e) {}
-    return out;
-  }
-
-  // Streaming is per turn, not per row: with item granularity upstream renders
-  // one assistant-message per item, all with the turn's data-turn-key, but only
-  // the first/only row carries data-is-streaming (c2a04b80d, 6.28899.6).
-  function isTurnStreaming(msgEl) {
-    if (msgEl.getAttribute("data-is-streaming") === "true") return true;
-    var key = msgEl.getAttribute("data-turn-key") || "";
-    if (!key) return false;
-    try {
-      var root = msgEl.closest(TRANSCRIPT_ROOT_SEL) || document;
-      var rows = root.querySelectorAll(ASSISTANT_MSG_SEL + '[data-is-streaming="true"]');
-      for (var i = 0; i < rows.length; i++) {
-        if (rows[i].getAttribute("data-turn-key") === key) return true;
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  // Chat buttons carry data-state. The Code tab button does not: read the
-  // SpeakAction's "playing" prop from whichever fiber copy (current or
-  // alternate; a DOM node can point at a stale one) renders the label the
-  // DOM shows now, so the answer is locale-independent.
-  function readAloudStateOf(btn) {
-    var st = btn.getAttribute("data-state");
-    if (st) return st;
-    var al = (btn.getAttribute("aria-label") || "").trim();
-    var f = fiberOf(btn);
-    for (var i = 0; f && i < MAX_FIBER_HOPS; i++, f = f.return) {
-      var cands = [f.memoizedProps, f.alternate ? f.alternate.memoizedProps : null];
-      for (var j = 0; j < cands.length; j++) {
-        var p = cands[j];
-        if (p && typeof p === "object" && typeof p.playing === "boolean" &&
-            typeof p.label === "string" && p.label.trim() === al) {
-          return p.playing ? "playing" : "idle";
-        }
-      }
-    }
-    return /^pause$/i.test(al) ? "playing" : "idle";
-  }
-
   function isVisible(el) {
     if (!el || !el.isConnected) return false;
     try {
@@ -298,95 +200,59 @@
     }
   }
 
-  function scopeForMessage(msgEl) {
-    if (!msgEl) return null;
-    try {
-      var replyScope = msgEl.closest("[data-reply-scope]");
-      if (replyScope) {
-        if (replyScope.parentElement && replyScope.parentElement.querySelectorAll(ASSISTANT_MSG_SEL).length <= 1) {
-          return replyScope.parentElement;
-        }
-        if (replyScope.querySelectorAll(ASSISTANT_MSG_SEL).length <= 1) {
-          return replyScope;
-        }
-      }
-      if (msgEl.parentElement && msgEl.parentElement.querySelectorAll(ASSISTANT_MSG_SEL).length <= 1) {
-        return msgEl.parentElement;
-      }
-    } catch (e) {}
-    return msgEl;
+  // --- Read Aloud ------------------------------------------------------------
+  // The shared helper decides which reply is meant, whether it is finished and
+  // whether its control may be pressed; the main process loads it with this script.
+  function chatHelper() {
+    var kit = window.__cdbChat;
+    return kit && kit.version >= 9 ? kit : null;
   }
 
-  function findReadAloudButtonInMessage(msgEl) {
-    if (!msgEl) return null;
-    var roots = [msgEl];
-    var scope = scopeForMessage(msgEl);
-    if (scope && scope !== msgEl) roots.push(scope);
-    roots = roots.concat(ownedTailOutlets(msgEl));
-
-    for (var i = 0; i < roots.length; i++) {
-      var btn = roots[i].querySelector(READ_ALOUD_SEL);
-      if (btn && !btn.disabled) return btn;
-    }
-
-    // Fallback when data-testid changed: locate SpeakAction via fiber props or aria-label.
-    var fallbackRe = /^(Read aloud|Pause|Resume|Stop)$/i;
-    for (var j = 0; j < roots.length; j++) {
-      var box = roots[j].querySelector(ACTIONS_BOX_SEL) || roots[j];
-      var btns = box.querySelectorAll("button");
-      for (var k = 0; k < btns.length; k++) {
-        var b = btns[k];
-        if (b.disabled) continue;
-        var props = findFiberAncestorProps(b, function (p) {
-          return typeof p.onReadAloud === "function" ||
-            (typeof p.messageUuid === "string" && typeof p.getText === "function");
-        });
-        if (props) {
-          warnOnce("read-aloud-testid-fallback", "matched Read Aloud button via fiber props");
-          return b;
-        }
-        var al = (b.getAttribute("aria-label") || "").trim();
-        if (fallbackRe.test(al)) {
-          warnOnce("read-aloud-label-fallback", "matched Read Aloud button via aria-label");
-          return b;
-        }
-      }
-    }
-    return null;
+  // "playing" / "loading" of a control that may belong to a page behind another tab.
+  function activeStateOf(btn) {
+    return /^loading/.test(btn.getAttribute("data-state") || "") ? "loading" : "playing";
   }
 
-  function findDeferredActionsInMessage(msgEl) {
-    if (!msgEl) return null;
-    var el = msgEl.querySelector(DEFERRED_ACTIONS_SEL);
-    if (el) return el;
-    var scope = scopeForMessage(msgEl);
-    el = scope ? scope.querySelector(DEFERRED_ACTIONS_SEL) : null;
-    if (el) return el;
-    var tails = ownedTailOutlets(msgEl);
-    for (var i = 0; i < tails.length; i++) {
-      el = tails[i].querySelector(DEFERRED_ACTIONS_SEL);
-      if (el) return el;
-    }
-    return null;
+  // Read Aloud buttons upstream has not drawn yet (rows from history).
+  function placeholders(kit) {
+    return kit.sel.readAloud.split(",").map(function (s) { return s + "[data-press-renders-now]"; }).join(",");
   }
 
-  function hydrateDeferredActions(deferredEl) {
-    if (!deferredEl) return;
+  // What upstream shows for this reply in place of its action buttons until the
+  // pointer comes near.
+  function sleepingParts(kit, reply) {
+    return Array.prototype.filter.call(
+      (reply.root || document).querySelectorAll(DEFERRED_ACTIONS_SEL + ", " + placeholders(kit)),
+      function (el) {
+        // The helper counts whatever stands around a single reply as its own, the user's
+        // message with its action bar included.
+        if (!el.closest(kit.sel.row + ", " + kit.sel.tail)) return false;
+        var owner = kit.replyOf(el);
+        return !!owner && owner.el === reply.el;
+      });
+  }
+
+  // Hover, as a pointer would. A deferred bar also has a stand-in button that only
+  // shows the actions; a Read Aloud placeholder is never clicked, because what a click
+  // on one starts was not measured.
+  function wake(el) {
     var prevFocus = document.activeElement;
+    var deferred = el.matches(DEFERRED_ACTIONS_SEL);
+    var bar = deferred ? el : el.closest(ACTIONS_BOX_SEL) || el;
     try {
-      deferredEl.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true }));
-      if (typeof PointerEvent === "function") {
-        deferredEl.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, cancelable: true }));
-        deferredEl.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false, cancelable: false }));
-        // Code tab tail outlet: upstream marks it reached on pointerenter of the tail turn.
-        var tailTurn = deferredEl.closest(TAIL_TURN_SEL);
-        if (tailTurn) tailTurn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false, cancelable: false }));
-      }
+      el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true }));
+      el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, cancelable: true }));
+      bar.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false, cancelable: false }));
+      // Code tab tail outlet: upstream marks it reached on pointerenter of the tail turn.
+      var tailTurn = el.closest(TAIL_TURN_SEL);
+      if (tailTurn) tailTurn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false, cancelable: false }));
     } catch (e) {}
-    try {
-      var srBtn = deferredEl.querySelector("button.sr-only, button");
-      if (srBtn && !srBtn.disabled) srBtn.click();
-    } catch (e2) {}
+    if (deferred) {
+      try {
+        var srBtn = el.querySelector("button.sr-only, button");
+        if (srBtn && !srBtn.disabled) srBtn.click();
+      } catch (e2) {}
+    }
     try {
       if (prevFocus && prevFocus !== document.activeElement && typeof prevFocus.focus === "function") {
         prevFocus.focus({ preventScroll: true });
@@ -394,83 +260,141 @@
     } catch (e3) {}
   }
 
-  function waitForReadAloudButton(msgEl, framesLeft) {
+  // Resolves with the first true answer of test(), asked now, on every change inside
+  // the nodes, and a last time after ms.
+  function waitForChange(nodes, ms, test) {
     return new Promise(function (resolve) {
-      function step(left) {
-        var btn = findReadAloudButtonInMessage(msgEl);
-        if (btn) { resolve(btn); return; }
-        if (left <= 0) { resolve(null); return; }
-        var raf = typeof requestAnimationFrame === "function"
-          ? requestAnimationFrame
-          : function (fn) { return setTimeout(fn, 16); };
-        raf(function () { step(left - 1); });
+      var hit = test();
+      if (hit) { resolve(hit); return; }
+      var timer = 0;
+      var mo = new MutationObserver(function () { finish(test()); });
+      function finish(value, last) {
+        if (!value && !last) return;
+        mo.disconnect();
+        clearTimeout(timer);
+        resolve(value || null);
       }
-      step(framesLeft);
+      nodes.forEach(function (n) {
+        mo.observe(n, {
+          childList: true, subtree: true, attributes: true,
+          attributeFilter: ["data-state", "data-press-renders-now", "data-deferred", "aria-label", "aria-disabled", "disabled"]
+        });
+      });
+      timer = setTimeout(function () { finish(test(), true); }, ms);
     });
   }
 
-  function triggerReadAloud() {
-    // 1. If any Read Aloud button is currently playing or loading, toggle it immediately.
-    var allBtns = document.querySelectorAll(READ_ALOUD_SEL);
-    for (var i = 0; i < allBtns.length; i++) {
-      var st = readAloudStateOf(allBtns[i]);
-      if ((st === "playing" || st === "loading") && !allBtns[i].disabled) {
-        allBtns[i].click();
-        return Promise.resolve({ ok: true, action: "readAloud", detail: "toggled-active:" + st });
-      }
-    }
-
-    // 2. Locate the newest completed assistant reply.
-    var msgs = document.querySelectorAll(ASSISTANT_MSG_SEL);
-    if (!msgs.length) {
-      showNotice("No Claude reply to read aloud in this view");
-      return Promise.resolve({ ok: false, action: "readAloud", reason: "no-message" });
-    }
-
-    var target = null;
-    var sawStreaming = false;
-    for (var m = msgs.length - 1; m >= 0; m--) {
-      if (isTurnStreaming(msgs[m])) {
-        sawStreaming = true;
-        // If a streaming reply already exposes its button, allow reading it; otherwise prefer latest completed.
-        if (findReadAloudButtonInMessage(msgs[m])) {
-          target = msgs[m];
-          break;
-        }
-        continue;
-      }
-      target = msgs[m];
-      break;
-    }
-
-    if (!target) {
-      showNotice(sawStreaming ? "Wait for Claude to finish responding" : "No completed Claude reply to read aloud");
-      return Promise.resolve({ ok: false, action: "readAloud", reason: sawStreaming ? "streaming" : "no-message" });
-    }
-
-    var direct = findReadAloudButtonInMessage(target);
-    if (direct) {
-      direct.click();
-      return Promise.resolve({ ok: true, action: "readAloud", detail: "clicked:" + readAloudStateOf(direct) });
-    }
-
-    var deferred = findDeferredActionsInMessage(target);
-    if (deferred) {
-      hydrateDeferredActions(deferred);
-      return waitForReadAloudButton(target, DEFERRED_WAIT_FRAMES).then(function (btn) {
-        if (btn) {
-          btn.click();
-          return { ok: true, action: "readAloud", detail: "clicked-after-hydrate" };
-        }
-        warnOnce("read-aloud-missing-after-hydrate", "deferred message actions did not reveal Read Aloud button");
-        showNotice("Read Aloud is not available on this message");
-        return { ok: false, action: "readAloud", reason: "missing-button" };
-      });
-    }
-
-    warnOnce("read-aloud-missing", "assistant-message has neither Read Aloud button nor deferred actions");
+  function readAloudResult(ok, key, value) {
+    var out = { ok: ok, action: "readAloud" };
+    out[key] = value;
+    return out;
+  }
+  function readAloudMissing(key, what) {
+    warnOnce(key, what);
     showNotice("Read Aloud is not available on this message");
-    return Promise.resolve({ ok: false, action: "readAloud", reason: "missing-button" });
+    return readAloudResult(false, "reason", "missing-button");
+  }
+
+  // Presses an idle control or resumes a paused one. The answer names the state the
+  // control has then. "clicked:idle" means upstream did not start within the wait: a
+  // refusal of its own (limit, no connection) is shown by upstream itself. The user asked
+  // for this press, so a call that is merely not ruled out does not stop it.
+  function pressReadAloud(kit, btn, detail) {
+    var before = kit.readAloud.info(btn);
+    if (before.state === "paused") {
+      btn.click();
+    } else {
+      // manual: a control whose state cannot be told (Code tab, another language) is pressed
+      // too, because the user sees and hears what it does.
+      var p = kit.readAloud.press(btn, { manual: true });
+      if (!p.pressed) {
+        if (p.reason === "voice-call") {
+          showNotice("Read Aloud is not available during a voice call");
+          return Promise.resolve(readAloudResult(false, "reason", "voice-call"));
+        }
+        if (p.reason === "writing") {
+          showNotice("Wait for Claude to finish responding");
+          return Promise.resolve(readAloudResult(false, "reason", "streaming"));
+        }
+        return Promise.resolve(readAloudMissing("read-aloud-refused", "the control cannot be pressed: " + p.reason));
+      }
+    }
+    if (detail) return Promise.resolve(readAloudResult(true, "detail", detail));
+    return waitForChange([btn], DRAWN_WAIT_MS, function () {
+      var s = kit.readAloud.state(btn);
+      return s !== before.state ? s : "";
+    }).then(function (s) {
+      s = s || before.state;
+      return readAloudResult(true, "detail", "clicked:" + (s === "unavailable" ? "unknown" : s));
+    });
+  }
+
+  // A second key press while the first still waits for its control joins it: two clicks
+  // would start and pause at once.
+  var readAloudWait = null;
+  function triggerReadAloud() {
+    if (readAloudWait) return readAloudWait;
+    var kit = chatHelper();
+    if (!kit) {
+      warnOnce("chat-helper-missing", "window.__cdbChat is not in this page");
+      showNotice("Read Aloud shortcut is not ready in this window. Reload it and try again.");
+      return Promise.resolve(readAloudResult(false, "reason", "no-helper"));
+    }
+
+    // 1. Something plays or loads: toggle it, also in a chat behind another tab.
+    var active = kit.readAloud.active({ hidden: true });
+    if (active && !active.disabled) {
+      var st = activeStateOf(active);
+      active.click();
+      return Promise.resolve(readAloudResult(true, "detail", "toggled-active:" + st));
+    }
+
+    // 2. The newest finished reply. One that is still being written is never read.
+    var hit = kit.readAloud.newest({ finished: true });
+    // The newest reply can be scrolled out of the page while its control stays below the
+    // list (Code tab). Only a control that is known to be the newest reply's is taken; an
+    // older reply that happens to be drawn is never read in its place.
+    var last = kit.newestReply();
+    if (!last || last.newestDrawn === false) {
+      var tail = kit.readAloud.tail({ root: last && last.root });
+      if (tail && tail.newest) return pressReadAloud(kit, tail.button, "");
+      // A control below the list is a finished reply's, so there is one to scroll to.
+      if (last || tail) {
+        showNotice("Scroll down to the latest reply first");
+        return Promise.resolve(readAloudResult(false, "reason", "newest-not-drawn"));
+      }
+    }
+    if (!hit) {
+      var writing = !!last;
+      showNotice(writing ? "Wait for Claude to finish responding" : "No Claude reply to read aloud in this view");
+      return Promise.resolve(readAloudResult(false, "reason", writing ? "streaming" : "no-message"));
+    }
+    var reply = hit.reply;
+    // A control that is drawn, whatever its state.
+    function drawn() {
+      var b = kit.readAloud.find(reply);
+      return b && kit.readAloud.info(b).reason !== "not-drawn" ? b : null;
+    }
+    var direct = drawn();
+    if (direct) return pressReadAloud(kit, direct, "");
+
+    // 3. Not drawn yet: wake what stands in for it and wait for the real control.
+    var asleep = sleepingParts(kit, reply);
+    var deferred = asleep.some(function (el) { return el.matches(DEFERRED_ACTIONS_SEL); });
+    var places = reply.rows.map(function (row) { return row.parentElement || row; });
+    if (reply.newest && reply.root) {
+      places = places.concat(Array.prototype.slice.call(reply.root.querySelectorAll(kit.sel.tail)));
+    }
+    var waiting = waitForChange(places, DRAWN_WAIT_MS, drawn);
+    asleep.forEach(wake);
+    readAloudWait = waiting.then(function (btn) {
+      readAloudWait = null;
+      if (btn) return pressReadAloud(kit, btn, deferred ? "clicked-after-hydrate" : "");
+      return asleep.length
+        ? readAloudMissing("read-aloud-missing-after-hydrate", "the Read Aloud button stayed undrawn after a hover")
+        : readAloudMissing("read-aloud-missing", "a finished reply has neither a Read Aloud button nor deferred actions");
+    });
+    return readAloudWait;
   }
 
   function closeSettingsIfOpen() {
@@ -727,8 +651,10 @@
     var stoppedActive = !!(opts && opts.stoppedActive);
 
     // If we are already in a clean empty /new composer with no conversation turns
-    // and did not just trigger an active voice bar teardown, start immediately.
-    if (!stoppedActive && isNewChatReady() && !document.querySelector(ASSISTANT_MSG_SEL)) {
+    // and did not just trigger an active voice bar teardown, start immediately. Without the
+    // shared helper nobody can tell, so a new chat is opened.
+    var kit = chatHelper();
+    if (!stoppedActive && isNewChatReady() && kit && !document.querySelector(kit.sel.row)) {
       return startVoiceInComposer(true).then(function (ok) {
         if (ok) return { ok: true, action: "newVoiceChat", detail: "started-in-new" };
         showNotice("Voice mode is not available in this view");
@@ -890,7 +816,113 @@
     return Promise.resolve({ ok: false, action: "sendNow", reason: "no-queued-message" });
   }
 
+  // --- own messages, export, notices for the main process -----------------------
+  var onceSaid = {};
+  function noticeOnce(key, text) {
+    if (onceSaid[key]) return;
+    onceSaid[key] = true;
+    showNotice(text);
+  }
+  function answer(ok, action, reason, detail) {
+    var out = { ok: ok, action: action };
+    if (reason) out.reason = reason;
+    if (detail) out.detail = detail;
+    return Promise.resolve(out);
+  }
+  function withoutHelper(action) {
+    warnOnce("chat-helper-missing", "window.__cdbChat is not in this page");
+    showNotice("This shortcut is not ready in this window. Reload it and try again.");
+    return answer(false, action, "no-helper");
+  }
+
+  // Anthropic has jump keys of its own (Alt+Up, Alt+Down), behind this feature flag.
+  // Where they are on, ours step aside. "on", "off", or "unknown": the page's flags are
+  // not there (yet). They come from the server, so an empty list is no answer.
+  var UPSTREAM_JUMP_FLAG = "2149681774"; // ccd_prompt_jump
+  function upstreamJumps(kit) {
+    function client(v) {
+      return v && typeof v === "object" && typeof v.isOn === "function" && typeof v.getFeatures === "function" ? v : null;
+    }
+    var gb = kit.fiberFind(function (p) { return client(p.growthbook) || (p.value && client(p.value.growthbook)); });
+    try {
+      if (gb && Object.keys(gb.getFeatures() || {}).length) return gb.isOn(UPSTREAM_JUMP_FLAG) === true ? "on" : "off";
+    } catch (e) {}
+    return "unknown";
+  }
+  // Counts as off when it cannot be read: the flag was off wherever it was seen, and a
+  // moved anchor must not take these two actions away from everybody.
+  function upstreamJumpsOn(kit) {
+    var is = upstreamJumps(kit);
+    if (is === "unknown") warnOnce("feature-flags", "the page's feature flags could not be read; its own jump keys count as off");
+    return is === "on";
+  }
+
+  // The row to go to, by upstream's own rule: a message counts as "here" while its start
+  // is inside the band where a jump puts it, 12 px either way. One whose start is above
+  // that band is "above", also when its end is still on screen: going back returns to its
+  // start first. Rows that are not drawn are judged by their place in the list.
+  function ownMessageTarget(list, top, dir) {
+    var scroller = list[top].el && list[top].el.closest("[data-autoscroll-container]");
+    if (!scroller) return null;
+    var from = scroller.getBoundingClientRect().top;
+    var to = from + (parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0);
+    if (dir === "next" && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 12) return null;
+    var above = null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].sender !== "human" || !list[i].ids.length) continue;
+      var y = list[i].el ? list[i].el.getBoundingClientRect().top : i < top ? -Infinity : Infinity;
+      if (y < from - 12) above = list[i];
+      else if (y > to + 12) return dir === "next" ? list[i] : above;
+    }
+    return dir === "next" ? null : above;
+  }
+
+  function triggerOwnMessage(action, dir) {
+    var kit = chatHelper();
+    if (!kit) return withoutHelper(action);
+    // Asked first, on every page: upstream's keys work in the Code tab too, and only this
+    // answer makes the main process let them through.
+    if (upstreamJumpsOn(kit)) {
+      noticeOnce("upstream-keys", "Claude's own jump keys are active: Alt+Up and Alt+Down");
+      return answer(false, action, "upstream-keys");
+    }
+    if (kit.routeKind() !== "chat") {
+      showNotice("Works in chats");
+      return answer(false, action, "not-a-chat");
+    }
+    if (!kit.transcript()) return answer(false, action, "no-messages");
+    var list = kit.rows.list();
+    if (!list) {
+      noticeOnce("row-api", "The messages of this chat could not be found");
+      return answer(false, action, "no-rows");
+    }
+    var top = kit.rows.top();
+    var target = top === null ? null : ownMessageTarget(list, top, dir);
+    if (!target) return answer(false, action, "nothing-to-go-to");
+    // By message id: the index can be another one by now.
+    var r = kit.rows.scrollTo(target.ids[0], { align: "start" });
+    return answer(r.ok, action, r.reason);
+  }
+
+  function triggerExportChat() {
+    var kit = chatHelper();
+    if (!kit) return withoutHelper("exportChat");
+    var r = kit.command("chat-export", "open");
+    if (r.ok) {
+      // The dialog, or a notice of its own when there is nothing to export.
+      var said = r.result && r.result.reason;
+      return answer(!said, "exportChat", said ? String(said) : "");
+    }
+    showNotice(r.reason === "off"
+      ? "Export a chat is switched off (Settings -> Extra -> Community -> Chat)"
+      : "Export a chat did not open");
+    return answer(false, "exportChat", r.reason);
+  }
+
   function trigger(actionId, opts) {
+    if (actionId === "prevOwnMessage") return triggerOwnMessage(actionId, "prev");
+    if (actionId === "nextOwnMessage") return triggerOwnMessage(actionId, "next");
+    if (actionId === "exportChat") return triggerExportChat();
     if (actionId === "readAloud") return triggerReadAloud();
     if (actionId === "voiceMode") return triggerVoiceMode();
     if (actionId === "newVoiceChat") return triggerNewVoiceChat(opts);
@@ -901,18 +933,23 @@
   window.__cdbCustomShortcuts = {
     _installed: true,
     trigger: trigger,
+    // For the main process, which asks before it takes Alt+Up or Alt+Down from the page.
+    upstreamJumps: function () { var kit = chatHelper(); return kit ? upstreamJumps(kit) : "unknown"; },
+    // For the main process: one line on screen.
+    notice: function (text, isError) { showNotice(text, isError === true); return true; },
     isRecordingShortcut: isRecordingShortcut,
     state: function () {
-      var msgs = document.querySelectorAll(ASSISTANT_MSG_SEL);
-      var readBtns = document.querySelectorAll(READ_ALOUD_SEL);
+      var kit = chatHelper(), playing = 0;
+      var msgs = kit ? document.querySelectorAll(kit.sel.row) : [];
+      var readBtns = kit ? document.querySelectorAll(kit.sel.readAloud) : [];
       var sendNowBtns = document.querySelectorAll(SEND_NOW_SEL);
-      var playing = 0;
-      for (var i = 0; i < readBtns.length; i++) {
-        if (readAloudStateOf(readBtns[i]) === "playing") playing++;
+      for (var i = 0; kit && i < readBtns.length; i++) {
+        if (kit.readAloud.state(readBtns[i]) === "playing") playing++;
       }
       return {
         path: String((location && location.pathname) || ""),
         recording: isRecordingShortcut(),
+        chatHelper: kit ? kit.version : 0,
         assistantMessages: msgs.length,
         readAloudButtons: readBtns.length,
         readAloudPlaying: playing,

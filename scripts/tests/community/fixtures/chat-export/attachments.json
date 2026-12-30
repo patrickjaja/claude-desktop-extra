@@ -1,0 +1,110 @@
+{
+ "uuid": "22222222-0000-4000-8000-000000000001",
+ "name": "Notes: March/April?",
+ "summary": "",
+ "model": "claude-test-1",
+ "created_at": "2026-03-04T10:01:00.000000Z",
+ "updated_at": "2026-03-04T10:59:00.000000Z",
+ "settings": {},
+ "is_starred": false,
+ "is_archived": false,
+ "is_temporary": false,
+ "platform": "CLAUDE_AI",
+ "current_leaf_message_uuid": "11111111-0000-4000-8000-000000000002",
+ "chat_messages": [
+  {
+   "uuid": "11111111-0000-4000-8000-000000000001",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "Summarise these.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:01:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:01:00.000000Z"
+    }
+   ],
+   "sender": "human",
+   "index": 0,
+   "created_at": "2026-03-04T10:01:00.000000Z",
+   "updated_at": "2026-03-04T10:01:00.000000Z",
+   "input_mode": "",
+   "truncated": false,
+   "attachments": [
+    {
+     "id": "att-1",
+     "file_name": "notes.txt",
+     "file_size": 2048,
+     "file_type": "txt",
+     "extracted_content": "line one\n```\nline two",
+     "created_at": "2026-03-04T10:01:00.000000Z"
+    },
+    {
+     "id": "att-2",
+     "file_name": "",
+     "file_size": 12,
+     "file_type": "txt",
+     "extracted_content": "pasted words",
+     "created_at": "2026-03-04T10:01:00.000000Z"
+    }
+   ],
+   "files": [
+    {
+     "file_kind": "image",
+     "file_uuid": "33333333-0000-4000-8000-000000000001",
+     "file_name": "photo.png",
+     "created_at": "2026-03-04T10:01:00.000000Z",
+     "uuid": "33333333-0000-4000-8000-000000000001",
+     "success": true,
+     "preview_url": "/api/x/preview",
+     "thumbnail_url": "/api/x/thumb",
+     "size_bytes": 1572864,
+     "media_type": "image/png"
+    },
+    {
+     "file_kind": "document",
+     "file_uuid": "33333333-0000-4000-8000-000000000002",
+     "file_name": "report.pdf",
+     "created_at": "2026-03-04T10:01:00.000000Z",
+     "uuid": "33333333-0000-4000-8000-000000000002",
+     "success": true,
+     "size_bytes": 512,
+     "document_asset": {}
+    }
+   ],
+   "sync_sources": [],
+   "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000002",
+   "text": "",
+   "content": [
+    {
+     "type": "image",
+     "file_uuid": "33333333-0000-4000-8000-000000000001",
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "text",
+     "text": "Done.",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    }
+   ],
+   "sender": "assistant",
+   "index": 1,
+   "created_at": "2026-03-04T10:02:00.000000Z",
+   "updated_at": "2026-03-04T10:02:00.000000Z",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000001",
+   "stop_reason": "end_turn"
+  }
+ ],
+ "offers_allowed": true,
+ "unavailable_actions": []
+}

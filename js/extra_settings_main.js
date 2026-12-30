@@ -284,6 +284,8 @@
   // mutate() receives the whole parsed .json object and may return a value that
   // is handed back to the caller as `extra`. Both writers below funnel through
   // here so there is still exactly one place that rewrites the .json.
+  // mutate() can also answer __cdbEx_NOT_NOW: nothing is written then ({ notNow: true }).
+  var __cdbEx_NOT_NOW = {};
   function __cdbEx_writeCfg(mutate) {
     __cdbEx_cuAskCache = null;
     __cdbEx_cuGlowCache = null;
@@ -319,6 +321,7 @@
       }
     }
     var extra = mutate(cfg);
+    if (extra === __cdbEx_NOT_NOW) return { ok: false, notNow: true, error: p.json + " was changed in the meantime; nothing was written" };
 
     var tmp = "";
     try {
@@ -2346,6 +2349,91 @@
     }
   }
 
+  // --- the chat features (issue #351) ----------------------------------------
+  // js/auto_read_aloud_main.js, js/chat_export_main.js and js/prefs_presets_main.js
+  // register with the chat page kit, which reads the files itself: a setter here saves
+  // and has it apply the change in the open pages. false: this build has no kit.
+  function __cdbEx_pageFeature(id) {
+    var kit = globalThis.__cdbPageFeature;
+    if (!kit || typeof kit.refresh !== "function") return false;
+    kit.refresh(id);
+    return true;
+  }
+  var __cdbEx_NO_KIT = { ok: false, error: "the chat page helper is not in this build" };
+  function __cdbEx_chatSwitchRead(key) {
+    if (!globalThis.__cdbPageFeature) return __cdbEx_NO_KIT;
+    var p = __cdbEx_paths(), jsonc = __cdbEx_readFileKey(p.jsonc, key);
+    return { ok: true, enabled: (jsonc === undefined ? __cdbEx_readFileKey(p.json, key) : jsonc) === true,
+      lockedByJsonc: jsonc !== undefined ? true : null };
+  }
+  function __cdbEx_chatSwitchSet(key, id, enabled) {
+    if (typeof enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+    if (!globalThis.__cdbPageFeature) return __cdbEx_NO_KIT;
+    if (__cdbEx_readFileKey(__cdbEx_paths().jsonc, key) !== undefined) return __cdbEx_setByHand(key);
+    var res = __cdbEx_writeCfg(function (cfg) {
+      if (enabled) cfg[key] = true;
+      else delete cfg[key];
+    });
+    if (!res.ok) return res;
+    __cdbEx_pageFeature(id);
+    return { ok: true, enabled: enabled, path: res.path };
+  }
+  function __cdbEx_setByHand(key) {
+    return { ok: false, lockedByJsonc: true, error: key + " is set in claude-desktop-extra.jsonc - edit that file to change it" };
+  }
+
+  // Instruction presets: { enabled, presets: [{ name, text }] }. The .jsonc wins as a
+  // whole. What a usable preset is, limits included, is known to js/prefs_presets_main.js
+  // alone: globalThis.__cdbPrefsPresets, looked up at call time.
+  var __cdbEx_PP_KEY = "preferencePresets";
+  function __cdbEx_ppRead() {
+    var pp = globalThis.__cdbPrefsPresets, now = pp ? pp.read() : { problem: "no-reader" };
+    if (now.problem === "no-reader") return { ok: false, error: "Instruction presets are not in this build" };
+    var locked = __cdbEx_readFileKey(__cdbEx_paths().jsonc, __cdbEx_PP_KEY) !== undefined;
+    return { ok: true, enabled: now.enabled, presets: now.presets, leftOut: now.leftOut, max: pp.LIMITS, lockedByJsonc: locked ? true : null,
+      problem: now.problem ? "\"" + __cdbEx_PP_KEY + "\" in claude-desktop-extra.json" + (locked ? "c" : "") + " has an unknown form. Fix or remove it there first; this page changes nothing until then." : "" };
+  }
+  // The place of a preset in `usable`, if it still has the text the page showed.
+  function __cdbEx_ppFind(usable, name, text) {
+    var at = usable.map(function (e) { return e.name; }).indexOf(name);
+    if (at < 0) return { changed: "this preset is no longer in the file" };
+    return usable[at].text === text ? at : { changed: "this preset was changed elsewhere in the meantime" };
+  }
+  // One change of the .json. change(object, usable, module) answers why not: a text, or
+  // { changed: text } when the file is not what the page showed; the answer then has the
+  // list of now. `usable` is read()'s list, each with its place `at` in the stored one.
+  // An entry that is not changed stays as it is, one that read() leaves out too.
+  function __cdbEx_ppWrite(change) {
+    var p = __cdbEx_paths(), pp = globalThis.__cdbPrefsPresets, shown = __cdbEx_ppRead(), NOW = { changed: "the file was changed elsewhere in the meantime" };
+    function no(why) { return why.changed ? Object.assign(__cdbEx_ppRead(), { ok: false, changed: true, error: why.changed }) : { ok: false, error: why }; }
+    if (!shown.ok) return shown;
+    if (shown.lockedByJsonc) return __cdbEx_setByHand(__cdbEx_PP_KEY);
+    if (shown.problem) return no(shown.problem);
+    var raw = __cdbEx_readFileKey(p.json, __cdbEx_PP_KEY), before = JSON.stringify(raw);
+    if (raw === undefined) raw = {};
+    // The order is the same, so each is the first equal entry behind the one before it.
+    var usable = [], list = __cdbEx_isObj(raw) && Array.isArray(raw.presets) ? raw.presets : [];
+    list.forEach(function (x, at) {
+      var e = shown.presets[usable.length];
+      if (e && __cdbEx_isObj(x) && typeof x.name === "string" && x.name.trim() === e.name && x.text === e.text) usable.push({ name: e.name, text: e.text, at: at });
+    });
+    // Three reads, and somebody can save the file between any two: the first two are
+    // compared here, the last two where the new content is made.
+    if (!__cdbEx_isObj(raw) || (raw.presets !== undefined && raw.presets !== list) || usable.length !== shown.presets.length) return no(NOW);
+    var why = change(raw, usable, pp);
+    if (why) return no(why);
+    if (raw.presets && !raw.presets.length) delete raw.presets;
+    var res = __cdbEx_writeCfg(function (cfg) {
+      if (JSON.stringify(cfg[__cdbEx_PP_KEY]) !== before) return __cdbEx_NOT_NOW;
+      if (Object.keys(raw).length) cfg[__cdbEx_PP_KEY] = raw;
+      else delete cfg[__cdbEx_PP_KEY];
+    });
+    if (res.notNow) return no(NOW);
+    if (!res.ok) return res;
+    __cdbEx_pageFeature("prefs-presets");
+    return Object.assign(__cdbEx_ppRead(), { path: res.path });
+  }
+
   // --- reset: every stored value of ours ------------------------------------
   // One entry per value: the pages that show it (none: only "all" resets it),
   // its label (the page's row title), its key path, and:
@@ -2360,6 +2448,8 @@
   //            reset here that no file shows.
   //   restart  true, or a function: does the RUNNING app still use the value?
   //   store    another file than claude-desktop-extra.json / .jsonc.
+  //   whole    the object goes out of the .jsonc too when this was all it held: an empty
+  //            one there still counts as set and hides what the .json has.
   //   picked   a click on the page writes it into the .jsonc as well.
   // `win32`: also on the downstream Windows build, which has the Models page only.
   var __cdbEx_RESET_KINDS = ["themes", "features", "cu", "models", "shortcuts", "flags"];
@@ -2410,6 +2500,11 @@
     { pages: ["features"], label: "Transparent window: level (older setting)", path: ["windowOpacity"], restart: __cdbEx_transparentRuns },
     { pages: ["features"], label: "Always use the white tray icon", path: [__cdbEx_TRAY_KEY], dflt: false, via: ["cdb-tray:set", false] },
     { pages: ["features"], label: "Theme picker", path: ["themePicker"], dflt: true, via: ["cdb-picker:set", true] },
+    { pages: ["features"], label: "Read replies aloud", path: ["autoReadAloud"], dflt: false, via: ["cdb-auto-read:set", false] },
+    { pages: ["features"], label: "Export a chat", path: ["chatExport"], dflt: false, via: ["cdb-chat-export:set", false] },
+    // The presets themselves are the user's texts: kept. No setter: one of a .jsonc
+    // that still holds them would refuse.
+    { pages: ["features"], label: "Instruction presets", path: ["preferencePresets", "enabled"], dflt: false, after: "prefsPresets", whole: true },
     { pages: ["features"], label: "GitHub alert callouts", path: ["githubAlerts"], dflt: false, via: ["cdb-github-alerts:set", false] },
     { pages: ["features"], label: "Alert icons", path: ["githubAlertIcons"], dflt: false, via: ["cdb-alert-icons:set", false] },
     { pages: ["features"], label: "Developer tools", path: ["allowDevTools"], dflt: false, store: "devtools", by: "devtools", restart: true },
@@ -2584,6 +2679,13 @@
       if (!r.ok || !r.removed) return Promise.resolve({ error: "claude-desktop-extra.jsonc was left as it is: " + (r.error || sets[i].e.path.join(".") + " was not found") + ". Remove it by hand." });
       text = r.text;
       cut += r.removed;
+      var top = sets[i].e.path[0];
+      if (sets[i].e.whole && JSON.stringify(JSON.parse(__cdbEx_strip(__cdbEx_jcText(text, true)))[top]) === "{}") {
+        // A comment inside it goes as well: the backup has it.
+        r = __cdbEx_jsoncRemove(text, [top], true);
+        if (!r.ok) return Promise.resolve({ error: "claude-desktop-extra.jsonc was left as it is: " + r.error + ". Remove it by hand." });
+        text = r.text;
+      }
       plain = plain && r.plain;
     }
     function has(s) { return sets.some(function (x) { return x.where.indexOf(s) >= 0; }); }
@@ -2743,6 +2845,7 @@
       if (!c || typeof c._syncGlobalShortcuts !== "function") return __cdbEx_NO_SETTER;
       return Promise.resolve(c._syncGlobalShortcuts()).then(function () { return { ok: true }; });
     },
+    prefsPresets: function () { return __cdbEx_pageFeature("prefs-presets") ? { ok: true } : __cdbEx_NO_SETTER; },
     // What js/files_quick_open_main.js mirrors for its worker.
     quickOpen: function () { process.env.CDB_FILES_QUICK_OPEN = "0"; return { ok: true }; }
   };
@@ -2755,13 +2858,13 @@
   // What a reset never touches, in the page's words.
   var __cdbEx_RESET_KEPT = {
     themes: ["Your own themes, in the settings files and in the themes.d folder"],
-    features: ["Custom model providers and API keys", "Your Jira site, email, API token and saved queries", "The shortcuts you recorded"],
+    features: ["Custom model providers and API keys", "Your Jira site, email, API token and saved queries", "The shortcuts you recorded", "Your instruction presets"],
     cu: ["Screen sharing permissions", "TPM and KVM access"],
     models: ["Your providers, their models and API keys"],
     shortcuts: ["Quick write itself and the keys chosen in Settings > Desktop app"],
     flags: ["What Anthropic has switched on for your account"],
     all: ["Your own themes, in the settings files and in the themes.d folder", "Custom model providers, their models and API keys",
-      "Your Jira site, email, API token and saved queries", "The deployment mode and third-party configurations",
+      "Your Jira site, email, API token and saved queries", "Your instruction presets", "The deployment mode and third-party configurations",
       "Screen sharing permissions", "TPM and KVM access"]
   };
   function __cdbEx_resetKept(kind, files) {
@@ -6367,6 +6470,42 @@
       if (typeof globalThis.__cdbGithubAlertsRefresh === "function") globalThis.__cdbGithubAlertsRefresh();
       return { ok: true, enabled: enabled, path: res.path };
     },
+    // The chat features (issue #351), see __cdbEx_pageFeature.
+    "cdb-auto-read:read": function () { return __cdbEx_chatSwitchRead("autoReadAloud"); },
+    "cdb-auto-read:set": function (enabled) { return __cdbEx_chatSwitchSet("autoReadAloud", "auto-read", enabled); },
+    "cdb-chat-export:read": function () { return __cdbEx_chatSwitchRead("chatExport"); },
+    "cdb-chat-export:set": function (enabled) { return __cdbEx_chatSwitchSet("chatExport", "chat-export", enabled); },
+    "cdb-prefs-presets:read": function () { return __cdbEx_ppRead(); },
+    "cdb-prefs-presets:set": function (enabled) {
+      if (typeof enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+      return __cdbEx_ppWrite(function (cfg) {
+        if (enabled) cfg.enabled = true;
+        else delete cfg.enabled;
+      });
+    },
+    // was: the preset to change, "" for a new one; wasText: the text the page showed for it.
+    "cdb-prefs-presets:save": function (preset) {
+      var f = __cdbEx_isObj(preset) ? preset : {};
+      if (typeof f.was !== "string" || (f.was && typeof f.wasText !== "string")) return { ok: false, error: "name the preset to change and its text, or none" };
+      return __cdbEx_ppWrite(function (cfg, usable, pp) {
+        var at = f.was ? __cdbEx_ppFind(usable, f.was, f.wasText) : usable.length;
+        if (typeof at !== "number") return at;
+        var next = usable.map(function (e) { return { name: e.name, text: e.text }; });
+        next[at] = { name: f.name, text: f.text };
+        var checked = pp.check(next);
+        if (!checked.ok) return checked.error;
+        if (f.was) cfg.presets[usable[at].at] = Object.assign({}, cfg.presets[usable[at].at], checked.presets[at]);
+        else (cfg.presets = cfg.presets || []).push(checked.presets[at]);
+      });
+    },
+    "cdb-prefs-presets:delete": function (name, shown) {
+      if (typeof name !== "string" || !name || typeof shown !== "string") return { ok: false, error: "name the preset and its text" };
+      return __cdbEx_ppWrite(function (cfg, usable) {
+        var at = __cdbEx_ppFind(usable, name, shown);
+        if (typeof at !== "number") return at;
+        cfg.presets.splice(usable[at].at, 1);
+      });
+    },
     // Sessions sidebar row (patches/community/add_feature_sidebar_sessions.nim).
     // Read on every page load; the set handler saves and asks the main half to
     // re-run the page script in open windows (which removes the row when off).
@@ -7443,6 +7582,8 @@
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "message input appearance is Linux only" }; };
       } else if (ch.indexOf("cdb-github-alerts:") === 0 || ch.indexOf("cdb-alert-icons:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "GitHub alert callouts are Linux only" }; };
+      } else if (/^cdb-(?:auto-read|chat-export|prefs-presets):/.test(ch)) {
+        __cdbEx_handlers[ch] = function () { return { ok: false, error: "the chat features are Linux only" }; };
       } else if (ch.indexOf("cdb-sidebar-sessions:") === 0) {
         __cdbEx_handlers[ch] = function () { return { ok: false, error: "the Sessions sidebar row is Linux only" }; };
       } else if (ch.indexOf("cdb-system-info:") === 0) {

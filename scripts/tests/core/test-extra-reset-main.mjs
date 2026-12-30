@@ -46,7 +46,7 @@ const setPlatform = (v) => Object.defineProperty(process, "platform", v ? { ...r
 let loads = 0;
 const LOADED = ["__cdbExReset", "__cdbThemes", "__cdbCustomModels", "__cdbCustomShortcuts", "__cdbCustomShortcutsMain", "__cdbJiraPrefSet",
   "__cdbJiraTrackerMain", "__cdbTrayRefresh", "__cdbOpenThemePicker", "__cdbWinCtlPref", "__cdbWinTransActive", "__cdbAllowNonAnthropicModels",
-  "__cdbCuWlroots", "__cdbQuickWrite", "__cdbCuConsent"];
+  "__cdbCuWlroots", "__cdbQuickWrite", "__cdbCuConsent", "__cdbPageFeature", "__cdbPageFeatureQ"];
 // The main half, freshly started. before: sources in front of it, after: behind it.
 function load({ platform, after = [], electron = {} } = {}) {
   LOADED.forEach((k) => delete globalThis[k]);
@@ -229,7 +229,7 @@ section("[2] registry");
   const keys = (kind, files = []) => scope(kind, files).map((e) => e.path.join(".")).sort();
   const all = keys("all");
   // Every key a module of ours reads, taken from the sources.
-  const found = new Set();
+  const found = new Set(), kit = [];
   const src = readdirSync(join(ROOT, "js")).filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(ROOT, "js", f), "utf8"))
     .concat(["community", "core", "linux"].flatMap((d) => readdirSync(join(ROOT, "patches", d)).filter((f) => f.endsWith(".nim"))
       .map((f) => readFileSync(join(ROOT, "patches", d, f), "utf8"))));
@@ -238,12 +238,20 @@ section("[2] registry");
     for (const m of s.matchAll(/__cdbEx_readFileKey\([^,()]*(?:\([^()]*\))?[^,()]*,\s*"([A-Za-z]+)"\)/g)) found.add(m[1]);
     for (const m of s.matchAll(/\bcfg0?&?&?\.(activeTheme|themeOverlay|activeBackdrop|customCss|themeWatch)\b/g)) found.add(m[1]);
     for (const m of s.matchAll(/\bkey: "(nativeTitlebar|noWindowControls)"/g)) found.add(m[1]);
+    // What a feature registers with the chat page kit, which reads that key for it.
+    for (const m of s.matchAll(/^ *\(globalThis\.__cdbPageFeatureQ = [^\n]*\.push\(\{([\s\S]*?)\n *\}\);/gm)) {
+      const [, text, name] = /^ *key: (?:"([A-Za-z]+)"|([A-Z_]+)),/m.exec(m[1]) || [];
+      const key = text || (name && (new RegExp("\\bvar " + name + " = \"([A-Za-z]+)\";").exec(s) || [])[1]);
+      kit.push(key || "?");
+      if (key) found.add(key);
+    }
   }
+  ok(kit.length === src.join("\n").split(/^ *\(globalThis\.__cdbPageFeatureQ = /m).length - 1 && kit.length >= 4 && !kit.includes("?"), "the key of every chat page kit registration is seen", kit.join(", "));
   found.delete("deploymentMode"); // upstream's file
   found.delete("preferences"); // upstream's file
   const tops = new Set(all.map((p) => p.split(".")[0]));
   const lost = [...found].filter((k) => !tops.has(k));
-  ok(found.size >= 38 && lost.length === 0, "every top-level key a module reads has an entry (" + found.size + " keys)", lost.join(", "));
+  ok(found.size >= 41 && lost.length === 0, "every top-level key a module reads has an entry (" + found.size + " keys)", lost.join(", "));
   ok(new Set(all).size === all.length && all.length > 40, "no key twice", all.length);
 
   const entries = scope("all", []);
@@ -261,6 +269,7 @@ section("[2] registry");
   const has = (kind, k) => keys(kind).includes(k);
   ok(["transparentChatComposer", "frostedReplyField"].every((k) => has("themes", k) && has("features", k)), "both frost switches: Themes and Community");
   ok(has("models", "customModels.enabled") && has("features", "customModels.enabled") && !has("features", "customModels.webSearch"), "customModels.enabled: Models and Community");
+  ok(["autoReadAloud", "chatExport", "preferencePresets.enabled"].every((k) => has("features", k) && !has("themes", k)) && !all.includes("preferencePresets.presets"), "the chat features: Community only; the presets themselves have no entry");
   ok(has("shortcuts", "customShortcuts.enabled") && has("features", "customShortcuts.enabled") && !has("features", "customShortcuts.bindings"), "customShortcuts.enabled: both; bindings only on their page");
   ok(has("cu", "computerUseEscapeAbort") && has("features", "computerUseEscapeAbort"), "Escape: Computer Use and Community");
   ok(["themes", "cu", "models", "shortcuts", "flags"].every((k) => !has(k, "sessionStartGrants")) && has("features", "sessionStartGrants"), "session approvals: only Community");
@@ -344,6 +353,7 @@ function stubs() {
   globalThis.__cdbCustomModels = { syncRoutes: seen("models") };
   globalThis.__cdbCustomShortcuts = { _syncGlobalShortcuts: seen("shortcuts"), reset: seen("shortcutKeys", { ok: true, holdKeys: null }) };
   globalThis.__cdbTrayRefresh = seen("tray");
+  globalThis.__cdbPageFeature = { refresh: (id) => { ran.push(["kit:" + id, json()]); return false; } };
   globalThis.__cdbOpenThemePicker = () => {};
   globalThis.__cdbJiraPrefSet = (ev, f) => {
     ran.push(["jira", f]);
@@ -366,13 +376,15 @@ const VALUES = {
   windowTransparencyLevel: 0.3, windowOpacity: 0.7, trayIconAlwaysWhite: true, themePicker: false, githubAlerts: true, githubAlertIcons: true,
   allowNonAnthropicModels: true, computerUseEscapeAbort: true, computerUseAskBeforeControl: false,
   computerUseBackgroundDisplay: { enabled: true, kind: "x11", display: ":99" }, computerUseWlrootsProbe: true, computerUseAxElements: true,
-  computerUseGlow: false, quickWriteRoute: { kde: "anthropic" }
+  computerUseGlow: false, quickWriteRoute: { kde: "anthropic" }, autoReadAloud: true, chatExport: true
 };
+const PRESETS = [{ name: "Short", text: "Be brief." }, { name: "no text" }];
 const PROVIDERS = [{ id: "ds", baseUrl: "https://x//y", apiKey: "k", models: [{ id: "m" }], webSearch: "m" }];
 const KEEP = { themes: { mine: { light: { "--bg-000": "0 0% 100%" } } }, unknownKey: { a: [1] } };
 const full = () => ({ ...VALUES, ...KEEP, sessionStartGrants: { "/p": { grantedAt: 1 } },
   customModels: { enabled: true, webSearch: "claude-m", smallFastModel: "claude-m", subagentModel: "claude-m", announce: false, preferRemoteControl: true, surfaces: ["code"], providers: PROVIDERS },
   customShortcuts: { enabled: true, bindings: { voiceMode: { accelerator: "Ctrl+Shift+V", scope: "app" } }, holdKeys: { dictate: "F8" } },
+  preferencePresets: { enabled: true, presets: PRESETS },
   growthbookOverrides: { "3676943315": true, "2461748452": true, "1916550538": false, "3834698282": true, "77": "x" } });
 const JIRA = { queries: [{ name: "q", jql: "x" }], template: "Do {{key}}", project: "AB" };
 
@@ -542,8 +554,8 @@ for (const kind of ["themes", "features", "cu", "models", "shortcuts", "flags", 
     ok(again.ok && again.entries.length === 0, kind + " in " + where + ": every key is absent afterwards", show(again.entries).slice(0, 200));
     ok(kind === "all" ? other.entries.length === 0 : other.entries.length > 0, kind + " in " + where + ": the other pages' values stay");
     const j = json(), cc = jsonc();
-    ok([where === ".jsonc" ? null : j, where === ".json" ? null : cc].every((x) => !x || (show(x.themes) === show(KEEP.themes) && show(x.unknownKey) === show(KEEP.unknownKey) && show(x.customModels.providers) === show(PROVIDERS))),
-      kind + " in " + where + ": own themes, providers and unknown keys stay");
+    ok([where === ".jsonc" ? null : j, where === ".json" ? null : cc].every((x) => !x || (show(x.themes) === show(KEEP.themes) && show(x.unknownKey) === show(KEEP.unknownKey) && show(x.customModels.providers) === show(PROVIDERS) && show(x.preferencePresets.presets) === show(PRESETS))),
+      kind + " in " + where + ": own themes, providers, instruction presets and unknown keys stay");
     if (where !== ".json") ok(["// my file\n", "/* keep */", "\n// end\n"].every((x) => text(jsoncPath).includes(x)), kind + " in " + where + ": the comments stay");
     if (where !== ".jsonc") ok((j.sessionStartGrants === undefined) === (kind === "features" || kind === "all"), kind + ": session approvals only by Community and all");
     const jira = JSON.parse(text(jiraPath)), dev = JSON.parse(text(devPath)), wide = kind === "features" || kind === "all";
@@ -558,11 +570,14 @@ section("[6] side effects and defaults");
   const { ran, r } = await run("all");
   const names = ran.map((x) => x[0]);
   ok(["themes", "models", "shortcuts", "shortcutKeys", "tray", "jira"].every((n) => names.includes(n)) && process.env.CDB_FILES_QUICK_OPEN === "0", "every feature is told", show(names));
+  const kitRan = ran.filter((x) => x[0].startsWith("kit:"));
+  ok(show(kitRan.map((x) => x[0]).sort()) === '["kit:auto-read","kit:chat-export","kit:prefs-presets"]' && kitRan.every(([n, j]) => ({ "kit:auto-read": j.autoReadAloud, "kit:chat-export": j.chatExport,
+    "kit:prefs-presets": j.preferencePresets && j.preferencePresets.enabled })[n] === undefined), "open pages hear of each chat feature once, with its key gone", show(kitRan.map((x) => x[0])));
   ok(names.filter((n) => n === "themes").length === 1 && names.filter((n) => n === "shortcutKeys").length === 1, "one theme reload, one shortcut reset");
   const at = (n) => (ran.find((x) => x[0] === n) || [0, { activeTheme: 1, customModels: { enabled: 1 }, customShortcuts: 1 }])[1];
   ok(at("themes").activeTheme === undefined && at("models").customModels.enabled === undefined && at("shortcuts").customShortcuts === undefined, "and reads the file without the keys then");
   const left = json();
-  ok(show(Object.keys(left).sort()) === show(["customModels", "themes", "unknownKey"]) && show(Object.keys(left.customModels)) === '["providers"]', "nothing of ours is left, no false and no empty object", show(left));
+  ok(show(Object.keys(left).sort()) === show(["customModels", "preferencePresets", "themes", "unknownKey"]) && show(Object.keys(left.customModels)) === '["providers"]' && show(Object.keys(left.preferencePresets)) === '["presets"]', "nothing of ours but the user's own texts is left, no false and no empty object", show(left));
   const s = byLabel(r);
   ok(s["Quick write version"].state === "restart" && s["Theme picker"].state === "done" && s["Flag 77"].state === "restart" && r.restart === true, "restart-bound values say so");
   // Restart only while the running app still uses the value.

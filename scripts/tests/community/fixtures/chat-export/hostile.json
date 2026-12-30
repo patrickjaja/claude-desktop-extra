@@ -1,0 +1,222 @@
+{
+ "uuid": "22222222-0000-4000-8000-000000000001",
+ "name": "../../<script>alert('t')</script>\"'&\n</title>",
+ "summary": "",
+ "model": "</p><script>window.__pwned=18</script>",
+ "created_at": "2026-03-04T10:01:00.000000Z",
+ "updated_at": "2026-03-04T10:59:00.000000Z",
+ "settings": {},
+ "is_starred": false,
+ "is_archived": false,
+ "is_temporary": false,
+ "platform": "CLAUDE_AI",
+ "current_leaf_message_uuid": "11111111-0000-4000-8000-000000000002",
+ "chat_messages": [
+  {
+   "uuid": "11111111-0000-4000-8000-000000000001",
+   "text": "",
+   "content": [
+    {
+     "type": "text",
+     "text": "<script>window.__pwned=1</script>\n\n<img src=x onerror=\"window.__pwned=1\">\n\n</style></title></pre></code><script>window.__pwned=2</script>\n\n[click](javascript:window.__pwned=3) [click2](JaVaScRiPt:alert(1)) [data](data:text/html,<script>1</script>) [vb](vbscript:x) [rel](//evil.example/x) [enc](javascript&colon;alert(1))\n\n<javascript:alert(1)> ![pic](data:image/svg+xml,<svg/onload=alert(1)>) ![remote](https://evil.example/pixel.gif)\n\n[q](https://example.org/\"onmouseover=\"window.__pwned=4) [q2](https://example.org/a'b \"t\\\" onclick='x\")\n\n`</code><script>window.__pwned=5</script>`\n\n```\"><script>window.__pwned=6</script>\n</code></pre><script>window.__pwned=7</script>\n```\n\n| a | b |\n|---|---|\n| <script>1</script> | \" onfocus=1 |\n\n> <iframe src=javascript:alert(1)></iframe>\n- <object data=x></object>\n# <meta http-equiv=refresh content=0>\n\n**<b onclick=1>bold</b>** <!-- <script> --> <a href=\"javascript:1\">raw</a>\n\n&#106;avascript: &lt;already&gt; \u0000‮",
+     "citations": [],
+     "start_timestamp": "2026-03-04T10:01:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:01:00.000000Z"
+    }
+   ],
+   "sender": "human",
+   "index": 0,
+   "created_at": "2026-03-04T10:01:00.000000Z",
+   "updated_at": "2026-03-04T10:01:00.000000Z",
+   "input_mode": "",
+   "truncated": false,
+   "attachments": [
+    {
+     "id": "a",
+     "file_name": "../../.ssh/\"><img src=x onerror=1>.txt",
+     "file_size": 3,
+     "file_type": "txt",
+     "extracted_content": "```\n````\n~~~\n</pre><script>window.__pwned=8</script>",
+     "created_at": "2026-03-04T10:01:00.000000Z"
+    }
+   ],
+   "files": [
+    {
+     "file_kind": "<script>",
+     "file_uuid": "f",
+     "file_name": "</li><script>window.__pwned=9</script>",
+     "size_bytes": 1
+    }
+   ],
+   "sync_sources": [],
+   "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+  },
+  {
+   "uuid": "11111111-0000-4000-8000-000000000002",
+   "text": "",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "</details><script>window.__pwned=10</script>",
+     "summaries": [],
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "tool_use",
+     "id": "t",
+     "name": "</summary><script>window.__pwned=11</script>",
+     "input": {
+      "x": "</pre><script>window.__pwned=12</script>"
+     },
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "t",
+     "name": "\"><svg onload=1>",
+     "content": [
+      {
+       "type": "text",
+       "text": "<script>window.__pwned=13</script>"
+      }
+     ],
+     "is_error": true,
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "tool_use",
+     "id": "call_1",
+     "name": "artifacts",
+     "input": {
+      "command": "create",
+      "id": "\"><script>",
+      "title": "</strong><script>window.__pwned=14</script>",
+      "type": "text/html",
+      "language": "\"><script>",
+      "content": "<script>window.__pwned=15</script>"
+     },
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "<script>window.__pwned=16</script>",
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "text",
+     "text": "ok",
+     "citations": [
+      {
+       "uuid": "c",
+       "url": "javascript:window.__pwned=17",
+       "title": "<script>cite</script>",
+       "start_index": 0,
+       "end_index": 3,
+       "origin_tool_name": "web_search",
+       "metadata": {},
+       "sources": [
+        {
+         "url": "javascript:window.__pwned=17",
+         "title": "<script>cite</script>"
+        }
+       ]
+      },
+      {
+       "uuid": "c",
+       "url": "https://example.org/\"><script>",
+       "title": "x\" onmouseover=\"1",
+       "start_index": 0,
+       "end_index": 3,
+       "origin_tool_name": "web_search",
+       "metadata": {},
+       "sources": [
+        {
+         "url": "https://example.org/\"><script>",
+         "title": "x\" onmouseover=\"1"
+        }
+       ]
+      }
+     ],
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "text",
+     "text": "![<img src=x onerror=window.__pwned=19>](https://evil.example/alt.png) ![**<svg onload=window.__pwned=20>**](data:x)\n\n[f](file:///etc/passwd) <file:///etc/hosts> [v](vbscript:x) [b](blob:https://evil.example/1) [e](&#106;avascript:alert(1)) [g](javascript&colon;alert(1)) [h](java&#x73;cript:alert(1))",
+     "citations": [
+      {
+       "uuid": "c",
+       "url": "file:///etc/shadow",
+       "title": "f",
+       "start_index": 0,
+       "end_index": 1,
+       "origin_tool_name": "web_search",
+       "metadata": {},
+       "sources": []
+      },
+      {
+       "uuid": "c",
+       "url": "vbscript:msgbox",
+       "title": "v",
+       "start_index": 0,
+       "end_index": 1,
+       "origin_tool_name": "web_search",
+       "metadata": {},
+       "sources": []
+      },
+      {
+       "uuid": "c",
+       "url": "blob:https://evil.example/2",
+       "title": "b",
+       "start_index": 0,
+       "end_index": 1,
+       "origin_tool_name": "web_search",
+       "metadata": {},
+       "sources": []
+      },
+      {
+       "uuid": "c",
+       "url": "&#106;avascript:x",
+       "title": "e",
+       "start_index": 0,
+       "end_index": 1,
+       "origin_tool_name": "web_search",
+       "metadata": {},
+       "sources": []
+      }
+     ],
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    },
+    {
+     "type": "tool_use",
+     "id": "cmd",
+     "name": "artifacts",
+     "input": {
+      "command": "<img src=x onerror=window.__pwned=21>",
+      "id": "z",
+      "title": "z"
+     },
+     "start_timestamp": "2026-03-04T10:02:00.000000Z",
+     "stop_timestamp": "2026-03-04T10:02:00.000000Z"
+    }
+   ],
+   "sender": "assistant",
+   "index": 1,
+   "created_at": "2026-03-04T10:02:00.000000Z",
+   "updated_at": "2026-03-04T10:02:00.000000Z",
+   "truncated": false,
+   "attachments": [],
+   "files": [],
+   "sync_sources": [],
+   "parent_message_uuid": "11111111-0000-4000-8000-000000000001",
+   "stop_reason": "end_turn"
+  }
+ ],
+ "offers_allowed": true,
+ "unavailable_actions": []
+}
