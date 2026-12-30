@@ -79,9 +79,11 @@ const POPOUT_HOOK =
 # Precondition: a helper `function H(e){e.on("page-title-updated",(e=>{
 # e.preventDefault()}))}` (groups: 0 = H, 1 = param, 2 = receiver, 3 = event
 # param, 4 = event receiver; 1 == 2 and 3 == 4), called with the main window
-# variable shortly after its construction (see CTOR_PATTERN).
+# variable shortly after its construction (see CTOR_PATTERN). Since
+# v20.10192.0 the minifier drops the parentheses around the arrow:
+# `function FMr(e){e.on("page-title-updated",e=>{e.preventDefault()})}`.
 const PREVENT_HELPER =
-  re2"""function ([\w$]+)\(([\w$]+)\)\{([\w$]+)\.on\(["`]page-title-updated["`],\(?([\w$]+)\)?=>\{?([\w$]+)\.preventDefault\(\)\}?\)\)\}"""
+  re2"""function ([\w$]+)\(([\w$]+)\)\{([\w$]+)\.on\(["`]page-title-updated["`],\(?([\w$]+)\)?=>\{?([\w$]+)\.preventDefault\(\)\}?\)?\)\}"""
 
 # Since v19.28495.1 the helper is reached through a title wrapper whose first
 # statement calls it on its first parameter:

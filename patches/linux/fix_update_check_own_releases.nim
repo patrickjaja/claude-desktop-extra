@@ -32,7 +32,10 @@
 # early when a self-hosted updates host is configured; the shapes A and B
 # rewrite are unchanged. v5.11492.0 sends the telemetry event after an apt
 # source probe, `PROBE().then((e=>Q("desktop_update_disabled",{...,apt_source:e})))`;
-# C's anchor accepts both forms.
+# C's anchor accepts both forms. v20.10192.0's minifier drops the parentheses
+# around single arrows (`.catch(()=>null)`, `.then(e=>Q(...))`) and writes the
+# fetcher's record separator as a template literal with two real newlines
+# instead of `\n\n`; A, the wrapper and C accept both spellings.
 #
 # where `a` is require("electron"). So the button shows whenever Anthropic's
 # apt has a newer claude-desktop than app.getVersion(). Our users update from
@@ -120,7 +123,7 @@ proc apply*(input: string): string =
     """async function ([\w$]+)\(\)\{let ([\w$]+)=process\.arch===["`]arm64["`]\?["`]arm64["`]:""" &
       """["`]amd64["`],([\w$]+)=await ([\w$]+)\.net\.fetch\(`\$\{([\w$]+)\}/dists/stable/main/""" &
       """binary-\$\{([\w$]+)\}/Packages`\);if\(!([\w$]+)\.ok\)return null;let ([\w$]+)=null;""" &
-      """for\(let [\w$]+ of\(await ([\w$]+)\.text\(\)\)\.split\(`\\n\\n`\)\)\{if\(!/\^Package: """ &
+      """for\(let [\w$]+ of\(await ([\w$]+)\.text\(\)\)\.split\(`(?:\\n\\n|\n\n)`\)\)\{if\(!/\^Package: """ &
       """claude-desktop\$/m\.test\([\w$]+\)\)continue;let [\w$]+=[\w$]+\.default\.valid\(""" &
       """/\^Version: \(\\S\+\)\$/m\.exec\([\w$]+\)\?\.\[1\]\);[\w$]+!==null&&\([\w$]+===null""" &
       """\|\|[\w$]+\.default\.gt\([\w$]+,[\w$]+\)\)&&\([\w$]+=[\w$]+\)\}return ([\w$]+)\}"""
@@ -175,7 +178,7 @@ proc apply*(input: string): string =
   # upstream's 5 s timeout wrapper around the fetcher
   let wrapRe = re2(
     """function ([\w$]+)\(\)\{return [\w$]+\(""" & rxEscape(fetchFn) &
-      """\(\)\.catch\(\(\(\)=>null\)\),5e3,null\)\}"""
+      """\(\)\.catch\(\(?\(\)=>null\)?\),5e3,null\)\}"""
   )
   let wraps = allMatches(result, wrapRe)
   if wraps.len != 1:
@@ -278,7 +281,7 @@ proc apply*(input: string): string =
   let initPrefix =
     """[\w$]+\.info\(["`]\[updater\] Linux: in-app updater off \(updates via apt\)["`]\),""" &
     """(?:[\w$]+\(["`]desktop_update_disabled["`],\{reason:["`]managed_by_package_manager["`]\}\)|""" &
-    """[\w$]+\(\)\.then\(\(\(?[\w$]+\)?=>[\w$]+\(["`]desktop_update_disabled["`],\{reason:["`]managed_by_package_manager["`],apt_source:[\w$]+\}\)\)\)),"""
+    """[\w$]+\(\)\.then\(\(?\(?[\w$]+\)?=>[\w$]+\(["`]desktop_update_disabled["`],\{reason:["`]managed_by_package_manager["`],apt_source:[\w$]+\}\)\)?\)),"""
   # The init ends in a comma list of argument-less calls after the telemetry
   # call: `...,POLL(),TICK()}` in v3.6556.2, `...,TICK(),await WAIT(),POLL()}`
   # since v4.16336.0. The list is captured whole (group 0 = prefix, 1 = list)
