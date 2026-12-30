@@ -43,3 +43,7 @@ The settings SPA (`ion-dist.asar`), remote claude.ai code, computed property nam
 
 - A new consumer or string: read the new code path and patch it (prefer the definition), or add a reviewed entry.
 - A stale anchor or shape: re-fit it like a patch anchor.
+
+## Related gate: libraries the native module opens at run time
+
+`scripts/check-native-dlopen-names.sh <claude-native-binding.node>` also runs in `scripts/build-patched-tarball.sh`. It needs no patched tree and no baseline file: the pinned names are in the script (`PINNED`, and `IGNORED` for text that only looks like a name). A new or a gone name fails the build, and the message says what to decide. An entry in either list needs `@patrickjaja` in the commit.

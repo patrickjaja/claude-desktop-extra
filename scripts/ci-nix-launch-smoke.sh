@@ -20,14 +20,24 @@
 #
 # Before the launch it checks the four Computer Use / Quick write bridges in
 # resources/: each must answer --version (the app's own check before it selects
-# one; without it KDE and GNOME silently lose their
-# Computer Use bridge and Quick write), and every library name a dynamic bridge carries must exist in its
-# RPATH. The second part covers libraries it only dlopens, which --version and
-# ldd do not see.
+# one; without it KDE and GNOME silently lose their Computer Use bridge and
+# Quick write). --version and ldd do not see libraries a binary only dlopens, so
+# the names are listed with check-native-dlopen-names.sh (next to this script)
+# and looked up as exact file names in the binary's RPATH, as the loader does.
+# A bridge's helper libraries try several names in turn (libfoo.so.0, then
+# libfoo.so), so one existing name per library is enough.
+#
+# The same holds for Anthropic's native module (claude-native-binding.node),
+# which dlopens libraries such as libpulse-simple for Quick write's microphone.
+# There every listed name must exist in its RPATH, except that a name in
+# APP_LOADED_LIBS may instead be proven mapped in the running app's main process
+# after the launch.
 #
 # Usage: scripts/ci-nix-launch-smoke.sh <nix out path>
-#   needs xvfb-run and setsid on PATH (CI takes xvfb-run from the flake's
-#   locked nixpkgs). NIX_SMOKE_TIMEOUT_SECONDS overrides the 150 s limit.
+#   needs on PATH: xvfb-run (CI takes it from the flake's locked nixpkgs),
+#   setsid, readelf, GNU grep, sed, and coreutils (cat, chmod, cut, dirname,
+#   env, head, mkdir, mktemp, readlink, rm, sleep, sort, tail, tr).
+#   NIX_SMOKE_TIMEOUT_SECONDS overrides the 150 s limit.
 #
 # Everything the app writes goes under one mktemp root (HOME, XDG dirs, TMPDIR);
 # only Xvfb's own /tmp/.X11-unix socket and lock file live outside it. Host
@@ -47,7 +57,7 @@ if [ -z "$OUT" ] || [ ! -x "$OUT/bin/claude-desktop" ]; then
     echo "::error::ci-nix-launch-smoke: usage: $0 <nix out path with bin/claude-desktop>"
     exit 2
 fi
-for tool in xvfb-run setsid; do
+for tool in xvfb-run setsid readelf grep sed cat chmod cut dirname env head mkdir mktemp readlink rm sleep sort tail tr; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "::error::ci-nix-launch-smoke: $tool not found on PATH"
         exit 2
@@ -57,8 +67,29 @@ case "$TIMEOUT_SECONDS" in
     ''|*[!0-9]*) echo "::error::ci-nix-launch-smoke: NIX_SMOKE_TIMEOUT_SECONDS='$TIMEOUT_SECONDS' is not a number"; exit 2 ;;
 esac
 
+NAMES_GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-native-dlopen-names.sh"
+
+# The RPATH directories of $1, one per line. Fails when there is none.
+rpath_of() {
+    local dynamic rpath
+    dynamic="$(LC_ALL=C readelf -d "$1")" || return 1
+    rpath="$(printf '%s\n' "$dynamic" | sed -nE 's/.*\((RPATH|RUNPATH)\).*\[(.*)\]$/\2/p')"
+    [ -n "$rpath" ] || return 1
+    printf '%s\n' "$rpath" | tr ':' '\n'
+}
+# The file the loader would open for name $2 in the directories $1: the exact
+# name, so that another version of the library does not count.
+in_rpath() {
+    local dir
+    while IFS= read -r dir; do
+        if [ -e "$dir/$2" ]; then echo "$dir/$2"; return 0; fi
+    done <<<"$1"
+    return 1
+}
+
 check_bridge() {
-    local bin="$OUT/lib/claude-desktop/resources/$1" out rpath lib dir found
+    local bin="$OUT/lib/claude-desktop/resources/$1" out rpath names name lib ok=1
+    local -A tried=() hit=()
     if ! out="$("$bin" --version 2>&1)"; then
         echo "::error::Nix output: $1 does not start: $out"
         return 1
@@ -67,26 +98,36 @@ check_bridge() {
     # No interpreter = static (x11-bridge, wlroots-bridge): nothing to resolve.
     # The kernel would refuse a non-ELF file above, so the name search is enough.
     grep -aqF 'ld-linux' "$bin" || return 0
-    # The RPATH is one NUL-terminated string of store lib dirs in the file.
-    rpath="$(grep -aoE '/nix/store/[^[:space:][:cntrl:]]+/lib(:/nix/store/[^[:space:][:cntrl:]]+/lib)+' "$bin" | head -n 1)" || true
-    if [ -z "$rpath" ]; then
-        echo "::error::Nix output: $1 has no store RPATH"
+    if ! rpath="$(rpath_of "$bin")"; then
+        echo "::error::Nix output: $1 has no readable RPATH"
         return 1
     fi
-    # Non-greedy: the names sit back to back in the file without a separator.
-    for lib in $(LC_ALL=C grep -aoP 'lib[A-Za-z0-9_+.-]+?\.so' "$bin" | sort -u); do
-        found=""
-        while IFS= read -r dir; do
-            for f in "$dir/$lib" "$dir/$lib".*; do
-                if [ -e "$f" ]; then found="$f"; break 2; fi
-            done
-        done < <(printf '%s\n' "$rpath" | tr ':' '\n')
-        if [ -z "$found" ]; then
-            echo "::error::Nix output: $1 names $lib, which is not in its RPATH (packaging/nix/package.nix, postFixup)"
-            return 1
+    if ! names="$(bash "$NAMES_GATE" --list "$bin")"; then
+        echo "::error::Nix output: $NAMES_GATE --list failed, so the library names of $1 are unknown"
+        return 1
+    fi
+    # Empty is a real answer here: every library the bridge names is linked
+    # (DT_NEEDED), which --version has just loaded.
+    if [ -z "$names" ]; then
+        echo "    opens no library at run time"
+        return 0
+    fi
+    for name in $names; do
+        lib="${name%.so*}"
+        tried[$lib]+=" $name"
+        if [ -z "${hit[$lib]:-}" ]; then
+            hit[$lib]="$(in_rpath "$rpath" "$name")" || hit[$lib]=""
         fi
-        echo "    $lib -> $found"
     done
+    for lib in $(printf '%s\n' "${!tried[@]}" | sort); do
+        if [ -n "${hit[$lib]}" ]; then
+            echo "    $lib (${tried[$lib]# }) -> ${hit[$lib]}"
+        else
+            echo "::error::Nix output: $1 opens $lib, but none of these is in its RPATH:${tried[$lib]} (packaging/nix/package.nix, postFixup)"
+            ok=0
+        fi
+    done
+    [ "$ok" = 1 ]
 }
 echo "Nix bridges: $OUT"
 bridges_ok=1
@@ -94,7 +135,57 @@ for bridge in x11-bridge wlroots-bridge kwin-portal-bridge gnome-portal-bridge; 
     check_bridge "$bridge" || bridges_ok=0
 done
 [ "$bridges_ok" = 1 ] || exit 1
-echo "[PASS] Nix bridges: all four start, every library they name is in the RPATH"
+echo "[PASS] Nix bridges: all four start, every library they open is in the RPATH"
+
+# Names that need no RPATH entry because the app's main process has them mapped.
+# What is proven, on every run, is that the name is mapped there after the
+# launch. It holds for libgdk-3.so.0 because the Electron binary links
+# libgtk-3.so.0, so every app process maps GDK. Entries are exact sonames: one
+# without a version would match any version, so it is refused.
+APP_LOADED_LIBS="libgdk-3.so.0"
+PROVE_LOADED=""
+for lib in $APP_LOADED_LIBS; do
+    if [[ ! "$lib" =~ \.so(\.[0-9]+)+$ ]]; then
+        echo "::error::ci-nix-launch-smoke: APP_LOADED_LIBS entry '$lib' has no version suffix"
+        exit 2
+    fi
+done
+
+check_binding() {
+    local node="$OUT/lib/claude-desktop/resources/app.asar.unpacked/node_modules/@ant/claude-native/claude-native-binding.node"
+    local rpath names lib found ok=1
+    if [ ! -f "$node" ]; then
+        echo "::error::Nix output: claude-native-binding.node is missing"
+        return 1
+    fi
+    if ! rpath="$(rpath_of "$node")"; then
+        echo "::error::Nix output: claude-native-binding.node has no readable RPATH"
+        return 1
+    fi
+    if ! names="$(bash "$NAMES_GATE" --list "$node")"; then
+        echo "::error::Nix output: $NAMES_GATE --list failed, so the library names of claude-native-binding.node are unknown"
+        return 1
+    fi
+    if [ -z "$names" ]; then
+        echo "::error::Nix output: $NAMES_GATE --list printed no library name for claude-native-binding.node, so nothing was checked"
+        return 1
+    fi
+    for lib in $names; do
+        found="$(in_rpath "$rpath" "$lib")" || found=""
+        if [ -n "$found" ]; then
+            echo "    $lib -> $found"
+        elif [[ " $APP_LOADED_LIBS " == *" $lib "* ]]; then
+            echo "    $lib -> not in the RPATH, must be mapped in the app (checked after the launch)"
+            PROVE_LOADED="$PROVE_LOADED $lib"
+        else
+            echo "::error::Nix output: claude-native-binding.node names $lib, which is not in its RPATH (packaging/nix/package.nix, postFixup)"
+            ok=0
+        fi
+    done
+    [ "$ok" = 1 ]
+}
+echo "Nix audio module (claude-native-binding.node):"
+check_binding || exit 1
 
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cdb-nix-smoke.XXXXXX")"
 APP_PID=""
@@ -193,6 +284,50 @@ while :; do
     sleep 1
     elapsed=$((elapsed + 1))
 done
+
+# The app's main process: in our process group, running the packaged binary,
+# without --type= (Chromium's helpers) and not forked by such a process.
+app_main_pid() {
+    local exe d pid stat cmd ppid pgrp
+    exe="$(readlink -f "$OUT/lib/claude-desktop/claude")"
+    for d in /proc/[0-9]*; do
+        pid="${d#/proc/}"
+        [ "$(readlink "$d/exe" 2>/dev/null)" = "$exe" ] || continue
+        stat="$(cat "$d/stat" 2>/dev/null)" || continue
+        read -r _ ppid pgrp _ <<<"${stat##*) }"
+        [ "$pgrp" = "$APP_PGID" ] || continue
+        cmd="$(tr '\0' ' ' <"$d/cmdline" 2>/dev/null)" || continue
+        case "$cmd" in *--type=*) continue ;; esac
+        [ "$(readlink "/proc/$ppid/exe" 2>/dev/null)" != "$exe" ] || continue
+        echo "$pid"
+        return 0
+    done
+    return 1
+}
+# The path of the first file mapped in process $1 whose name is soname $2,
+# with or without further numeric parts. Compared as fixed strings.
+mapped_file() {
+    local path base rest
+    while read -r _ _ _ _ _ path; do
+        base="${path##*/}"
+        rest="${base#"$2"}"
+        [ "$rest" != "$base" ] || continue
+        if [[ "$rest" =~ ^(\.[0-9]+)*$ ]]; then
+            echo "$path"
+            return 0
+        fi
+    done <"/proc/$1/maps"
+    return 1
+}
+if [ -n "$PROVE_LOADED" ]; then
+    main_pid="$(app_main_pid)" || fail "Nix output: the app's main process was not found, so it is unproven that it has mapped:$PROVE_LOADED"
+    for lib in $PROVE_LOADED; do
+        mapped="$(mapped_file "$main_pid" "$lib")" \
+            || fail "Nix output: claude-native-binding.node names $lib, which is neither in its RPATH nor mapped in the app's main process (packaging/nix/package.nix, postFixup)"
+        echo "    $lib mapped in main process $main_pid: $mapped"
+    done
+fi
+echo "[PASS] Nix audio module: every library it opens at run time is in its RPATH or mapped by the app"
 
 grep -aE "$PASS_RE" "$MAIN_LOG" | head -n 1 | cut -c1-300 || true
 finish="$(grep -aoE 'window_did_finish_load_ms: [0-9a-z]+' "$MAIN_LOG" | head -n 1 || true)"

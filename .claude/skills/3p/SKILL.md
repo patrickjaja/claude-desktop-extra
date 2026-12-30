@@ -37,7 +37,7 @@ Schema is documented in memory `project_enterprise_json_schema` - the load-beari
 
 | Effect | Why | Our stance |
 |---|---|---|
-| **userData -> `~/.config/Claude-3p/`** | Upstream `setPath("userData", base+"-3p")` at bootstrap, guarded by `!process.env.CLAUDE_USER_DATA_DIR`. Logs `[custom-3p] ...`. | **Intended** - isolates 1p login from 3p. Keep it. (To collapse: export `CLAUDE_USER_DATA_DIR` in the launcher - it short-circuits the suffix. Not done by default.) |
+| **userData -> `~/.config/Claude-3p/`** | Upstream `setPath("userData", base+"-3p")` at bootstrap, guarded by `!process.env.CLAUDE_USER_DATA_DIR`. Logs `[custom-3p] ...`. | **Intended** - isolates 1p login from 3p. Keep it. `CLAUDE_USER_DATA_DIR` cannot collapse the two: a packaged build deletes it before it picks its data folder (`index.pre.js`, `isPackaged`, v20.3155.2; the exception is upstream's signed test token `CLAUDE_CDP_AUTH`) and logs `[user-data-dir] CLAUDE_USER_DATA_DIR is set and signed builds ignore it`. |
 | **Surfaces via `desktopHome`** (v19.9903.1) | Unset = `"standard"` in 3p: Chat (with file analysis) + Cowork + Code all shown (`surfaceGrantsWhenUnset`, `surfaceGrants` in `managedConfigSchemas.js`). `"simple"` = Chat with file analysis, no Cowork; `"no-vm"` = Chat without file analysis, no Cowork; `"off"` = Code only. `chatTabEnabled` / `coworkTabEnabled` / `chatAdvancedFileAnalysisEnabled` are deprecated for `desktopHome` and stop being accepted on 2026-12-17. | **Intended**, config-only. To hide Chat/Cowork set `desktopHome`; `isClaudeCodeForDesktopEnabled:false` hides Code. |
 | **3P setup SPA** at `app://localhost/setup-desktop-3p` | The ion-dist config UI. | `fix_ion_dist_linux` + `fix_marketplace_linux`. Config-key schema in `baseline/ION.md`. |
 

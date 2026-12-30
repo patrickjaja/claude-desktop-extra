@@ -11,6 +11,7 @@
 `depends` is grounded in `objdump -p | grep NEEDED` of every ELF the package ships (the bundled Electron's main binary, `chrome_crashpad_handler`, the bundled virtiofsd, node-pty's `pty.node`) plus the official `.deb`'s control Depends. `scripts/check-arch-depends.sh <package>` enforces the linked part in CI and locally: the package that owns each linked library must be named in `depends` itself, not only reachable through another package.
 
 - `libcap-ng` and `libseccomp`: linked by the bundled virtiofsd the official `.deb` ships at `resources/virtiofsd` (the package ships it at the same upstream position).
+- `libpulse`: Anthropic's audio module opens `libpulse-simple.so.0` and `libpulse.so.0` at run time (Quick write dictation). They are not in NEEDED and upstream declares no package for them.
 - `libsecret`: dlopened by Chromium's os_crypt for keyring credential storage. It is not in NEEDED but it is required; upstream declares `libsecret-1-0`.
 - `libnotify`, `libdrm`, `xdg-utils`, `xdg-desktop-portal`: mirror upstream Depends.
 - `systemd-libs` (libudev), `libgcc` (libgcc_s, linked by Electron, virtiofsd and two Computer Use bridges) and `libstdc++` (for `pty.node`) are linked but missing from most third-party Electron PKGBUILDs.
@@ -20,6 +21,8 @@
 Cowork's VM dependencies (QEMU, UEFI firmware, virtiofsd) mirror the official `.deb`'s Recommends. They stay optdepends, close to upstream, so that Chat/Code-only installs do not pull in about 400 MB of QEMU.
 
 The firmware package is arch-specific: `edk2-ovmf` on x86_64, `edk2-aarch64` on aarch64. `qemu-system-x86` and `qemu-system-aarch64` ship the matching emulator. `qemu-base` has no emulator binary and is x86_64-only. `/dev/kvm` access still needs the user in the `kvm` group.
+
+`pipewire-pulse` (`pulseaudio` works too) is the sound service Quick write dictation records through; `libpulse` in `depends` is only the client library.
 
 ## Layout
 

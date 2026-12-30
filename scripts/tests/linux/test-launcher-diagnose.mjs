@@ -28,7 +28,7 @@
 // Exit codes follow the repo convention: 0 = PASS, 3 = SKIP, other = FAIL.
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync, chmodSync,
-         existsSync, readdirSync, lstatSync, readlinkSync, symlinkSync } from "node:fs";
+         existsSync, readdirSync, lstatSync, readlinkSync, symlinkSync, realpathSync, utimesSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -1428,9 +1428,15 @@ console.log("QW: Quick write section (issue #394)");
 safe("QW", () => {
   const root = join(scratch, "qw");
   const FNS = ["_bridge_json_field", "_cu_bridge_env", "_cu_bridge_path", "_diag_elf_foreign", "_diag_bridge_runs",
-    "_diag_app_is_wayland", "_diag_qw_strings", "_diag_setting", "_diag_gnome_version", "_diag_qw_compositor", "_diag_qw_hold_keys", "_diag_qw_own_keys", "_diag_quick_write"];
+    "_diag_app_is_wayland", "_diag_qw_strings", "_diag_setting", "_diag_gnome_version", "_diag_qw_compositor", "_diag_qw_hold_keys", "_diag_qw_own_keys", "_canonical_electron_bin", "_diag_which_in", "_diag_qw_mic_in", "_diag_qw_mic_library", "_diag_qw_dictating", "_diag_qw_pulse_files", "_diag_qw_pulse_conf", "_diag_qw_pulse_autospawn", "_diag_qw_mic", "_diag_quick_write"];
+  const micDir = join(root, "miclib");
+  mkdirSync(micDir, { recursive: true });
+  writeFileSync(join(micDir, "libpulse-simple.so.0"), "lib");
   const hello = launcherSrc.match(/^_diag_qw_hello\(\) \(\n[\s\S]*?\n\)\n/m)[0];
   const home = join(root, "home");
+  // No daemon started on demand, whatever the host has installed.
+  mkdirSync(join(home, ".config", "pulse"), { recursive: true });
+  writeFileSync(join(home, ".config", "pulse", "client.conf"), "autospawn = no\n");
   // A fake bridge: --version answers, `quick-write` runs `body`.
   let n = 0;
   const tree = (bridges) => {
@@ -1444,18 +1450,25 @@ safe("QW", () => {
   const caps = (extra = {}) => JSON.stringify({ ev: "ready", proto: 1, desktop: "sway", caps: {
     clipboard: true, hud: "managed", keys: "modifier", window: true, notes: [], setup: [], ...extra } });
   const say = (line) => `printf '%s\\n' '${line}'\nexec cat >/dev/null`;
+  // The two lines of --diagnose itself: the section, then its microphone line.
+  const call = /^ {4}_diag_quick_write .*\n {4}_diag_qw_mic .*\n/m.exec(launcherSrc)?.[0];
+  check("qw: the report calls the section, then the microphone line", !!call, true);
   const run = (electron, env, sway = launcherSrc.match(/^_diag_qw_sway=.*$/m)[0], niri = launcherSrc.match(/^_diag_qw_niri=.*$/m)[0]) => {
-    const prelude = ["set -euo pipefail", sway, niri, ...FNS.map(fn), hello].join("\n");
-    const r = spawnSync(BASH, ["-c", `${prelude}\nELECTRON_BIN='${electron}'; DESKTOP_ID=com.anthropic.Claude; _diag_problems=()\n_diag_quick_write "$UD"; printf 'P=%s\\n' "\${_diag_problems[@]:-}"`],
+    const mic = [`_diag_qw_store=/nix/store; _diag_qw_tool_dirs=/nonexistent; _diag_qw_pulse_etc=/nonexistent; _diag_qw_system_sockets=/nonexistent/native; _diag_qw_lib_dirs='${env.MICDIRS ?? micDir}'`];
+    const prelude = ["set -euo pipefail", sway, niri, ...mic, ...FNS.map(fn), hello].join("\n");
+    const r = spawnSync(BASH, ["-c", `${prelude}\nELECTRON_BIN='${electron}'; DESKTOP_ID=com.anthropic.Claude; _diag_problems=(); _cu_log="$UD/logs/main.log"\n${call}printf 'P=%s\\n' "\${_diag_problems[@]:-}"`],
       { env: { PATH: `${coreBin}:/usr/bin:/bin`, HOME: home, UD: join(root, "no-settings"), ...env }, encoding: "utf8", timeout: 30000 });
     if (process.env.QW_SHOW) console.log((r.stdout || "") + (r.stderr || ""));
-    return { out: r.stdout || "", status: r.status };
+    // The microphone line ends the section: kept apart, the older checks read the section itself.
+    const out = r.stdout || "", line = /^Quick write microphone = .*\n/m;
+    return { out: out.replace(line, ""), mic: line.exec(out)?.[0] ?? "", status: r.status };
   };
   const SWAY = { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "sway", SWAYSOCK: "/x" };
   const wl = (body) => tree({ "wlroots-bridge": body });
 
   let r = run(tree({}), { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" });
   check("qw x11: one line, upstream's own", /upstream's own Quick write is used/.test(r.out) && r.out.split("\n").filter(Boolean).length === 3, true);
+  check("qw x11: the microphone line too", r.mic !== "", true);
   r = run(wl(say(caps({ notes: ["The bar is hidden above fullscreen apps.", 'A "quoted" limit.'], setup: [{ id: "g", text: "Set keyboard grouping.", command: "swaymsg x", run: false, for: ["keys"] }] }))), SWAY);
   check("qw ready: available, keys, step text, notes", /desktop = sway, served by wlroots-bridge\n[\s\S]*\navailable\nhold keys \(caps.keys\) = modifier\nopen setup steps \(commands: Settings -> Desktop app -> Quick write, behind the "Extra" mark\):\n  - Set keyboard grouping\.\nlimits on this desktop:\n  - The bar is hidden above fullscreen apps\.\n  - A "quoted" limit\.\nP=\n/.test(r.out), true);
   check("qw ready: the command is not printed", r.out.includes("swaymsg x"), false);
@@ -1501,6 +1514,29 @@ safe("QW", () => {
   }
   r = run(tree({}), { ...KDE, KV: "6.7.2", CDB_QUICK_WRITE_WAYLAND: "0" });
   check("qw switched off: what is left is Anthropic's, a missing bridge is no problem then", /provider = Anthropic\n[\s\S]*switched off by CDB_QUICK_WRITE_WAYLAND=0: this package adds no Quick write here[\s\S]*\nP=\n$/.test(r.out), true);
+  // The microphone's problem entries follow "Dictate anywhere" of the profile the
+  // report reads, whatever the session or who provides Quick write.
+  {
+    const rt = join(root, "micrun"); mkdirSync(rt, { recursive: true });
+    // ldconfig of the host may know the library: ours does not.
+    const noLd = join(root, "noldc"); writeExe(join(noLd, "ldconfig"), "#!/bin/sh\necho ' nothing (libc6) => /none'\n");
+    const ud = (name, on) => { const d = join(root, name); mkdirSync(d, { recursive: true }); writeFileSync(join(d, "claude_desktop_config.json"), JSON.stringify({ preferences: { sableOtterEnabled: on } }, null, 2)); return d; };
+    const off = { MICDIRS: rt, XDG_RUNTIME_DIR: rt, UD: ud("ud-off", false), PATH: `${noLd}:${coreBin}:/usr/bin:/bin` };
+    const on = { ...off, UD: ud("ud-on", true) };
+    const seen = (x) => [/NOT FOUND[^\n]*NOT FOUND/.test(x.mic), (x.out.match(/microphone is unavailable/g) || []).length, x.mic.includes("(no problem listed: Quick write is not turned on in this profile)")].join();
+    for (const [label, el, env, pre] of [
+      ["sway, ours serves", wl(say(caps())), SWAY],
+      ["X11", tree({}), { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" }],
+      ["Anthropic's version (KDE 6.5)", kt, { ...KDE, KV: "6.5.0" }],
+      ["niri, ours serves", wl(say(caps())), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }],
+      ["no version at all (niri with its switch off)", wl(say(caps())), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, "_diag_qw_niri="],
+      ["switched off by the environment", wl(say(caps())), { ...SWAY, CDB_QUICK_WRITE_WAYLAND: "0" }],
+    ]) {
+      const path = env.PATH ? { PATH: `${noLd}:${env.PATH}` } : {};
+      check(`qw mic ${label}, Quick write on: both are problems`, seen(run(el, { ...env, ...on, ...path }, undefined, pre)), "true,2,false");
+      check(`qw mic ${label}, Quick write off: the line only, and why`, seen(run(el, { ...env, ...off, ...path }, undefined, pre)), "true,0,true");
+    }
+  }
   // niri with its switch off: refused by name, before any bridge is started.
   rmSync(argsFile, { force: true });
   r = run(wl(`echo "$*" >'${argsFile}'\n${say(caps())}`), { XDG_SESSION_TYPE: "wayland", XDG_CURRENT_DESKTOP: "niri", NIRI_SOCKET: "/x" }, undefined, "_diag_qw_niri=");
@@ -1941,7 +1977,7 @@ safe("D18", () => {
   const nixCore = join(root, "nixcore");
   writeExe(join(nixCore, "readlink"), "#!/bin/sh\necho /nix/store/x-claude/lib/claude-desktop/claude\n");
   check("Nix store: not checked, with the reason", libs(join(root, "bad"), { PATH: `${nixCore}:${coreBin}` }),
-    "shared libraries = not checked (Nix package: the store paths fix them)\nP=");
+    "shared libraries = linked libraries not checked (Nix package: the store paths fix them)\nP=");
 
   // glibc's ldd reports a library that is too old on stderr and exits 0.
   const stderrLdd = (dir, app) => writeExe(join(root, dir, "ldd"),
@@ -1970,7 +2006,8 @@ safe("D18", () => {
     writeFileSync(copyPath, launcherSrc.replace(LIT, `_diag_shared_libs ${lddDir}\n`)
       .replace("pacman -Q claude-desktop-extra", "false").replace("pacman -Q claude-desktop-bin", "false")
       .replaceAll("dpkg-query -W", "false").replaceAll("_diag_has_rpmdb &&", "false &&")
-      .replace(PDB, `_diag_portage_pkg ${db} `));
+      .replace(PDB, `_diag_portage_pkg ${db} `)
+      .replace("_diag_qw_system_sockets=/run/", `_diag_qw_system_sockets=${root}/no-run/`).replace(":/var/run/pulse/native", ""));
     return spawnSync(BASH, [copyPath, "--diagnose"], {
       env: { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_ELECTRON: electron, XDG_RUNTIME_DIR: join(root, "run"),
              XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-9", XDG_CURRENT_DESKTOP: "sway" },
@@ -1980,8 +2017,28 @@ safe("D18", () => {
   let r = full(join(root, "bad"));
   let probs = (r.stdout || "").split("--- Problems found ---")[1] || "";
   check("full report: exit status", r.status, 0);
+  check("full report: the microphone line ends the Quick write section", /^--- Quick write ---\n(?:[^\n]+\n)*Quick write microphone = [^\n]+\n\n--- Local Cowork VM/m.test(r.stdout || ""), true);
   check("full report: both sentences under Problems found", probs.includes(`- ${APP_PROBLEM}\n`) && probs.includes(`- ${NODE_PROBLEM}\n`), true);
   check("full report: no package database -> the fallback line", /^package = \(no system package: AppImage\/Nix\/manual\)$/m.test(r.stdout || ""), true);
+  // "Dictate anywhere" is read from the userData dir the report reads: the -3p one when its main.log is newer.
+  const profile = (suffix, on, age) => {
+    const d = join(home, ".config", `Claude${suffix}`);
+    mkdirSync(join(d, "logs"), { recursive: true });
+    writeFileSync(join(d, "claude_desktop_config.json"), JSON.stringify({ preferences: { sableOtterEnabled: on } }));
+    const log = join(d, "logs", "main.log");
+    writeFileSync(log, "x\n");
+    const t = new Date(Date.now() - age);
+    utimesSync(log, t, t);
+  };
+  mkdirSync(join(home, ".config", "pulse"), { recursive: true });
+  writeFileSync(join(home, ".config", "pulse", "client.conf"), "autospawn = no\n");
+  for (const [label, threeP, want] of [["on in the -3p profile only", true, true], ["on in the other profile only", false, false]]) {
+    profile("", !threeP, 3600000);
+    profile("-3p", threeP, 0);
+    const out = full(join(root, "clean")).stdout || "";
+    check(`full report, 3P, Quick write ${label}: a microphone problem`, /^- Quick write: no PulseAudio sound service/m.test(out), want);
+  }
+  rmSync(join(home, ".config"), { recursive: true, force: true });
   mkdirSync(join(db, "app-misc", "claude-desktop-extra-20.3155.2"), { recursive: true });
   r = full(join(root, "clean"));
   probs = (r.stdout || "").split("--- Problems found ---")[1] || "";
@@ -2012,6 +2069,391 @@ safe("D19", () => {
   check("both: systemd-inhibit, as the app", inh(both).startsWith(`[ok]   systemd-inhibit = ${both}/systemd-inhibit`), true);
   check("neither: one problem that names both", inh(join(scratch, "d19", "none")).endsWith(
     'P=systemd-inhibit missing: "Keep computer awake" does nothing on this session (needs systemd-inhibit or elogind-inhibit)'), true);
+});
+
+// ---------------------------------------------------------------- D20
+// Quick write's microphone (issue #416): the PulseAudio client library the audio
+// module opens at run time, and the sound service's socket.
+console.log("D20: the Quick write microphone line");
+safe("D20", () => {
+  mkdirSync(join(scratch, "d20"), { recursive: true });
+  const root = realpathSync(join(scratch, "d20"));
+  const SO = "libpulse-simple.so.0";
+  const store = join(root, "store"), none = join(root, "none");
+  const put = (path, body = "lib") => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, body); return path; };
+  const grepBin = join(root, "grepbin");
+  const grep = (spawnSync("sh", ["-c", "command -v grep"], { encoding: "utf8" }).stdout || "").trim();
+  writeExe(join(grepBin, "grep"), `#!/bin/sh\nexec ${grep} "$@"\n`);
+  const appTree = (dir, module) => {
+    writeExe(join(dir, "claude"), "#!/bin/sh\n");
+    if (module !== null) put(join(dir, NODE_REL), module);
+    return join(dir, "claude");
+  };
+  const fhs = appTree(join(root, "fhs"), "module");
+  const FNS = ["_canonical_electron_bin", "_diag_which_in", "_diag_elf_foreign", "_diag_qw_mic_in", "_diag_qw_mic_library", "_diag_setting", "_diag_qw_dictating", "_diag_qw_pulse_files", "_diag_qw_pulse_conf", "_diag_qw_pulse_autospawn", "_diag_qw_mic"];
+  const sys = join(root, "sys-pulse", "native");
+  const etc = join(root, "etc-pulse");
+  const udOn = dirname(put(join(root, "ud-on", "claude_desktop_config.json"), '{"preferences":{"sableOtterEnabled":true}}'));
+  const udOff = join(root, "ud-none");
+  const quote = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+  const snippet = ({ bin = fhs, ud = udOn, tools = answers, libs = none, env = {}, path = `${grepBin}:${coreBin}`,
+    etcDir = etc, system = sys }) => `(
+export ${Object.entries({ PATH: path, HOME: join(root, "home"), ...env }).map(([k, v]) => `${k}=${quote(v)}`).join(" ")}
+_diag_qw_store='${store}'; _diag_qw_tool_dirs='${tools}'; _diag_qw_lib_dirs='${libs}'; _diag_qw_pulse_etc='${etcDir}'; _diag_qw_system_sockets='${none}/native:${system}'
+APP_ID=claude; ELECTRON_BIN='${bin}'; _diag_problems=(); _diag_qw_mic '${ud}'; printf 'P=%s\\n' "\${_diag_problems[@]:-}"
+)`;
+  // One bash for many of "list": a subshell costs no new process of the harness.
+  // A script is one argument of bash, which Linux caps at 128 KiB: cut into pieces.
+  const mics = (list) => {
+    const pieces = [];
+    for (const o of list) {
+      const one = `echo '@@'\n${snippet(o)}\n`;
+      if (!pieces.length || pieces.at(-1).length + one.length > 90000) pieces.push("");
+      pieces[pieces.length - 1] += one;
+    }
+    const blocks = [];
+    let status = 0;
+    for (const piece of pieces) {
+      const r = runFns(FNS, piece, { PATH: coreBin });
+      if (r.status !== 0) { status = r.status; console.log(r.err || "D20: the batch did not run"); }
+      blocks.push(...r.out.split(/^@@\n?/m).slice(1));
+    }
+    return list.map((_, i) => {
+      const lines = (blocks[i] ?? "").trim().split("\n");
+      const m = /^Quick write microphone = (.*?); (sound service.*)$/.exec(lines[0]) || [];
+      return { line: lines[0], lib: m[1], sound: m[2], problems: lines.slice(1).map((l) => l.slice(2)).filter(Boolean), status };
+    });
+  };
+  const mic = (o = {}) => mics([o])[0];
+  const found = (p) => `${SO} found at ${p}`;
+  const NOT_HOST = `${SO} NOT FOUND (neither known to ldconfig nor in the library folders)`;
+  const NOT_STORE = `${SO} NOT FOUND (not in the audio module's store folders)`;
+
+  // FHS, the three lookups.
+  const arch = process.arch === "arm64" ? "libc6,AArch64" : "libc6,x86-64";
+  const ldc = (name, lines, rc = 0) => {
+    const dir = join(root, name);
+    writeExe(join(dir, "ldconfig"), `#!/bin/sh\n[ "$1" = -p ] || exit 2\ncat <<'EOF'\n3 libs found in cache\n${lines.join("\n")}\nEOF\nexit ${rc}\n`);
+    return dir;
+  };
+  const entry = (so, flags, path) => `\t${so} (${flags}) => ${path}`;
+  // An ldconfig that answers and does not know the library.
+  const answers = ldc("ldc-answers", [entry("libc.so.6", arch, none)]);
+  const cached = put(join(root, "cached", SO)), wide32 = put(join(root, "lib32", SO));
+  const has = ldc("ldc-has", [entry(SO, "libc6", wide32), entry(SO, arch, cached)]);
+  check("ldconfig in a system folder: found there, this CPU's copy", mic({ tools: has }).lib, found(cached));
+  check("ldconfig only on PATH is used", mic({ tools: none, path: `${has}:${coreBin}` }).lib, found(cached));
+  check("ldconfig's 32 bit copy alone does not count", mic({ tools: ldc("ldc-32", [entry(SO, "libc6", wide32)]) }).lib, NOT_HOST);
+  check("a cache entry without a file is not 'found'", mic({ tools: ldc("ldc-stale", [entry(SO, arch, join(none, SO))]) }).lib, NOT_HOST);
+  const other = ldc("ldc-other", [entry("libpulse.so.0", arch, cached), entry("libpulse-simple.so.0.1", arch, cached)]);
+  check("another library's name does not count", mic({ tools: other }).lib, NOT_HOST);
+  const scan = put(join(root, "scan", SO));
+  check("not in the cache, in a library folder: found", mic({ tools: other, libs: dirname(scan) }).lib, found(scan));
+  check("no ldconfig: the second library folder is scanned", mic({ tools: none, libs: `${none}:${dirname(scan)}` }).lib, found(scan));
+  const empty = join(root, "empty"); mkdirSync(empty, { recursive: true });
+  const NOLDC = `${SO} not checked (ldconfig not found, and not in the library folders)`;
+  check("no ldconfig, folders without it: not checked, not missing", mic({ tools: none, libs: empty }).lib, NOLDC);
+  const elf = (name, machine) => {
+    const b = Buffer.alloc(32); b.write("\x7fELF", 0, "latin1"); b.writeUInt16LE(machine, 18);
+    return dirname(put(join(root, name, SO), b));
+  };
+  const native = process.arch === "arm64" ? 183 : 62;
+  check("a library folder's copy for another CPU does not count", mic({ libs: elf("foreign", 3) }).lib, NOT_HOST);
+  check("this CPU's ELF copy counts", mic({ libs: elf("native", native) }).lib, found(join(root, "native", SO)));
+  check("no ldconfig and no folder: not checked", mic({ tools: none }).lib, NOLDC);
+  check("lookup impossible: no library problem", mic({ tools: none, libs: empty }).problems.length, 0);
+  // Only an ldconfig that answered can say "missing".
+  const failing = ldc("ldc-fail", [entry(SO, arch, cached)], 1);
+  const silent = join(root, "ldc-silent"); writeExe(join(silent, "ldconfig"), "#!/bin/sh\nexit 0\n");
+  // Sleeps longer than the launcher waits (5 s) and then ends by itself.
+  const hang = join(root, "ldc-hang"); writeExe(join(hang, "ldconfig"), "#!/bin/sh\nexec sleep 8\n");
+  for (const [label, tools, why] of [
+    ["fails", failing, "ldconfig failed, exit 1"],
+    ["prints nothing", silent, "ldconfig printed nothing"],
+    ["hangs", hang, "ldconfig did not answer within 5 s"],
+  ]) {
+    const x = mic({ tools, libs: empty });
+    check(`an ldconfig that ${label}: not checked, no problem`, [x.lib, x.problems.length].join("|"), `${SO} not checked (${why}, and not in the library folders)|0`);
+  }
+  check("a folder hit stands when ldconfig fails", mic({ tools: failing, libs: dirname(scan) }).lib, found(scan));
+  const dangling = join(root, "dangling"); mkdirSync(dangling, { recursive: true }); symlinkSync(join(none, SO), join(dangling, SO));
+  check("a dangling link is not the library", mic({ libs: dangling }).lib, NOT_HOST);
+  check("a longer name ending the same does not count", mic({ tools: ldc("ldc-x", [entry(`x${SO}`, arch, cached)]) }).lib, NOT_HOST);
+  const uname = join(root, "uname-arm"); writeExe(join(uname, "uname"), "#!/bin/sh\necho aarch64\n");
+  const armLib = put(join(root, "arm", SO));
+  check("aarch64: the AArch64 cache entry is the one", mic({ tools: ldc("ldc-arm", [entry(SO, "libc6,x86-64", cached), entry(SO, "libc6,AArch64", armLib)]), path: `${uname}:${coreBin}` }).lib, found(armLib));
+  check("LD_LIBRARY_PATH is split on ';' too", mic({ env: { LD_LIBRARY_PATH: `${none};${dirname(scan)}` } }).lib, found(scan));
+  check("HOME=/ shortens nothing", mic({ libs: dirname(scan), env: { HOME: "/" } }).lib, found(scan));
+  check("LD_LIBRARY_PATH alone finds it", mic({ env: { LD_LIBRARY_PATH: `${none}:${dirname(scan)}` } }).lib, found(scan));
+  check("LD_LIBRARY_PATH comes before ldconfig", mic({ tools: has, env: { LD_LIBRARY_PATH: dirname(scan) } }).lib, found(scan));
+  check("a relative LD_LIBRARY_PATH entry is not searched", runFns(FNS, `cd '${root}'; _diag_qw_mic_in scan || echo none`, { PATH: coreBin }).out, "none");
+  check("no Electron binary: not checked", mic({ bin: "", libs: empty }).lib, `${SO} not checked (no Electron binary)`);
+
+  // Nix: the module's RUNPATH, of one or more store folders.
+  const pw = join(store, "aaa-pipewire", "lib"), pa = join(store, "bbb-pulse", "lib");
+  mkdirSync(pw, { recursive: true }); const inStore = put(join(pa, SO));
+  const blob = (...strings) => ["\x7fELF junk", ...strings, `x${SO}\0`].join("\0");
+  const nix = (name, module) => appTree(join(store, name), module);
+  const two = nix("two", blob(`${pw}:${pa}`));
+  check("Nix, two-entry RUNPATH: found in the second folder", mic({ bin: two }).lib, found(inStore));
+  check("Nix, one-entry RUNPATH: found", mic({ bin: nix("one", blob(pa)) }).lib, found(inStore));
+  check("Nix, a store string before the RUNPATH does not hide it",
+    mic({ bin: nix("stray", blob(`${store}/ccc-rustc/lib/rustlib/a.rs`, `${pw}:${pa}`)) }).lib, found(inStore));
+  const pwOnly = nix("pwonly", blob(pw));
+  check("Nix, pipewire only (the #416 package): missing", mic({ bin: pwOnly }).lib, NOT_STORE);
+  check("Nix: the host's library folders and ldconfig do not count", mic({ bin: pwOnly, libs: dirname(scan), tools: has }).lib, NOT_STORE);
+  check("Nix: LD_LIBRARY_PATH counts", mic({ bin: pwOnly, env: { LD_LIBRARY_PATH: dirname(scan) } }).lib, found(scan));
+  const linked = appTree(join(root, "linked"), null);
+  symlinkSync(join(store, "two", "resources"), join(root, "linked", "resources"));
+  check("Nix: known by the module's place as well", mic({ bin: linked, libs: dirname(scan) }).lib, found(inStore));
+  const noModule = nix("nomodule", null);
+  check("Nix, no audio module: not checked", mic({ bin: noModule }).lib, `${SO} not checked (no readable audio module at ${join(store, "nomodule", NODE_REL)})`);
+  check("Nix, no store folder in the module: not checked", mic({ bin: nix("bare", blob()) }).lib, `${SO} not checked (no store folder found in the audio module)`);
+  check("Nix, no grep: not checked", mic({ bin: two, path: coreBin }).lib, `${SO} not checked (no grep)`);
+  // A named profile's copy of the binary: the package it came from is asked.
+  const copy = join(root, "home", ".local", "lib", "claude-desktop", "claude-work");
+  writeExe(copy, "#!/bin/sh\n");
+  check("a profile's copy: its source tree is asked", mic({ bin: copy, env: { CLAUDE_ELECTRON: two } }).lib, found(inStore));
+
+  // The sound service.
+  const run1 = join(root, "rt"), sock = join(run1, "pulse", "native");
+  mkdirSync(dirname(sock), { recursive: true });
+  spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, "SIGKILL"))`], { timeout: 20000 });
+  check("the test's socket is one", existsSync(sock) && lstatSync(sock).isSocket(), true);
+  const good = { libs: dirname(scan) };
+  let m = mic({ ...good, env: { XDG_RUNTIME_DIR: run1 } });
+  check("socket there: named, no problem", [m.sound, m.problems.length].join("|"), `sound service socket ${sock}|0`);
+  const plain = join(root, "rtfile"); put(join(plain, "pulse", "native"));
+  check("a plain file is no socket", mic({ ...good, env: { XDG_RUNTIME_DIR: plain } }).sound, `sound service NOT FOUND (no socket at ${plain}/pulse/native)`);
+  m = mic({ ...good, env: { XDG_RUNTIME_DIR: none } });
+  const SOUND_PROBLEM = `Quick write: no PulseAudio sound service (no socket at ${none}/pulse/native), so the microphone is unavailable - start pipewire-pulse or PulseAudio (NixOS: services.pipewire.pulse.enable)`;
+  check("no socket: said and, in use, a problem", [m.sound, ...m.problems].join("|"), `sound service NOT FOUND (no socket at ${none}/pulse/native)|${SOUND_PROBLEM}`);
+  for (const dir of [none, run1]) {
+    m = mic({ ...good, env: { XDG_RUNTIME_DIR: dir, PULSE_SERVER: "tcp:x" } });
+    check(`PULSE_SERVER set (${dir === run1 ? "socket" : "no socket"}): not checked, no problem`, [m.sound, m.problems.length].join("|"), "sound service not checked (PULSE_SERVER is set)|0");
+  }
+  m = mic(good);
+  check("no XDG_RUNTIME_DIR: not checked, no problem", [m.sound, m.problems.length, m.status].join("|"), "sound service not checked (XDG_RUNTIME_DIR is unset)|0|0");
+
+  const prt = join(root, "prt"); mkdirSync(prt, { recursive: true });
+  spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(join(prt, "native"))}, () => process.kill(process.pid, "SIGKILL"))`], { timeout: 20000 });
+  for (const [label, env] of [["XDG_RUNTIME_DIR without one", { XDG_RUNTIME_DIR: none }], ["no XDG_RUNTIME_DIR", {}]])
+    check(`PULSE_RUNTIME_PATH holds the socket, ${label}`, mic({ ...good, env: { ...env, PULSE_RUNTIME_PATH: prt } }).sound, `sound service socket ${prt}/native`);
+  check("PULSE_RUNTIME_PATH without a socket: that is the place looked at", mic({ ...good, env: { XDG_RUNTIME_DIR: run1, PULSE_RUNTIME_PATH: none } }).sound, `sound service NOT FOUND (no socket at ${none}/native)`);
+  // client.conf and autospawn cases are queued, each with its own folders, and
+  // run by one bash. Paths are relative to the case folder, {D} in a value is it.
+  const SET = "default-server = tcp:elsewhere\n", QUIET = "; x\n";
+  const um = "home/.config/pulse/client.conf", umd = "home/.config/pulse/client.conf.d/a.conf";
+  const hp = "home/.pulse/client.conf", hpd = "home/.pulse/client.conf.d/a.conf";
+  const sm = "etc/client.conf", sd = "etc/client.conf.d/b.conf";
+  const queued = [];
+  const queue = (files, o, verify, locked = []) => {
+    const dir = join(root, "cases", String(queued.length));
+    mkdirSync(join(dir, "home"), { recursive: true });
+    for (const [rel, text] of files) put(join(dir, rel), text);
+    for (const rel of locked) chmodSync(join(dir, rel), 0o000);
+    const env = Object.fromEntries(Object.entries({ HOME: "{D}/home", ...o.env }).map(([k, v]) => [k, v.replace("{D}", dir)]));
+    queued.push({ o: { ...good, ...o, env, etcDir: join(dir, "etc") }, dir, verify });
+  };
+  const shown = (dir, rel) => rel.startsWith("home/") ? `~/${rel.slice(5)}` : `${dir}/${rel}`;
+  const NOSOCK = `sound service NOT FOUND (no socket at ${none}/pulse/native)`;
+  // want: the file named as setting default-server, or null when none read sets it.
+  const conf = (label, files, want, env = {}, locked = []) => queue(files, { env: { XDG_RUNTIME_DIR: none, ...env } }, (x, dir) =>
+    check(`client.conf, ${label}`, [x.sound, x.problems.length].join("|"),
+      want === null ? `${NOSOCK}|1` : `sound service not checked (default-server is set in ${shown(dir, want)})|0`), locked);
+  conf("the user's file", [[um, `; x\n${SET}`]], um);
+  conf("the system's file, last line without a newline", [[sm, "  default-server=unix:/x"]], sm);
+  conf("the user's client.conf.d", [[um, QUIET], [umd, SET]], umd);
+  conf("the system's client.conf.d", [[sm, QUIET], [sd, SET]], sd);
+  conf("commented out or empty", [[um, `; ${SET}# ${SET}default-server =\ndefault-server = ; x\n`]], null);
+  conf("the user's file replaces the system's", [[um, "autospawn = no\n"], [sm, SET]], null);
+  conf("only *.conf in client.conf.d", [[sm, QUIET], ["etc/client.conf.d/a.bak", SET]], null);
+  // One rule of libpulse's lookup each.
+  const CC = { PULSE_CLIENTCONFIG: "{D}/x.conf" }, CP = { PULSE_CONFIG_PATH: "{D}/cp" };
+  conf("PULSE_CLIENTCONFIG names the file, with its .d", [["x.conf", QUIET], ["x.conf.d/a.conf", SET]], "x.conf.d/a.conf", { ...CC, ...CP });
+  conf("PULSE_CLIENTCONFIG: no other file", [["x.conf", QUIET], [um, SET], [sm, SET]], null, CC);
+  conf("PULSE_CLIENTCONFIG names a missing file: none is read", [[um, SET], [sm, SET]], null, CC);
+  conf("PULSE_CLIENTCONFIG set and empty: none is read", [[um, SET], [sm, SET]], null, { PULSE_CLIENTCONFIG: "" });
+  conf("PULSE_CONFIG_PATH names the folder", [["cp/client.conf", SET]], "cp/client.conf", CP);
+  conf("PULSE_CONFIG_PATH: not the user's files", [["cp/client.conf", QUIET], [hp, SET], [um, SET]], null, CP);
+  conf("PULSE_CONFIG_PATH without client.conf: the system's, not the user's", [["cp/client.conf.d/a.conf", SET], [um, SET], [sm, SET]], sm, CP);
+  conf("~/.pulse is read", [[hp, SET], [um, QUIET]], hp);
+  conf("~/.pulse comes before ~/.config/pulse", [[hp, QUIET], [um, SET]], null);
+  conf("XDG_CONFIG_HOME is not asked", [["xdg/pulse/client.conf", SET]], null, { XDG_CONFIG_HOME: "{D}/xdg" });
+  conf("XDG_CONFIG_HOME does not hide ~/.config", [["xdg/pulse/client.conf", QUIET], [um, SET]], um, { XDG_CONFIG_HOME: "{D}/xdg" });
+  conf("a user's .d without its file is not read", [[umd, SET], [hpd, SET]], null);
+  conf("no user file: the system's, whatever the user's .d says", [[umd, QUIET], [sm, SET]], sm);
+  conf("the system's .d is not read beside a user file", [[um, QUIET], [sm, QUIET], [sd, SET]], null);
+  conf("the other user folder's .d is not read", [[hp, QUIET], [umd, SET]], null);
+  conf("no system file: its .d is not read", [[sd, SET]], null);
+  if (process.getuid() !== 0) {
+    conf("an unreadable ~/.pulse file: ~/.config is taken", [[hp, QUIET], [um, SET]], um, {}, [hp]);
+    conf("an unreadable user file: not the system's", [[um, QUIET], [sm, SET]], null, {}, [um]);
+  } else console.log("  SKIP unreadable client.conf cases (running as root)");
+  queue([[um, SET]], { env: { XDG_RUNTIME_DIR: run1 } }, (x) =>
+    check("client.conf's default-server counts before a socket here", x.sound, `sound service not checked (default-server is set in ~/.config/pulse/client.conf)`));
+
+  // The system-wide daemon's socket, and a daemon libpulse can start itself.
+  const unix = (path) => { mkdirSync(dirname(path), { recursive: true }); spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(path)}, () => process.kill(process.pid, "SIGKILL"))`], { timeout: 20000 }); };
+  const sysSock = join(root, "sys-sock", "native"), sysPlain = put(join(root, "sys-plain", "native"));
+  unix(sysSock);
+  const daemon = join(root, "daemon"); writeExe(join(daemon, "pulseaudio"), "#!/bin/sh\n");
+  const spawnDir = join(root, "spawnrt");
+  const ONDEMAND = "sound service not checked (no socket, PulseAudio is set to start on demand)";
+  const UNSET = "sound service not checked (no socket; a pulseaudio program is installed, and the PulseAudio library's build decides whether it starts on demand)";
+  const MISSING = `sound service NOT FOUND (no socket at ${spawnDir}/pulse/native)`;
+  const both = (label, { files = [], sound, entry, env = { XDG_RUNTIME_DIR: spawnDir }, path = `${daemon}:${grepBin}:${coreBin}`, system }) => {
+    for (const [on, ud] of [["on", udOn], ["off", udOff]]) {
+      queue(files, { ud, env, path, ...(system ? { system } : {}) }, (x) => {
+        const why = entry && on === "off" ? " (no problem listed: Quick write is not turned on in this profile)" : "";
+        check(`sound, ${label}, Quick write ${on}`, [x.sound, x.problems.length].join("|"), `${sound}${why}|${entry && on === "on" ? 1 : 0}`);
+      });
+    }
+  };
+  both("neither socket, daemon program, autospawn unset", { sound: UNSET, entry: false });
+  for (const v of ["yes", "y", "Yes please", "true", "t", "on", "ON", "1"]) both(`autospawn = ${v}`, { files: [[sm, `autospawn = ${v}\n`]], sound: ONDEMAND, entry: false });
+  for (const v of ["no", "No", "n", "nope", "false", "f", "off", "OFF", "0", "No # x", "no ; x", "no\r", "off\r", "0 \t"]) both(`autospawn = ${JSON.stringify(v)}`, { files: [[sm, `autospawn = ${v}\n`]], sound: MISSING, entry: true });
+  // Unreadable for libpulse: not off.
+  for (const v of ["maybe", "fooz", "0x", "offf", ""]) both(`autospawn = ${JSON.stringify(v)} (unparsable)`, { files: [[sm, `autospawn = ${v}\n`]], sound: UNSET, entry: false });
+  both("an unparsable value ends its file", { files: [[sm, "autospawn = maybe\nautospawn = no\n"]], sound: UNSET, entry: false });
+  both("an unparsable value keeps the one before", { files: [[sm, "autospawn = yes\nautospawn = maybe\n"]], sound: ONDEMAND, entry: false });
+  both("client.conf.d is read after an unparsable value", { files: [[sm, "autospawn = maybe\n"], [sd, "autospawn = no\n"]], sound: MISSING, entry: true });
+  both("autospawn = no commented out", { files: [[sm, "; autospawn = no\n# autospawn = no\n"]], sound: UNSET, entry: false });
+  both("autospawn = no in client.conf.d, without a newline", { files: [[sm, "autospawn = yes\n"], [sd, "autospawn=no"]], sound: MISSING, entry: true });
+  both("client.conf.d switches it on again", { files: [[sm, "autospawn = no\n"], [sd, "autospawn = yes\n"]], sound: ONDEMAND, entry: false });
+  both("client.conf.d files apply in name order", { files: [[sm, QUIET], ["etc/client.conf.d/a.conf", "autospawn = no\n"], [sd, "autospawn = yes\n"]], sound: ONDEMAND, entry: false });
+  both("the user's file replaces the system's (off)", { files: [[sm, "autospawn = yes\n"], [um, "autospawn = no\n"]], sound: MISSING, entry: true });
+  both("the user's file replaces the system's (silent)", { files: [[sm, "autospawn = no\n"], [um, "x = 1\n"]], sound: UNSET, entry: false });
+  both("'off' in a file libpulse does not read decides nothing", { files: [[um, QUIET], [sm, QUIET], [sd, "autospawn = no\n"]], sound: UNSET, entry: false });
+  both("PULSE_CLIENTCONFIG switches it off", { files: [["off.conf", "autospawn = no\n"]], sound: MISSING, entry: true, env: { XDG_RUNTIME_DIR: spawnDir, PULSE_CLIENTCONFIG: "{D}/off.conf" } });
+  both("no daemon program", { sound: MISSING, entry: true, path: `${grepBin}:${coreBin}` });
+  // default-server: libpulse goes there only, so neither a socket here nor autospawn says anything.
+  const SERVER = `sound service not checked (default-server is set in ~/.config/pulse/client.conf)`;
+  both("default-server and autospawn on", { files: [[um, "default-server = tcp:x\nautospawn = yes\n"]], sound: SERVER, entry: false });
+  both("default-server, a live user socket", { files: [[um, "default-server = tcp:x\n"]], sound: SERVER, entry: false, env: { XDG_RUNTIME_DIR: run1 } });
+  both("default-server, a live system socket", { files: [[um, "default-server = tcp:x\n"]], sound: SERVER, entry: false, system: sysSock });
+  both("system socket only", { files: [[sm, "autospawn = no\n"]], sound: `sound service socket ${sysSock}`, entry: false, path: `${grepBin}:${coreBin}`, system: sysSock });
+  both("system socket, no XDG_RUNTIME_DIR", { sound: `sound service socket ${sysSock}`, entry: false, env: {}, system: sysSock });
+  both("user socket before the system one", { sound: `sound service socket ${sock}`, entry: false, env: { XDG_RUNTIME_DIR: run1 }, system: sysSock });
+  both("a plain file at the system path", { files: [[sm, "autospawn = no\n"]], sound: MISSING, entry: true, system: sysPlain });
+  mics(queued.map((c) => c.o)).forEach((x, i) => queued[i].verify(x, queued[i].dir));
+  writeExe(join(root, "systools", "pulseaudio"), "#!/bin/sh\n");
+  put(join(root, "systools", "ldconfig"), "");
+  check("the daemon program is looked for in the system folders too", mic({ ...good, tools: join(root, "systools"), path: coreBin, env: { XDG_RUNTIME_DIR: spawnDir } }).sound, UNSET);
+  const home = join(root, "home");
+  const homeRt = mic({ ...good, env: { XDG_RUNTIME_DIR: join(home, "rt") } });
+  check("a runtime folder under HOME: shortened in the line and in the problem", [homeRt.sound, ...homeRt.problems].join("|"),
+    "sound service NOT FOUND (no socket at ~/rt/pulse/native)|Quick write: no PulseAudio sound service (no socket at ~/rt/pulse/native), so the microphone is unavailable - start pipewire-pulse or PulseAudio (NixOS: services.pipewire.pulse.enable)");
+
+  // Problem entries.
+  const HOST_FIX = "Quick write: libpulse-simple.so.0 was not found, so the microphone is unavailable - install the PulseAudio client library (package libpulse on Arch, libpulse0 on Debian/Ubuntu, pulseaudio-libs on Fedora/RHEL)";
+  check("missing, in use: the packages are named", mic({ libs: empty }).problems.join("|"), HOST_FIX);
+  check("missing on Nix, in use: update the package", mic({ bin: pwOnly }).problems.join("|"),
+    "Quick write: libpulse-simple.so.0 was not found, so the microphone is unavailable - the package's audio module should carry it: update to the current package, and if this line stays, report it with this output");
+  m = mic({ libs: empty, ud: udOff, env: { XDG_RUNTIME_DIR: none } });
+  const WHY = " (no problem listed: Quick write is not turned on in this profile)";
+  check("both missing, Quick write off: the line says why, no problem", [m.lib, m.sound.endsWith(`)${WHY}`), m.problems.length, m.status].join("|"), `${NOT_HOST}|true|0|0`);
+  m = mic({ libs: empty, ud: udOff });
+  check("library missing, Quick write off: the line says why", m.sound, `sound service not checked (XDG_RUNTIME_DIR is unset)${WHY}`);
+  check("nothing missing, Quick write off: no remark", mic({ ...good, ud: udOff, env: { XDG_RUNTIME_DIR: run1 } }).line.includes("no problem listed"), false);
+  const inHome = put(join(root, "home", "l", SO));
+  check("the home folder is shortened", mic({ libs: dirname(inHome) }).lib, found(`~/l/${SO}`));
+});
+
+// ---------------------------------------------------------------- D21
+// "Dictate anywhere" is read twice: by the launcher and by the settings page.
+console.log("D21: Quick write on or off, the launcher and the settings page agree");
+safe("D21", () => {
+  const root = join(scratch, "d21");
+  const settings = readFileSync(join(repo, "js", "extra_settings_main.js"), "utf8");
+  const jsFn = (name) => new RegExp(`^  function ${name}\\([^)]*\\) \\{\\n[\\s\\S]*?\\n  \\}\\n`, "m").exec(settings)[0];
+  const app = new Function("_fs", "_path", "__cdbEx_paths",
+    `${["__cdbEx_strip", "__cdbEx_readFileKey", "__cdbEx_qwDictating"].map(jsFn).join("\n")}\nreturn __cdbEx_qwDictating();`);
+  const inApp = (ud) => app({ readFileSync }, { join }, () => ({ userData: ud }));
+  const py = (spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout || "").trim();
+  const pyBin = join(root, "py");
+  if (py) writeExe(join(pyBin, "python3"), `#!/bin/sh\nexec ${py} "$@"\n`);
+  const launcher = (ud, path, env = {}) => {
+    const r = runFns(["_diag_setting", "_diag_qw_dictating"], `_diag_qw_dictating '${ud}' && echo on || echo off`, { PATH: path, ...env });
+    if (r.status !== 0) console.log(r.err);
+    return r.out;
+  };
+  const pref = (v) => JSON.stringify({ preferences: { sableOtterEnabled: v } });
+  // [label, file text or null, the app's answer, the answer without python3]
+  const rows = [
+    ["pretty-printed true", JSON.stringify({ preferences: { other: 1, sableOtterEnabled: true } }, null, 2), "on", "on"],
+    ["compact true", '{"preferences":{"sableOtterEnabled":true}}', "on", "on"],
+    ["false", pref(false), "off", "off"],
+    ["the string \"true\"", pref("true"), "off", "off"],
+    ["key missing", '{"preferences":{}}', "off", "off"],
+    ["no preferences", "{}", "off", "off"],
+    ["preferences not an object", '{"preferences":1}', "off", "off"],
+    ["the key inside a string value", JSON.stringify({ preferences: { note: '"sableOtterEnabled":true' } }), "off", "off"],
+    ["comment and trailing comma", '{ // x\n "preferences": {"sableOtterEnabled": true,},}', "on", "on"],
+    ["empty file", "", "off", "off"],
+    ["no file", null, "off", "off"],
+    // The text search's known extras: an entry too many, never one too few.
+    ["malformed JSON", '{"preferences":{"sableOtterEnabled":true', "off", "on"],
+    ["the key outside preferences", '{"other":{"sableOtterEnabled":true}}', "off", "on"],
+    ["a commented-out true", '{"preferences":{\n// "sableOtterEnabled": true\n}}', "off", "on"],
+  ];
+  rows.forEach(([label, text, want, bare], i) => {
+    const ud = join(root, `u${i}`);
+    mkdirSync(ud, { recursive: true });
+    if (text !== null) writeFileSync(join(ud, "claude_desktop_config.json"), text);
+    check(`${label}: the settings page`, inApp(ud) ? "on" : "off", want);
+    if (py) check(`${label}: the launcher with python3`, launcher(ud, `${pyBin}:${coreBin}`), want);
+    check(`${label}: the launcher without python3`, launcher(ud, coreBin), bare);
+  });
+  if (!py) console.log("  SKIP the launcher with python3: no python3");
+  const on = join(root, "u0"), off = join(root, "u2");
+  check("no userData dir: off", launcher("", coreBin), "off");
+  check("a userData dir that does not exist: off", launcher(join(root, "none"), coreBin), "off");
+  // The packaged app deletes the variable before it picks userData.
+  check("CLAUDE_USER_DATA_DIR is ignored", [launcher(off, coreBin, { CLAUDE_USER_DATA_DIR: on }), launcher(on, coreBin, { CLAUDE_USER_DATA_DIR: off })].join(), "off,on");
+});
+
+// ---------------------------------------------------------------- D22
+// nixpkgs' non-interactive bash, which runs the Nix package's launcher, has no
+// compgen builtin: the *_BRIDGE_BIN overrides must be found without it.
+console.log("D22: bridge overrides are listed without compgen");
+safe("D22", () => {
+  const root = join(scratch, "d22");
+  const exe = join(root, "bridge"), nl = join(root, "new\nline"), eq = join(root, "a=b");
+  for (const p of [exe, nl, eq]) writeExe(p, "#!/bin/sh\n");
+  const sortBin = (spawnSync("sh", ["-c", "command -v sort"], { encoding: "utf8" }).stdout || "").trim();
+  writeExe(join(root, "path", "sort"), `#!/bin/sh\nexec ${sortBin} "$@"\n`);
+  const env = {
+    PATH: `${join(root, "path")}:${coreBin}`,
+    GNOME_PORTAL_BRIDGE_BIN: exe, NEW_LINE_BRIDGE_BIN: nl, EQ_BRIDGE_BIN: eq,
+    lower_BRIDGE_BIN: exe, _UNDER_BRIDGE_BIN: exe,
+    NEAR_BRIDGE_BINX: exe, NEAR_BRIDGE_BI: exe, GONE_BRIDGE_BIN: join(root, "none"), EMPTY_BRIDGE_BIN: "",
+  };
+  // Unexported shell variables and an array count as well, as with compgen -v.
+  const vars = `LOCAL_ONLY_BRIDGE_BIN='${exe}'; ARRAY_BRIDGE_BIN=('${exe}'); DECLARED_BRIDGE_BIN=`;
+  const names = ["-under-bridge", "array-bridge", "eq-bridge", "gnome-portal-bridge", "local-only-bridge", "new-line-bridge"]; // no lower-bridge: its variable is asked for in capitals
+  const listed = (pre) => runFns(["_cu_bridge_env", "_cu_bridge_path", "_cu_bridges"],
+    `${pre}\n${vars}\nELECTRON_BIN=; _cu_bridges | while IFS=$'\\t' read -r n _; do [[ -z "$n" ]] || printf '%s\\n' "$n"; done | ${sortBin}`, env);
+  const sorted = (out) => out.split("\n").filter((l) => /-bridge$/.test(l)).sort().join();
+  const without = listed("enable -n compgen");
+  check("without the builtin: every override is listed", sorted(without.out), names.join());
+  check("without the builtin: nothing on stderr", without.err, "");
+  // Parity on a bash that has it: the function as it was, with its compgen loop.
+  const now = fn("_cu_bridges");
+  const before = now.replace(/    for var in "\$\{!A@\}"[\s\S]*?; do\n/, "    while IFS= read -r var; do\n").replace("\n    done\n    for name", "\n    done < <(compgen -v)\n    for name");
+  check("the old loop is rebuilt", [before.includes("while IFS= read -r var; do"), before.includes("done < <(compgen -v)")].join(), "true,true");
+  const old = runFns(["_cu_bridge_env", "_cu_bridge_path"],
+    `${before}\n${vars}\nELECTRON_BIN=; _cu_bridges | while IFS=$'\\t' read -r n _; do [[ -z "$n" ]] || printf '%s\\n' "$n"; done | ${sortBin}`, env);
+  check("the same names as with compgen -v", sorted(listed("").out), sorted(old.out));
+  check("...and those are", sorted(old.out), names.join());
+  // A lower-case variable names a bridge too; it shows where resources/ holds an
+  // executable of that name that the file scan passes over (a folder).
+  mkdirSync(join(root, "app", "resources", "lower-bridge"), { recursive: true });
+  const inApp = (body) => runFns(["_cu_bridge_env", "_cu_bridge_path"],
+    `${body}\nELECTRON_BIN='${join(root, "app", "claude")}'; _cu_bridges | while IFS=$'\\t' read -r n _; do [[ "$n" != lower-bridge ]] || echo "$n"; done`,
+    { ...env, PATH: `${env.PATH}:${dirname(spawnSync("sh", ["-c", "command -v dirname"], { encoding: "utf8" }).stdout.trim())}` }).out;
+  check("a lower-case variable counts, as with compgen -v", [inApp(before), inApp(now)].join(), "lower-bridge,lower-bridge");
+  check("no compgen left in the launcher", /^[^#\n]*\bcompgen\b[^`\n]*(\)|$)/m.test(launcherSrc), false);
 });
 
 rmSync(scratch, { recursive: true, force: true });

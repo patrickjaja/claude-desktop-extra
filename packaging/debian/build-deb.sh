@@ -263,6 +263,11 @@ INSTALLED_SIZE=$(du -sk "$DEB_ROOT" | cut -f1)
 #   Recommends, as upstream declares them.
 # - openssh-client: Claude Code SSH sessions can use the system ssh client
 #   (the built-in SSH engine is used without it). Recommends, as upstream.
+# - libpulse0: Anthropic's audio module opens libpulse-simple.so.0 and
+#   libpulse.so.0 at run time for Quick write dictation. The official .deb does
+#   not name it; without it dictation answers "Microphone unavailable".
+# - pipewire-pulse | pulseaudio: that dictation also needs a running
+#   PulseAudio-compatible sound service. Suggests: a hint, nothing is installed.
 log_info "Creating control file..."
 cat > "$DEB_ROOT/DEBIAN/control" << EOF
 Package: claude-desktop-extra
@@ -272,8 +277,8 @@ Priority: optional
 Architecture: ${DEB_ARCH}
 Installed-Size: ${INSTALLED_SIZE}
 Depends: libgtk-3-0, libnotify4, libnss3, xdg-utils, libatspi2.0-0, libdrm2, libgbm1, libxcb-dri3-0, libsecret-1-0, kde-cli-tools | kde-runtime | trash-cli | libglib2.0-bin | gvfs, libc6 (>= 2.34), libxtst6, libuuid1, libpipewire-0.3-0, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-gnome | xdg-desktop-portal-kde
-Recommends: libasound2t64 | libasound2 | pulseaudio, libayatana-appindicator3-1 | libappindicator3-1, ca-certificates, gnome-keyring | plasma-workspace, libsecret-tools, bubblewrap, socat, openssh-client, ${COWORK_RECOMMENDS}
-Suggests: imagemagick, ydotool (>= 1.0), kde-spectacle, nodejs, bluez, gjs
+Recommends: libasound2t64 | libasound2 | pulseaudio, libayatana-appindicator3-1 | libappindicator3-1, ca-certificates, gnome-keyring | plasma-workspace, libsecret-tools, bubblewrap, socat, openssh-client, libpulse0, ${COWORK_RECOMMENDS}
+Suggests: imagemagick, ydotool (>= 1.0), kde-spectacle, nodejs, bluez, gjs, pipewire-pulse | pulseaudio
 Conflicts: claude-desktop
 Replaces: claude-desktop, claude-desktop-bin (<< ${DEB_VERSION})
 Breaks: claude-desktop-bin (<< ${DEB_VERSION})

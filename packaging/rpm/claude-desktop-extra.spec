@@ -88,6 +88,10 @@ Recommends:     socat
 # Claude Code SSH sessions can use the system ssh client (the built-in SSH
 # engine is used without it). Recommends, as the official .deb declares it.
 Recommends:     openssh-clients
+# Anthropic's audio module opens libpulse-simple.so.0 and libpulse.so.0 at run
+# time for Quick write dictation. The official .deb does not name it; without it
+# dictation answers "Microphone unavailable".
+Recommends:     pulseaudio-libs
 # Computer Use is fully first-party now: bundled x11-bridge (X11/XWayland),
 # wlroots-bridge (Sway/Hyprland/Niri/Umbriel), gnome-portal-bridge (GNOME Wayland) and
 # kwin-portal-bridge (KDE Plasma 6.6+). Remaining Suggests cover only the
@@ -110,6 +114,9 @@ Suggests:       gnome-keyring
 # GNOME Shell search provider (installed below) runs under gjs. GNOME Shell
 # already depends on it; Suggests keeps it off KDE and headless installs.
 Suggests:       gjs
+# Quick write dictation records through a running PulseAudio-compatible sound
+# service. A hint only, nothing is installed.
+Suggests:       (pipewire-pulseaudio or pulseaudio)
 
 %description
 Anthropic's official Claude Desktop for Linux, repackaged for distros the

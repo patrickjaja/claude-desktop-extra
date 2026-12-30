@@ -5,6 +5,7 @@
 , electron
 , libsecret          # dlopened by Chromium's os_crypt for keyring credential storage
 , pipewire           # DT_NEEDED of @ant/claude-native's binding (RPATH in postFixup)
+, libpulseaudio      # libpulse-simple + libpulse, dlopened by the same binding (Quick write)
 , patchelf           # RPATH tripwire below
 , makeWrapper
 , makeDesktopItem
@@ -204,19 +205,36 @@ stdenvNoCC.mkDerivation {
 
     # @ant/claude-native links libpipewire-0.3.so.0 (DT_NEEDED). The app refuses
     # safe-fs containment when this binding fails to load, so give it an RPATH
-    # the same way as pty.node above.
+    # the same way as pty.node above. It also dlopens libpulse-simple.so.0 (the
+    # Quick write microphone) and libpulse.so.0; a dlopen searches the RPATH of
+    # the object that calls it, not the Electron binary's, so both must be found
+    # from here (#416).
     native=0
     for node in $out/lib/claude-desktop/resources/app.asar.unpacked/node_modules/@ant/claude-native/claude-native-binding.node; do
       [ -f "$node" ] || continue
       chmod u+w "$node"
-      patchelf --add-rpath ${lib.makeLibraryPath [ pipewire ]} "$node"
+      patchelf --add-rpath ${lib.makeLibraryPath [ pipewire libpulseaudio ]} "$node"
+      # Tripwire for the linked and the dlopened names: read the RPATH back
+      # from the file.
+      rpath=$(patchelf --print-rpath "$node")
+      for lib in libpipewire-0.3.so.0 libpulse-simple.so.0 libpulse.so.0; do
+        found=
+        for dir in $(printf '%s' "$rpath" | tr ':' ' '); do
+          if [ -e "$dir/$lib" ]; then found=1; fi
+        done
+        if [ -z "$found" ]; then
+          echo "ERROR: $lib is in no directory of the claude-native binding's RPATH: $rpath" >&2
+          echo "The binding links libpipewire and dlopens libpulse for Quick write's microphone (#416)." >&2
+          exit 1
+        fi
+      done
       native=$((native + 1))
     done
     if [ "$native" -eq 0 ]; then
       echo "ERROR: no claude-native binding under app.asar.unpacked; the .deb layout moved." >&2
       exit 1
     fi
-    echo "claude-native libpipewire RPATH: OK ($native binding(s))"
+    echo "claude-native libpipewire + libpulse RPATH: OK ($native binding(s))"
 
     # Two bundled executables ask for the FHS loader (/lib64/ld-linux-x86-64.so.2,
     # /lib/ld-linux-aarch64.so.1), which NixOS does not have, so they would not

@@ -592,6 +592,16 @@ if ! python3 -I "$SCRIPT_DIR/fix-native-glibc-floor.py" "$APP_DIR/app.asar.conte
     exit 1
 fi
 
+# The same module opens some libraries at run time, which no dependency check
+# sees. Their names are pinned: a new or a gone one needs a packaging decision
+# (issue #416).
+log_info "Checking claude-native run-time-opened libraries..."
+if ! bash "$SCRIPT_DIR/check-native-dlopen-names.sh" \
+    "$APP_DIR/app.asar.contents/node_modules/@ant/claude-native/claude-native-binding.node"; then
+    log_error "claude-native dlopen name check failed"
+    exit 1
+fi
+
 # Repack app.asar into the tree.
 # --unpack keeps native .node files and any spawn-helper in app.asar.unpacked/ and
 # flags them in the asar header so Electron redirects require() to the unpacked copy.

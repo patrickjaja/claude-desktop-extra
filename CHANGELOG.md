@@ -11,6 +11,14 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 - **Limits:** while you hold a function key, only Escape and another Quick write key cancel. In XWayland apps Dictate copies the text instead of typing it. niri reads its configuration again at each dictation. Other apps lose F8, F9 and F7 while Quick write is on.
 - **Setup and keys say what is wrong:** the panel shows the include line with its full path, `claude-desktop --diagnose` names the missing line, and a default key that one of your own keys, a custom shortcut or Quick Entry already uses is named in its row and in the panel.
 
+### Quick write's microphone on every package format (#416)
+
+- **Quick write's microphone works in the NixOS package:** it now includes the PulseAudio client library (measured in a container; not tried on a real NixOS desktop).
+- **The Arch, `.deb` and `.rpm` packages name that library** (`libpulse`, `libpulse0`, `pulseaudio-libs`; required on Arch, recommended on the others). The microphone also needs pipewire-pulse or PulseAudio, which these packages name as optional.
+- **`claude-desktop --diagnose` has a "Quick write microphone" line** for the library and the sound service, and lists what is missing under "Problems found" when Dictate anywhere is on ([troubleshooting](docs/troubleshooting.md#quick-write-says-microphone-unavailable)).
+- **On NixOS, `claude-desktop --diagnose` and `--reset-screen-sharing` no longer print "compgen: command not found".** A bridge that exists only through a `*_BRIDGE_BIN` variable is listed by them again.
+- **A build stops when Anthropic's audio module starts or stops opening a library at run time,** so it gets a packaging decision before a release.
+
 ## 2026-12-29
 
 ### Custom models: TrustedRouter preset (vendor pull request by @jperla, #413, part of a listing campaign)

@@ -36,14 +36,23 @@ The keys are chosen in the same settings section, as on X11. With this package's
 - **Anthropic's version on Wayland** runs only when Anthropic has switched it on for your account, or you [switch it on early](#switching-anthropics-version-on-early).
 - **Anthropic's version on KDE** works through the desktop's portals. With Plasma's on-screen keyboard on, which is the default on Fedora, many dictations are cancelled or only copied, see [below](#after-a-change-on-kde). With the on-screen keyboard off, it typed into KDE and GTK apps in a test. This package's version is not affected by the on-screen keyboard.
 - **Older distributions:** the helpers for KDE Plasma and GNOME need glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40).
-- **NixOS:** the flake's package runs the same helpers. Quick write itself was not tested there.
+- **NixOS:** the flake's package runs the same helpers and includes the PulseAudio client library for the [microphone](#what-the-microphone-needs). Quick write was not tested on a real NixOS desktop.
 - **X11 apps in a Wayland session** (XWayland) change nothing: the session counts as Wayland.
 
 Only one version runs at a time. Claude decides once, when it starts.
 
-`claude-desktop --diagnose` has a **Quick write** section. It says who provides Quick write on your desktop, whether there is a choice and who made it, and why something is not available.
+`claude-desktop --diagnose` has a **Quick write** section. It says who provides Quick write on your desktop, whether there is a choice and who made it, and why something is not available. Its `Quick write microphone` line says whether [what the microphone needs](#what-the-microphone-needs) is there, or why it could not check.
 
 **What was tested.** This package's version ran on GNOME 48.0, 48.7, 50.1 and 51.2, KDE Plasma 6.7.2 and 6.8.4, sway 1.12, Hyprland 0.56.2 and 0.57.2, Umbriel 1.1.0, Wayfire 0.10.1 and 0.11.0, and niri 26.12, in containers, virtual machines and nested sessions with simulated key presses. GNOME 49 was not tested. With a signed-in account it was used on sway, where a recorded sentence, played as the microphone, was transcribed and typed, and on real hardware with a physical keyboard and microphone on niri 26.12 (Dictate, Speak and Type into GNOME Text Editor) and GNOME 51.2 (Dictate and Speak). On the other desktops, and with your own keys, it has not been used with a signed-in account yet.
+
+## What the microphone needs
+
+Anthropic's audio part records through PulseAudio, on X11 and Wayland and in both versions. It has no PipeWire or ALSA route of its own for recording, so it needs two things:
+
+- **The PulseAudio client library:** `libpulse` on Arch, `libpulse0` on Debian and Ubuntu, `pulseaudio-libs` on Fedora and RHEL. On NixOS it is part of the package. With the AppImage it comes from your system.
+- **A PulseAudio-compatible sound service:** `pipewire-pulse` on Arch, Debian and Ubuntu, `pipewire-pulseaudio` on Fedora and RHEL, or PulseAudio. The Arch, `.deb` and `.rpm` packages name it as optional and do not install it. On NixOS with PipeWire: `services.pipewire.pulse.enable = true;`.
+
+If either is missing, a Quick write key answers [Microphone unavailable](troubleshooting.md#quick-write-says-microphone-unavailable).
 
 ## Choosing the version
 
@@ -239,7 +248,7 @@ Your own key bindings and settings files are not edited, and a key you already b
 
 After a dictation is pasted, your previous clipboard content is restored.
 
-Muting other sound while you dictate (a setting in the same Quick write section, on by default) works as on X11: Anthropic's audio part mutes the sound output through PulseAudio, or PipeWire's PulseAudio service, while the microphone is open. Not checked on NixOS: the package gives Anthropic's audio part no path to the PulseAudio client library there, so the muting may do nothing.
+Muting other sound while you dictate (a setting in the same Quick write section, on by default) works as on X11: Anthropic's audio part mutes the sound output through PulseAudio, or PipeWire's PulseAudio service, while the microphone is open.
 
 The paste shortcut is Ctrl plus the V key of your active keyboard layout. On a layout without Latin letters, such as Russian or Greek, it is the V key of your other layouts, or the standard V position. When it cannot be decided, nothing is pressed and the text stays on the clipboard as a copy.
 
@@ -355,7 +364,7 @@ On KDE Plasma 6.6 or newer and on GNOME 48 to 50 this is the same as [choosing A
 
 ## Troubleshooting
 
-1. Run `claude-desktop --diagnose` and read the **Quick write** section.
+1. Run `claude-desktop --diagnose` and read the **Quick write** section. For **Microphone unavailable**, see [that entry](troubleshooting.md#quick-write-says-microphone-unavailable).
 2. If the panel says that the helper failed, turn **Dictate anywhere** off and on again. If it says that the keys cannot be set right now, Claude tries again when you open the settings, or at once with **Check again**.
 3. If a Quick write key does nothing, look at its row under **Settings -> Extra -> Custom Shortcuts**: it says when another shortcut has the key. On GNOME another shortcut can have it without a message; pick a different key.
 4. Look for `[quick-write]` lines in `claude-patches.log`, in `~/.config/Claude/logs/`. With a named profile or a third-party deployment the folder is `Claude-<name>` or `Claude-3p`.

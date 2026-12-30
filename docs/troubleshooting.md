@@ -13,7 +13,7 @@ cat ~/.config/Claude/logs/claude-patches.log
 
 In 3P mode the log is under `~/.config/Claude-3p/logs/`, for a named profile under `~/.config/Claude-<profile>/logs/` (3P: `~/.config/Claude-<profile>-3p/logs/`).
 
-`--diagnose` prints the session type, shared libraries the app cannot load, portal and hotkey state, a **Host capabilities** section (each host tool the app runs, whether it is found, and what stops working without it), a **Cloud Cowork device key** section (TPM access, the opt-in rule and the last remote-device connect), a **Local Cowork VM** section (the app's own probe: QEMU, firmware, virtiofsd, `/dev/kvm`, `/dev/vhost-vsock`), a **Computer Use** section (package version, a run check of every bundled bridge with its screenshot filter, and on KDE Wayland the KWin 6.6 check plus a portal-free self-test; window titles are never printed) and a closing **Problems found** list. It does not start KWallet on desktops that do not use it (outside KDE, with no running kwalletd and no KWallet password store requested, the credential store line says it was not asked). Together with `claude-patches.log` this makes most reports diagnosable without follow-up questions.
+`--diagnose` prints the session type, shared libraries the app cannot load, portal and hotkey state, a **Host capabilities** section (each host tool the app runs, whether it is found, and what stops working without it), a **Quick write** section (who provides it, and in the `Quick write microphone` line whether the PulseAudio client library and a sound service are there), a **Cloud Cowork device key** section (TPM access, the opt-in rule and the last remote-device connect), a **Local Cowork VM** section (the app's own probe: QEMU, firmware, virtiofsd, `/dev/kvm`, `/dev/vhost-vsock`), a **Computer Use** section (package version, a run check of every bundled bridge with its screenshot filter, and on KDE Wayland the KWin 6.6 check plus a portal-free self-test; window titles are never printed) and a closing **Problems found** list. It does not start KWallet on desktops that do not use it (outside KDE, with no running kwalletd and no KWallet password store requested, the credential store line says it was not asked). Together with `claude-patches.log` this makes most reports diagnosable without follow-up questions.
 
 ## Logs
 
@@ -186,6 +186,15 @@ On Hyprland the bundled wlroots-bridge captures each approved window on its own.
 
 1. Check: `claude-desktop --diagnose` (Computer Use section, `screenshot filter:`) and the `[claude-cu] screenshot:` lines in `claude-patches.log`; attach both when you report it.
 2. Workaround: start the app with `WLROOTS_BRIDGE_MASK_CAPTURE=output` in its environment. The bridge then captures the whole screen and paints over everything but the approved windows; notifications and other overlays then hide the approved app again where they cover it.
+
+## Quick write says "Microphone unavailable"
+
+Quick write records through PulseAudio. It needs the PulseAudio client library and a PulseAudio-compatible sound service (pipewire-pulse or PulseAudio).
+
+1. Check: `claude-desktop --diagnose`, the `Quick write microphone` line. It names the library and the sound service socket, with `NOT FOUND` for what is missing. `not checked (<reason>)` means the report could not tell; it raises no entry under **Problems found**. `main.log` in the [log folder](#logs) has a `[sableOtter] mic failed to start: ...` line.
+2. Library missing: install `libpulse` (Arch), `libpulse0` (Debian, Ubuntu), `pulseaudio-libs` (Fedora, RHEL) or `media-libs/libpulse` (Gentoo). On NixOS it is part of the package: update to the current package, and if the line stays, report it with the `--diagnose` output.
+3. Sound service missing: start pipewire-pulse or PulseAudio. On NixOS with PipeWire set `services.pipewire.pulse.enable = true;`.
+4. Restart Claude and try the key again.
 
 ## Custom models missing from the model picker
 

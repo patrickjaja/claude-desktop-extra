@@ -374,6 +374,9 @@ jobs:
           sudo apt-get install -y -qq libarchive-tools  # bsdtar
           bash scripts/tests/ci/test-check-arch-depends.sh
 
+      - name: Offline test of the native module dlopen name check
+        run: bash scripts/tests/ci/test-check-native-dlopen-names.sh
+
       - name: Offline test of the Gentoo install channel check
         run: bash scripts/tests/ci/test-verify-install-channel-gentoo.sh
 

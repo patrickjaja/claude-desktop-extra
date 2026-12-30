@@ -2029,7 +2029,7 @@ _diag_shared_libs() {
     # A profile's copy is refreshed from its source tree on the next launch.
     [[ "$bin" != "$HOME/.local/lib/claude-desktop/"* ]] || bin="$(_canonical_electron_bin || echo "$bin")"
     if [[ "$(readlink -f "$bin" 2>/dev/null || true)" == /nix/store/* ]]; then
-        echo 'shared libraries = not checked (Nix package: the store paths fix them)'; return 0
+        echo 'shared libraries = linked libraries not checked (Nix package: the store paths fix them)'; return 0
     fi
     ldd="$(_diag_which_in ldd "$1" || command -v ldd 2>/dev/null || true)"
     if [[ -z "$ldd" ]]; then
@@ -2187,11 +2187,18 @@ _cu_bridges() {
             [[ -f "$f" && -x "$f" ]] && seen["${f##*/}"]=1
         done
     fi
-    while IFS= read -r var; do
+    # Every shell variable name, exported or not: ${!x@} lists those that start
+    # with x. Not `compgen -v`: nixpkgs' non-interactive bash has no compgen.
+    for var in "${!A@}" "${!B@}" "${!C@}" "${!D@}" "${!E@}" "${!F@}" "${!G@}" "${!H@}" "${!I@}" \
+        "${!J@}" "${!K@}" "${!L@}" "${!M@}" "${!N@}" "${!O@}" "${!P@}" "${!Q@}" "${!R@}" "${!S@}" \
+        "${!T@}" "${!U@}" "${!V@}" "${!W@}" "${!X@}" "${!Y@}" "${!Z@}" "${!a@}" "${!b@}" "${!c@}" \
+        "${!d@}" "${!e@}" "${!f@}" "${!g@}" "${!h@}" "${!i@}" "${!j@}" "${!k@}" "${!l@}" "${!m@}" \
+        "${!n@}" "${!o@}" "${!p@}" "${!q@}" "${!r@}" "${!s@}" "${!t@}" "${!u@}" "${!v@}" "${!w@}" \
+        "${!x@}" "${!y@}" "${!z@}" "${!_@}"; do
         [[ "$var" == *_BRIDGE_BIN && -n "${!var:-}" && -x "${!var}" ]] || continue
         name="${var%_BIN}"; name="${name,,}"
         seen["${name//_/-}"]=1
-    done < <(compgen -v)
+    done
     for name in "${!seen[@]}"; do
         bin="$(_cu_bridge_path "$name")"
         [[ -n "$bin" && -x "$bin" ]] && printf '%s\t%s\n' "$name" "$bin"
@@ -2352,6 +2359,7 @@ _diag_bridge_screens() {
 #                per key: "<mode>|<key>|<class>|<locked>|<off>", the class as in the
 #                helper's caps.holdKeys.classes ("" = no key the app knows); off = the
 #                mode is Off in Anthropic's menu (claude_desktop_config.json).
+#   dictate      "on" or "off": "Dictate anywhere" in claude_desktop_config.json.
 _diag_setting() {
     local ud="$2"
     if ! command -v python3 >/dev/null 2>&1; then
@@ -2363,7 +2371,7 @@ _diag_setting() {
 import json, os, re, sys
 
 MODE, DESK = sys.argv[3], sys.argv[4]
-KEY = {"escape": "computerUseEscapeAbort", "route": "quickWriteRoute", "holdkeys": "customShortcuts"}[MODE]
+KEY = {"escape": "computerUseEscapeAbort", "route": "quickWriteRoute", "holdkeys": "customShortcuts", "dictate": "preferences"}[MODE]
 
 
 # js/extra_settings_main.js __cdbEx_strip: comments and trailing commas out,
@@ -2493,6 +2501,9 @@ if MODE == "holdkeys":
         if isinstance(key, str) and key.strip():
             shown = re.sub(r"[^\x20-\x7e]|\|", "?", key.strip())[:80]
             print("|".join((name, shown, key_class(key.strip()), "locked" if lock else "", "off" if off else "")))
+elif MODE == "dictate":
+    st2, val2 = read(os.path.join(os.path.dirname(js), "claude_desktop_config.json"))
+    print("on" if st2 == "ok" and isinstance(val2, dict) and val2.get("sableOtterEnabled") is True else "off")
 elif MODE == "route":
     st2, val2 = read(js)
     if route(st, val):
@@ -3090,6 +3101,214 @@ _diag_qw_own_keys() {
         if [[ -n "$cls" && -z "$off" && "$classes" == *"\"$cls\":"* ]]; then out+="${out:+, }$role $key"; fi
     done <<<"$(_diag_setting holdkeys "$1")"
     printf '%s\n' "$out"
+}
+
+# Quick write records through upstream's audio module, which opens the PulseAudio
+# client library at run time (not linked: ldd does not see it) and needs a
+# PulseAudio sound service. A Nix package's module looks in the store folders it
+# carries as RUNPATH, every other format where the system's loader looks. The
+# RUNPATH is taken from the file's text (no tool to read it is sure to be there),
+# so a store folder that the file names elsewhere would be searched too.
+_diag_qw_store=/nix/store
+_diag_qw_tool_dirs=/usr/bin:/bin:/usr/sbin:/sbin
+_diag_qw_pulse_etc=/etc/pulse
+_diag_qw_system_sockets=/run/pulse/native:/var/run/pulse/native
+_diag_qw_lib_dirs=/usr/lib:/usr/lib64:/lib:/lib64:/usr/lib/x86_64-linux-gnu:/usr/lib/aarch64-linux-gnu
+
+# The first of the folders "$@" that holds the library for this CPU (Fedora's
+# /usr/lib can hold a 32 bit copy). Status 1 if none does.
+_diag_qw_mic_in() {
+    local d f
+    for d in "$@"; do
+        [[ "$d" == /* ]] || continue
+        f="$d/libpulse-simple.so.0"
+        if [[ -e "$f" ]] && ! _diag_elf_foreign "$f"; then echo "$f"; return 0; fi
+    done
+    return 1
+}
+
+# Sets _diag_qw_lib = found | missing | unknown, _diag_qw_lib_at (the path, where
+# it was looked for, or why it was not) and _diag_qw_nix (1 = a Nix package).
+_diag_qw_mic_library() {
+    local bin="$ELECTRON_BIN" node ldc out line f arch='' why='' rc=0
+    local -a dirs=() more=()
+    _diag_qw_lib=unknown; _diag_qw_lib_at='no Electron binary'; _diag_qw_nix=''
+    [[ -n "$bin" ]] || return 0
+    [[ "$bin" != "$HOME/.local/lib/claude-desktop/"* ]] || bin="$(_canonical_electron_bin || echo "$bin")"
+    node="${bin%/*}/resources/app.asar.unpacked/node_modules/@ant/claude-native/claude-native-binding.node"
+    if [[ "$(readlink -f "$bin" 2>/dev/null || true)" == "$_diag_qw_store"/* \
+          || "$(readlink -f "$node" 2>/dev/null || true)" == "$_diag_qw_store"/* ]]; then _diag_qw_nix=1; fi
+    IFS=':;' read -r -a dirs <<<"${LD_LIBRARY_PATH:-}"
+    if f="$(_diag_qw_mic_in "${dirs[@]}")"; then _diag_qw_lib=found; _diag_qw_lib_at="$f"; return 0; fi
+    if [[ -n "$_diag_qw_nix" ]]; then
+        if [[ ! -r "$node" ]]; then why="no readable audio module at $node"
+        elif ! command -v grep >/dev/null 2>&1; then why='no grep'
+        else
+            # The RUNPATH is one string of store folders in the file, of one or more.
+            out="$(LC_ALL=C grep -aoE "$_diag_qw_store/[^[:space:][:cntrl:]]+/lib(:$_diag_qw_store/[^[:space:][:cntrl:]]+/lib)*" "$node" 2>/dev/null || true)"
+            dirs=()
+            while IFS= read -r line; do
+                IFS=: read -r -a more <<<"$line"
+                dirs+=("${more[@]}")
+            done <<<"$out"
+            [[ -n "$out" ]] || why='no store folder found in the audio module'
+        fi
+        if f="$(_diag_qw_mic_in "${dirs[@]}")"; then _diag_qw_lib=found; _diag_qw_lib_at="$f"
+        elif [[ -n "$why" ]]; then _diag_qw_lib_at="$why"
+        else _diag_qw_lib=missing; _diag_qw_lib_at="not in the audio module's store folders"; fi
+        return 0
+    fi
+    # ldconfig -p lists every architecture's copy: take this CPU's.
+    case "$(uname -m)" in x86_64) arch=',x86-64' ;; aarch64) arch=',AArch64' ;; esac
+    # why = the reason ldconfig gave no answer; only an answer can say "missing".
+    ldc="$(_diag_which_in ldconfig "$_diag_qw_tool_dirs:${PATH:-}" || true)"
+    if [[ -z "$ldc" ]]; then why='ldconfig not found'
+    else
+        out="$(timeout -k 1 5 "$ldc" -p 2>/dev/null </dev/null)" || rc=$?
+        if [[ "$rc" == 124 || "$rc" == 137 ]]; then why='ldconfig did not answer within 5 s'
+        elif [[ "$rc" != 0 ]]; then why="ldconfig failed, exit $rc"
+        elif [[ -z "$out" ]]; then why='ldconfig printed nothing'
+        else
+            while IFS= read -r line; do
+                [[ "$line" == *[[:space:]]'libpulse-simple.so.0 ('*"$arch"*' => '* ]] || continue
+                f="${line##* => }"
+                if [[ -e "$f" ]]; then _diag_qw_lib=found; _diag_qw_lib_at="$f"; return 0; fi
+            done <<<"$out"
+        fi
+    fi
+    IFS=: read -r -a dirs <<<"$_diag_qw_lib_dirs"
+    if f="$(_diag_qw_mic_in "${dirs[@]}")"; then _diag_qw_lib=found; _diag_qw_lib_at="$f"; return 0; fi
+    if [[ -n "$why" ]]; then _diag_qw_lib_at="$why, and not in the library folders"
+    else _diag_qw_lib=missing; _diag_qw_lib_at='neither known to ldconfig nor in the library folders'; fi
+}
+
+# Is Quick write ("Dictate anywhere") turned on in the profile whose userData is
+# $1? The rule of __cdbEx_qwDictating in js/extra_settings_main.js: true only when
+# preferences.sableOtterEnabled is exactly true. Upstream saves it whatever the
+# session type or who provides Quick write. CLAUDE_USER_DATA_DIR is not looked at:
+# the packaged app ignores it. Without python3 the text is searched for the key:
+# that can say on for a file the app would not read so, never for a key inside a
+# string.
+_diag_qw_dictating() {
+    local ud="${1:-}" f raw re='"sableOtterEnabled"[[:space:]]*:[[:space:]]*true'
+    [[ -n "$ud" ]] || return 1
+    case "$(_diag_setting dictate "$ud")" in on) return 0 ;; off) return 1 ;; esac
+    f="$ud/claude_desktop_config.json"
+    [[ -f "$f" && -r "$f" ]] || return 1
+    raw="$(<"$f")"
+    [[ "$raw" =~ $re ]]
+}
+
+# The client.conf files libpulse reads, one per line, in the order they apply, as
+# pa_open_config_file does it (pulse-client.conf(5) says otherwise): the file
+# PULSE_CLIENTCONFIG names and no other; else $PULSE_CONFIG_PATH/client.conf, or
+# without that variable ~/.pulse/client.conf, then ~/.config/pulse/client.conf
+# (XDG_CONFIG_HOME is not asked); the system's file only if that one is not there.
+# Then the *.conf of the .d folder of the file opened, and of no other.
+_diag_qw_pulse_files() {
+    local main f
+    if [[ -n "${PULSE_CLIENTCONFIG+set}" ]]; then main="$PULSE_CLIENTCONFIG"
+    else
+        if [[ -n "${PULSE_CONFIG_PATH+set}" ]]; then main="$PULSE_CONFIG_PATH/client.conf"
+        else
+            main="${HOME:-}/.pulse/client.conf"
+            [[ -r "$main" ]] || main="${HOME:-}/.config/pulse/client.conf"
+        fi
+        [[ -e "$main" ]] || main="$_diag_qw_pulse_etc/client.conf"
+    fi
+    # A file that cannot be read ends the search: no other one is taken.
+    [[ -f "$main" && -r "$main" ]] || return 0
+    printf '%s\n' "$main"
+    for f in "$main".d/*.conf; do
+        if [[ -f "$f" && -r "$f" ]]; then printf '%s\n' "$f"; fi
+    done
+}
+
+# The file among those that names a default-server. Status 1 if none does.
+_diag_qw_pulse_conf() {
+    local f line re='^[[:space:]]*default-server[[:space:]]*=[[:space:]]*[^[:space:]#;]'
+    while IFS= read -r f; do
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            if [[ "$line" =~ $re ]]; then echo "$f"; return 0; fi
+        done <"$f"
+    done < <(_diag_qw_pulse_files)
+    return 1
+}
+
+# Could libpulse start a daemon itself? It needs the pulseaudio program, and
+# autospawn not switched off. Status 1 then: no. Else prints "on" (a file says so)
+# or "unset": the default is how that libpulse was built (off on Ubuntu and RHEL).
+# Booleans as pa_parse_boolean (a y... or n... word through the locale). A value it
+# cannot read changes nothing and ends that file, as in libpulse.
+_diag_qw_pulse_autospawn() {
+    local f line value state=unset re='^[[:space:]]*autospawn[[:space:]]*=([^#;]*)'
+    _diag_which_in pulseaudio "$_diag_qw_tool_dirs:${PATH:-}" >/dev/null || return 1
+    while IFS= read -r f; do
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ "$line" =~ $re ]] || continue
+            value="${BASH_REMATCH[1]}"
+            value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
+            case "${value,,}" in
+                1|on|t|true|y*) state=on ;;
+                0|off|f|false|n*) state=off ;;
+                *) break ;;
+            esac
+        done <"$f"
+    done < <(_diag_qw_pulse_files)
+    [[ "$state" != off ]] || return 1
+    echo "$state"
+}
+
+# The microphone line, on every route: the same audio module records for all. $1 =
+# the userData dir: what is missing is a problem too when Quick write is on there.
+# Passive: the sound service's socket is looked at, never connected to. A server
+# announced only in the X11 root window property (PULSE_SERVER there) would take
+# an X query: not looked at, so such a setup can read as NOT FOUND.
+_diag_qw_mic() {
+    local lib sound sock='' fix out native='' conf='' socket='' demand='' f
+    local -a sockets=()
+    if [[ -n "${PULSE_RUNTIME_PATH:-}" ]]; then native="$PULSE_RUNTIME_PATH/native"
+    elif [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then native="$XDG_RUNTIME_DIR/pulse/native"; fi
+    # libpulse tries the system-wide daemon's socket after the user's.
+    IFS=: read -r -a sockets <<<"$_diag_qw_system_sockets"
+    for f in "$native" "${sockets[@]}"; do
+        if [[ -n "$f" && -S "$f" ]]; then socket="$f"; break; fi
+    done
+    _diag_qw_mic_library
+    case "$_diag_qw_lib" in
+        found)   lib="libpulse-simple.so.0 found at $_diag_qw_lib_at" ;;
+        missing) lib="libpulse-simple.so.0 NOT FOUND ($_diag_qw_lib_at)" ;;
+        *)       lib="libpulse-simple.so.0 not checked ($_diag_qw_lib_at)" ;;
+    esac
+    if [[ -n "${PULSE_SERVER:-}" ]]; then sound='sound service not checked (PULSE_SERVER is set)'
+    # With a default-server libpulse goes there only, whatever sockets exist here.
+    elif conf="$(_diag_qw_pulse_conf)"; then sound="sound service not checked (default-server is set in $conf)"
+    elif [[ -n "$socket" ]]; then sound="sound service socket $socket"
+    elif [[ -z "$native" ]]; then sound='sound service not checked (XDG_RUNTIME_DIR is unset)'
+    elif demand="$(_diag_qw_pulse_autospawn)"; then
+        if [[ "$demand" == on ]]; then sound='sound service not checked (no socket, PulseAudio is set to start on demand)'
+        else sound='sound service not checked (no socket; a pulseaudio program is installed, and the PulseAudio library'"'"'s build decides whether it starts on demand)'; fi
+    else
+        sock="$native"
+        sound="sound service NOT FOUND (no socket at $sock)"
+    fi
+    out="Quick write microphone = $lib; $sound"
+    local on=''
+    if _diag_qw_dictating "${1:-}"; then on=1
+    elif [[ "$_diag_qw_lib" == missing || -n "$sock" ]]; then out+=' (no problem listed: Quick write is not turned on in this profile)'
+    fi
+    if [[ -n "${HOME:-}" && "$HOME" != / ]]; then out="${out//"$HOME"/\~}"; fi
+    echo "$out"
+    [[ -n "$on" ]] || return 0
+    if [[ "$_diag_qw_lib" == missing ]]; then
+        fix='install the PulseAudio client library (package libpulse on Arch, libpulse0 on Debian/Ubuntu, pulseaudio-libs on Fedora/RHEL)'
+        [[ -z "$_diag_qw_nix" ]] || fix="the package's audio module should carry it: update to the current package, and if this line stays, report it with this output"
+        _diag_problems+=("Quick write: libpulse-simple.so.0 was not found, so the microphone is unavailable - $fix")
+    fi
+    if [[ -n "$sock" ]]; then
+        if [[ -n "${HOME:-}" && "$HOME" != / ]]; then sock="${sock//"$HOME"/\~}"; fi
+        _diag_problems+=("Quick write: no PulseAudio sound service (no socket at $sock), so the microphone is unavailable - start pipewire-pulse or PulseAudio (NixOS: services.pipewire.pulse.enable)")
+    fi
 }
 
 # $1 = the userData dir, for the user's choice. Who provides Quick write is decided
@@ -3740,6 +3959,7 @@ _diagnose() {
     echo
     # Quick write (dictate anywhere): offered or not, and why. Passive.
     _diag_quick_write "$(dirname "$(dirname "$_cu_log")")"
+    _diag_qw_mic "$(dirname "$(dirname "$_cu_log")")"
     echo
     echo '--- Local Cowork VM (replicates the app probe) ---'
     # Mirrors the native Cowork backend's capability probe. If any of qemuPath /

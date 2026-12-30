@@ -13,9 +13,10 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/{{GITHUB_REPO}}"
 license=('custom:Claude')
 # Linked or dlopened by the shipped ELFs, plus the official .deb's Depends.
+# libpulse is opened at run time by Anthropic's audio module (Quick write dictation).
 depends=('alsa-lib' 'at-spi2-core' 'cairo' 'dbus' 'expat' 'glib2'
          'glibc' 'gtk3' 'hicolor-icon-theme' 'libcap-ng' 'libcups' 'libdrm'
-         'libgcc' 'libnotify' 'libpipewire' 'libseccomp' 'libsecret' 'libstdc++'
+         'libgcc' 'libnotify' 'libpipewire' 'libpulse' 'libseccomp' 'libsecret' 'libstdc++'
          'libx11' 'libxcb' 'libxcomposite' 'libxdamage' 'libxext' 'libxfixes'
          'libxkbcommon' 'libxrandr' 'mesa' 'nspr' 'nss' 'pango' 'systemd-libs'
          'xdg-desktop-portal' 'xdg-utils')
@@ -29,6 +30,7 @@ optdepends=('nodejs: System Node.js for MCP extensions that require specific ver
             'socat: Claude Code shell sandbox (with bubblewrap); also a faster Quick Entry toggle via socket (~2ms vs ~25ms python3)'
             'openssh: Claude Code SSH sessions over the system ssh client (without it the built-in SSH engine is used)'
             'bluez: Hardware Buddy (Nibblet BLE pet) - the daemon Web Bluetooth talks to; without it the in-app device scan finds nothing'
+            'pipewire-pulse: Quick write dictation records through a PulseAudio-compatible sound service (pulseaudio works too)'
             'gnome-keyring: credential storage backend for libsecret (KDE users: kwallet works too - upstream Recommends gnome-keyring | kwalletd)'
             'xdg-desktop-portal-gtk: portal backend for DEs without their own (GNOME/KDE ship xdg-desktop-portal-gnome/-kde) - file dialogs, screen sharing'
             'gjs: GNOME Shell search provider (Claude sessions in the Activities search; GNOME Shell already pulls it in)'
