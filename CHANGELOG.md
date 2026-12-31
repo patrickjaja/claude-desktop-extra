@@ -2,6 +2,18 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-31
+
+### Upstream v20.12914.0
+
+- **One patch re-fitted:** the native dialog for starting other sessions. Anthropic added an exception for third-party deployments to its check "the organization requires approval", which moved the place the patch reads. The dialog does not use that exception: it still leaves Anthropic's own card in place whenever the organization asks for approval. No behavior of this package changed.
+- **Extra -> Deployment** lists three new managed-settings keys: `builtinBrowserDataImportEnabled` (import another browser's cookies into the built-in browser), `mcpFileMentionsEnabled` (reference a file from Google Drive or Box with @), and `projectMessagingEnabled`, which only a self-hosted session host reads. `sshConfigs` entries can carry `startDirectory`, the folder on the SSH host where new Code sessions start.
+- **GrowthBook catalog** in the `.jsonc` template: unchanged at 1,753 flags.
+- **New from Anthropic for third-party deployments, same on Linux as elsewhere:** reminders in tasks on your computer, files and prompts from your organization's connectors in the + menu, "Always ask" for the tools of your organization's connectors, and the permission mode of a task in the + menu of the message box.
+- **Quick Entry while signed out:** it opens the main window for the sign-in instead of sending your message, and the notification for a message that could not be sent now names the sign-in as the reason.
+- **Third-party deployments without a usable keyring:** more sign-ins (Claude Console, Google Cloud credentials) now last until you quit Claude instead of failing; a keyring is still needed to keep them over a restart.
+- **No new restriction for Linux:** Anthropic added no platform check, Wayland refusal or switched-off feature in this version. Electron stays at 45.8.2.
+
 ## 2026-12-30
 
 ### Fixes around the Extra settings
