@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "label": "Claude Desktop",
-  "message": "v20.10192.1 (latest)",
-  "color": "brightgreen"
+  "message": "v20.10192.1 <- v20.12914.0 available",
+  "color": "red"
 }
