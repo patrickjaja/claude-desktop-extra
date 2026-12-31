@@ -621,6 +621,33 @@ try {
       assert.equal(fs.readFileSync(fixture, "utf8"), text, label + ": nothing written");
     }
   });
+  await test("compiled: upstream's githubs_stay exception (v20.12914.0) resolves the same check; the hook stays on the stricter one", () => {
+    // v20.12914.0: `return t.X(e)&&!t.Y(e,"githubs_stay")?"org_requires_approval":...`.
+    const from = 't.hm(e)?"org_requires_approval"', to = 't.hm(e)&&!t.gs(e,"githubs_stay")?"org_requires_approval"';
+    assert.equal(original.split(from).length, 2, from);
+    const excepted = original.replace(from, to);
+    fs.writeFileSync(fixture, excepted);
+    let r = spawnSync(patch, [fixture], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const once = fs.readFileSync(fixture, "utf8");
+    assert.equal(once, patched.replace(from, to), "the same hook and wiring as without the exception");
+    assert.equal(once.split('if(t.hm(r))return __cdbStartKeep("hostPolicy");').length, 2, "the card is kept whenever the organization asks");
+    assert.equal(once.split("t.gs(").length, 2, "the hook does not call the exception");
+    r = spawnSync(patch, [fixture], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(fs.readFileSync(fixture, "utf8"), once);
+    assert.match(r.stdout, /already present \(idempotent\)/);
+    for (const [label, text] of [
+      ["exception not negated", excepted.replace('&&!t.gs(e,"githubs_stay")', '&&t.gs(e,"githubs_stay")')],
+      ["another exception", excepted.replace('"githubs_stay"', '"all_stay"')],
+      ["excepted: org-policy call site missing", excepted.replace('"org_requires_approval"', '"org_other"')]
+    ]) {
+      assert.notEqual(text, excepted, label);
+      fs.writeFileSync(fixture, text);
+      r = spawnSync(patch, [fixture], { encoding: "utf8" });
+      assert.notEqual(r.status, 0, label); assert.match(r.stdout + r.stderr, /FAIL/, label);
+      assert.equal(fs.readFileSync(fixture, "utf8"), text, label + ": nothing written");
+    }
+  });
   await test("compiled: partial injections, missing anchors and layout changes fail loud", () => {
     const broken = [
       ["partial injection", patched.replace("Start another session?", "partial injection")],
@@ -686,7 +713,8 @@ try {
     // the same upstream call site the patch uses.
     const [, api, tfName] = method.match(/\.viaHostCliLauncher===!0\|\|([\w$]+)\.([\w$]+)\(/);
     const site = re => { const m = brokerSrc.match(re); assert.ok(m, "real call site " + re); return m[1]; };
-    const hmName = site(/if\([\w$]+!=="ordinary"\)return [\w$]+\.([\w$]+)\([\w$]+\)\?"org_requires_approval":/);
+    // v20.12914.0: `t.X(e)&&!t.Y(e,"githubs_stay")?"org_requires_approval":`, an exception the hook does not take over.
+    const hmName = site(/if\([\w$]+!=="ordinary"\)return [\w$]+\.([\w$]+)\([\w$]+\)(?:&&![\w$]+\.[\w$]+\([\w$]+,"githubs_stay"\))?\?"org_requires_approval":/);
     // v20.10192.0: the arrow argument lost its parentheses (`.then(e=>{`, `X(n,e=>this.config...`).
     const kName = site(/\?\?=[\w$]+\.([\w$]+)\([\w$]+\?\.query,[\w$]+\)\.then\(\(?[\w$]+=>\{[^{}]{0,100}"desktop_ccd_own_ask_rules_read",/);
     const qnName = site(/\}async firstUseSidePlace\([\w$]+,[\w$]+,[\w$]+\)\{if\(!\([^{}]*?\|\|[\w$]+\.([\w$]+)\([\w$]+,\(?[\w$]+=>this\.config\.getSession\(/);
