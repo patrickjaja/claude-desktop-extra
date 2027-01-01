@@ -44,6 +44,8 @@ const skipped = [];
 const ok = (c, n) => { if (c) { pass++; console.log("  ok   " + n); } else { fail++; console.log("  FAIL " + n); } };
 const count = (s, part) => s.split(part).length - 1;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Waits until test() holds, at most ms: a stalled runner gets more time, a passing run none.
+const until = async (test, ms = 3000) => { for (const end = Date.now() + ms; Date.now() < end && !(await test()); ) await sleep(25); };
 
 const missing = [MAIN, PAGE, RULES].filter((f) => !existsSync(f));
 if (missing.length) {
@@ -959,11 +961,12 @@ const SPECIAL = {
     const claims = () => p.eval("JSON.stringify(__seen.at(-1).claims)"), ask = () => p.eval('__next = [{ type: "claim", key: "c", view: "v" }]; document.querySelector("[data-turn-key]").toggleAttribute("data-busy"); 0');
     const settled = await looks(); await sleep(1000);
     say((await looks()) === settled, "a decision that is made takes its wake with it");
-    await ask(); await sleep(150);
+    await ask(); await sleep(150); await until(async () => (await claims()) === '{"c":true}');
     const first = await claims();
-    await p.eval('__next = [{ type: "log", key: "c", view: "v", why: "x" }]; document.querySelector("[data-turn-key]").toggleAttribute("data-busy"); 0'); await sleep(150);
-    await p.eval('document.querySelector("[data-turn-key]").toggleAttribute("data-busy"); 0'); await sleep(150);
-    const between = await claims(); await ask(); await sleep(150);
+    const seenBefore = await looks();
+    await p.eval('__next = [{ type: "log", key: "c", view: "v", why: "x" }]; document.querySelector("[data-turn-key]").toggleAttribute("data-busy"); 0'); await sleep(150); await until(async () => (await looks()) > seenBefore);
+    await p.eval('document.querySelector("[data-turn-key]").toggleAttribute("data-busy"); 0'); await sleep(150); await until(async () => (await claims()) === "{}");
+    const between = await claims(); await ask(); await sleep(150); await until(async () => (await claims()) === '{"c":true}');
     say(first === '{"c":true}' && between === "{}" && (await claims()) === '{"c":true}', "asked again for a reply it holds itself: yes");
     await p.off(); await p.on(); await sleep(200);
     await p.eval(`__next = [{ type: "claim", key: "late", view: "v" }]; document.querySelector("[data-turn-key]").toggleAttribute("data-busy"); Promise.resolve().then(() => Promise.resolve()).then(() => __cdbChat.apply("auto-read", null))`);
@@ -1177,8 +1180,9 @@ SPECIAL["code: first reply of a session, its control comes late"] = async (b, sa
     await p.paint(over(code[0], { row: null, button: null })); await p.inject(withRules(page));
     for (const s of code.slice(3, 7)) { await p.paint(s); await sleep(150); }
     await p.eval(`(async () => { ${first ? `F.paint(${JSON.stringify(first)}); await new Promise((r) => setTimeout(r, ${ms}));` : ""} F.paint(${JSON.stringify(end)}); })()`);
-    await sleep(500);
-    say((await p.eval("F.clicks.map((c) => c.key).join()")) === "turn-B", what + ": read");
+    await sleep(500); await until(() => p.eval("F.clicks.length > 0"));
+    const clicked = await p.eval("F.clicks.map((c) => c.key).join()");
+    say(clicked === "turn-B", what + ": read" + (clicked === "turn-B" ? "" : ` (clicks "${clicked}" ${JSON.stringify(await p.eval("({ status: F.command(), warns: F.warns })"))})`));
   }
 };
 // The same orders at 1/50 of their pauses, on a clock of the test's own.
