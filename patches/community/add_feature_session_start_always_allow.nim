@@ -202,9 +202,14 @@ proc apply*(input: string): string =
     broker[hits[0].group(1)]
 
   # Organization requires approval: forceAsk's `return api.X(e)?"org_requires_approval"`.
+  # v20.12914.0 adds an exception of upstream's own for 3P deployments,
+  # `return api.X(e)&&!api.Y(e,"githubs_stay")?"org_requires_approval"`: a tool whose
+  # only organization ask is a default one that the "githubs_stay" reading drops
+  # is no longer reported under this cause. The hook does not take the exception
+  # over: it keeps upstream's card whenever api.X(tool) holds, the stricter check.
   let hostPolicyFn = brokerCall(
     broker.findAll(
-      re2"""if\([\w$]+!=="ordinary"\)return ([\w$]+)\.([\w$]+)\([\w$]+\)\?"org_requires_approval":"""
+      re2"""if\([\w$]+!=="ordinary"\)return ([\w$]+)\.([\w$]+)\([\w$]+\)(?:&&![\w$]+\.[\w$]+\([\w$]+,"githubs_stay"\))?\?"org_requires_approval":"""
     ),
     "org_requires_approval",
   )

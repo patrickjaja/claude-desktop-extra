@@ -14,7 +14,7 @@
 // per flag. It writes claude-desktop-extra.json; entries you put here win per
 // flag id, and that page shows those as locked.
 // Every GrowthBook flag observed being read from the feature store in Claude
-// Desktop v20.10192.0 is listed below, commented out. Uncomment a line to force
+// Desktop v20.12914.0 is listed below, commented out. Uncomment a line to force
 // it; separate multiple active entries with commas (a trailing comma after the
 // last one is fine). true/false for switches; flags marked (value flag)
 // carry numbers/strings/objects - a bare true may be meaningless for those.
@@ -26,7 +26,7 @@
 // (Code / Cowork / Computer Use enablement) are NOT listed - they bypass this
 // file entirely. Active overrides are logged to logs/claude-patches.log.
 // Flag IDs are Anthropic-internal and can vanish or change meaning in any
-// release (this list reflects v20.10192.0). If the app misbehaves, empty this
+// release (this list reflects v20.12914.0). If the app misbehaves, empty this
 // file first.
 {
   // "activeTheme": "mario",

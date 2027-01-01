@@ -889,7 +889,7 @@
     };
   }
 
-  // The managed-config key catalog of Claude Desktop v20.10192.0 (307 keys), read out of the
+  // The managed-config key catalog of Claude Desktop v20.12914.0 (310 keys), read out of the
   // bundle's own schema (flat key, zod leaf type, scopes, title). Upstream drives
   // its 3P Setup wizard from that schema; we cannot reach it from here (it is
   // module-scoped in managedConfigSchemas.js since v18.19841.1), so this is a PINNED COPY and is therefore
@@ -1302,7 +1302,7 @@
       note: "One host pattern per line; empty means SSH sessions stay off unless the device's Claude Code managed-settings allowlist applies. * allows any host." },
     { key: "sshConfigs", kind: "json", group: "sandbox", scope: "3p",
       label: "SSH connections",
-      note: "JSON array of up to 100 { id, name, sshHost, sshPort, sshIdentityFile } connections offered for SSH sessions; id, name and sshHost are required, sshIdentityFile is a key path on the device. Upstream asks the user to consent before applying it (available since v2.42304.0)." },
+      note: "JSON array of up to 100 { id, name, sshHost, sshPort, sshIdentityFile, startDirectory } connections offered for SSH sessions; id, name and sshHost are required, sshIdentityFile is a key path on the device, startDirectory (since v20.12914.0) is the folder on the SSH host where new Code sessions start and begins with / or ~/. Upstream asks the user to consent before applying it (available since v2.42304.0)." },
     { key: "sshTransport", kind: "enum", group: "sandbox", scope: "3p",
       label: "SSH connection engine", options: ["auto", "system-openssh", "builtin"],
       note: "system-openssh runs the connection through the ssh program on every platform; builtin uses the app's own SSH library." },
@@ -1341,6 +1341,9 @@
     { key: "builtinBrowserBlockedDomains", kind: "lines", group: "sandbox", scope: "3p",
       label: "Blocked sites in the built-in browser",
       note: "One site per line; the exceptions when the default site policy is allow." },
+    { key: "builtinBrowserDataImportEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Import cookies from other browsers",
+      note: "When true, users can import another browser's cookies and, from Chrome-based browsers, saved site data into the built-in browser; Claude can then use those sites signed in as them. The app asks at each offer and import. Only offered while the built-in browser is on (added in v20.12914.0, availableInVersion @next)." },
     { key: "builtinBrowserSignInCodesEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "One-time sign-in codes in the built-in browser",
       note: "When true, Claude can look for a one-time sign-in code in connected apps, such as email, and offer it in the built-in browser; the user approves each one. Only offered while the built-in browser is on (added in v20.10192.0, availableInVersion @next)." },
@@ -1459,6 +1462,9 @@
     { key: "mcpFileDownloadsEnabled", kind: "bool", group: "connectors", scope: "3p", dflt: false,
       label: "Allow file downloads from managed MCP servers",
       lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
+    { key: "mcpFileMentionsEnabled", kind: "bool", group: "connectors", scope: "3p", dflt: false,
+      label: "Let members add files with @",
+      note: "When true, users can type @ in a chat or task on their computer to reference a file from Google Drive or Box, where the managed MCP servers have them. What they type after @ goes to that service before the message is sent (added in v20.12914.0, availableInVersion @next)." },
     { key: "voiceModeEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow voice mode",
       lock: "public-undocumented (availableInVersion @next, added in v18.57950.2) for self-hosted sessions, so this page never writes it" },
@@ -1474,6 +1480,9 @@
     { key: "threadFolderAccessEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
       label: "Allow threads to work in local folders and the built-in browser",
       lock: "public-undocumented (availableInVersion @next, added in v19.39161.1) for self-hosted sessions, so this page never writes it" },
+    { key: "projectMessagingEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: false,
+      label: "Allow projects to message each other",
+      lock: "public-undocumented (availableInVersion @next, added in v20.12914.0) for self-hosted sessions: only the session host reads it, so this page never writes it" },
     { key: "artifactsEmbeddedVideosEnabled", kind: "bool", group: "sandbox", scope: "3p", dflt: true,
       label: "Allow embedded videos in artifacts",
       note: "Lets artifacts play videos from YouTube, Vimeo, Loom and Google Drive, each loaded from its own site; off, a slide links to the video instead. disableNonessentialServices turns videos off too (added in v19.39161.1, documented since v20.3155.1, upstream gates this @next)." },

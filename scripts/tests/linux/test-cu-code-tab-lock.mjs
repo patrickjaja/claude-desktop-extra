@@ -390,7 +390,9 @@ if (coworkPart && /\.[\w$]+\.release\(([\w$]+)\.sessionId\),(?:[\w$.]+\(\1\.sess
 } else ok(false, "local Cowork: turn completion releases the lock");
 // The Escape stop handler upstream passes to its Escape and Stop sharing aborts.
 // v6.28899.2 notes the stop time first (`Dya(e),`). v18.19841.1 passes `(e,t)=>{...}` and `{interruptedBy:t}`.
-const STOP_RE = /let ([\w$]+)=((?:\([\w$]+,[\w$]+\)|[\w$]+)=>\{)(?:[\w$]+\([\w$]+\),){0,3}([\w$]+)\(\)\?\.stopSession\([\w$]+\),([\w$]+)\(\)\?\.stopSession\([\w$]+(?:,[^)]*)?\),([\w$]+)\([\w$]+,"esc"\);/;
+// v20.12914.0: the first manager (local Cowork) takes the cause too, `Mz()?.stopSession(e,!1,{interruptedBy:t})`
+// (its stopSession became `(e,t=!1,n)`; a call with the id alone still stops the session).
+const STOP_RE = /let ([\w$]+)=((?:\([\w$]+,[\w$]+\)|[\w$]+)=>\{)(?:[\w$]+\([\w$]+\),){0,3}([\w$]+)\(\)\?\.stopSession\([\w$]+(?:,[^)]*)?\),([\w$]+)\(\)\?\.stopSession\([\w$]+(?:,[^)]*)?\),([\w$]+)\([\w$]+,"esc"\);/;
 const stopPart = partOf(Q, (b) => STOP_RE.test(b));
 const sm = stopPart && STOP_RE.exec(stopPart.body);
 ok(!!sm && countRe(stopPart.body, STOP_RE) === 1, "the Escape stop handler stops the id in both session managers", sm && sm[3] + "() / " + sm[4] + "()");

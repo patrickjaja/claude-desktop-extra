@@ -4,7 +4,7 @@ Feature: [docs/model-favorites.md](../docs/model-favorites.md). Patch: [`add_fea
 
 The patch's only build-time anchor is the bundle's `"use strict";` prologue (falls back to the head). Everything below is remote claude.ai code, read at run time and logged as `[cdb-model-favorites] <key>`.
 
-**Last checked:** 2026-12-30 against v20.10192.1, in the local `ion-dist` copy of the claude.ai SPA. Minified names are version-specific. `test-model-favorites.mjs` finds the shapes marked (pinned) in `tmp/ion-dist` by structure and fails when one is gone.
+**Last checked:** 2026-12-30 against v20.10192.1, in the local `ion-dist` copy of the claude.ai SPA. Minified names are version-specific. **Re-checked on v20.12914.0 (2026-12-31), code only:** every recipe gives the same count; only local names moved (`defaultWritten:!_v(h,e)`, `zP(Q,"1M",...)`), and the harness passes with 109 checks. `test-model-favorites.mjs` finds the shapes marked (pinned) in `tmp/ion-dist` by structure and fails when one is gone.
 
 Run the recipes from the repository root with GNU grep:
 

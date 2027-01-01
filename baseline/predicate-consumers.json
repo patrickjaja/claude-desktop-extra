@@ -438,10 +438,10 @@
     },
     {
       "predicate": "isOzoneWayland",
-      "anchor": "desktop_quick_entry_submit",
+      "anchorRegex": "^\\{[\\w$]+\\(\\)\\?[\\w$]+\\(\\):[\\w$]+\\(\\)\\}$",
       "consumers": 1,
       "verdict": "intentional",
-      "reason": "Quick Entry submit handler (new in v18.57950.2): uses deferred hide Pnl() instead of immediate Nnl() under Ozone Wayland so main-window focus transfer settles first."
+      "reason": "Quick Entry hides itself (new in v18.57950.2): the deferred hide (500 ms timer) instead of the immediate one under Ozone Wayland, so the main window's focus transfer settles first. Up to v20.10192.1 the test sat in the submit handler (anchor desktop_quick_entry_submit, `E4()?EPl():TPl()`). v20.12914.0 moved it unchanged into a helper of its own, `function YGl(){y4()?JGl():qGl()}`, which the census scopes alone, hence the shape anchor (consumers:1 keeps a second function of this shape from riding on it). The helper has two callers: the submit handler as before, and requestDismiss when a text was typed while signed out (`e?.trim()&&OKl()?(YGl(),ZGl(),!1):...`: Quick Entry hides, the main window shows, the text stays). Same choice of hide on both."
     },
     {
       "predicate": "isOzoneWayland",
@@ -574,10 +574,10 @@
     },
     {
       "predicate": "isOzoneWayland",
-      "anchorRegex": "frameTools&&\\([\\w$]+\\.[\\w$]+\\(\\)\\|\\|",
+      "anchorRegex": "[\\w$]+\\.[\\w$]+\\(\\)\\|\\|[\\w$]+\\.push\\([\\w$]+\\([\\w$]+,[\\w$]+\\.frameTools,\\{sessionId:",
       "consumers": 1,
       "verdict": "upstream-ok",
-      "reason": "New in v19.39161.1: the chat/Cowork tool list adds the look-at-artifact tool (frameTools) only when not on native Wayland: `r.frameTools&&(t.G8t()||I.push(Lt(e,r.frameTools,...)))`. The look renders the artifact in a page of a never-shown capture window and reads its pictures back (index chunk with exports.lookAtArtifact; session partition cowork-artifact-look-<id>), the same hidden-window capture as the Design/Slides cover capture upstream already refuses with {reason:'native_wayland'}: under Ozone Wayland an unmapped surface gets no frame callbacks, so no picture would come. XWayland (--ozone-platform=x11) and X11 keep the tool. Not live-verified."
+      "reason": "New in v19.39161.1: the chat/Cowork tool list adds the look-at-artifact tool (frameTools) only when not on native Wayland: `r.frameTools&&(t.G8t()||I.push(Lt(e,r.frameTools,...)))`; since v20.12914.0 inside `if(i.frameTools){...,t.ihn()||H.push(Pi(e,i.frameTools,{sessionId:...})),...}`, with the same tool behind the same test (the anchor follows the push, not the `frameTools&&(` head). The look renders the artifact in a page of a never-shown capture window and reads its pictures back (index chunk with exports.lookAtArtifact; session partition cowork-artifact-look-<id>), the same hidden-window capture as the Design/Slides cover capture upstream already refuses with {reason:'native_wayland'}: under Ozone Wayland an unmapped surface gets no frame callbacks, so no picture would come. XWayland (--ozone-platform=x11) and X11 keep the tool. Not live-verified."
     },
     {
       "predicate": "isOzoneWayland",
